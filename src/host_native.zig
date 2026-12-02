@@ -14926,6 +14926,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     raylib.setConfigFlags(raylib.windowConfigFlags(
         app_config.resizable,
         app_config.fullscreen,
+        app_config.msaa,
         app_config.vsync,
         app_config.visible and !options.hidden,
     ));

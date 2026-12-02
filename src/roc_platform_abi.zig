@@ -5969,8 +5969,8 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_efb819d9863f83a1
-pub const __AnonStruct_efb819d9863f83a1 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_6792d64a9c675149
+pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct {
     record_max_frames: u64,
     app_id: RocStr,
     default_font_path: RocStr,
@@ -5992,6 +5992,7 @@ pub const __AnonStruct_efb819d9863f83a1 = if (@sizeOf(usize) == 4) extern struct
     cursor_mode: u8,
     deliver_close_request: bool,
     fullscreen: bool,
+    msaa: bool,
     record_cursor: u8,
     record_enabled: bool,
     record_format: u8,
@@ -6043,6 +6044,7 @@ pub const __AnonStruct_efb819d9863f83a1 = if (@sizeOf(usize) == 4) extern struct
     cursor_mode: u8,
     deliver_close_request: bool,
     fullscreen: bool,
+    msaa: bool,
     record_cursor: u8,
     record_enabled: bool,
     record_format: u8,
@@ -6076,12 +6078,12 @@ pub const __AnonStruct_efb819d9863f83a1 = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_efb819d9863f83a1) != 208) @compileError("__AnonStruct_efb819d9863f83a1 size mismatch");
-        if (@alignOf(__AnonStruct_efb819d9863f83a1) != 8) @compileError("__AnonStruct_efb819d9863f83a1 alignment mismatch");
+        if (@sizeOf(__AnonStruct_6792d64a9c675149) != 208) @compileError("__AnonStruct_6792d64a9c675149 size mismatch");
+        if (@alignOf(__AnonStruct_6792d64a9c675149) != 8) @compileError("__AnonStruct_6792d64a9c675149 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_efb819d9863f83a1) != 136) @compileError("__AnonStruct_efb819d9863f83a1 size mismatch");
-        if (@alignOf(__AnonStruct_efb819d9863f83a1) != 8) @compileError("__AnonStruct_efb819d9863f83a1 alignment mismatch");
+        if (@sizeOf(__AnonStruct_6792d64a9c675149) != 136) @compileError("__AnonStruct_6792d64a9c675149 size mismatch");
+        if (@alignOf(__AnonStruct_6792d64a9c675149) != 8) @compileError("__AnonStruct_6792d64a9c675149 alignment mismatch");
     }
 }
 
@@ -16219,7 +16221,7 @@ pub const HostWindow_set_clipboard_textErr = PermissionDeniedOrTooLargeOrUnavail
 pub const HostWindow_suggest_min_sizeArg0 = __AnonStruct_bc8fa73ca49a5ac0;
 pub const HostWindow_suggest_positionArg0 = __AnonStruct_3560e04f2553d83d;
 pub const HostWindow_suggest_sizeArg0 = __AnonStruct_bc8fa73ca49a5ac0;
-pub const App_config_for_host = __AnonStruct_efb819d9863f83a1;
+pub const App_config_for_host = __AnonStruct_6792d64a9c675149;
 pub const App_config_for_hostPermissions = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory;
 pub const App_config_for_hostPermissionsPayload = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryPayload;
 pub const App_config_for_hostPermissionsTag = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryTag;
@@ -18400,8 +18402,8 @@ pub const __AnonStruct_7ea2de5aa3c18166Release = struct {
     }
 };
 
-pub const __AnonStruct_efb819d9863f83a1Release = struct {
-    pub fn release(value: __AnonStruct_efb819d9863f83a1, roc_host: *RocHost) void {
+pub const __AnonStruct_6792d64a9c675149Release = struct {
+    pub fn release(value: __AnonStruct_6792d64a9c675149, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -18811,7 +18813,7 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_29524f9bb2f9574c) return __AnonStruct_29524f9bb2f9574cRelease;
     if (T == HostCapture_read_regionResult) return HostCapture_read_regionResultRelease;
     if (T == __AnonStruct_7ea2de5aa3c18166) return __AnonStruct_7ea2de5aa3c18166Release;
-    if (T == __AnonStruct_efb819d9863f83a1) return __AnonStruct_efb819d9863f83a1Release;
+    if (T == __AnonStruct_6792d64a9c675149) return __AnonStruct_6792d64a9c675149Release;
     if (T == RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory)) return RocListRelease(RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory), ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease);
     if (T == ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory) return ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease;
     if (T == __AnonStruct_3299be1b424acd7a) return __AnonStruct_3299be1b424acd7aRelease;
@@ -19924,7 +19926,7 @@ pub fn makeRocHost(env: *RocEnv) RocHost {
 // Roc exports these symbols from the app with their natural C ABI signatures.
 
 /// Entrypoint: app_config_for_host!
-pub extern fn app_config_for_host() callconv(.c) __AnonStruct_efb819d9863f83a1;
+pub extern fn app_config_for_host() callconv(.c) __AnonStruct_6792d64a9c675149;
 
 /// Entrypoint: drop_model_for_host!
 pub extern fn drop_model_for_host(arg0: RocBox) callconv(.c) void;

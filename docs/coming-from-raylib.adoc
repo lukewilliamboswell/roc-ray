@@ -37,6 +37,7 @@ the command line, or directories it declares (see xref:files-and-assets.adoc#fil
 
 |`InitWindow(800, 450, "Title")` |`App.default.with_size({ width: 800, height: 450 }).with_title("Title")` |Startup config
 |`SetTargetFPS(60)` |`with_frame_pacing(Capped(60))`, or `Window.set_target_fps!(60)` later |Startup config; `update!`
+|`SetConfigFlags(FLAG_MSAA_4X_HINT)` |`with_msaa(Bool.True)` |Startup config
 |`WindowShouldClose()` loop |The host calls `update!` and `render!` once per host cycle |--
 |`CloseWindow()` |Return `Err(Exit(0))` from `update!`; see xref:app-model.adoc#app-model-closing[Closing the window] |`update!`
 |`SetExitKey(KEY_NULL)` |`with_exit_key(NoExitKey)` |Startup config

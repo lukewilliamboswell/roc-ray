@@ -62,6 +62,7 @@ AppHostConfig : {
 	target_fps : I32,
 	resizable : Bool,
 	fullscreen : Bool,
+	msaa : Bool,
 	vsync : Bool,
 	cursor_mode : U8,
 	exit_key_code : I32,
@@ -107,6 +108,7 @@ AppConfig := [].{
 			target_fps: pacing.target_fps,
 			resizable: cfg.resizable(),
 			fullscreen: cfg.fullscreen(),
+			msaa: cfg.msaa(),
 			vsync: pacing.vsync,
 			cursor_mode: Mouse.cursor_mode_code(cfg.cursor_mode()),
 			exit_key_code: Keys.exit_key_code(cfg.exit_key()),
@@ -201,6 +203,8 @@ expect {
 	host = AppConfig.to_host({}, App.default.with_resizable(Bool.True).with_fullscreen(Bool.True))
 	host.resizable and host.fullscreen
 }
+expect !(AppConfig.to_host({}, App.default).msaa)
+expect AppConfig.to_host({}, App.default.with_msaa(Bool.True)).msaa
 expect AppConfig.to_host({}, App.default.with_size({ width: 0, height: -5 })) == AppConfig.to_host({}, App.default)
 expect {
 	host = AppConfig.to_host({}, App.default.with_min_size({ width: 640, height: -1 }))

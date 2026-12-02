@@ -288,6 +288,7 @@ App := [].{
 		frame_pacing : AppFramePacing,
 		resizable : Bool,
 		fullscreen : Bool,
+		msaa : Bool,
 		cursor : Mouse.CursorMode,
 		exit_key : Keys.ExitKey,
 		close_request : CloseRequest,
@@ -380,6 +381,17 @@ App := [].{
 		## Return a config that starts in or out of fullscreen mode.
 		with_fullscreen : Config, Bool -> Config
 		with_fullscreen = |cfg, value| { ..cfg, fullscreen: value }
+
+		## Return a config that asks for 4x multisample anti-aliasing (MSAA) on
+		## the window, which smooths the stair-stepped edges of shapes and lines
+		## drawn to it. It is off by default.
+		##
+		## The graphics driver decides: one that cannot multisample the window
+		## may open it without, and the app runs the same either way. Only what
+		## is drawn to the window is multisampled. A render texture is not, so
+		## drawing scoped by `with_render_texture!` keeps hard edges.
+		with_msaa : Config, Bool -> Config
+		with_msaa = |cfg, value| { ..cfg, msaa: value }
 
 		## Return a config whose window is shown or hidden at startup.
 		##
@@ -479,6 +491,10 @@ App := [].{
 		## Inspect whether the window starts fullscreen.
 		fullscreen : Config -> Bool
 		fullscreen = |cfg| cfg.fullscreen
+
+		## Inspect whether the window asks for multisample anti-aliasing.
+		msaa : Config -> Bool
+		msaa = |cfg| cfg.msaa
 
 		## Inspect the selected exit key.
 		exit_key : Config -> ExitKey
@@ -733,6 +749,7 @@ App := [].{
 		frame_pacing: Capped(240),
 		resizable: Bool.False,
 		fullscreen: Bool.False,
+		msaa: Bool.False,
 		cursor: Visible,
 		exit_key: ExitKey(KeyEscape),
 		close_request: Exit,
@@ -806,6 +823,8 @@ expect App.default.with_close_request(Deliver).close_request() != Exit
 expect App.default.with_close_request(Deliver).with_close_request(Exit).close_request() == Exit
 expect App.default.with_resizable(Bool.True).resizable()
 expect App.default.with_fullscreen(Bool.True).fullscreen()
+expect !(App.default.msaa())
+expect App.default.with_msaa(Bool.True).msaa()
 expect App.default.visible()
 expect !(App.default.with_visible(Bool.False).visible())
 expect App.default.output_dir() == "."

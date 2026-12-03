@@ -434,10 +434,8 @@ jobs:
           set -euo pipefail
           args=(--skip-platform-build --runtime-only --skip-bundle-test
                 --platform-mode=bundle --skip-runtime --windowed)
-          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then
+          if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a blueprint run test-driver-roc -- "${args[@]}"
-          elif [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a scripts/all_tests.py "${args[@]}"
           else
             scripts/all_tests.py "${args[@]}"
           fi

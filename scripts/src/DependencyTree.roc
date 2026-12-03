@@ -23,10 +23,10 @@ DependencyTree := [].{
 		pending.create_dir!() ? path_error
 		for name in directories {
 			# Each distinct lexical parent must use a distinct filesystem entry.
-			pending.join(name).create_dir!() ? path_error
+			member_path(pending, name).create_dir!() ? path_error
 		}
 		for (name, body) in files {
-			path = pending.join(name)
+			path = member_path(pending, name)
 			File.with_writer!(path, RequireNew, {}, |writer| writer.write_bytes!(body)) ? |error|
 				match error {
 					PathErr(cause, failed_path) => path_error(PathErr(cause, failed_path))
@@ -36,6 +36,11 @@ DependencyTree := [].{
 		Ok({})
 	}
 }
+
+# Verbatim Windows paths require native separators even inside member names.
+member_path : Path, Str -> Path
+member_path = |base, name|
+	name.split_on("/").fold(base, |parent, component| parent.join(component))
 
 path_error : [PathErr(IOErr, Path)] -> Str
 path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
@@ -92,3 +97,7 @@ expect plan_directories(["targets/test/a/b", "targets/test/a", "dependency.json"
 ## Windows device components and alternate streams cannot name regular output files.
 expect ["CON.log", "lpt².txt", "streams:alternate", "trailing. ", "Space.txt"].map(valid_windows_component)
 	== [False, False, False, False, True]
+
+## Archive components use native separators when appended to a verbatim Windows path.
+expect member_path(Path.windows("\\\\?\\C:\\stage"), "System/Library/libSystem.tbd").display()
+	== "\\\\?\\C:\\stage\\System\\Library\\libSystem.tbd"

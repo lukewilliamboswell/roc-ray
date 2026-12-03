@@ -3260,17 +3260,15 @@ pub const CaptureDownscaler = struct {
             .count = 0,
         };
 
+        const previous_framebuffer = rl.rlGetActiveFramebuffer();
+        defer rl.rlEnableFramebuffer(previous_framebuffer);
+
         while (self.count < plan.count) {
             const extent = plan.levels[self.count];
-            const target = rl.LoadRenderTexture(
-                @intCast(extent.width),
-                @intCast(extent.height),
-            );
-            if (!rl.IsRenderTextureValid(target)) {
-                rl.UnloadRenderTexture(target);
+            const target = loadColorTarget(@intCast(extent.width), @intCast(extent.height)) orelse {
                 self.deinit();
                 return null;
-            }
+            };
             // Bilinear is what makes a halving step a 2x2 average instead of a
             // point sample, and clamping keeps the edge taps from wrapping
             // around to the opposite side of the frame.
@@ -3280,6 +3278,31 @@ pub const CaptureDownscaler = struct {
             self.count += 1;
         }
         return self;
+    }
+
+    /// Capture only copies colour. Using raylib's general render texture
+    /// adds a depth attachment whose format can make the framebuffer
+    /// incomplete even when raylib gives the textures valid IDs.
+    fn loadColorTarget(width: c_int, height: c_int) ?RenderTexture {
+        const id = rl.rlLoadFramebuffer();
+        if (id == 0) return null;
+        const format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+        const color = rl.rlLoadTexture(null, width, height, format, 1);
+        if (color == 0) {
+            rl.rlUnloadFramebuffer(id);
+            return null;
+        }
+        const target = RenderTexture{
+            .id = id,
+            .texture = .{ .id = color, .width = width, .height = height, .mipmaps = 1, .format = format },
+            .depth = std.mem.zeroes(Texture),
+        };
+        rl.rlFramebufferAttach(id, color, rl.RL_ATTACHMENT_COLOR_CHANNEL0, rl.RL_ATTACHMENT_TEXTURE2D, 0);
+        if (!rl.rlFramebufferComplete(id)) {
+            rl.UnloadRenderTexture(target);
+            return null;
+        }
+        return target;
     }
 
     /// Does this chain already produce exactly what `plan` asks for?

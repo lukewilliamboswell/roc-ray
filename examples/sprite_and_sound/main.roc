@@ -20,6 +20,7 @@ import rr.App
 import rr.Assets
 import rr.Audio
 import rr.Color
+import rr.Devices
 import rr.Draw
 import rr.Math
 
@@ -66,9 +67,18 @@ init! = App.init(
 
 ## The pure rule for the hop: Space starts a new one, and otherwise it runs
 ## down to 0 over `hop_seconds`. No effects, so the `expect`s below test it.
-step_hop : F32, Bool, F32 -> F32
-step_hop = |hop, space_pressed, dt|
-	if (space_pressed) 1 else F32.max(hop - dt / hop_seconds, 0)
+HopEvent := [HopStarted].{
+	is_eq : _
+}
+
+step_hop : F32, { devices : Devices.Snapshot, dt : F32 } -> { hop : F32, events : List(HopEvent) }
+step_hop = |hop, { devices, dt }| {
+	if devices.is_key_pressed(KeySpace) {
+		{ hop: 1, events: [HopStarted] }
+	} else {
+		{ hop: F32.max(hop - dt / hop_seconds, 0), events: [] }
+	}
+}
 
 ## How high the blob is above its resting place, in logical units, at a point
 ## in its hop: up and back down along half a sine wave.
@@ -79,15 +89,14 @@ Msg : []
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	devices = input.devices
-	space_pressed = devices.is_key_pressed(KeySpace)
-	if space_pressed {
-		# Playing a sound is an effect: it changes the world outside the app,
-		# so it happens here in `update!`, not in the pure `step_hop`.
-		model.boing.play!()
-	}
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
-	Ok({ ..model, hop: step_hop(model.hop, space_pressed, dt) })
+	{ hop, events } = step_hop(model.hop, { devices: input.devices, dt })
+	for event in events {
+		match event {
+			HopStarted => model.boing.play!()
+		}
+	}
+	Ok({ ..model, hop })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -113,13 +122,22 @@ render! = |model, frame| {
 }
 
 ## Space always starts a full hop, even in the middle of one.
-expect step_hop(0.3, Bool.True, 0.1) == 1
+expect {
+	outcome = step_hop(0.3, { devices: Devices.none.with_key_pressed(KeySpace), dt: 0.1 })
+	actual =
+		\\full hop: ${Str.inspect(outcome.hop == 1)}
+		\\started a hop: ${Str.inspect(outcome.events == [HopStarted])}
+	expected =
+		\\full hop: True
+		\\started a hop: True
+	actual == expected
+}
 
-## Without Space, a hop runs down by how much time passed...
-expect step_hop(1, Bool.False, hop_seconds / 2) == 0.5
+## Without Space, a hop advances without playing the sound again.
+expect step_hop(1, { devices: Devices.none, dt: hop_seconds / 2 }) == { hop: 0.5, events: [] }
 
-## ...and stops at 0 rather than going below it.
-expect step_hop(0.1, Bool.False, 1) == 0
+## A hop stops when its duration elapses.
+expect step_hop(0.1, { devices: Devices.none, dt: 1 }).hop == 0
 
 ## The blob is on the ground at the start and the end of a hop.
 expect hop_height(0) == 0

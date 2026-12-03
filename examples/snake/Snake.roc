@@ -12,15 +12,15 @@ Snake := { cells : List(Board.Cell), direction : Direction, pending_direction : 
 	## Returns the leading cell of a non-empty snake.
 	head : Snake -> Board.Cell
 	head = |snake|
-		match List.first(snake.cells) {
+		match snake.cells.first() {
 			Ok(cell) => cell
-			Err(_) => { x: 0, y: 0 }
+			Err(_) => crash "Snake.head: the body has no head"
 		}
 
 	## Queues a direction unless it would reverse into the snake's neck.
 	request_turn : Snake, Direction -> Snake
 	request_turn = |snake, requested| {
-		pending_direction = if (can_turn_to(snake.direction, requested)) requested else snake.pending_direction
+		pending_direction = if (is_legal_turn({ current: snake.direction, requested })) requested else snake.pending_direction
 		{ ..snake, pending_direction }
 	}
 
@@ -33,17 +33,17 @@ Snake := { cells : List(Board.Cell), direction : Direction, pending_direction : 
 	}
 
 	## Reports whether entering a cell collides with the body that will remain.
-	hits_self : Snake, Board.Cell, Bool -> Bool
-	hits_self = |snake, next, growing| {
-		body = if (growing) snake.cells else List.drop_last(snake.cells, 1)
-		List.contains(body, next)
+	is_hitting_self : Snake, { next : Board.Cell, growing : Bool } -> Bool
+	is_hitting_self = |snake, { next, growing }| {
+		body = if (growing) snake.cells else snake.cells.drop_last(1)
+		body.contains(next)
 	}
 
 	## Moves into a cell, retaining the tail only when food was eaten.
-	advance : Snake, Board.Cell, Bool -> Snake
-	advance = |snake, next, growing| {
-		body = if (growing) snake.cells else List.drop_last(snake.cells, 1)
-		{ cells: List.prepend(body, next), direction: snake.pending_direction, pending_direction: snake.pending_direction }
+	advance : Snake, { next : Board.Cell, growing : Bool } -> Snake
+	advance = |snake, { next, growing }| {
+		body = if (growing) snake.cells else snake.cells.drop_last(1)
+		{ cells: body.prepend(next), direction: snake.pending_direction, pending_direction: snake.pending_direction }
 	}
 }
 
@@ -61,8 +61,8 @@ direction_delta = |direction|
 	}
 
 ## Reports whether a requested direction avoids reversing into the neck.
-can_turn_to : Snake.Direction, Snake.Direction -> Bool
-can_turn_to = |current, requested|
+is_legal_turn : { current : Snake.Direction, requested : Snake.Direction } -> Bool
+is_legal_turn = |{ current, requested }|
 	match current {
 		Up => requested != Down
 		Down => requested != Up

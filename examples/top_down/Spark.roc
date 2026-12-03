@@ -6,8 +6,8 @@ Spark := { id : U64, pos : Math.Vec2 }.{
 	radius = 24.F32
 
 	## Reports whether another circle touches this spark.
-	hit_by : Spark, Math.Circle -> Bool
-	hit_by = |spark, other| other.overlaps_circle(spark_circle(spark))
+	is_hit_by : Spark, Math.Circle -> Bool
+	is_hit_by = |spark, other| other.overlaps_circle(spark_circle(spark))
 }
 
 ## Returns the private circular collection body for a spark.

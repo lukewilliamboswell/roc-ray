@@ -22,13 +22,16 @@ import rr.Math
 import GameAssets
 import Ball
 import Game
+import Court
 import Paddle
 import Render
+
+Mode : [Interactive, RecordingDemo({ frame : U64 })]
 
 Model : {
 	assets : GameAssets,
 	world : Game.World,
-	demo : Bool,
+	mode : Mode,
 	elapsed : F32,
 }
 
@@ -55,8 +58,8 @@ demo_recording =
 breakout_config : List(Str) -> App.Config
 breakout_config = |args| {
 	base : App.Config
-	base = { title: "RocRay Breakout", frame_pacing: Capped(120) }
-	if (List.contains(args, record_demo_flag)) {
+	base = { title: "RocRay Breakout", size: Court.window, frame_pacing: Capped(120) }
+	if (args.contains(record_demo_flag)) {
 		..base,
 		visibility: Hidden,
 		output_dir: "examples/gallery",
@@ -71,11 +74,12 @@ init! : App.Init(Model, [AlreadyRecording, DurationOutOfRange(Audio.DurationErro
 init! = App.init_for_args(
 	breakout_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
-			io.capture().start!(demo_recording)?
+		mode = mode_from_args(io.read_args!())
+		match mode {
+			Interactive => {}
+			RecordingDemo(_) => io.capture().start!(demo_recording)?
 		}
-		Ok({ assets: GameAssets.load!()?, world: Game.new_world(Paddle.initial), demo, elapsed: 0 })
+		Ok({ assets: GameAssets.load!()?, world: Game.new_world(Paddle.initial), mode, elapsed: 0 })
 	},
 )
 
@@ -116,6 +120,18 @@ play_event! = |assets, event|
 		WallCleared => assets.sounds.start.play!()
 	}
 
+## Selects the initial mode from the gallery option.
+mode_from_args : List(Str) -> Mode
+mode_from_args = |args| if (args.contains(record_demo_flag)) RecordingDemo({ frame: 0 }) else Interactive
+
+## Selects keyboard or demo controls and advances the recording frame count.
+controls_for_mode : Mode, { world : Game.World, devices : Devices.Snapshot } -> { controls : Controls, mode : Mode }
+controls_for_mode = |mode, { world, devices }|
+	match mode {
+		Interactive => { controls: read_controls(devices), mode }
+		RecordingDemo({ frame }) => { controls: demo_controls(world), mode: RecordingDemo({ frame: frame + 1 }) }
+	}
+
 Msg : []
 
 ## Advances the world and plays its events. In recording mode it also exits
@@ -126,44 +142,91 @@ update! = |model, input, _io| {
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot carry the ball through a brick.
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
-	controls = if (model.demo) demo_controls(model.world) else read_controls(input.devices)
-	(world, events) = Game.update(model.world, controls, dt)
+	{ controls, mode } = controls_for_mode(model.mode, { world: model.world, devices: input.devices })
+	{ world, events } = Game.update(model.world, { controls, dt })
 
 	for event in events {
 		play_event!(model.assets, event)
 	}
 
-	if model.demo {
-		input.capture.exit_when_finished()?
+	match mode {
+		Interactive => {}
+		RecordingDemo(_) => input.capture.exit_when_finished()?
 	}
-	Ok({ ..model, world, elapsed: model.elapsed + dt })
+	Ok({ ..model, world, mode, elapsed: model.elapsed + dt })
 }
 
 ## Delegates presentation of the retained world to the rendering module.
 render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
-render! = |model, frame| Render.draw!(frame, model.assets, model.world, model.elapsed, model.demo)
+render! = |model, frame| {
+	hint = match model.mode {
+		Interactive => ShowHint
+		RecordingDemo(_) => HideHint
+	}
+	Render.draw!(frame, { assets: model.assets, world: model.world, elapsed: model.elapsed, hint })
+}
 
 no_controls : Controls
 no_controls = { move: Still, action_pressed: Bool.False }
 
+## The left arrow requests leftward movement.
 expect read_controls(Devices.none.with_key_down(KeyLeft)).move == Left
 
+## Launch starts play and reports one game-start event.
 expect {
 	ready = Game.new_world(Paddle.initial)
-	(world, events) = Game.update(ready, { ..no_controls, action_pressed: Bool.True }, 0)
-	world.state == Playing and List.len(events) == 1
+	{ world, events } = Game.update(ready, { controls: { ..no_controls, action_pressed: Bool.True }, dt: 0 })
+	actual =
+		\\playing: ${Str.inspect(world.state == Playing)}
+		\\game event: ${Str.inspect(events == [GameStarted])}
+	expected =
+		\\playing: True
+		\\game event: True
+	actual == expected
 }
 
+## A wall collision reverses the ball and reports a wall hit.
 expect {
 	playing = { ..Game.new_world(Paddle.initial), state: Playing }
 	ball = { ..playing.ball, pos: { ..playing.ball.pos, x: Ball.radius }, velocity: { x: -100, y: -100 } }
-	(world, events) = Game.update({ ..playing, ball }, no_controls, 0.1)
-	world.ball.velocity.x > 0 and List.len(events) == 1
+	{ world, events } = Game.update({ ..playing, ball }, { controls: no_controls, dt: 0.1 })
+	actual =
+		\\ball moves right: ${Str.inspect(world.ball.velocity.x > 0)}
+		\\wall event: ${Str.inspect(events == [WallHit])}
+	expected =
+		\\ball moves right: True
+		\\wall event: True
+	actual == expected
 }
 
+## Missing the ball on the last life ends the game and reports the lost life.
 expect {
 	playing = { ..Game.new_world(Paddle.initial), state: Playing, lives: 1 }
-	ball = { ..playing.ball, pos: { ..playing.ball.pos, y: 610 } }
-	(world, events) = Game.update({ ..playing, ball }, no_controls, 0)
-	world.state == GameOver and world.lives == 0 and List.len(events) == 1
+	ball = { ..playing.ball, pos: { ..playing.ball.pos, y: Court.height + Ball.radius + 2 } }
+	{ world, events } = Game.update({ ..playing, ball }, { controls: no_controls, dt: 0 })
+	actual =
+		\\game over: ${Str.inspect(world.state == GameOver)}
+		\\no lives: ${Str.inspect(world.lives == 0)}
+		\\life lost event: ${Str.inspect(events == [LifeLost(GameOver)])}
+	expected =
+		\\game over: True
+		\\no lives: True
+		\\life lost event: True
+	actual == expected
+}
+
+## The demo launches a ready ball and advances exactly one recording frame.
+expect {
+	step = controls_for_mode(RecordingDemo({ frame: 0 }), { world: Game.new_world(Paddle.initial), devices: Devices.none })
+	frame = match step.mode {
+		RecordingDemo(recording) => recording.frame
+		Interactive => crash "The Breakout demo must stay in recording mode"
+	}
+	actual =
+		\\launches: ${Str.inspect(step.controls.action_pressed)}
+		\\frame: ${Str.inspect(frame)}
+	expected =
+		\\launches: True
+		\\frame: 1
+	actual == expected
 }

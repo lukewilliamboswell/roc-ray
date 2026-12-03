@@ -34,7 +34,9 @@ import Player
 import Render
 import Spark
 
-Model : { assets : GameAssets, level : Level, world : Game.World, demo : Bool, demo_frame : U64 }
+Mode : [Interactive, RecordingDemo({ frame : U64 })]
+
+Model : { assets : GameAssets, level : Level, world : Game.World, mode : Mode }
 
 Controls : Game.Controls
 
@@ -53,8 +55,6 @@ gate_volume = 0.46.F32
 dash_volume = 0.3.F32
 
 sparkle_volume = 0.16.F32
-
-music_volume = 0.13.F32
 
 music_won_volume = 0.08.F32
 
@@ -81,10 +81,11 @@ top_down_config = |args| {
 	base : App.Config
 	base = {
 		title: "RocRay Spark Run",
+		size: Render.window,
 		frame_pacing: Capped(120),
 		permissions: [Directory({ path: GameAssets.assets_dir, mode: ReadOnly })],
 	}
-	if (List.contains(args, record_demo_flag)) {
+	if (args.contains(record_demo_flag)) {
 		..base,
 		visibility: Hidden,
 		output_dir: "examples/gallery",
@@ -96,21 +97,22 @@ init! : App.Init(Model, _)
 init! = App.init_for_args(
 	top_down_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
-			io.capture().start!(demo_recording)?
+		mode = mode_from_args(io.read_args!())
+		match mode {
+			Interactive => {}
+			RecordingDemo(_) => io.capture().start!(demo_recording)?
 		}
 
 		assets = GameAssets.load!(io)?
 		level = Level.load!(assets.store, assets.tiles)?
 		assets.sounds.music.play!()
-		Ok({ assets, level, world: Game.new(level), demo, demo_frame: 0 })
+		Ok({ assets, level, world: Game.new(level), mode })
 	},
 )
 
 ## Converts two opposing keys into one signed movement axis.
-axis : Bool, Bool -> F32
-axis = |negative, positive| if (negative) -1 else if (positive) 1 else 0
+axis : { negative : Bool, positive : Bool } -> F32
+axis = |{ negative, positive }| if (negative) -1 else if (positive) 1 else 0
 
 ## Translates keyboard bindings into semantic Spark Run controls.
 read_controls : Devices.Snapshot -> Controls
@@ -120,7 +122,7 @@ read_controls = |input| {
 	up = input.is_key_down(KeyUp) or input.is_key_down(KeyW)
 	down = input.is_key_down(KeyDown) or input.is_key_down(KeyS)
 	{
-		move: { x: axis(left, right), y: axis(up, down) },
+		move: { x: axis({ negative: left, positive: right }), y: axis({ negative: up, positive: down }) },
 		dash_pressed: input.is_key_pressed(KeySpace),
 		restart_pressed: input.is_key_pressed(KeySpace),
 	}
@@ -150,8 +152,8 @@ pan_for_world_x : Level, F32 -> F32
 pan_for_world_x = |level, x| Math.clamp((x - level.bounds.left()) / level.bounds.width * 2 - 1, { min: -1, max: 1 })
 
 ## Performs the audio or music effect requested by one pure gameplay event.
-play_event! : GameAssets, Level, Game.World, Game.World, Game.Event => {}
-play_event! = |assets, level, previous_world, world, event| {
+play_event! : Game.Event, { assets : GameAssets, level : Level, previous_world : Game.World, world : Game.World } => {}
+play_event! = |event, { assets, level, previous_world, world }| {
 	sounds = assets.sounds
 	match event {
 		DashStarted(pos) =>
@@ -175,9 +177,21 @@ play_event! = |assets, level, previous_world, world, event| {
 			} else {
 				sounds.hurt.play_with!({ volume: hurt_volume })
 			}
-		GameStarted => sounds.music.set_volume!(music_volume)
+		GameStarted => sounds.music.set_volume!(GameAssets.music_volume)
 	}
 }
+
+## Selects the initial mode from the gallery option.
+mode_from_args : List(Str) -> Mode
+mode_from_args = |args| if (args.contains(record_demo_flag)) RecordingDemo({ frame: 0 }) else Interactive
+
+## Reads interactive controls or advances to the next step in the gallery route.
+controls_for_mode : Mode, Devices.Snapshot -> { controls : Controls, mode : Mode }
+controls_for_mode = |mode, devices|
+	match mode {
+		Interactive => { controls: read_controls(devices), mode }
+		RecordingDemo({ frame }) => { controls: demo_controls(frame), mode: RecordingDemo({ frame: frame + 1 }) }
+	}
 
 Msg : []
 
@@ -186,23 +200,24 @@ Msg : []
 ## closes the window when it is pressed.
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	controls = if (model.demo) demo_controls(model.demo_frame) else read_controls(input.devices)
+	{ controls, mode } = controls_for_mode(model.mode, input.devices)
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot carry the player through a wall.
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
-	(world, events) = Game.update(model.level, model.world, controls, dt)
+	{ world, events } = Game.update(model.level, { world: model.world, controls, dt })
 	for event in events {
-		play_event!(model.assets, model.level, model.world, world, event)
+		play_event!(event, { assets: model.assets, level: model.level, previous_world: model.world, world })
 	}
-	if model.demo {
-		input.capture.exit_when_finished()?
+	match mode {
+		Interactive => {}
+		RecordingDemo(_) => input.capture.exit_when_finished()?
 	}
-	Ok({ ..model, world, demo_frame: model.demo_frame + 1 })
+	Ok({ ..model, world, mode })
 }
 
 ## Delegates the complete presentation frame to the rendering module.
 render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit, ZeroZoom])
-render! = |model, frame| Render.draw!(frame, model.assets, model.level, model.world)
+render! = |model, frame| Render.draw!(frame, { assets: model.assets, level: model.level, world: model.world })
 
 no_controls : Controls
 no_controls = { move: { x: 0, y: 0 }, dash_pressed: Bool.False, restart_pressed: Bool.False }
@@ -221,40 +236,127 @@ test_level = {
 	bounds: Math.rect(-720, -520, 2176, 1664),
 }
 
+## The player collision circle uses the authored radius.
 expect Player.new(test_level.spawn).circle().radius == Player.radius
-expect Player.new(test_level.spawn).facing_dir() == { x: 1, y: 0 }
-expect
-	match Player.new(test_level.spawn).facing {
-		East => Bool.True
-		_ => Bool.False
+
+## The player initially faces east, the positive x direction.
+expect {
+	player = Player.new(test_level.spawn)
+	report = {
+		faces_east: player.facing == East,
+		direction_is_east: player.facing_direction() == { x: 1, y: 0 },
 	}
+	actual =
+		\\faces east: ${Str.inspect(report.faces_east)}
+		\\direction is east: ${Str.inspect(report.direction_is_east)}
+	expected =
+		\\faces east: True
+		\\direction is east: True
+	actual == expected
+}
+
+## Damage respawns the player at the level spawn.
 expect Player.new({ x: 10, y: 20 }).damage_respawn(test_level.spawn).pos == test_level.spawn
 
+## A horizontal hazard moves from the end of its lane to the center.
 expect {
 	hazard = Hazard.{ center: { x: 0, y: 0 }, span: 20, lane: Horizontal, offset: 0, radius: 5, color: Color.white }
-	hazard.pos(0) == { x: -10, y: 0 } and hazard.pos(0.25) == { x: 0, y: 0 }
+	report = { at_start: hazard.pos(0) == { x: -10, y: 0 }, at_quarter: hazard.pos(0.25) == { x: 0, y: 0 } }
+	actual =
+		\\at start: ${Str.inspect(report.at_start)}
+		\\at quarter: ${Str.inspect(report.at_quarter)}
+	expected =
+		\\at start: True
+		\\at quarter: True
+	actual == expected
 }
 
+## Touching a spark awards a point and emits that spark as a collection event.
 expect {
 	world = { ..Game.new(test_level), player: Player.new({ x: -430, y: -150 }) }
-	(next, events) = Game.update(test_level, world, no_controls, 0)
-	next.score == 1 and events == [SparkCollected(Spark.{ id: 0, pos: { x: -430, y: -150 } })]
+	outcome = Game.update(test_level, { world, controls: no_controls, dt: 0 })
+	report = {
+		score: outcome.world.score,
+		collected: outcome.events == [SparkCollected(Spark.{ id: 0, pos: { x: -430, y: -150 } })],
+	}
+	actual =
+		\\score: ${Str.inspect(report.score)}
+		\\collected: ${Str.inspect(report.collected)}
+	expected =
+		\\score: 1
+		\\collected: True
+	actual == expected
 }
 
+## A hazard costs one life and reports damage with the resulting game state.
 expect {
 	world = { ..Game.new(test_level), player: Player.new({ x: -705, y: 165 }) }
-	(next, events) = Game.update(test_level, world, no_controls, 0)
-	next.lives == 2 and events == [Damaged(Playing)]
+	outcome = Game.update(test_level, { world, controls: no_controls, dt: 0 })
+	report = { lives: outcome.world.lives, damaged: outcome.events == [Damaged(Playing)] }
+	actual =
+		\\lives: ${Str.inspect(report.lives)}
+		\\damaged: ${Str.inspect(report.damaged)}
+	expected =
+		\\lives: 2
+		\\damaged: True
+	actual == expected
 }
 
-expect {
-	world = { ..Game.new(test_level), gate: GateOpen, player: Player.new(test_level.exit_center) }
-	(next, events) = Game.update(test_level, world, no_controls, 0)
-	next.state == Won and events == [Escaped]
-}
-
+## A dash event names the position before the player moves.
 expect {
 	controls = { ..no_controls, move: { x: 1, y: 0 }, dash_pressed: Bool.True }
-	(next, events) = Game.update(test_level, Game.new(test_level), controls, 0.01)
-	List.first(events) == Ok(DashStarted(test_level.spawn)) and next.player.dash_active()
+	outcome = Game.update(test_level, { world: Game.new(test_level), controls, dt: 0.01 })
+	report = {
+		dashing: outcome.world.player.is_dashing(),
+		started_at_spawn: outcome.events == [DashStarted(test_level.spawn)],
+	}
+	actual =
+		\\dashing: ${Str.inspect(report.dashing)}
+		\\started at spawn: ${Str.inspect(report.started_at_spawn)}
+	expected =
+		\\dashing: True
+		\\started at spawn: True
+	actual == expected
+}
+
+## Dash, final collection, gate opening, and escape are ordered, and escape skips damage.
+expect {
+	exit_center = { x: -705, y: 165 }
+	spark = Spark.{ id: 2, pos: exit_center }
+	level = { ..test_level, spawn: exit_center, exit_center, sparks: [spark] }
+	controls = { ..no_controls, dash_pressed: Bool.True }
+	outcome = Game.update(level, { world: Game.new(level), controls, dt: 0 })
+	report = {
+		won: outcome.world.state == Won,
+		lives: outcome.world.lives,
+		events_in_order: outcome.events == [DashStarted(exit_center), SparkCollected(spark), GateOpened, Escaped],
+	}
+	actual =
+		\\won: ${Str.inspect(report.won)}
+		\\lives: ${Str.inspect(report.lives)}
+		\\events in order: ${Str.inspect(report.events_in_order)}
+	expected =
+		\\won: True
+		\\lives: 3
+		\\events in order: True
+	actual == expected
+}
+
+## The recording mode follows the gallery route and advances exactly one frame.
+expect {
+	step = controls_for_mode(RecordingDemo({ frame: 20 }), Devices.none)
+	report = {
+		dashes: step.controls.dash_pressed,
+		frame_is_next: match step.mode {
+			RecordingDemo({ frame }) => frame == 21
+			Interactive => Bool.False
+		},
+	}
+	actual =
+		\\dashes: ${Str.inspect(report.dashes)}
+		\\frame is next: ${Str.inspect(report.frame_is_next)}
+	expected =
+		\\dashes: True
+		\\frame is next: True
+	actual == expected
 }

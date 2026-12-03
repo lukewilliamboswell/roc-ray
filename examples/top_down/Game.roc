@@ -59,25 +59,21 @@ Game := [].{
 		state: Playing,
 	}
 
+	Outcome : { world : World, events : List(Event) }
+
 	## Advances gameplay or restarts a finished run and returns ordered events.
-	update : Level, World, Controls, F32 -> (World, List(Event))
-	update = |level, world, controls, dt|
+	update : Level, { world : World, controls : Controls, dt : F32 } -> Outcome
+	update = |level, { world, controls, dt }|
 		match world.state {
-			Playing => advance_world(level, world, controls, dt)
-			Won => restart_if_requested(level, world, controls)
-			GameOver => restart_if_requested(level, world, controls)
+			Playing => advance_world(level, { world, controls, dt })
+			Won | GameOver => restart_if_requested(level, { world, controls })
 		}
 }
 
-CollectResult : { world : Game.World, collected : Try(Spark, [NoSpark]), gate_opened : Bool }
-
-EscapeResult : { world : Game.World, escaped : Bool }
-
-DamageResult : { world : Game.World, damaged : Bool }
-
 ## Restarts a finished run when the semantic restart control is pressed.
-restart_if_requested : Level, Game.World, Game.Controls -> (Game.World, List(Game.Event))
-restart_if_requested = |level, world, controls| if (controls.restart_pressed) (Game.new(level), [GameStarted]) else (world, [])
+restart_if_requested : Level, { world : Game.World, controls : Game.Controls } -> Game.Outcome
+restart_if_requested = |level, { world, controls }|
+	if (controls.restart_pressed) { world: Game.new(level), events: [GameStarted] } else { world, events: [] }
 
 ## Keeps a proposed player center inside the authored world bounds.
 clamp_to_world : Level, Math.Vec2 -> Math.Vec2
@@ -87,26 +83,15 @@ clamp_to_world = |level, pos| {
 }
 
 ## Reports whether a player circle touches an object or solid tile.
-any_obstacle_hit : Level, Math.Circle -> Bool
-any_obstacle_hit = |level, circle| {
-	var $hit = Bool.False
-	for obstacle in level.obstacles {
-		if obstacle.hit_by(circle) {
-			$hit = Bool.True
-		}
-	}
-	if level.tilemap.is_circle_touching_solid(circle) {
-		$hit = Bool.True
-	}
-	$hit
-}
+is_obstacle_hit : Level, Math.Circle -> Bool
+is_obstacle_hit = |level, circle|
+	level.obstacles.any(|obstacle| obstacle.is_hit_by(circle)) or level.tilemap.is_circle_touching_solid(circle)
 
 ## Moves the player at a chosen speed unless the destination is blocked.
-move_player_speed : Level, Math.Vec2, Math.Vec2, F32, F32 -> Math.Vec2
-move_player_speed = |level, player, raw_dir, dt, speed| {
-	dir = raw_dir.normalize()
-	candidate = clamp_to_world(level, player.add(dir.scale(speed * dt)))
-	if (any_obstacle_hit(level, Math.circle(candidate, Player.radius))) player else candidate
+move_player : Level, { position : Math.Vec2, direction : Math.Vec2, speed : F32, dt : F32 } -> Math.Vec2
+move_player = |level, { position, direction, speed, dt }| {
+	candidate = clamp_to_world(level, position.add(direction.normalize().scale(speed * dt)))
+	if (is_obstacle_hit(level, Math.circle(candidate, Player.radius))) position else candidate
 }
 
 ## Wraps the shared hazard phase into the unit interval.
@@ -117,25 +102,13 @@ wrap_unit = |value| if (value >= 1) value - 1 else if (value < 0) value + 1 else
 tick_timer : F32, F32 -> F32
 tick_timer = |timer, dt| if (timer <= dt) 0 else timer - dt
 
-## Finds the first remaining spark touched by the player circle.
-find_hit_spark : List(Spark), Math.Circle, U64 -> Try(Spark, [NoSpark])
-find_hit_spark = |sparks, player_circle, index|
-	match List.get(sparks, index) {
-		Ok(spark) => if (spark.hit_by(player_circle)) Ok(spark) else find_hit_spark(sparks, player_circle, index + 1)
-		Err(_) => Err(NoSpark)
-	}
-
-## Chooses the gate state from the remaining collectible sparks.
-gate_after_collect : List(Spark) -> Game.Gate
-gate_after_collect = |remaining| if (List.len(remaining) == 0) GateOpen else GateLocked
-
 ## Removes a touched spark, scores it, and opens the gate when it was last.
-collect_spark : Game.World -> CollectResult
+collect_spark : Game.World -> Game.Outcome
 collect_spark = |world|
-	match find_hit_spark(world.sparks, world.player.circle(), 0) {
+	match world.sparks.find_first(|spark| spark.is_hit_by(world.player.circle())) {
 		Ok(spark) => {
-			remaining = List.keep_if(world.sparks, |item| item.id != spark.id)
-			next_gate = gate_after_collect(remaining)
+			remaining = world.sparks.keep_if(|item| item.id != spark.id)
+			next_gate = if (remaining.is_empty()) GateOpen else GateLocked
 			gate_opened = next_gate == GateOpen and !(world.gate.is_open())
 			{
 				world: {
@@ -150,29 +123,16 @@ collect_spark = |world|
 					gate_flash: if (gate_opened) 1 else world.gate_flash,
 					state: Playing,
 				},
-				collected: Ok(spark),
-				gate_opened,
+				events: if (gate_opened) [SparkCollected(spark), GateOpened] else [SparkCollected(spark)],
 			}
 		}
-		Err(_) => { world, collected: Err(NoSpark), gate_opened: Bool.False }
+		Err(_) => { world, events: [] }
 	}
-
-## Reports whether any moving hazard touches the player.
-any_hazard_hit : Level, Math.Circle, F32 -> Bool
-any_hazard_hit = |level, circle, phase| {
-	var $hit = Bool.False
-	for hazard in level.hazards {
-		if hazard.hit_by(circle, phase) {
-			$hit = Bool.True
-		}
-	}
-	$hit
-}
 
 ## Applies hazard damage, respawn, lives, and game-over rules when vulnerable.
-damage_if_needed : Level, Game.World -> DamageResult
+damage_if_needed : Level, Game.World -> Game.Outcome
 damage_if_needed = |level, world| {
-	if world.player.invuln <= 0 and any_hazard_hit(level, world.player.circle(), world.phase) {
+	if world.player.invulnerability <= 0 and level.hazards.any(|hazard| hazard.is_hit_by({ other: world.player.circle(), phase: world.phase })) {
 		next_lives = if (world.lives > 0) world.lives - 1 else 0
 		next_state = if (world.lives <= 1) GameOver else Playing
 		{
@@ -186,15 +146,15 @@ damage_if_needed = |level, world| {
 				burst_timer: Game.burst_duration,
 				state: next_state,
 			},
-			damaged: Bool.True,
+			events: [Damaged(next_state)],
 		}
 	} else {
-		{ world, damaged: Bool.False }
+		{ world, events: [] }
 	}
 }
 
 ## Wins the run when the player touches the open exit.
-escape_if_needed : Level, Game.World -> EscapeResult
+escape_if_needed : Level, Game.World -> Game.Outcome
 escape_if_needed = |level, world| {
 	if world.gate.is_open() and world.player.circle().overlaps_circle(Math.circle(level.exit_center, level.exit_radius)) {
 		{
@@ -207,71 +167,47 @@ escape_if_needed = |level, world| {
 				gate_flash: 1,
 				state: Won,
 			},
-			escaped: Bool.True,
+			events: [Escaped],
 		}
 	} else {
-		{ world, escaped: Bool.False }
+		{ world, events: [] }
 	}
 }
 
-## Includes a gameplay event only when its rule fired.
-event_when : Bool, Game.Event -> List(Game.Event)
-event_when = |condition, event| if (condition) [event] else []
-
-## Converts an optional collected spark into its gameplay event.
-spark_collected_events : Try(Spark, [NoSpark]) -> List(Game.Event)
-spark_collected_events = |collected|
-	match collected {
-		Ok(spark) => [SparkCollected(spark)]
-		Err(_) => []
+## Moves the player and advances shared hazard and feedback timing.
+move_world : Level, { world : Game.World, controls : Game.Controls, dt : F32 } -> Game.Outcome
+move_world = |level, { world, controls, dt }| {
+	is_moving = controls.move.x != 0 or controls.move.y != 0
+	dash = if (controls.dash_pressed and world.player.is_dash_ready()) Starting else if (world.player.is_dashing()) Continuing else Idle
+	move_direction = if (dash != Idle and !is_moving) world.player.facing_direction() else controls.move
+	speed = if (dash != Idle) Player.dash_speed else Player.speed
+	position = move_player(level, { position: world.player.pos, direction: move_direction, speed, dt })
+	player = world.player.step({ position, control_direction: controls.move, move_direction, dash, dt })
+	hazard_speed = 0.15 + world.score.to_f32() * 0.012
+	{
+		world: {
+			..world,
+			player,
+			phase: wrap_unit(world.phase + dt * hazard_speed),
+			shake: Math.clamp(world.shake - dt * 36, { min: 0, max: 99 }),
+			flash: tick_timer(world.flash, dt * 1.8),
+			burst_timer: tick_timer(world.burst_timer, dt),
+			gate_flash: tick_timer(world.gate_flash, dt * 1.15),
+			state: Playing,
+		},
+		events: if (dash == Starting) [DashStarted(world.player.pos)] else [],
 	}
+}
 
-## Orders all events produced by one playing-world update.
-game_events : Bool, Try(Spark, [NoSpark]), Bool, Bool, Bool, Game.State, Math.Vec2 -> List(Game.Event)
-game_events = |dash_started, collected, gate_opened, escaped, damaged, damage_state, dash_pos|
-	List.concat(
-		event_when(dash_started, DashStarted(dash_pos)),
-		List.concat(
-			spark_collected_events(collected),
-			List.concat(event_when(gate_opened, GateOpened), List.concat(event_when(escaped, Escaped), event_when(damaged, Damaged(damage_state)))),
-		),
-	)
-
-## Advances player movement, hazards, collection, escape, and damage once.
-advance_world : Level, Game.World, Game.Controls, F32 -> (Game.World, List(Game.Event))
-advance_world = |level, world, controls, dt| {
-	moving = controls.move.x != 0 or controls.move.y != 0
-	dash_started = controls.dash_pressed and world.player.dash_ready()
-	dash_active = dash_started or world.player.dash_active()
-	move_dir = if (dash_active and !(moving)) world.player.facing_dir() else controls.move
-	speed = if (dash_active) Player.dash_speed else Player.speed
-	player_pos = move_player_speed(level, world.player.pos, move_dir, dt, speed)
-	player = world.player.step({ pos: player_pos, raw_dir: controls.move, move_dir, dash_started, dash_active, dt })
-	hazard_speed = 0.15 + U64.to_f32(world.score) * 0.012
-	phase = wrap_unit(world.phase + dt * hazard_speed)
-	moved = {
-		..world,
-		player,
-		phase,
-		shake: Math.clamp(world.shake - dt * 36, { min: 0, max: 99 }),
-		flash: tick_timer(world.flash, dt * 1.8),
-		burst_timer: tick_timer(world.burst_timer, dt),
-		gate_flash: tick_timer(world.gate_flash, dt * 1.15),
-		state: Playing,
+## Applies each gameplay rule in event order. Escaping ends the step before damage.
+advance_world : Level, { world : Game.World, controls : Game.Controls, dt : F32 } -> Game.Outcome
+advance_world = |level, step| {
+	moved = move_world(level, step)
+	collected = collect_spark(moved.world)
+	escaped = escape_if_needed(level, collected.world)
+	damaged = if (escaped.world.state == Won) { world: escaped.world, events: [] } else damage_if_needed(level, escaped.world)
+	{
+		world: damaged.world,
+		events: moved.events.concat(collected.events).concat(escaped.events).concat(damaged.events),
 	}
-	collect_result = collect_spark(moved)
-	escape_result = escape_if_needed(level, collect_result.world)
-	damage_result = if (escape_result.world.state == Won) { world: escape_result.world, damaged: Bool.False } else damage_if_needed(level, escape_result.world)
-	(
-		damage_result.world,
-		game_events(
-			dash_started,
-			collect_result.collected,
-			collect_result.gate_opened,
-			escape_result.escaped,
-			damage_result.damaged,
-			damage_result.world.state,
-			world.player.pos,
-		),
-	)
 }

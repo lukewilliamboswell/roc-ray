@@ -1,6 +1,7 @@
 ## Paddle state, movement, and geometry for Breakout.
 import rr.Math
 import Ball
+import Court
 
 width = 112.F32
 
@@ -20,15 +21,15 @@ Paddle := { x : F32 }.{
 	}
 
 	initial : Paddle
-	initial = { x: (800 - width) * 0.5 }
+	initial = { x: (Court.width - width) * 0.5 }
 
 	## Builds the rectangle used to draw the paddle and collide with the ball.
 	rect : Paddle -> Math.Rect
 	rect = |paddle| Math.rect(paddle.x, y, width, height)
 
 	## Moves the paddle horizontally while keeping it inside the cabinet.
-	move : Paddle, Move, F32 -> Paddle
-	move = |paddle, direction, dt| {
+	move : Paddle, { direction : Move, dt : F32 } -> Paddle
+	move = |paddle, { direction, dt }| {
 		amount =
 			match direction {
 				Left => -1
@@ -36,7 +37,7 @@ Paddle := { x : F32 }.{
 				Still => 0
 			}
 
-		{ x: Math.clamp(paddle.x + amount * speed * dt, { min: 0, max: 800 - width }) }
+		{ x: Math.clamp(paddle.x + amount * speed * dt, { min: 0, max: Court.width - width }) }
 	}
 
 	## Rebounds a descending ball from this paddle using its contact offset.

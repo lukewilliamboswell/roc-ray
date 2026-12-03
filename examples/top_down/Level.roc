@@ -1,5 +1,7 @@
 ## Static arena data loaded from Tiled, with a complete fallback layout.
+import rr.Assets
 import rr.Color
+import rr.Draw
 import rr.Math
 import rr.Tilemap
 import Hazard
@@ -42,11 +44,31 @@ Level := {
 		center = |obstacle| obstacle.rect.center()
 
 		## Reports whether a circle touches the solid obstacle.
-		hit_by : Obstacle, Math.Circle -> Bool
-		hit_by = |obstacle, circle| circle.overlaps_rect(obstacle.rect)
+		is_hit_by : Obstacle, Math.Circle -> Bool
+		is_hit_by = |obstacle, circle| circle.overlaps_rect(obstacle.rect)
 	}
 
+	LoadError : [
+		PathInvalid,
+		NotFound,
+		ReadFailed,
+		ParseFailed,
+		Unsupported,
+		MissingTilesetBinding(U64),
+		DuplicateTilesetBinding(U64),
+		UnusedTilesetBinding(U64),
+		ZeroTilesetColumns(U64),
+		DuplicateLayerName(Str),
+		UnknownLayerRole(Str),
+		DuplicateLayerRole(Str),
+		UnknownObjectRole(Str),
+		DuplicateObjectRole(Str),
+		AmbiguousObjectRole(Str),
+		InvalidMapProperty({ object_id : U64, name : Str }),
+	]
+
 	## Loads the authored Tiled map and binds its visible layers to the tile texture.
+	load! : Assets.Store, Draw.Texture => Try(Level, LoadError)
 	load! = |store, tiles| {
 		source = Tilemap.load_tmx!(store, "top_down.tmx")?
 		tilemap = Tilemap.build(
@@ -99,11 +121,11 @@ from_tilemap = |tilemap| {
 	sparks = sparks_from_tilemap(tilemap)
 	Ok({
 		tilemap,
-		spawn: object_center_or(tilemap, spawn_object, fallback_spawn),
-		exit_center: object_center_or(tilemap, exit_object, fallback_exit_center),
+		spawn: object_center_or(tilemap, { object: spawn_object, fallback: fallback_spawn }),
+		exit_center: object_center_or(tilemap, { object: exit_object, fallback: fallback_exit_center }),
 		exit_radius: object_radius_or(exit_object, fallback_exit_radius),
 		sparks,
-		spark_total: List.len(sparks),
+		spark_total: sparks.len(),
 		obstacles: obstacles_from_tilemap(tilemap)?,
 		hazards: hazards_from_tilemap(tilemap)?,
 		decorations: decorations_from_tilemap(tilemap)?,
@@ -163,14 +185,14 @@ fallback_decorations = [
 ## Finds the first map object with the requested authored type.
 first_typed_object : Tilemap, Str -> Try(Tilemap.Object, [NotFound])
 first_typed_object = |tilemap, type_name|
-	match List.first(tilemap.objects_typed(type_name)) {
+	match tilemap.objects_typed(type_name).first() {
 		Ok(object) => Ok(object)
 		Err(_) => Err(NotFound)
 	}
 
 ## Returns an object's world center or a supplied fallback position.
-object_center_or : Tilemap, Try(Tilemap.Object, [NotFound]), Math.Vec2 -> Math.Vec2
-object_center_or = |tilemap, object_result, fallback|
+object_center_or : Tilemap, { object : Try(Tilemap.Object, [NotFound]), fallback : Math.Vec2 } -> Math.Vec2
+object_center_or = |tilemap, { object: object_result, fallback }|
 	match object_result {
 		Ok(object) => tilemap.object_world_center(object)
 		Err(_) => fallback
@@ -190,9 +212,9 @@ sparks_from_tilemap = |tilemap| {
 	var $sparks = []
 	for object in tilemap.objects_typed("spark") {
 		pos = tilemap.object_world_center(object)
-		$sparks = List.append($sparks, Spark.{ id: object.id, pos })
+		$sparks = ($sparks).append(Spark.{ id: object.id, pos })
 	}
-	if (List.len($sparks) == 0) fallback_sparks else $sparks
+	if (($sparks).is_empty()) fallback_sparks else $sparks
 }
 
 ## Reads solid obstacles from the map or uses the fallback arrangement.
@@ -201,11 +223,11 @@ obstacles_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("obstacle") {
 		rect = tilemap.object_world_rect(object)
-		tile = tile_from_name(text_property(tilemap, object, "tile", "TileBlockA")?)
-		rotation = numeric_property(tilemap, object, "rotation", object.rotation)?
-		$items = List.append($items, Level.Obstacle.{ rect, tile, rotation })
+		tile = tile_from_name(text_property(tilemap, { object, name: "tile", fallback: "TileBlockA" })?)
+		rotation = numeric_property(tilemap, { object, name: "rotation", fallback: object.rotation })?
+		$items = ($items).append(Level.Obstacle.{ rect, tile, rotation })
 	}
-	Ok(if (List.len($items) == 0) fallback_obstacles else $items)
+	Ok(if (($items).is_empty()) fallback_obstacles else $items)
 }
 
 ## Reads moving hazards from the map or uses the fallback lanes.
@@ -214,13 +236,13 @@ hazards_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("hazard") {
 		center = tilemap.object_world_center(object)
-		lane = lane_from_name(text_property(tilemap, object, "lane", "Horizontal")?)
-		span = numeric_property(tilemap, object, "span", 520)?
-		offset = numeric_property(tilemap, object, "offset", 0)?
-		radius = numeric_property(tilemap, object, "radius", 30)?
-		$items = List.append($items, Hazard.{ center, span, lane, offset, radius, color: hazard_color(object.id) })
+		lane = lane_from_name(text_property(tilemap, { object, name: "lane", fallback: "Horizontal" })?)
+		span = numeric_property(tilemap, { object, name: "span", fallback: 520 })?
+		offset = numeric_property(tilemap, { object, name: "offset", fallback: 0 })?
+		radius = numeric_property(tilemap, { object, name: "radius", fallback: 30 })?
+		$items = ($items).append(Hazard.{ center, span, lane, offset, radius, color: hazard_color(object.id) })
 	}
-	Ok(if (List.len($items) == 0) fallback_hazards else $items)
+	Ok(if (($items).is_empty()) fallback_hazards else $items)
 }
 
 ## Reads decorative props from the map or uses the fallback scenery.
@@ -228,22 +250,19 @@ decorations_from_tilemap : Tilemap -> Try(List(Level.Decoration), [InvalidMapPro
 decorations_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("decoration") {
-		$items = List.append(
-			$items,
-			{
-				pos: tilemap.object_world_center(object),
-				tile: tile_from_name(text_property(tilemap, object, "tile", "TilePlantA")?),
-				scale: numeric_property(tilemap, object, "scale", 1)?,
-				rotation: numeric_property(tilemap, object, "rotation", object.rotation)?,
-			},
-		)
+		$items = ($items).append({
+			pos: tilemap.object_world_center(object),
+			tile: tile_from_name(text_property(tilemap, { object, name: "tile", fallback: "TilePlantA" })?),
+			scale: numeric_property(tilemap, { object, name: "scale", fallback: 1 })?,
+			rotation: numeric_property(tilemap, { object, name: "rotation", fallback: object.rotation })?,
+		})
 	}
-	Ok(if (List.len($items) == 0) fallback_decorations else $items)
+	Ok(if (($items).is_empty()) fallback_decorations else $items)
 }
 
 ## Read an optional authored number, rejecting a property of another type.
-numeric_property : Tilemap, Tilemap.Object, Str, F32 -> Try(F32, [InvalidMapProperty({ object_id : U64, name : Str })])
-numeric_property = |tilemap, object, name, fallback|
+numeric_property : Tilemap, { object : Tilemap.Object, name : Str, fallback : F32 } -> Try(F32, [InvalidMapProperty({ object_id : U64, name : Str })])
+numeric_property = |tilemap, { object, name, fallback }|
 	match tilemap.object_property(object, name) {
 		Ok(Number(value)) => Ok(value)
 		Ok(Integer(value)) => Ok(I64.to_f32(value))
@@ -252,8 +271,8 @@ numeric_property = |tilemap, object, name, fallback|
 	}
 
 ## Read an optional authored string, rejecting a property of another type.
-text_property : Tilemap, Tilemap.Object, Str, Str -> Try(Str, [InvalidMapProperty({ object_id : U64, name : Str })])
-text_property = |tilemap, object, name, fallback|
+text_property : Tilemap, { object : Tilemap.Object, name : Str, fallback : Str } -> Try(Str, [InvalidMapProperty({ object_id : U64, name : Str })])
+text_property = |tilemap, { object, name, fallback }|
 	match tilemap.object_property(object, name) {
 		Ok(Text(value)) => Ok(value)
 		Ok(_) => Err(InvalidMapProperty({ object_id: object.id, name }))
@@ -303,5 +322,8 @@ hazard_color = |id|
 		_ => Color.from_hex_rgb(0xf94144)
 	}
 
-expect Level.Obstacle.{ rect: Math.rect(0, 0, 10, 10), tile: TileBlockA, rotation: 0 }.hit_by(Math.circle({ x: 5, y: 5 }, 1))
-expect !(Level.Obstacle.{ rect: Math.rect(0, 0, 10, 10), tile: TileBlockA, rotation: 0 }.hit_by(Math.circle({ x: 30, y: 30 }, 1)))
+## A circle inside the obstacle touches its collision rectangle.
+expect Level.Obstacle.{ rect: Math.rect(0, 0, 10, 10), tile: TileBlockA, rotation: 0 }.is_hit_by(Math.circle({ x: 5, y: 5 }, 1))
+
+## A distant circle does not touch the obstacle.
+expect !(Level.Obstacle.{ rect: Math.rect(0, 0, 10, 10), tile: TileBlockA, rotation: 0 }.is_hit_by(Math.circle({ x: 30, y: 30 }, 1)))

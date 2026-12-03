@@ -18,6 +18,7 @@ import rr.Devices
 import rr.Draw
 import rr.Math
 import rr.Random
+import Board
 import GameAssets
 import Game
 import Render
@@ -34,7 +35,7 @@ init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailabl
 init! = App.init(
 	{
 		title: "RocRay Snake",
-		size: { width: 800, height: 600 },
+		size: Board.window,
 		frame_pacing: Capped(120),
 	},
 	|io| {
@@ -80,7 +81,7 @@ update! = |model, input, _io| {
 	# Seconds since the previous host cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot move the snake many cells in one jump.
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
-	(world, events) = Game.update(model.world, controls, dt)
+	{ world, events } = Game.update(model.world, { controls, dt })
 	for event in events {
 		play_event!(model.assets, event)
 	}
@@ -89,8 +90,13 @@ update! = |model, input, _io| {
 
 ## Delegates presentation of the retained world to the rendering module.
 render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
-render! = |model, frame| Render.draw!(frame, model.assets, model.world, model.elapsed)
+render! = |model, frame| Render.draw!(frame, { assets: model.assets, world: model.world, elapsed: model.elapsed })
 
+## Pressing up requests a turn upward.
 expect read_controls(Devices.none.with_key_pressed(KeyUp)).requested_direction == Turn(Up)
+
+## The snake refuses a turn into its neck.
 expect Snake.initial.request_turn(Left).pending_direction == Right
+
+## The snake queues a perpendicular turn.
 expect Snake.initial.request_turn(Up).pending_direction == Up

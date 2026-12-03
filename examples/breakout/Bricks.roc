@@ -3,10 +3,12 @@ import rr.Color
 import rr.Math
 
 Bricks := [].{
-	Brick : {
+	Brick := {
 		id : U64,
 		rect : Math.Rect,
 		color : Color.Rgba,
+	}.{
+		is_eq : _
 	}
 
 	score = 10.U64
@@ -70,22 +72,14 @@ Bricks := [].{
 		if ball.center.y + ball.radius < band_top or ball.center.y - ball.radius > band_bottom {
 			Err(NotFound)
 		} else {
-			find_hit_from(bricks, ball, 0)
+			bricks.find_first(|brick| ball.overlaps_rect(brick.rect))
 		}
 
 	## Removes the brick hit by the ball from the remaining wall.
 	remove : List(Brick), Brick -> List(Brick)
-	remove = |bricks, hit| List.keep_if(bricks, |brick| brick.id != hit.id)
+	remove = |bricks, hit| bricks.keep_if(|brick| brick.id != hit.id)
 }
 
 band_top = 84.F32
 
 band_bottom = 236.F32
-
-## Recursively finds the first touched brick from one private list index.
-find_hit_from : List(Bricks.Brick), Math.Circle, U64 -> Try(Bricks.Brick, [NotFound])
-find_hit_from = |bricks, ball, index|
-	match List.get(bricks, index) {
-		Ok(brick) => if (ball.overlaps_rect(brick.rect)) Ok(brick) else find_hit_from(bricks, ball, index + 1)
-		Err(_) => Err(NotFound)
-	}

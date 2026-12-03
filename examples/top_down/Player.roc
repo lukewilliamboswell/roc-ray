@@ -8,20 +8,21 @@ dash_duration = 0.18.F32
 
 Player := {
 	pos : Math.Vec2,
-	invuln : F32,
+	invulnerability : F32,
 	dash_cooldown : F32,
 	dash_timer : F32,
 	animation : Sprite.Animation,
 	facing : Facing,
 }.{
-	Facing := [North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest]
+	Facing := [North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest].{
+		is_eq : _
+	}
 
 	Step : {
-		pos : Math.Vec2,
-		raw_dir : Math.Vec2,
-		move_dir : Math.Vec2,
-		dash_started : Bool,
-		dash_active : Bool,
+		position : Math.Vec2,
+		control_direction : Math.Vec2,
+		move_direction : Math.Vec2,
+		dash : [Idle, Starting, Continuing],
 		dt : F32,
 	}
 
@@ -33,7 +34,7 @@ Player := {
 	new : Math.Vec2 -> Player
 	new = |pos| {
 		pos,
-		invuln: 0,
+		invulnerability: 0,
 		dash_cooldown: 0,
 		dash_timer: 0,
 		animation: Sprite.animation({ frame_count: 4, fps: 10 }),
@@ -45,47 +46,47 @@ Player := {
 	circle = |player| Math.circle(player.pos, radius)
 
 	## Returns the unit direction represented by the current facing.
-	facing_dir : Player -> Math.Vec2
-	facing_dir = |player| facing_to_vec(player.facing)
+	facing_direction : Player -> Math.Vec2
+	facing_direction = |player| facing_to_vec(player.facing)
 
 	## Returns the sprite rotation represented by the current facing.
 	rotation : Player -> F32
 	rotation = |player| facing_to_rotation(player.facing)
 
 	## Reports whether the dash cooldown has finished.
-	dash_ready : Player -> Bool
-	dash_ready = |player| player.dash_cooldown <= 0
+	is_dash_ready : Player -> Bool
+	is_dash_ready = |player| player.dash_cooldown <= 0
 
 	## Reports whether the player is currently dashing.
-	dash_active : Player -> Bool
-	dash_active = |player| player.dash_timer > 0
+	is_dashing : Player -> Bool
+	is_dashing = |player| player.dash_timer > 0
 
 	## Returns normalized dash recharge progress for the HUD.
 	dash_charge : Player -> F32
-	dash_charge = |player| if (player.dash_ready()) 1 else 1 - player.dash_cooldown / dash_cooldown_time
+	dash_charge = |player| if (player.is_dash_ready()) 1 else 1 - player.dash_cooldown / dash_cooldown_time
 
 	## Applies one movement result to timers, animation, and facing.
 	step : Player, Step -> Player
 	step = |player, frame| {
-		raw_moving = is_moving(frame.raw_dir)
-		move_moving = is_moving(frame.move_dir)
+		is_control_moving = is_moving(frame.control_direction)
+		is_player_moving = is_moving(frame.move_direction)
 		{
 			..player,
-			pos: frame.pos,
-			invuln: tick_timer(player.invuln, frame.dt),
-			dash_cooldown: if (frame.dash_started) dash_cooldown_time else tick_timer(player.dash_cooldown, frame.dt),
-			dash_timer: if (frame.dash_started) dash_duration else tick_timer(player.dash_timer, frame.dt),
-			animation: if (move_moving) Sprite.step(player.animation, frame.dt) else idle_animation(player.animation),
-			facing: if (frame.dash_active and !(raw_moving)) player.facing else facing_from_input(frame.raw_dir, player.facing),
+			pos: frame.position,
+			invulnerability: tick_timer(player.invulnerability, frame.dt),
+			dash_cooldown: if (frame.dash == Starting) dash_cooldown_time else tick_timer(player.dash_cooldown, frame.dt),
+			dash_timer: if (frame.dash == Starting) dash_duration else tick_timer(player.dash_timer, frame.dt),
+			animation: if (is_player_moving) Sprite.step(player.animation, frame.dt) else idle_animation(player.animation),
+			facing: if (frame.dash != Idle and !is_control_moving) player.facing else facing_from_input(frame.control_direction, player.facing),
 		}
 	}
 
-	## Returns the player at spawn with temporary invulnerability after damage.
+	## Returns the player at spawn with temporary invulnerabilityerability after damage.
 	damage_respawn : Player, Math.Vec2 -> Player
 	damage_respawn = |player, respawn_pos| {
 		..player,
 		pos: respawn_pos,
-		invuln: 1.2,
+		invulnerability: 1.2,
 		dash_timer: 0,
 		facing: East,
 	}

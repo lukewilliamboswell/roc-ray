@@ -13,6 +13,7 @@ from local_bundles import (
     run_staged_roc_script,
     serve_packages,
     stage_app as stage_app_legacy,
+    stage_platform_source,
 )
 from stage_app_roc import stage_app
 
@@ -69,6 +70,36 @@ def contents(directory: Path) -> dict[Path, bytes]:
 
 
 class AppStageTest(unittest.TestCase):
+    def test_windows_source_stage_materializes_linker_inputs(self):
+        with TemporaryDirectory(prefix="rr-stage-win-targets-") as temporary:
+            root = Path(temporary)
+            platform = root / "platform"
+            host = platform / "targets/x64win/host.lib"
+            host.parent.mkdir(parents=True)
+            host.write_bytes(b"native host")
+            (platform / "main.roc").write_text("fixture\n", encoding="utf-8")
+            sysroot = platform / "targets/macos-sysroot/usr/lib"
+            sysroot.mkdir(parents=True)
+            (sysroot / "libSystem.tbd").write_bytes(b"original interfaces")
+            override = root / "candidate"
+            (override / "usr/lib").mkdir(parents=True)
+            (override / "usr/lib/libSystem.tbd").write_bytes(b"candidate interfaces")
+
+            for interfaces, expected in [("", b"original interfaces"), (str(override), b"candidate interfaces")]:
+                with self.subTest(interfaces=interfaces):
+                    staged = root / ("override" if interfaces else "ordinary")
+                    with (
+                        patch("local_bundles.IS_WINDOWS", True),
+                        patch.dict(os.environ, ROC_RAY_MACOS_INTERFACES_DIR=interfaces),
+                    ):
+                        self.assertEqual(staged / "main.roc", stage_platform_source(root, staged))
+
+                    targets = staged / "targets"
+                    self.assertFalse(targets.is_symlink())
+                    self.assertFalse((targets / "x64win").is_symlink())
+                    self.assertEqual((targets / "x64win/host.lib").read_bytes(), host.read_bytes())
+                    self.assertEqual((targets / "macos-sysroot/usr/lib/libSystem.tbd").read_bytes(), expected)
+
     def compare(self, entry: Path, packages: ServedPackages) -> Path:
         scratch = packages.scratch_dir
         old = scratch / "legacy" / entry.parent.name

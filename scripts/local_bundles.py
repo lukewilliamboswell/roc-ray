@@ -310,8 +310,8 @@ def _created_bundle(result: subprocess.CompletedProcess, program: str) -> str:
 def stage_platform_source(root: Path, dest: Path) -> Path:
     """Copy the platform's `.roc` files to `dest`, preserving module paths.
 
-    `targets/` is linked (or copied when links are unavailable) so the header's
-    `inputs_dir: "targets/"` still resolves. Returns the staged `main.roc`.
+    Stage `targets/` as physical files on Windows and prefer links on Unix.
+    This preserves the header's `inputs_dir: "targets/"` lookup.
     """
     dest.mkdir(parents=True, exist_ok=True)
     for module in sorted((root / "platform").rglob("*.roc")):
@@ -333,21 +333,25 @@ def stage_platform_source(root: Path, dest: Path) -> Path:
         targets_dest.mkdir()
         for entry in targets_src.iterdir():
             source = candidate if entry.name == "macos-sysroot" else entry
-            destination = targets_dest / entry.name
-            try:
-                destination.symlink_to(source, target_is_directory=source.is_dir())
-            except (OSError, NotImplementedError):
-                if source.is_dir():
-                    shutil.copytree(source, destination)
-                else:
-                    shutil.copyfile(source, destination)
+            _stage_platform_target(source, targets_dest / entry.name, directory=source.is_dir())
     elif not targets_dest.exists():
-        try:
-            targets_dest.symlink_to(targets_src, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            # Windows without developer mode, or a filesystem with no links.
-            shutil.copytree(targets_src, targets_dest)
+        _stage_platform_target(targets_src, targets_dest, directory=True)
     return staged_main
+
+
+def _stage_platform_target(source: Path, destination: Path, *, directory: bool) -> None:
+    if not IS_WINDOWS:
+        try:
+            destination.symlink_to(source, target_is_directory=directory)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            return
+    if directory:
+        copy = shutil.copyfile if IS_WINDOWS else shutil.copy2
+        shutil.copytree(source, destination, copy_function=copy)
+    else:
+        shutil.copyfile(source, destination)
 
 
 # --------------------------------------------------------------------------

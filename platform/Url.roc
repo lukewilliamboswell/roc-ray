@@ -465,7 +465,8 @@ parse_decimal = |raw| {
 	if List.is_empty(bytes) or Bool.not(List.all(bytes, is_digit)) {
 		Err(NotDecimal)
 	} else {
-		Ok(List.fold(bytes, 0, |acc, byte| acc * 10 + U8.to_u64(byte - 48)))
+		# The digit check keeps URL syntax independent of the builtin number grammar.
+		U64.from_str(raw).map_err(|_| NotDecimal)
 	}
 }
 
@@ -1011,84 +1012,157 @@ split_last = |str, separator| {
 # web-platform-tests/url/resources/urltestdata.json at WPT commit
 # dc97e7bed3096ac9e0e591ab5fa22e7fb8844ead (BSD-3-Clause).
 
+## HTTP spelling, default port and dot segments canonicalize together.
 expect
 	match Url.parse("HTTP://Example.COM:80/a/../b") {
 		Ok(url) => Url.to_str(url) == "http://example.com/b"
 		Err(_) => False
 	}
 
+## HTTPS exposes the parsed scheme, host, default port and root path.
 expect
 	match Url.parse("https://example.com:443") {
-		Ok(url) => Url.scheme(url) == Https and Url.host(url) == "example.com" and Url.port(url) == None and Url.path(url) == "/"
+		Ok(url) => {
+			actual =
+				\\scheme: ${Str.inspect(Url.scheme(url))}
+				\\host: ${Str.inspect(Url.host(url))}
+				\\port: ${Str.inspect(Url.port(url))}
+				\\path: ${Str.inspect(Url.path(url))}
+			expected =
+				\\scheme: Https
+				\\host: "example.com"
+				\\port: None
+				\\path: "/"
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## Dotted IPv4 octets serialize without leading zeroes.
 expect
 	match Url.parse("https://127.000.000.001:8443/") {
 		Ok(url) => Url.to_str(url) == "https://127.0.0.1:8443/"
 		Err(_) => False
 	}
 
+## An elided IPv6 loopback retains its non-default port.
 expect
 	match Url.parse("http://[::1]:8080/") {
-		Ok(url) => Url.host(url) == "0:0:0:0:0:0:0:1" and Url.to_str(url) == "http://[0:0:0:0:0:0:0:1]:8080/"
+		Ok(url) => {
+			actual =
+				\\host: ${Str.inspect(Url.host(url))}
+				\\URL: ${Str.inspect(Url.to_str(url))}
+			expected =
+				\\host: "0:0:0:0:0:0:0:1"
+				\\URL: "http://[0:0:0:0:0:0:0:1]:8080/"
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## Unicode outside the authority is percent-encoded.
 expect
 	match Url.parse("https://example.com/café?q=naïve#résumé") {
 		Ok(url) => Url.to_str(url) == "https://example.com/caf%C3%A9?q=na%C3%AFve#r%C3%A9sum%C3%A9"
 		Err(_) => False
 	}
 
+## Existing percent escapes serialize with uppercase digits.
 expect
 	match Url.parse("https://example.com/%7euser") {
 		Ok(url) => Url.to_str(url) == "https://example.com/%7Euser"
 		Err(_) => False
 	}
 
+## A bare host has no scheme.
 expect Url.parse("example.com") == Err(MissingScheme)
 
+## A scheme without an HTTP-style authority is invalid.
 expect Url.parse("mailto:user@example.com") == Err(MissingAuthority)
 
+## An unsupported scheme is reported.
 expect Url.parse("ftp://example.com") == Err(UnsupportedScheme("ftp"))
 
+## User information in an authority is rejected.
 expect Url.parse("https://user:secret@example.com") == Err(CredentialsNotAllowed)
 
+## A non-ASCII host is rejected.
 expect Url.parse("https://münich.example") == Err(InternationalHostUnsupported)
 
+## An empty authority has no host.
 expect Url.parse("https://") == Err(EmptyHost)
 
+## A DNS label cannot start with a hyphen.
 expect Url.parse("https://-example.com") == Err(InvalidHost("-example.com"))
 
+## Adjacent dots leave an invalid empty DNS label.
 expect Url.parse("https://example..com") == Err(InvalidHost("example..com"))
 
+## An IPv4 octet cannot exceed 255.
 expect Url.parse("https://127.0.0.256") == Err(InvalidIpv4("127.0.0.256"))
 
+## An IPv4 octet that overflows U64 is an invalid address.
+expect {
+	host = "127.0.0.99999999999999999999999"
+	Url.parse("https://${host}/") == Err(InvalidIpv4(host))
+}
+
+## Dotted IPv4 requires four octets.
 expect Url.parse("https://127.0.0") == Err(InvalidIpv4("127.0.0"))
 
+## An IPv6 address cannot contain a triple colon.
 expect
 	match Url.parse("https://[:::1]") {
 		Err(InvalidIpv6(_)) => True
 		_ => False
 	}
 
+## A port must contain decimal digits.
 expect Url.parse("https://example.com:wat") == Err(InvalidPort("wat"))
 
+## A run of port digits that overflows U64 is invalid.
+expect {
+	port = "99999999999999999999999"
+	Url.parse("https://example.com:${port}/") == Err(InvalidPort(port))
+}
+
+## A long run of leading zeroes still allows an in-range port.
+expect {
+	url = Url.parse("https://example.com:0000000000000000000000008443/")?
+	url.to_str() == "https://example.com:8443/"
+}
+
+## A numeric separator is invalid URL port syntax.
+expect Url.parse("https://example.com:1_000/") == Err(InvalidPort("1_000"))
+
+## A decimal port above 65535 reports its value.
 expect Url.parse("https://example.com:70000") == Err(PortOutOfRange(70000))
 
+## A percent escape must contain hex digits.
 expect Url.parse("https://example.com/%zz") == Err(InvalidPercentEncoding(1))
 
+## A raw space is rejected.
 expect Url.parse("https://example.com/a b") == Err(InvalidCharacter(32))
 
+## A backslash is rejected.
 expect Url.parse("https://example.com/a\\b") == Err(InvalidCharacter(92))
 
+## Empty query and fragment delimiters retain explicit presence.
 expect
 	match Url.parse("https://example.com/?#") {
-		Ok(url) => Url.query(url) == Some("") and Url.fragment(url) == Some("")
+		Ok(url) => {
+			actual =
+				\\query: ${Str.inspect(Url.query(url))}
+				\\fragment: ${Str.inspect(Url.fragment(url))}
+			expected =
+				\\query: Some("")
+				\\fragment: Some("")
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## Appending escaped path segments and repeated query values preserves their order.
 expect
 	match Url.parse("https://example.com/") {
 		Err(_) => False
@@ -1096,11 +1170,17 @@ expect
 			with_path = Url.append_path_segments(url, ["a/b", "café"])
 			with_first = Url.append_query_param(with_path, "tag", "one")
 			built = Url.append_query_param(with_first, "tag", "two words")
-			Url.to_str(built) == "https://example.com/a%2Fb/caf%C3%A9?tag=one&tag=two+words" and
-				Url.query_pairs(built) == [("tag", "one"), ("tag", "two words")]
+			actual =
+				\\URL: ${Str.inspect(Url.to_str(built))}
+				\\query pairs: ${Str.inspect(Url.query_pairs(built))}
+			expected =
+				\\URL: "https://example.com/a%2Fb/caf%C3%A9?tag=one&tag=two+words"
+				\\query pairs: [("tag", "one"), ("tag", "two words")]
+			actual == expected
 		}
 	}
 
+## A relative path replaces the previous query and fragment.
 expect
 	match Url.parse("https://example.com/a/b?old=1#old") {
 		Err(_) => False
@@ -1111,6 +1191,7 @@ expect
 			}
 	}
 
+## A query-only reference keeps the path and replaces the query.
 expect
 	match Url.parse("https://example.com/a/b?old=1#old") {
 		Err(_) => False
@@ -1121,6 +1202,7 @@ expect
 			}
 	}
 
+## A fragment-only reference keeps the path and query.
 expect
 	match Url.parse("https://example.com/a/b?old=1") {
 		Err(_) => False
@@ -1131,6 +1213,7 @@ expect
 			}
 	}
 
+## A root-relative reference replaces the entire path.
 expect
 	match Url.parse("https://example.com/a/b") {
 		Err(_) => False
@@ -1141,101 +1224,153 @@ expect
 			}
 	}
 
+## Removing the fragment preserves an existing query.
 expect
 	match Url.parse("https://example.com/a?x=1#frag") {
 		Err(_) => False
 		Ok(url) => Url.to_str(Url.without_fragment(url)) == "https://example.com/a?x=1"
 	}
 
+## A valid quoted URL uses the same canonical form as runtime input.
 expect
 	match Url.from_quote("https://example.com") {
 		Ok(url) => Url.to_str(url) == "https://example.com/"
 		Err(_) => False
 	}
 
+## Port zero is explicit and a trailing slash survives dot-segment normalization.
 expect
 	match Url.parse("http://localhost:0/a/./b/../../c/") {
-		Ok(url) => Url.port(url) == Some(0) and Url.to_str(url) == "http://localhost:0/c/"
+		Ok(url) => {
+			actual =
+				\\port: ${Str.inspect(Url.port(url))}
+				\\URL: ${Str.inspect(Url.to_str(url))}
+			expected =
+				\\port: Some(0)
+				\\URL: "http://localhost:0/c/"
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## The largest valid port remains explicit.
 expect
 	match Url.parse("https://example.com:65535") {
-		Ok(url) => Url.port(url) == Some(65535) and Url.to_str(url) == "https://example.com:65535/"
+		Ok(url) => {
+			actual =
+				\\port: ${Str.inspect(Url.port(url))}
+				\\URL: ${Str.inspect(Url.to_str(url))}
+			expected =
+				\\port: Some(65535)
+				\\URL: "https://example.com:65535/"
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## A port delimiter must be followed by digits.
 expect Url.parse("https://example.com:") == Err(InvalidPort(""))
 
+## A port just above the limit is out of range.
 expect Url.parse("https://example.com:65536") == Err(PortOutOfRange(65536))
 
+## Underscores are invalid in DNS hosts.
 expect Url.parse("https://example_com") == Err(InvalidHost("example_com"))
 
+## A trailing DNS dot is rejected.
 expect Url.parse("https://example.com.") == Err(InvalidHost("example.com."))
 
+## Full IPv6 groups canonicalize to lowercase without leading zeroes.
 expect
 	match Url.parse("http://[2001:0DB8:0000:0000:0000:ff00:0042:8329]/") {
-		Ok(url) => Url.host(url) == "2001:db8:0:0:0:ff00:42:8329" and Url.to_str(url) == "http://[2001:db8:0:0:0:ff00:42:8329]/"
+		Ok(url) => {
+			actual =
+				\\host: ${Str.inspect(Url.host(url))}
+				\\URL: ${Str.inspect(Url.to_str(url))}
+			expected =
+				\\host: "2001:db8:0:0:0:ff00:42:8329"
+				\\URL: "http://[2001:db8:0:0:0:ff00:42:8329]/"
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## An all-zero IPv6 address expands to eight groups.
 expect
 	match Url.parse("http://[::]/") {
 		Ok(url) => Url.host(url) == "0:0:0:0:0:0:0:0"
 		Err(_) => False
 	}
 
+## An unelided IPv6 address cannot have seven groups.
 expect
 	match Url.parse("http://[1:2:3:4:5:6:7]/") {
 		Err(InvalidIpv6(_)) => True
 		_ => False
 	}
 
+## IPv6 rejects more than eight groups.
 expect
 	match Url.parse("http://[1:2:3:4:5:6:7:8:9]/") {
 		Err(InvalidIpv6(_)) => True
 		_ => False
 	}
 
+## IPv4-mapped IPv6 syntax is outside the supported subset.
 expect
 	match Url.parse("http://[::ffff:192.0.2.1]/") {
 		Err(InvalidIpv6(_)) => True
 		_ => False
 	}
 
+## Path escapes normalize the case of their hex digits.
 expect
 	match Url.parse("https://example.com/a/%2f/%aa") {
 		Ok(url) => Url.path(url) == "/a/%2F/%AA"
 		Err(_) => False
 	}
 
+## A trailing percent sign starts an incomplete escape.
 expect Url.parse("https://example.com/%") == Err(InvalidPercentEncoding(1))
 
+## A percent escape with one hex digit is truncated.
 expect Url.parse("https://example.com/%0") == Err(InvalidPercentEncoding(1))
 
+## Unsafe raw path characters are rejected.
 expect Url.parse("https://example.com/<unsafe>") == Err(InvalidCharacter(60))
 
+## Escapes and literal delimiters stay in their own URL component.
 expect
 	match Url.parse("https://example.com/path?reserved=%23%26/?#fragment/?") {
-		Ok(url) =>
-			Url.path(url) == "/path" and
-				Url.query(url) == Some("reserved=%23%26/?") and
-					Url.fragment(url) == Some("fragment/?")
+		Ok(url) => {
+			actual =
+				\\path: ${Str.inspect(Url.path(url))}
+				\\query: ${Str.inspect(Url.query(url))}
+				\\fragment: ${Str.inspect(Url.fragment(url))}
+			expected =
+				\\path: "/path"
+				\\query: Some("reserved=%23%26/?")
+				\\fragment: Some("fragment/?")
+			actual == expected
+		}
 		Err(_) => False
 	}
 
+## Query decoding preserves order, empty values, Unicode and form spaces.
 expect
 	match Url.parse("https://example.com/?name=Roc+Lang&letter=%C3%A9&flag&name=again") {
 		Ok(url) => Url.query_pairs(url) == [("name", "Roc Lang"), ("letter", "é"), ("flag", ""), ("name", "again")]
 		Err(_) => False
 	}
 
+## An explicitly empty query contains no pairs.
 expect
 	match Url.parse("https://example.com/?") {
 		Ok(url) => Url.query_pairs(url) == []
 		Err(_) => False
 	}
 
+## Appending path segments retains the existing query and fragment.
 expect
 	match Url.parse("https://example.com/base?old=1#frag") {
 		Err(_) => False
@@ -1245,12 +1380,14 @@ expect
 		}
 	}
 
+## Appending an empty list leaves the URL unchanged.
 expect
 	match Url.parse("https://example.com/base") {
 		Err(_) => False
 		Ok(url) => Url.append_path_segments(url, []) == url
 	}
 
+## Removing a query preserves the fragment.
 expect
 	match Url.parse("https://example.com/path?old=1#frag") {
 		Err(_) => False
@@ -1261,6 +1398,7 @@ expect
 			}
 	}
 
+## Setting a query canonicalizes Unicode.
 expect
 	match Url.parse("https://example.com/path") {
 		Err(_) => False
@@ -1271,12 +1409,14 @@ expect
 			}
 	}
 
+## A query cannot contain a raw fragment delimiter.
 expect
 	match Url.parse("https://example.com/path") {
 		Err(_) => False
 		Ok(url) => Url.with_query(url, Some("bad#query")) == Err(InvalidCharacter(35))
 	}
 
+## Setting a fragment preserves the path and escapes Unicode.
 expect
 	match Url.parse("https://example.com/path#old") {
 		Err(_) => False
@@ -1287,6 +1427,7 @@ expect
 			}
 	}
 
+## Removing a fragment leaves the rest unchanged.
 expect
 	match Url.parse("https://example.com/path") {
 		Err(_) => False
@@ -1297,12 +1438,14 @@ expect
 			}
 	}
 
+## A fragment cannot contain a backslash.
 expect
 	match Url.parse("https://example.com/path") {
 		Err(_) => False
 		Ok(url) => Url.with_fragment(url, Some("bad\\fragment")) == Err(InvalidCharacter(92))
 	}
 
+## An empty relative reference preserves the query and drops the fragment.
 expect
 	match Url.parse("https://example.com/a/b?old=1#old") {
 		Err(_) => False
@@ -1313,6 +1456,7 @@ expect
 			}
 	}
 
+## Relative traversal beyond the root stays at the root.
 expect
 	match Url.parse("https://example.com/a/b") {
 		Err(_) => False
@@ -1323,6 +1467,7 @@ expect
 			}
 	}
 
+## An absolute reference resolves as its own canonical URL.
 expect
 	match Url.parse("https://example.com/a/b") {
 		Err(_) => False
@@ -1333,18 +1478,21 @@ expect
 			}
 	}
 
+## A network-path reference requires an explicit scheme.
 expect
 	match Url.parse("https://example.com/a/b") {
 		Err(_) => False
 		Ok(base) => Url.resolve(base, "//other.example/x") == Err(MissingScheme)
 	}
 
+## Resolution rejects unsupported absolute schemes.
 expect
 	match Url.parse("https://example.com/a/b") {
 		Err(_) => False
 		Ok(base) => Url.resolve(base, "ftp://other.example/x") == Err(MissingScheme)
 	}
 
+## An invalid quoted URL explains the required scheme.
 expect
 	match Url.from_quote("not a url") {
 		Err(BadQuotedBytes(message)) => Str.contains(message, "http:// or https://")
@@ -1361,7 +1509,15 @@ expect
 ## Canonically equivalent URLs compare and hash identically.
 expect
 	match (Url.parse("HTTPS://EXAMPLE.COM:443/a"), Url.parse("https://example.com/a")) {
-		(Ok(stored), Ok(lookup)) => stored == lookup and Dict.single(stored, "found").get(lookup) == Ok("found")
+		(Ok(stored), Ok(lookup)) => {
+			actual =
+				\\equal: ${Str.inspect(stored == lookup)}
+				\\lookup: ${Str.inspect(Dict.single(stored, "found").get(lookup))}
+			expected =
+				\\equal: True
+				\\lookup: Ok("found")
+			actual == expected
+		}
 		_ => False
 	}
 
@@ -1383,6 +1539,7 @@ expect {
 	}
 }
 
+## The generic parser rejects strings that are not valid URLs.
 expect {
 	decoded : Try(Url, [InvalidJson(Str)])
 	decoded = Json.parse("\"not a url\"")

@@ -23,20 +23,48 @@ on:
         required: false
   pull_request:
     paths:
-      - link_inputs.zig
-      - vendor/raylib/**
-      - vendor/msf_gif/**
-      - vendor/libvpx/**
-      - vendor/sqlite/**
-      - platform/targets/x64v1glibc/**
-      - platform/targets/windows-def/**
-      - platform/main.roc
-      - platform/main-wayland.roc
-      - scripts/build_raylib_wayland.py
-      - scripts/link_input_release.py
-      - scripts/link_inputs.py
-      - scripts/test_link_inputs.py
+      - .gitattributes
+      - .github/actions/resolve-toolchain/action.yml
+      - .github/actions/setup-toolchain/action.yml
       - .github/workflows/link-inputs.yml
+      - Blueprint.lock
+      - Blueprint.roc
+      - dependencies/link-inputs/fingerprint-v2
+      - dependencies/link-inputs/producer-sources-v2.txt
+      - link_inputs.zig
+      - platform/main-wayland.roc
+      - platform/main.roc
+      - platform/targets/windows-def/**
+      - platform/targets/x64v1glibc/Scrt1.o
+      - platform/targets/x64v1glibc/crti.o
+      - platform/targets/x64v1glibc/crtn.o
+      - platform/targets/x64v1glibc/libc_stub.s
+      - platform/targets/x64v1glibc/libm_stub.s
+      - scripts/build_raylib_wayland.py
+      - scripts/check_wayland_bundle.py
+      - scripts/install_link_inputs.roc
+      - scripts/link_input_fingerprint.py
+      - scripts/link_input_release.py
+      - scripts/link_input_release.roc
+      - scripts/link_inputs.py
+      - scripts/setup_roc_blueprint.py
+      - scripts/setup_roc_release.py
+      - scripts/src/DependencyCache.roc
+      - scripts/src/DependencyManifest.roc
+      - scripts/src/DependencyTar.roc
+      - scripts/src/LinkInputArchive.roc
+      - scripts/src/LinkInputAttestation.roc
+      - scripts/src/LinkInputFetch.roc
+      - scripts/src/LinkInputInstall.roc
+      - scripts/src/LinkInputManifest.roc
+      - scripts/src/LinkInputSource.roc
+      - scripts/src/Run.roc
+      - scripts/test_link_inputs.py
+      - scripts/verify_link_inputs.roc
+      - vendor/libvpx/**
+      - vendor/msf_gif/**
+      - vendor/raylib/**
+      - vendor/sqlite/**
 
 permissions: {}
 
@@ -72,6 +100,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+        with:
+          cache-binary: "true"
+          cache: "true"
+          cache-workload: link-inputs
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
@@ -86,10 +119,10 @@ jobs:
       - name: Build and compose the candidate twice from clean state
         run: |
           zig build link-inputs
-          python3 scripts/link_input_release.py --output "$RUNNER_TEMP/candidate"
+          blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/candidate"
           rm -rf .zig-cache zig-out
           zig build link-inputs
-          python3 scripts/link_input_release.py --output "$RUNNER_TEMP/rebuild"
+          blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/rebuild"
           diff -r "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
           ls -l "$RUNNER_TEMP/candidate"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

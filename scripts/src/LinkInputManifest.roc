@@ -50,7 +50,7 @@ LinkInputManifest := [].{
 			{
 				return Err(identity_error)
 			}
-		source = read_source(fields)?
+		source = read_source(fields, Published)?
 		assets = read_assets(fields, "targets", profiles)?
 		Ok({ release, manifest_sha256, source, assets })
 	}
@@ -63,7 +63,7 @@ LinkInputManifest := [].{
 		if number(fields, "schema_version") != Ok(1) or text(fields, "kind") != kind {
 			return Err(invalid)
 		}
-		source = read_source(fields)?
+		source = read_source(fields, Candidate)?
 		assets = read_assets(fields, "assets", profiles)?
 		Ok({ release: "link-inputs-sha256-${digest}", manifest_sha256: digest, source, assets })
 	}
@@ -78,7 +78,7 @@ LinkInputManifest := [].{
 	check_release = |json, lock| {
 		error = "release manifest differs from link-inputs.lock.json"
 		fields = parse_document(json, error)?
-		source = read_source(fields) ? |_| error
+		source = read_source(fields, Published) ? |_| error
 		profiles = lock.assets.to_list().map(|(name, _)| name)
 		assets = read_assets(fields, "assets", profiles) ? |_| error
 		if source == lock.source and assets == lock.assets {
@@ -193,8 +193,20 @@ text = |fields, name|
 exact_fields : Dict(Str, item), List(Str) -> Bool
 exact_fields = |fields, expected| fields.len() == expected.len() and expected.all(|name| fields.contains(name))
 
-read_source : Document -> Try(LinkInputManifest.Source, Str)
-read_source = |fields| {
+source_ref_valid : Str, [Published, Candidate] -> Bool
+source_ref_valid = |ref, mode|
+	if ref.starts_with("refs/heads/") {
+		!ref.drop_prefix("refs/heads/").is_empty()
+	} else {
+		match (mode, ref.split_on("/")) {
+			(Candidate, ["refs", "pull", pull_request, "merge"]) =>
+				!pull_request.is_empty() and !pull_request.starts_with("0") and pull_request.to_utf8().all(|byte| byte >= 48 and byte <= 57)
+			_ => False
+		}
+	}
+
+read_source : Document, [Published, Candidate] -> Try(LinkInputManifest.Source, Str)
+read_source = |fields, mode| {
 	error = "invalid linker-input source identity"
 	source = object(fields, "source") ? |_| error
 	sha = text(source, "sha")
@@ -204,7 +216,7 @@ read_source = |fields| {
 	workflow = text(source, "workflow")
 	if !exact_fields(source, ["repository", "sha", "ref", "workflow", "input_fingerprint"])
 		or repository != LinkInputManifest.repository or workflow != LinkInputManifest.workflow
-		or !lower_hex(sha, 40) or !lower_hex(input_fingerprint, 64) or !ref.starts_with("refs/heads/")
+		or !lower_hex(sha, 40) or !lower_hex(input_fingerprint, 64) or !source_ref_valid(ref, mode)
 		{
 			return Err(error)
 		}
@@ -291,4 +303,16 @@ expect {
 	at_limit = read_assets(fields(byte_limit), "targets", ["x64mac"])?
 	asset = at_limit.get("x64mac")?
 	asset.size == byte_limit and read_assets(fields(byte_limit + 1), "targets", ["x64mac"]) == Err("invalid linker-input record for x64mac")
+}
+
+## The GitHub test merge ref belongs only to unpublished PR validation.
+expect {
+	source_ref_valid("refs/heads/local", Published)
+		and source_ref_valid("refs/heads/local", Candidate)
+		and source_ref_valid("refs/pull/296/merge", Candidate)
+		and !source_ref_valid("refs/pull/296/merge", Published)
+		and !source_ref_valid("refs/pull/296/head", Candidate)
+		and !source_ref_valid("refs/pull/0296/merge", Candidate)
+		and !source_ref_valid("refs/pull/29z6/merge", Candidate)
+		and !source_ref_valid("refs/heads/", Candidate)
 }

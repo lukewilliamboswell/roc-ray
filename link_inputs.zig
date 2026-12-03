@@ -9,9 +9,9 @@
 //! `dependencies/link-inputs/README.md`.
 //!
 //! Everything that can change the bytes these recipes emit lives in this file
-//! or in a path listed in `scripts/link_input_release.py`, because those paths
-//! are the producer-input fingerprint the lock is checked against. Keep host
-//! build logic in `build.zig`: editing it must not make the lock stale.
+//! or in the producer inventory at `dependencies/link-inputs/producer-sources-v2.txt`.
+//! The lock checks its fingerprint against that inventory. Keep host-only
+//! build logic in `build.zig` so it can change independently.
 
 const std = @import("std");
 

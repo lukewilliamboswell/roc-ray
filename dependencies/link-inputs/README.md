@@ -146,7 +146,7 @@ its pinned source commit, checks the source archive's SHA-256, and compiles
 the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
 install `build-essential`, `cmake`, `pkg-config`, `libegl1-mesa-dev`,
 `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`, and
-`wayland-protocols` alongside Zig and Python. Ordinary builds use the locked
+`wayland-protocols` alongside Zig, Blueprint and Python. Ordinary builds use the locked
 release and need no Wayland build tools.
 
 1. Make the change on a branch of this repository, not a fork, and open a PR.
@@ -155,8 +155,8 @@ release and need no Wayland build tools.
    ```bash
    zig build link-inputs                      # every profile into zig-out/link-inputs/
    zig build libvpx-parity                    # SIMD kernels against their C references
-   python3 scripts/link_input_release.py --output /tmp/candidate
-   python3 scripts/link_inputs.py install --candidate /tmp/candidate --destination platform --targets-only
+   blueprint run compose-link-input-release -- --output /tmp/candidate
+   blueprint run install-link-input-candidate -- . /tmp/candidate platform --targets-only
    ```
 
    The candidate step refuses uncommitted producer inputs.

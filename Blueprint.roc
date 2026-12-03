@@ -119,7 +119,7 @@ config = [
 	Environment("link-input-composer", [Extend("script-runtime"), Expect(["git", "jq", "sha256sum"])]),
 	Environment("test-link-input-composer", [Extend("link-input-composer"), Expect(["python3"])]),
 	Environment("release-examples", [Extend("scripts"), Expect(["python3"])]),
-	Environment("doom-source-atlas", [Extend("dependency-tools"), Expect(["python3"])]),
+	Environment("doom-source-atlas", [Extend("dependency-tools"), Expect(["bsdtar", "python3"])]),
 	Environment("release-docs", [Extend("scripts"), Expect(["bsdtar"])]),
 	Environment("docs-images", [Extend("script-runtime"), Expect(["sha256sum", "perl"])]),
 	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),

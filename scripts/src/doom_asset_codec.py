@@ -1,41 +1,19 @@
 """Read source assets and encode PNGs with the pinned Pillow codec."""
 
-import hashlib
-import io
 import json
 from pathlib import Path
 import sys
-import tarfile
 
 import PIL
 from PIL import Image
 
 
-def inspect(root, destination, selection):
-    images = {item["source"] for item in selection["images"]}
-    paths = dict.fromkeys(
-        item["source"] for group in ("images", "audio", "notices") for item in selection[group]
-    )
-    receipt = {"files": [], "images": []}
-    with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode="r:gz") as archive:
-        for relative in paths:
-            try:
-                member = archive.getmember(f"{root}/{relative}")
-            except KeyError:
-                raise ValueError(f"upstream member is missing: {relative}") from None
-            if not member.isfile():
-                raise ValueError(f"upstream member is not a regular file: {relative}")
-            with archive.extractfile(member) as stream:
-                raw = stream.read()
-            item = {"source": relative, "sha256": hashlib.sha256(raw).hexdigest()}
-            receipt["files"].append(item)
-            if relative in images:
-                with Image.open(io.BytesIO(raw)) as opened:
-                    receipt["images"].append({**item, "width": opened.width, "height": opened.height})
-            path = destination / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(raw)
-    print(json.dumps(receipt))
+def sizes(sources, names):
+    images = []
+    for relative in names:
+        with Image.open(sources / relative) as opened:
+            images.append({"source": relative, "width": opened.width, "height": opened.height})
+    print(json.dumps(images))
 
 
 def paint(sources, output, plan):
@@ -64,9 +42,9 @@ def main():
         raise ValueError(f"Pillow 10.2.0 is required for byte-reproducible output; found {PIL.__version__}")
     if phase == "version":
         return
-    if phase == "inspect":
-        root, destination, declared = args
-        inspect(root, Path(destination), json.loads(declared))
+    if phase == "sizes":
+        sources, names = args
+        sizes(Path(sources), json.loads(names))
     elif phase == "paint":
         sources, output = args
         paint(Path(sources), Path(output), json.load(sys.stdin))
@@ -80,5 +58,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, tarfile.TarError) as error:
+    except (OSError, ValueError) as error:
         raise SystemExit(str(error))

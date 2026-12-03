@@ -5,7 +5,6 @@ SourceAtlas := [].{
 	Selection : { images : List(Named), audio : List(Named), notices : List(Named) }
 	Named : { name : Str, source : Str }
 	Source : { source : Str, width : U64, height : U64, sha256 : Str }
-	Receipt : { files : List({ source : Str, sha256 : Str }), images : List(Source) }
 	Placement : { name : Str, source : Str, source_sha256 : Str, x : U64, y : U64, width : U64, height : U64 }
 	Error : [MissingImage(Str), AtlasTooSmall(Str)]
 

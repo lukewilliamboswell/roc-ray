@@ -17,8 +17,9 @@ short names (`enemy_walk_0`, for example) remain aliases by content for the
 initial renderer; names ending in `_1` through `_8` follow Doom's viewing-angle
 convention.
 
-From the checkout root, install the pinned Pillow encoder and regenerate or
-check the source atlas:
+The source atlas and the E1M1 extractor use `bsdtar` and the pinned Pillow
+encoder. From the checkout root, install Pillow and regenerate or check the
+source atlas:
 
 ```sh
 python3 -m pip install -r scripts/doom_assets_requirements.txt

@@ -78,43 +78,83 @@ prepare! = |options, scratch| {
 	sources = scratch.join("sources")
 	candidate = scratch.join("candidate")
 	declaration = SourceAtlas.selection
-	received = invoke_codec!(["inspect", SourceAtlas.root, sources.display(), Json.to_str(declaration)], compressed)?
-	receipt : SourceAtlas.Receipt
-	receipt = Json.parse(received) ? |_| "invalid source atlas codec inventory"
+	images = distinct_sources(declaration.images)
+	assets = distinct_sources(declaration.images.concat(declaration.audio))
+	selected = distinct_sources(declaration.images.concat(declaration.audio).concat(declaration.notices))
+	extract_sources!(sources, selected, compressed)?
+	hashes = hash_sources!(sources, assets)?
+	received = invoke_codec!(["sizes", sources.display(), Json.to_str(images)], [])?
+	sizes : List({ source : Str, width : U64, height : U64 })
+	sizes = Json.parse(received) ? |_| "invalid source atlas image dimensions"
+	receipts = sizes.map_try(
+		|item| {
+			sha256 = hashes.get(item.source) ? |_| "upstream image is missing: ${item.source}"
+			Ok({ source: item.source, width: item.width, height: item.height, sha256 })
+		},
+	)?
 	placements = SourceAtlas.place({
 		images: declaration.images,
-		sources: receipt.images,
+		sources: receipts,
 		width: SourceAtlas.width,
 		height: SourceAtlas.height,
 	}) ? |error| match error {
 		MissingImage(name) => "upstream image is missing: ${name}"
 		AtlasTooSmall(name) => "atlas is too small while packing ${name}"
 	}
-	assets = declaration.images.concat(declaration.audio).map(|item| item.source)
-	files = receipt.files.keep_if(|item| assets.contains(item.source)).map(|item| (item.source, item.sha256))
 	candidate.join("generated").create_all!() ? path_error
 	candidate.join("source").create_all!() ? path_error
-	atlas = candidate.join("generated/atlas.png")
+	atlas = asset_path(candidate, "generated/atlas.png")
 	plan = { width: SourceAtlas.width, height: SourceAtlas.height, placements }
 	_ = invoke_codec!(["paint", sources.display(), atlas.display()], Json.to_str(plan).to_utf8())?
-	candidate.join("generated/atlas.json").write_utf8!(atlas_json(placements)) ? path_error
-	candidate.join("source/manifest.json").write_utf8!(manifest_json(files)) ? path_error
+	asset_path(candidate, "generated/atlas.json").write_utf8!(atlas_json(placements)) ? path_error
+	asset_path(candidate, "source/manifest.json").write_utf8!(manifest_json(hashes.to_list())) ? path_error
 	copies = declaration.audio.map(|entry| { source: entry.source, name: "generated/audio/${entry.name}" }).concat(declaration.notices)
 	for item in copies {
-		copy!(sources.join(item.source), candidate.join(item.name))?
+		copy!(asset_path(sources, item.source), asset_path(candidate, item.name))?
 	}
 	files_to_publish = ["generated/atlas.png", "generated/atlas.json", "source/manifest.json"].concat(copies.map(|entry| entry.name))
 	output = Path.utf8(options.output)
 	match options.mode {
 		Build => {
 			for name in files_to_publish {
-				copy!(candidate.join(name), output.join(name))?
+				copy!(asset_path(candidate, name), asset_path(output, name))?
 			}
 			Ok({})
 		}
 		Check => compare!(candidate, output, files_to_publish)
 	}
 }
+
+distinct_sources : List(SourceAtlas.Named) -> List(Str)
+distinct_sources = |items| Set.from_list(items.map(|item| item.source)).to_list().sort_with(by_name)
+
+extract_sources! : Path, List(Str), List(U8) => Try({}, Str)
+extract_sources! = |sources, names, compressed| {
+	sources.create_dir!() ? path_error
+	members = names.map(|name| "${SourceAtlas.root}/${name}")
+	args = ["-xmf", "-", "-C", sources.display(), "--strip-components", "1", "--no-same-owner", "--no-same-permissions", "--"]
+	_ = Run.capture_input!({ program: "bsdtar", args: args.concat(members) }, compressed) ? Run.describe
+	for name in names {
+		if asset_path(sources, name).type!() != Ok(IsFile) {
+			return Err("upstream member is not a regular file: ${name}")
+		}
+	}
+	Ok({})
+}
+
+hash_sources! : Path, List(Str) => Try(Dict(Str, Str), Str)
+hash_sources! = |sources, names| {
+	var $hashes = Dict.empty()
+	for name in names {
+		bytes = asset_path(sources, name).read_bytes!() ? path_error
+		digest = DependencyCache.sha256!(bytes)?
+		$hashes = $hashes.insert(name, digest)
+	}
+	Ok($hashes)
+}
+
+asset_path : Path, Str -> Path
+asset_path = |root, name| name.split_on("/").fold(root, |directory, part| directory.join(part))
 
 atlas_json : List(SourceAtlas.Placement) -> Str
 atlas_json = |placements| {
@@ -207,8 +247,8 @@ compare! = |candidate, output, files| {
 	var $missing = []
 	var $changed = []
 	for name in files {
-		expected = candidate.join(name).read_bytes!() ? path_error
-		path = output.join(name)
+		expected = asset_path(candidate, name).read_bytes!() ? path_error
+		path = asset_path(output, name)
 		match path.canonicalize!() {
 			Ok(file) => {
 				present = file.is_file!() ? path_error

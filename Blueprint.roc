@@ -133,4 +133,5 @@ config = [
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
+	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),
 ]

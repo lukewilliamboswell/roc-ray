@@ -1,6 +1,7 @@
 """Compare the held application stager with the existing Python stager."""
 
 from pathlib import Path, PureWindowsPath
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -32,6 +33,30 @@ class StagedRocScriptTest(unittest.TestCase):
             cwd=root,
             capture_output=True,
         )
+
+    def test_windows_app_stager_keeps_caller_relative_paths(self):
+        entry = Path("relative app with spaces/main.roc")
+        platform = Path("relative platform/main.roc")
+        with TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            destination = scratch / "application"
+            destination.mkdir()
+            staged = destination / entry.name
+            staged.touch()
+            packages = ServedPackages("source", "", None, platform, scratch, scratch)
+            with (
+                patch("stage_app_roc.IS_WINDOWS", True),
+                patch("local_bundles.IS_WINDOWS", True),
+                patch("local_bundles.run_staged_worker") as run,
+            ):
+                run.return_value = CompletedProcess([], 0)
+                self.assertEqual(staged, stage_app(entry, packages, destination))
+
+            run.assert_called_once_with(
+                ["roc-stable", str(Path("scripts/stage_app.roc")), "--", str(entry.absolute()),
+                 str(destination), "source", str(platform.absolute())],
+                cwd=ROOT, env=None, capture_output=True,
+            )
 
 
 def contents(directory: Path) -> dict[Path, bytes]:

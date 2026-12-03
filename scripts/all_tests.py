@@ -1872,8 +1872,8 @@ def _run_roc_lanes(
                 if full:
                     print("\nChecking libvpx archives...", flush=True)
                     verifier = root / "scripts" / "check_libvpx_archives.roc"
-                    verified = local_bundles.run_staged_worker(
-                        ["roc-stable", str(verifier), "--", "--root", str(root)],
+                    verified = local_bundles.run_staged_roc_script(
+                        verifier, "--root", str(root), cwd=root,
                         env=tooling_env, capture_output=not args.verbose, timeout=COMMAND_TIMEOUT_SECONDS,
                     )
                     passed = verified.returncode == 0
@@ -2302,9 +2302,14 @@ def _run_examples_with_roc(
 
 
 def _build_roc_worker(source: Path, output: Path, verbose: bool, env: dict[str, str]) -> bool:
+    cwd = None
+    if IS_WINDOWS:
+        cwd = source.parent.parent
+        source = source.relative_to(cwd)
+        output = output.absolute()
     build = local_bundles.run_staged_worker(
         ["roc-stable", "build", str(source), f"--output={output}"],
-        env=env, capture_output=not verbose, timeout=COMMAND_TIMEOUT_SECONDS,
+        cwd=cwd, env=env, capture_output=not verbose, timeout=COMMAND_TIMEOUT_SECONDS,
     )
     if build.returncode != 0 and not verbose:
         sys.stdout.write(build.stdout.decode("utf-8", "replace"))

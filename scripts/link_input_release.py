@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Profile metadata for the Python linker-input consumer and the v1 fingerprint."""
+"""Independent profile metadata and historical fingerprint oracle for tests."""
 
 from __future__ import annotations
 

@@ -109,13 +109,14 @@ class LinkInputConsumerTests(unittest.TestCase):
             shutil.copyfile(self.archive(profile), self.cache / f"{asset['sha256']}-{asset['asset']}")
         return lock_for(self.root, self.manifest)
 
-    def install(self, *profiles: str, lock: Path | None = None) -> subprocess.CompletedProcess:
+    def install(self, *profiles: str, lock: Path | None = None, targets_only: bool = True) -> subprocess.CompletedProcess:
         source = (["install-candidate", str(self.producer), str(self.candidate)] if lock is None
                   else ["install", str(self.producer), str(lock), str(self.cache)])
+        mode = ["--targets-only"] if targets_only else []
         selectors = [arg for profile in profiles for arg in ("--profile", profile)]
         result = subprocess.run(
             ["roc-stable", "scripts/install_link_inputs.roc", "--", *source, str(self.destination),
-             "--targets-only", *selectors],
+             *mode, *selectors],
             cwd=release.ROOT,
             env=os.environ | {key: str(self.staging) for key in ("TMPDIR", "TEMP", "TMP")},
             capture_output=True,
@@ -150,18 +151,31 @@ class LinkInputConsumerTests(unittest.TestCase):
         profile = "x64v1glibc-x11"
         lock = self.seed_locked_cache()
         host = Path("targets/x64v1glibc/libhost.a")
-        expected = {host: b"existing host archive", Path("unrelated.txt"): b"unrelated"}
-        expected.update({Path(name): f"{profile}:{name}".encode()
-                         for name in release.inventory(profile) if name.startswith("targets/")})
+        unrelated = {host: b"existing host archive", Path("unrelated.txt"): b"unrelated"}
         existing = self.destination
-        for mode, reviewed in (("candidate", None), ("locked cache", lock)):
-            with self.subTest(mode=mode):
-                self.destination = self.root / f"{mode} output"
+        for mode, reviewed, targets_only in (
+            ("candidate", None, True), ("candidate", None, False),
+            ("locked cache", lock, True), ("locked cache", lock, False),
+        ):
+            with self.subTest(mode=mode, targets_only=targets_only):
+                expected = unrelated | {Path(name): f"{profile}:{name}".encode()
+                                        for name in release.inventory(profile)
+                                        if not targets_only or name.startswith("targets/")}
+                self.destination = self.root / f"{mode} targets-only={targets_only}"
                 shutil.copytree(existing, self.destination)
-                result = self.install(profile, lock=reviewed)
+                result = self.install(profile, lock=reviewed, targets_only=targets_only)
                 self.assertEqual(0, result.returncode, result.stderr)
                 files = {name: value for name, value in self.snapshot(self.destination).items() if value is not None}
                 self.assertEqual(expected, files)
+
+    def test_refuses_x11_and_wayland_in_the_same_install_before_writes(self):
+        lock = self.seed_locked_cache()
+        for mode, reviewed in (("candidate", None), ("locked cache", lock)):
+            with self.subTest(mode=mode):
+                self.assert_refusal(
+                    "profiles sharing a Roc target cannot be installed together",
+                    "x64v1glibc-x11", "x64v1glibc-wayland", lock=reviewed,
+                )
 
     def test_refuses_unsafe_members_in_a_sealed_archive_before_writes(self):
         profile = "x64mac"

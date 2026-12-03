@@ -1,4 +1,4 @@
-"""Select the link-input fingerprint from the checkout's committed recipe."""
+"""Independent test oracle for fingerprints from committed linker-input recipes."""
 
 import hashlib
 from pathlib import Path

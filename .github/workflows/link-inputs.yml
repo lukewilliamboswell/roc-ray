@@ -49,7 +49,6 @@ on:
       - scripts/link_input_fingerprint.py
       - scripts/link_input_release.py
       - scripts/link_input_release.roc
-      - scripts/link_inputs.py
       - scripts/setup_roc_blueprint.py
       - scripts/setup_roc_release.py
       - scripts/src/ArchivePath.roc

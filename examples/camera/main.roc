@@ -96,9 +96,10 @@ update! = |model, input, _io| {
 
 ## Builds the camera and coordinate conversions from the latest Model. This
 ## avoids storing calculated values that could become inconsistent.
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit, ZeroZoom])
 render! = |model, frame| {
-	camera = Camera.follow(model.player, { screen: { x: screen_w, y: screen_h }, zoom: model.zoom }).with_rotation(model.rotation)
+	following = Camera.follow(model.player, { screen: { x: screen_w, y: screen_h }, zoom: model.zoom })?
+	camera = following.with_rotation(model.rotation)?
 	mouse_world = camera.screen_to_world(model.mouse)
 	mouse_screen = camera.world_to_screen(mouse_world)
 	view = camera_world_bounds(camera)
@@ -194,10 +195,15 @@ draw_hud! = |frame, model, mouse_world| {
 coord : F32 -> Str
 coord = |value| I32.to_str(F32.to_i32_wrap(value))
 
+## The negative direction has unit magnitude.
 expect axis(Bool.True, Bool.False) == -1
+
+## Releasing both directions produces no movement.
 expect axis(Bool.False, Bool.False) == 0
 
 ## Movement integrates over the seconds it is handed, and stops at the world
 ## edge rather than running off it.
 expect move_player({ x: 0, y: 0 }, Devices.none.with_key_down(KeyD), 0.5) == { x: 180, y: 0 }
+
+## The player stops at the right edge.
 expect move_player({ x: world_right, y: 0 }, Devices.none.with_key_down(KeyD), 1) == { x: world_right - 40, y: 0 }

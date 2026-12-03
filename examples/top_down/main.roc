@@ -212,7 +212,7 @@ update! = |model, input, _io| {
 }
 
 ## Delegates the complete presentation frame to the rendering module.
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit, ZeroZoom])
 render! = |model, frame| Render.draw!(frame, model.assets, model.level, model.world)
 
 no_controls : Controls

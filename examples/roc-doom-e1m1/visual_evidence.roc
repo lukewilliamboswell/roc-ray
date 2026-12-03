@@ -471,7 +471,7 @@ nearest_blocking_line = |model, sector| {
 	$line
 }
 
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit, ScopeUnavailable])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), FovOutOfRange, NonFiniteCamera, ScopeLimit, ScopeUnavailable])
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x101010))
 	frame.with_render_texture!(model.logical_target, |logical| draw_logical!(model, logical))?
@@ -497,7 +497,7 @@ draw_logical! = |model, frame| {
 		target: { x: world_x + facing.x, y: eye_y, z: world_z + facing.y },
 		up: { x: 0, y: 1, z: 0 },
 		fovy: 74,
-	})
+	})?
 	frame.with_camera_3d!(
 		camera,
 		|scene| {

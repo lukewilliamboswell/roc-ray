@@ -758,7 +758,7 @@ advance_world = |level, world, move_axis, jump_pressed, input, dt| {
 
 Msg : []
 
-update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64), NonFiniteCamera, ZeroZoom])
 update! = |model, input, _io| {
 	devices = input.devices
 	# Seconds since the previous cycle, clamped so a stall (dragging the
@@ -766,7 +766,8 @@ update! = |model, input, _io| {
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 
 	restart = devices.is_key_pressed(KeySpace)
-	tools = tool_input(devices, camera_for(model.level, model.world.player.pos))
+	camera = camera_for(model.level, model.world.player.pos)?
+	tools = tool_input(devices, camera)
 	update_zone = Trace.begin!("advance cave world")
 	next_world = match model.world.state {
 		Playing => advance_world(
@@ -787,9 +788,9 @@ update! = |model, input, _io| {
 
 ## The camera follows the player, so it is a pure function of the model and is
 ## derived here rather than stored.
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit, ZeroZoom])
 render! = |model, frame| {
-	camera = camera_for(model.level, model.world.player.pos)
+	camera = camera_for(model.level, model.world.player.pos)?
 	viewport = camera.viewport({ x: screen_w, y: screen_h })
 
 	frame.clear!(Color.from_hex_rgb(0x101820))
@@ -807,7 +808,7 @@ render! = |model, frame| {
 	Ok({})
 }
 
-camera_for : Level, Physics.Point -> Camera.Camera2D
+camera_for : Level, Physics.Point -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
 camera_for = |level, target| {
 	map_target = Cave.Space.world_to_map(target)
 	zoom = 0.96
@@ -1069,8 +1070,10 @@ expect Cave.Space.world_to_map(Cave.Space.map_to_world({ x: 10, y: 20 })) == { x
 expect player_rect_at(Cave.Space.map_to_world({ x: 10, y: 20 })) == Math.rect(-11, -9, player_width, player_height)
 expect tick_timer(0.1, 0.2) == 0
 expect F32.abs(wrap_unit(1.2) - 0.2) < 0.0001
+
+## The screen center maps to the following camera's target.
 expect {
-	camera = Camera.follow({ x: 100, y: 200 }, { screen: { x: screen_w, y: screen_h }, zoom: 2 })
+	camera = Camera.follow({ x: 100, y: 200 }, { screen: { x: screen_w, y: screen_h }, zoom: 2 })?
 	screen_to_map(camera, { x: screen_w * 0.5, y: screen_h * 0.5 }) == { x: 100, y: 200 }
 }
 expect direction_to(Physics.point_xy(0, 0), Physics.point_xy(3, 4), 1).components() == { x: 0.6, y: 0.8, z: 0 }

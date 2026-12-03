@@ -319,10 +319,10 @@ errors:
 
 [source,roc]
 ----
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    camera = Camera.centered(model.player, Math.vec2(800, 600))
+    camera = Camera.centered(model.player, { screen: Math.vec2(800, 600) })?
     frame.with_camera!(
         camera,
         |world| {
@@ -334,11 +334,15 @@ render! = |model, frame| {
 }
 ----
 
-`Camera.centered(target, screen_size)` makes a camera that keeps `target` in
-the middle of a screen of that size. If a scope ever does fail, `render!`
-returns the error and the app stops with a message naming it. A shader or a
-render-texture scope can also fail with `ScopeUnavailable`, for a resource
-that is no longer usable; list it too when you use those.
+`Camera.centered(target, { screen })` keeps the target at the center of
+the screen. It returns `NonFiniteCamera` for a non-finite coordinate or
+dimension. `Camera.new` and `Camera.follow` also reject zero zoom. A
+perspective camera requires finite settings and a vertical field of view
+strictly between 0 and 180 degrees.
+
+When `render!` returns an error, the app stops with a message naming it.
+A shader or render-texture scope can return `ScopeUnavailable` when the
+resource is unavailable.
 
 Cameras are pure values. `camera.world_to_screen(p)` and
 `camera.screen_to_world(p)` convert points, so `update!` can use the same

@@ -204,4 +204,10 @@ Escape to quit.
 | `InvalidExpectedContentHash` from `Assets.open!` | Handle `InvalidSha256Hex(text)` from `Assets.Sha256.from_hex`. | Report invalid dynamic digests at construction.
 | Bare strings for asset loader and capture output paths | Use quoted `Files.RelativePath` values or validate dynamic strings with `from_str`. | Form validated paths before calling an effect.
 | Empty shader-stage paths | Use `Default` or `FromFile(path)` for each stage. | State explicitly whether to use a built-in stage.
+|`Camera.new(settings)` returning a camera |Handle the `Try` from `Camera.new(settings)`. |Non-finite settings and zero zoom return typed errors.
+|`Camera.centered(target, screen)` |`Camera.centered(target, { screen })` returning a `Try` |The named screen and target must be finite.
+|`Camera.follow(target, options)` returning a camera |Handle `NonFiniteCamera` or `ZeroZoom` from `Camera.follow`. |Following cameras validate their target, screen, and zoom.
+|`with_target`, `with_offset`, and `with_rotation` returning a camera |Handle `NonFiniteCamera` from each setter. |The original camera is immutable and the new value has finite fields.
+|`with_zoom`, `clamp_zoom`, and `Camera.fallback_zoom` |Handle `NonFiniteCamera` or `ZeroZoom`, and `InvalidZoomLimits` when clamping. |Zoom remains nonzero and reversed clamp bounds are refused.
+|`Camera.perspective(settings)` returning a camera |Handle `NonFiniteCamera` or `FovOutOfRange` from `Camera.perspective`. |Invalid settings no longer select replacement vectors or a 60-degree field of view.
 |===

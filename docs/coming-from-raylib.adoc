@@ -101,7 +101,7 @@ For button queries, get the mouse with `mouse = input.devices.mouse`.
 |===
 |raylib |RocRay |Where
 
-|`Camera2D` |`Camera.new({ target, offset, rotation, zoom })`, or `Camera.centered(target, screen_size)` |Anywhere: it is pure
+|`Camera2D` |`Camera.new(settings)` or `Camera.centered(target, { screen })`. Handle the returned `Try`. |Anywhere: it is pure
 |`BeginMode2D(camera)` |`frame.with_camera!(camera, draw)` |`render!`
 |`GetScreenToWorld2D(p, camera)` |`camera.screen_to_world(p)` |Anywhere: it is pure
 |`+BeginScissorMode(...)+` |`frame.with_scissor!(rect, draw)` |`render!`

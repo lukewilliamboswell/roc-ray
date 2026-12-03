@@ -1531,9 +1531,8 @@ clamp_scroll = |y, lanes, area, zoom| {
 follow_scroll : List(Lane), Math.Rect, F32 -> F32
 follow_scroll = |lanes, area, zoom| clamp_scroll(world_height(lanes) - visible_height(area, zoom) * tail_room, lanes, area, zoom)
 
-## Build the camera for a scroll position. The builders sanitize rather than
-## refuse, so this is a plain expression and `update!` stays total.
-camera_at : Math.Rect, F32, F32 -> Camera.Camera2D
+## Build the camera for a scroll position.
+camera_at : Math.Rect, F32, F32 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
 camera_at = |area, zoom, scroll|
 	Camera.new({ target: { x: world_width / 2, y: scroll }, offset: area.center(), rotation: 0, zoom: zoom })
 
@@ -1542,34 +1541,34 @@ camera_at = |area, zoom, scroll|
 ## This is the whole recipe: read the world point beneath the pointer, change
 ## the zoom, read it again, and shift the target by the difference. Both reads
 ## use the platform's own `screen_to_world`, so the plot cannot drift away from
-## what `Draw.with_camera!` will actually do with the same camera.
-zoom_at : Camera.Camera2D, Math.Vec2, F32 -> Camera.Camera2D
+## what `Draw.Frame.with_camera!` will do with the same camera.
+zoom_at : Camera.Camera2D, Math.Vec2, F32 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
 zoom_at = |camera, pointer, wheel|
 	if wheel == 0 {
-		camera
+		Ok(camera)
 	} else {
 		before = camera.screen_to_world(pointer)
 		# Clamping the *factor* rather than only the result keeps a violent
 		# wheel spin from flipping its sign and mirroring the plot.
 		factor = Math.clamp(1 + wheel * 0.14, { min: 0.5, max: 2 })
-		zoomed = camera.with_zoom(Math.clamp(camera.zoom() * factor, { min: min_zoom, max: max_zoom }))
+		zoomed = camera.with_zoom(Math.clamp(camera.zoom() * factor, { min: min_zoom, max: max_zoom }))?
 		after = zoomed.screen_to_world(pointer)
 		zoomed.with_target(zoomed.target().add(before.sub(after)))
 	}
 
 ## Drag the world with the pointer: a screen-space delta is a world-space delta
 ## divided by the zoom.
-pan : Camera.Camera2D, Math.Vec2 -> Camera.Camera2D
+pan : Camera.Camera2D, Math.Vec2 -> Try(Camera.Camera2D, [NonFiniteCamera])
 pan = |camera, delta| camera.with_target(camera.target().sub(delta.scale(1 / camera.zoom())))
 
 ## Scroll by a fixed number of screen pixels a notch, whatever the zoom, so the
 ## wheel moves the page rather than the world.
 scroll_pixels = 110.F32
 
-scroll_by : Camera.Camera2D, F32 -> Camera.Camera2D
+scroll_by : Camera.Camera2D, F32 -> Try(Camera.Camera2D, [NonFiniteCamera])
 scroll_by = |camera, notches|
 	if notches == 0 {
-		camera
+		Ok(camera)
 	} else {
 		camera.with_target({ x: camera.target().x, y: camera.target().y - notches * scroll_pixels / camera.zoom() })
 	}
@@ -1709,7 +1708,7 @@ init! = App.init_for_args(
 sprite_of : Model -> Draw.Texture
 sprite_of = |model| model.glow.texture()
 
-update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64), NonFiniteCamera, ZeroZoom])
 update! = |model, input, _io| {
 	update_zone = Trace.begin!("update live plot")
 	# 1. Fold this cycle's completions in. Each one ends a task this update
@@ -1751,8 +1750,15 @@ update! = |model, input, _io| {
 	# 4. The view is pure state too, so a headless run scrolls the same way an
 	#    interactive one does.
 	view_zone = Trace.begin!("update plot view")
-	viewed = look(parsed, input)
+	view_result = look(parsed, input)
 	Trace.end!(view_zone)
+	viewed = match view_result {
+		Ok(view) => view
+		Err(error) => {
+			Trace.end!(update_zone)
+			return Err(error)
+		}
+	}
 
 	# 5. Ask for a file back if the view has scrolled onto a lane whose points
 	#    were dropped. At most one of these is outstanding.
@@ -1847,7 +1853,7 @@ receive = |model, message|
 	}
 
 ## Advance the camera, the clocks and the throughput samples.
-look : Model, App.Input(Msg) -> Model
+look : Model, App.Input(Msg) -> Try(Model, [NonFiniteCamera, ZeroZoom])
 look = |model, input| {
 	devices = input.devices
 	screen = { x: I32.to_f32(input.window.size.width), y: I32.to_f32(input.window.size.height) }
@@ -1874,14 +1880,16 @@ look = |model, input| {
 
 	# Re-centring on every cycle is what makes a resize keep the same world
 	# point in the middle of the plot rather than sliding it.
-	base = model.camera.with_offset(area.center())
-	zoomed = if zooming {
-		zoom_at(base, Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }, wheel)
-	} else {
-		scroll_by(base, wheel)
-	}
+	base = model.camera.with_offset(area.center())?
+	zoomed = (
+		if zooming {
+			zoom_at(base, Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }, wheel)
+		} else {
+			scroll_by(base, wheel)
+		}
+	)?
 	panned = if dragging {
-		pan(zoomed, Math.Vec2.{ x: devices.mouse.delta_x, y: devices.mouse.delta_y })
+		pan(zoomed, Math.Vec2.{ x: devices.mouse.delta_x, y: devices.mouse.delta_y })?
 	} else {
 		zoomed
 	}
@@ -1890,11 +1898,11 @@ look = |model, input| {
 		if model.entrance < 1 {
 			# The opening move. The camera is the fitted one seen slightly too
 			# close, easing back, and pinned to the top of the strip.
-			camera_at(area, fitted * Math.lerp({ from: 0.87, to: 1, amount: ease_out(opened) }), clamp_scroll(0, model.lanes, area, fitted))
+			camera_at(area, fitted * Math.lerp({ from: 0.87, to: 1, amount: ease_out(opened) }), clamp_scroll(0, model.lanes, area, fitted))?
 		} else if following {
-			camera_at(area, panned.zoom(), follow_scroll(model.lanes, area, panned.zoom()))
+			camera_at(area, panned.zoom(), follow_scroll(model.lanes, area, panned.zoom()))?
 		} else {
-			panned.with_target({ x: panned.target().x, y: clamp_scroll(panned.target().y, model.lanes, area, panned.zoom()) })
+			panned.with_target({ x: panned.target().x, y: clamp_scroll(panned.target().y, model.lanes, area, panned.zoom()) })?
 		}
 
 	mode = if devices.is_key_pressed(KeyN) {
@@ -1926,9 +1934,9 @@ look = |model, input| {
 	# The two things that move points rather than the view. Both are rare, and
 	# checking for them is what keeps them off the frame's critical path.
 	if mode != model.x_mode or dot_step_of(settled.zoom()) != model.dot_step {
-		relayout(next)
+		Ok(relayout(next))
 	} else {
-		next
+		Ok(next)
 	}
 }
 
@@ -3283,8 +3291,14 @@ expect {
 	area = plot_area(screen)
 	zoom = fit_zoom(screen)
 	lanes = List.repeat(empty_lane, 500)
-	window = visible_lanes(camera_at(area, zoom, follow_scroll(lanes, area, zoom)), area, lanes)
-	List.len(lane_indices(window).iter().collect()) < 40 and window.last == List.len(lanes) - 1
+	window = visible_lanes(camera_at(area, zoom, follow_scroll(lanes, area, zoom))?, area, lanes)
+	actual =
+		\\fewer than forty lanes: ${Str.inspect(List.len(lane_indices(window).iter().collect()) < 40)}
+		\\ends at the latest lane: ${Str.inspect(window.last == List.len(lanes) - 1)}
+	expected =
+		\\fewer than forty lanes: True
+		\\ends at the latest lane: True
+	actual == expected
 }
 
 ## A window never names a lane that does not exist, however far the view has
@@ -3293,8 +3307,14 @@ expect {
 	screen = { x: 1240, y: 860 }
 	area = plot_area(screen)
 	lanes = List.repeat(empty_lane, 3)
-	window = visible_lanes(camera_at(area, min_zoom, 0), area, lanes)
-	window.last < List.len(lanes) and window.first <= window.last
+	window = visible_lanes(camera_at(area, min_zoom, 0)?, area, lanes)
+	actual =
+		\\last lane in range: ${Str.inspect(window.last < List.len(lanes))}
+		\\ordered bounds: ${Str.inspect(window.first <= window.last)}
+	expected =
+		\\last lane in range: True
+		\\ordered bounds: True
+	actual == expected
 }
 
 expect lane_indices({ first: 2, last: 5 }).iter().collect() == [2, 3, 4, 5]
@@ -3305,45 +3325,62 @@ expect lane_indices({ first: 5, last: 4 }).iter().collect() == []
 ## the only thing zoom-at-cursor has to get right.
 expect {
 	area = plot_area({ x: 1240, y: 860 })
-	camera = camera_at(area, fit_zoom({ x: 1240, y: 860 }), 400)
+	camera = camera_at(area, fit_zoom({ x: 1240, y: 860 }), 400)?
 	pointer = { x: 700, y: 500 }
 	before = camera.screen_to_world(pointer)
-	after = zoom_at(camera, pointer, 3).screen_to_world(pointer)
-	F32.abs(after.x - before.x) < 0.01 and F32.abs(after.y - before.y) < 0.01
+	after = (zoom_at(camera, pointer, 3)?).screen_to_world(pointer)
+	actual =
+		\\x stays under pointer: ${Str.inspect(F32.abs(after.x - before.x) < 0.01)}
+		\\y stays under pointer: ${Str.inspect(F32.abs(after.y - before.y) < 0.01)}
+	expected =
+		\\x stays under pointer: True
+		\\y stays under pointer: True
+	actual == expected
 }
 
 ## Zoom stays inside its limits however hard the wheel is spun.
-expect zoom_at(test_camera(test_screen), { x: 700, y: 500 }, 400).zoom() <= max_zoom
-expect zoom_at(test_camera(test_screen), { x: 700, y: 500 }, 0 - 400).zoom() >= min_zoom
-expect zoom_at(test_camera(test_screen), { x: 700, y: 500 }, 0).zoom() == test_camera(test_screen).zoom()
+expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 400)?).zoom() <= max_zoom
+
+## Fast reverse scrolling respects the minimum zoom.
+expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 0 - 400)?).zoom() >= min_zoom
+
+## An idle wheel preserves the zoom.
+expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 0)?).zoom() == (test_camera(test_screen)?).zoom()
 
 ## A wheel notch moves the page by the same number of pixels at any zoom, which
 ## is what makes it a scroll rather than a move through the world.
 expect {
-	close = test_camera(test_screen).with_zoom(4)
-	far = test_camera(test_screen).with_zoom(0.5)
-	near_delta = (close.target().y - scroll_by(close, 1).target().y) * 4
-	far_delta = (far.target().y - scroll_by(far, 1).target().y) * 0.5
-	F32.abs(near_delta - far_delta) < 0.001 and F32.abs(near_delta - scroll_pixels) < 0.001
+	close = (test_camera(test_screen)?).with_zoom(4)?
+	far = (test_camera(test_screen)?).with_zoom(0.5)?
+	near_delta = (close.target().y - (scroll_by(close, 1)?).target().y) * 4
+	far_delta = (far.target().y - (scroll_by(far, 1)?).target().y) * 0.5
+	actual =
+		\\same distance at both zooms: ${Str.inspect(F32.abs(near_delta - far_delta) < 0.001)}
+		\\uses the configured distance: ${Str.inspect(F32.abs(near_delta - scroll_pixels) < 0.001)}
+	expected =
+		\\same distance at both zooms: True
+		\\uses the configured distance: True
+	actual == expected
 }
 
-expect scroll_by(test_camera(test_screen), 0).target() == test_camera(test_screen).target()
+## An idle wheel preserves the camera target.
+expect (scroll_by(test_camera(test_screen)?, 0)?).target() == (test_camera(test_screen)?).target()
 
 ## Scrolling never moves the view sideways.
-expect scroll_by(test_camera(test_screen), 3).target().x == test_camera(test_screen).target().x
+expect (scroll_by(test_camera(test_screen)?, 3)?).target().x == (test_camera(test_screen)?).target().x
 
 ## Dragging right moves the world right, which means the target moves left, by
 ## the screen distance divided by the zoom.
 expect {
-	camera = test_camera(test_screen).with_zoom(2)
-	moved = pan(camera, { x: 20, y: 0 })
+	camera = (test_camera(test_screen)?).with_zoom(2)?
+	moved = pan(camera, { x: 20, y: 0 })?
 	F32.abs(moved.target().x - (camera.target().x - 10)) < 0.001
 }
 
 test_screen : Math.Vec2
 test_screen = { x: 1240, y: 860 }
 
-test_camera : Math.Vec2 -> Camera.Camera2D
+test_camera : Math.Vec2 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
 test_camera = |screen| {
 	area = plot_area(screen)
 	zoom = fit_zoom(screen)

@@ -90,6 +90,20 @@ Escape to quit.
 |`key_up` and `button_up` |`!input.devices.is_key_down(key)` and `!mouse.is_button_down(button)` |Gamepad views also support negating `is_button_down(button)`.
 |`Mouse.position(mouse)`, `Mouse.delta(mouse)`, and `Mouse.wheel_delta(mouse)` |`mouse.position()`, `mouse.delta()`, and `mouse.wheel_delta()` |Use the methods on the mouse snapshot.
 |`Gamepad.lookup(snapshot, id)` and static button, axis, and stick queries |`input.devices.gamepad(id)` and methods on the returned `Connected(pad)` view |Handle `Disconnected` before using the sampled gamepad state.
+|`Sqlite.Db` and `Sqlite.Stmt` |`Sqlite.Database` and `Sqlite.Statement` |Use the full handle names.
+|`db.exec_script!(sql)` |`db.execute_script!(sql)` |Use the full effect name.
+|`Sqlite.ErrCode` and `SqliteErr(code, message)` |`Sqlite.ErrorCode` and `SqliteError(code, message)` |These describe an error from SQLite itself.
+|SQLite type names ending in `Err` |Use `OpenError`, `PrepareError`, `QueryError`, `ExecuteError`, `ExactlyOneError`, or `DecodeError`. |Use the full error type names.
+|`open!(dir, path)`, `open_with!`, `open_configured!`, and `Sqlite.Config` or `Sqlite.default_config` |Pass `{ path, ... }` to `io.sqlite().open!(dir, options)`. |The options record fills each omitted setting with its default.
+|`open_read!(dir, path)` and `open_read_with!` |Pass `{ path, ... }` to `io.sqlite().open_read!(dir, options)`. |The service selects read-only mode for this directory handle.
+|`open_memory!()` and `open_memory_with!` |Use `io.sqlite().open_memory!(options)` with `{}` for the defaults. |All in-memory options go through one method.
+|`Sqlite.Row.for_tests(names, values)` or direct `Row` construction |`Sqlite.Row.from_columns([{ name, value }])` |Keep the name and value together for every column.
+|`row.integer(name)` |`row.i64(name)` |Use the accessor for the integer width.
+|`NotNull(value)` from a nullable SQLite accessor |Match `String`, `Bytes`, `Real`, or `Integer` as appropriate. |Nullable accessors use the same value tags as a row.
+|Platform saturation reported as `SqliteErr(Busy, _)` |Handle `WorkerPoolFull`. |SQLite `Busy` still describes a database lock.
+|`SqliteErr(OutOfRange, _)` for an invalid option or parameter name |Handle `LimitExceedsMax({ requested, max })` or `UnknownParameter(name)`. |The error identifies the rejected input.
+|`SqliteErr(Misuse, _)` from a stub handle |Handle `PermissionDenied`. |Stub handles grant no authority.
+|Lossy UTF-8 in SQLite query results |Handle `TextNotUtf8({ row, column })` or `ColumnNameNotUtf8(column)`. |Malformed text or names fail the query with the offending position.
 |`Time.now!()` returning a timestamp |`Time.now!()` returning `Try` |Handle an invalid nanosecond reading from the host.
 |`Timestamp.difference_nanos(from, to)` |`Timestamp.difference_nanos({ from, to })` |Name both ends of the signed difference.
 |`Err(InvalidNanosecond)` from `Timestamp.from_parts` |`Err(InvalidNanosecond(value))` |Read the invalid fractional second in nanoseconds.

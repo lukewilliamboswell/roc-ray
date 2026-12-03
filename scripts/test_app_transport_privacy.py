@@ -86,7 +86,7 @@ CASES = (
     ),
     (
         ROOT / "test" / "compile_fail" / "sqlite_db_manufacture.roc",
-        ("cannot use opaque nominal type", "instance of Sqlite.Db"),
+        ("cannot use opaque nominal type", "instance of Sqlite.Database"),
     ),
     (
         ROOT / "test" / "compile_fail" / "udp_socket_manufacture.roc",

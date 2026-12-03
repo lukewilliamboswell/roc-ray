@@ -29,14 +29,19 @@ init! = App.init({ title: "sqlite", permissions: [Directory("probe_out", ReadWri
 ## A correct run scores every bit. Any property that does not hold subtracts
 ## its own bit, so the exit code says which property went wrong.
 expected_score : U64
-expected_score = 8191
+expected_score = 65535
 
 score : Bool, U64 -> U64
 score = |held, bit| if (held) bit else 0
 
+## Award a bit for a property that held.
 expect score(Bool.True, 8) == 8
+
+## An unmet property contributes no bit.
 expect score(Bool.False, 8) == 0
-expect 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 + 2048 + 4096 == expected_score
+
+## The expected score includes every property bit.
+expect 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 + 2048 + 4096 + 8192 + 16384 + 32768 == expected_score
 
 ## Text with a NUL-unsafe shape on purpose: a binding that went through a C
 ## string would truncate at the newline-free tail, and a length-confused one
@@ -64,12 +69,12 @@ check! = |io| {
 		}
 
 	db =
-		match io.sqlite().open!(out, "probe.db") {
+		match io.sqlite().open!(out, { path: "probe.db" }) {
 			Ok(opened) => opened
 			Err(_) => return Checked(0)
 		}
 
-	match db.exec_script!(schema) {
+	match db.execute_script!(schema) {
 		Ok({}) => {}
 		Err(_) => return Checked(0)
 	}
@@ -136,34 +141,34 @@ check! = |io| {
 	# A database path is confined like any other: one that would leave the
 	# handle is refused as `PathInvalid` before SQLite sees it.
 	escaped =
-		match io.sqlite().open!(out, "../escaped.db") {
+		match io.sqlite().open!(out, { path: "../escaped.db" }) {
 			Err(PathInvalid) => 2048
 			_ => 0
 		}
 
-	Checked(changed + rowid + read_back + names + missing + reused + escaped + error_paths!(db) + score(open_options!(io.sqlite(), out), 4096))
+	Checked(changed + rowid + read_back + names + missing + reused + escaped + error_paths!(db) + score(open_options!(io.sqlite(), out), 4096) + boundary_errors!(io.sqlite(), db))
 }
 
 ## Check shared limits across each authority and the read-only open mode.
 open_options! : Sqlite.Service, Files.Dir => Bool
 open_options! = |sqlite, out| {
 	writable =
-		match sqlite.open_configured!(out, { path: "probe.db", max_result_bytes: 0 }) {
+		match sqlite.open!(out, { path: "probe.db", max_result_bytes: 0 }) {
 			Ok(db) => db.query!("SELECT 'x' AS payload", []) == Err(ResultTooLarge)
 			Err(_) => Bool.False
 		}
 	read_only =
-		match sqlite.open_read_with!(out.read_only(), { path: "probe.db", busy_timeout_ms: 0, max_result_bytes: 1 }) {
+		match sqlite.open_read!(out.read_only(), { path: "probe.db", busy_timeout_ms: 0, max_result_bytes: 1 }) {
 			Ok(db) =>
 				db.query!("SELECT 'xx' AS payload", []) == Err(ResultTooLarge)
 					and match db.execute!("DELETE FROM kinds", []) {
-						Err(SqliteErr(ReadOnly, _)) => Bool.True
+						Err(SqliteError(ReadOnly, _)) => Bool.True
 						_ => Bool.False
 					}
 			Err(_) => Bool.False
 		}
 	memory =
-		match sqlite.open_memory_with!({ max_result_bytes: 0 }) {
+		match sqlite.open_memory!({ max_result_bytes: 0 }) {
 			Ok(db) =>
 				db.query!("SELECT '' AS empty, x'' AS empty_blob, 1 AS number", []).is_ok()
 					and db.query!("SELECT x'00' AS payload", []) == Err(ResultTooLarge)
@@ -173,7 +178,7 @@ open_options! = |sqlite, out| {
 }
 
 ## The failures an app is most likely to meet, each as its own typed outcome.
-error_paths! : Sqlite.Db => U64
+error_paths! : Sqlite.Database => U64
 error_paths! = |db| {
 	# A SELECT handed to execute! has nowhere to put its rows.
 	wrong_call =
@@ -189,13 +194,13 @@ error_paths! = |db| {
 
 	constrained =
 		match (insert_name!("only"), insert_name!("only")) {
-			(Ok(_), Err(SqliteErr(Constraint, _))) => Bool.True
+			(Ok(_), Err(SqliteError(Constraint, _))) => Bool.True
 			_ => Bool.False
 		}
 
 	syntax =
 		match db.query!("SELEKT nope", []) {
-			Err(SqliteErr(Error, _)) => Bool.True
+			Err(SqliteError(Error, _)) => Bool.True
 			_ => Bool.False
 		}
 
@@ -211,13 +216,12 @@ error_paths! = |db| {
 			_ => Bool.False
 		}
 
-	# A released handle answers Misuse rather than reaching host memory.
-	stub = Sqlite.Db.stub
-	stubbed =
-		match stub.query!("SELECT 1", []) {
-			Err(SqliteErr(Misuse, _)) => Bool.True
-			_ => Bool.False
-		}
+	# The test stub supplies no database authority.
+	stub = Sqlite.Database.stub
+	stubbed = match (stub.query!("SELECT 1", []), Sqlite.Statement.stub.query!([])) {
+		(Err(PermissionDenied), Err(PermissionDenied)) => Bool.True
+		_ => Bool.False
+	}
 
 	# A query string holding two statements is refused, not half run.
 	multiple =
@@ -230,7 +234,7 @@ error_paths! = |db| {
 	# second file.
 	attached =
 		match db.execute!("ATTACH DATABASE 'other.db' AS other", []) {
-			Err(SqliteErr(_, _)) => Bool.True
+			Err(SqliteError(_, _)) => Bool.True
 			_ => Bool.False
 		}
 
@@ -238,6 +242,26 @@ error_paths! = |db| {
 		wrong_call and constrained and syntax and no_rows and too_many and stubbed and multiple and attached,
 		1024,
 	)
+}
+
+## Exercise tagged failures that cross the native result boundary.
+boundary_errors! : Sqlite.Service, Sqlite.Database => U64
+boundary_errors! = |sqlite, db| {
+	bad_text = db.query!("SELECT 1, 'ok' UNION ALL SELECT 2, CAST(x'ff' AS TEXT)", [])
+	unknown = db.query!("SELECT :known", [{ name: ":misspelled", value: Integer(1) }])
+	max_payload = 64 * 1024 * 1024
+	max_busy_timeout_ms = 2_147_483_647
+	payload = sqlite.open_memory!({ max_result_bytes: max_payload + 1 })
+	busy = sqlite.open_memory!({ busy_timeout_ms: max_busy_timeout_ms + 1 })
+	limits = match (payload, busy) {
+		(Err(LimitExceedsMax(payload_limit)), Err(LimitExceedsMax(busy_limit))) =>
+			payload_limit == { requested: max_payload + 1, max: max_payload }
+				and busy_limit == { requested: max_busy_timeout_ms + 1, max: max_busy_timeout_ms }
+		_ => Bool.False
+	}
+	score(bad_text == Err(TextNotUtf8({ row: 1, column: 1 })), 8192)
+		+ score(unknown == Err(UnknownParameter(":misspelled")), 16384)
+		+ score(limits, 32768)
 }
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])

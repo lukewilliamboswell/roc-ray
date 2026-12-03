@@ -8,13 +8,13 @@ import rr.Draw
 import rr.Sqlite
 
 Model : {
-	db : Sqlite.Db,
+	db : Sqlite.Database,
 }
 
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init({}, |io| Ok({ db: Sqlite.Db.(Box.box(0)) }))
+init! = App.init({}, |_io| Ok({ db: Sqlite.Database.(Box.box(0)) }))
 
 Msg : []
 

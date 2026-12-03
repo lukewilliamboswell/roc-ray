@@ -24,8 +24,8 @@ import rr.Time
 ## drawing resources, and animation time. Keeping the last confirmed rows here
 ## ensures the screen changes only after the database task reports its result.
 Model : {
-	db : Sqlite.Db,
-	insert : Sqlite.Stmt,
+	db : Sqlite.Database,
+	insert : Sqlite.Statement,
 	rows : List(Entry),
 	status : Status,
 	pending : Bool,
@@ -95,12 +95,12 @@ init! = App.init(
 
 		# A store that will not open is shown rather than fatal: the stub
 		# handles keep the model well-formed, every later call through them
-		# answers `Misuse`, and the status line says what went wrong.
+		# answers `PermissionDenied`, and the status line says what went wrong.
 		match open_board!(io) {
 			Err(reason) =>
 				Ok({
-					db: Sqlite.Db.stub,
-					insert: Sqlite.Stmt.stub,
+					db: Sqlite.Database.stub,
+					insert: Sqlite.Statement.stub,
 					rows: [],
 					status: Failed(reason),
 					pending: Bool.False,
@@ -130,11 +130,11 @@ init! = App.init(
 )
 
 ## Open the store and read the first board. Waits, which `init!` permits.
-open_board! : App.Io => Try({ db : Sqlite.Db, insert : Sqlite.Stmt, rows : List(Entry) }, Str)
+open_board! : App.Io => Try({ db : Sqlite.Database, insert : Sqlite.Statement, rows : List(Entry) }, Str)
 open_board! = |io| {
 	data = io.files().app_data!() ? |_| "the app's data directory could not be opened"
-	db = io.sqlite().open!(data, db_name) ? |err| describe(err)
-	db.exec_script!(schema) ? |err| describe(err)
+	db = io.sqlite().open!(data, { path: db_name }) ? |err| describe(err)
+	db.execute_script!(schema) ? |err| describe(err)
 	insert = db.prepare!(insert_run) ? |err| describe(err)
 	rows = read_board!(db)?
 	Ok({ db, insert, rows })
@@ -143,7 +143,7 @@ open_board! = |io| {
 ## Read the board and decode it into the app's own rows.
 ##
 ## Waits, so it is only ever reached from `init!` or from inside a task.
-read_board! : Sqlite.Db => Try(List(Entry), Str)
+read_board! : Sqlite.Database => Try(List(Entry), Str)
 read_board! = |db| {
 	rows = db.query!(top_ten, []) ? |err| describe(err)
 	Ok(List.map(rows, decode_entry))
@@ -154,7 +154,7 @@ read_board! = |db| {
 ## A column that is missing or holds the wrong type falls back rather than
 ## failing the whole read: this board would rather show nine rows and a zero
 ## than nothing at all. An app that must not paper over a schema change should
-## propagate the `DecodeErr` instead.
+## propagate the `DecodeError` instead.
 decode_entry : Sqlite.Row -> Entry
 decode_entry = |row| {
 	name: or_else_str(Sqlite.Row.str(row, "name"), "?"),
@@ -193,7 +193,7 @@ or_else_i64 = |result, fallback|
 ## Write and read inside one closure, so the message carries the board as it is
 ## after the write. Two separate tasks could answer out of order and leave the
 ## model showing a board that never existed.
-record_run! : Sqlite.Db, Sqlite.Stmt, Str, I64 => Msg
+record_run! : Sqlite.Database, Sqlite.Statement, Str, I64 => Msg
 record_run! = |db, insert, name, score| {
 	# The clock is read here rather than in `update!`, so the row is stamped
 	# with the instant the write happened. `Time.now!` does not wait, so it
@@ -210,7 +210,7 @@ record_run! = |db, insert, name, score| {
 		])
 
 	match written {
-		Err(SqliteErr(Constraint, _)) =>
+		Err(SqliteError(Constraint, _)) =>
 		# `name` is UNIQUE, so a repeat is an ordinary outcome to report
 		# rather than a failure to recover from.
 			Failed("${name} already has a run")
@@ -229,7 +229,7 @@ record_run! = |db, insert, name, score| {
 ## answers with what the table now holds, so an app that shows an empty board
 ## is showing one the database agrees is empty. A one-shot `execute!` serves
 ## here because the statement runs rarely and has nothing to bind.
-reset_board! : Sqlite.Db => Msg
+reset_board! : Sqlite.Database => Msg
 reset_board! = |db| {
 	match db.execute!(clear_runs, []) {
 		Err(err) => Failed(describe(err))
@@ -251,16 +251,16 @@ epoch_seconds = |at|
 
 ## Turn any of this module's errors into a line worth putting on screen.
 ##
-## `SqliteErr` is the only one carrying detail the database chose, so it is the
+## `SqliteError` is the only one carrying detail the database chose, so it is the
 ## only one that gets the code spelled out.
 ##
 ## The union stays open, so the one function serves every call that can fail
 ## here -- `open!`, `prepare!`, `query!`, and `execute!` each add refusals of
 ## their own that this catch-all covers.
-describe : [SqliteErr(Sqlite.ErrCode, Str), ..] -> Str
+describe : [SqliteError(Sqlite.ErrorCode, Str), ..] -> Str
 describe = |err|
 	match err {
-		SqliteErr(code, message) => "${Sqlite.errcode_to_str(code)} (${message})"
+		SqliteError(code, message) => "${Sqlite.errcode_to_str(code)} (${message})"
 		_ => "the platform refused the query"
 	}
 
@@ -486,8 +486,8 @@ test_entry = { name: "ada", score: 10, played_at: to_timestamp(1) }
 ## can be exercised without a database.
 test_model : Model
 test_model = {
-	db: Sqlite.Db.stub,
-	insert: Sqlite.Stmt.stub,
+	db: Sqlite.Database.stub,
+	insert: Sqlite.Statement.stub,
 	rows: [],
 	status: Ready,
 	pending: Bool.False,

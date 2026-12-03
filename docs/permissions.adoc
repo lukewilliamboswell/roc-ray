@@ -240,7 +240,7 @@ A declaration is malformed::
 
 A declaration is not what your code uses to access something. It decides what
 the host will give your app, and what the host gives is a _capability_: a
-value such as a `Files.Dir` handle or a `Sqlite.Db` that code cannot make for
+value such as a `Files.Dir` handle or a `Sqlite.Database` that code cannot make for
 itself. `Directory("assets", ReadOnly)` lets `open_dir_read!("assets")` return
 a `Files.ReadDir`. From then on, only code you pass that handle to can read
 those files.

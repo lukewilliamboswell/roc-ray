@@ -3753,6 +3753,58 @@ comptime {
     }
 }
 
+/// Element type for __AnonStruct_7bc837ceda5966b4
+pub const __AnonStruct_7bc837ceda5966b4 = if (@sizeOf(usize) == 4) extern struct {
+    authority: u64,
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    target: InMemoryOrOnDisk,
+    mode: ReadOnlyOrReadWriteOrReadWriteCreate,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.target.decref(roc_host);
+        value.mode.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.target.incref(amount);
+        value.mode.incref(amount);
+    }
+} else extern struct {
+    authority: u64,
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    target: InMemoryOrOnDisk,
+    mode: ReadOnlyOrReadWriteOrReadWriteCreate,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.target.decref(roc_host);
+        value.mode.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.target.incref(amount);
+        value.mode.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_7bc837ceda5966b4) != 120) @compileError("__AnonStruct_7bc837ceda5966b4 size mismatch");
+        if (@alignOf(__AnonStruct_7bc837ceda5966b4) != 8) @compileError("__AnonStruct_7bc837ceda5966b4 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_7bc837ceda5966b4) != 88) @compileError("__AnonStruct_7bc837ceda5966b4 size mismatch");
+        if (@alignOf(__AnonStruct_7bc837ceda5966b4) != 8) @compileError("__AnonStruct_7bc837ceda5966b4 alignment mismatch");
+    }
+}
+
 /// Element type for __AnonStruct_40f46e51507c4901
 pub const __AnonStruct_40f46e51507c4901 = if (@sizeOf(usize) == 4) extern struct {
     dir: ResourceDir,
@@ -3799,11 +3851,10 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_f66cdf2b6ec697ff
-pub const __AnonStruct_f66cdf2b6ec697ff = if (@sizeOf(usize) == 4) extern struct {
-    busy_timeout_ms: u64,
-    max_result_bytes: u64,
-    mode: u8,
+/// Element type for __AnonStruct_3c045d25c91603a8
+pub const __AnonStruct_3c045d25c91603a8 = if (@sizeOf(usize) == 4) extern struct {
+    column: u64,
+    row: u64,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -3818,9 +3869,8 @@ pub const __AnonStruct_f66cdf2b6ec697ff = if (@sizeOf(usize) == 4) extern struct
         _ = amount;
     }
 } else extern struct {
-    busy_timeout_ms: u64,
-    max_result_bytes: u64,
-    mode: u8,
+    column: u64,
+    row: u64,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -3838,30 +3888,27 @@ pub const __AnonStruct_f66cdf2b6ec697ff = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_f66cdf2b6ec697ff) != 24) @compileError("__AnonStruct_f66cdf2b6ec697ff size mismatch");
-        if (@alignOf(__AnonStruct_f66cdf2b6ec697ff) != 8) @compileError("__AnonStruct_f66cdf2b6ec697ff alignment mismatch");
+        if (@sizeOf(__AnonStruct_3c045d25c91603a8) != 16) @compileError("__AnonStruct_3c045d25c91603a8 size mismatch");
+        if (@alignOf(__AnonStruct_3c045d25c91603a8) != 8) @compileError("__AnonStruct_3c045d25c91603a8 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_f66cdf2b6ec697ff) != 24) @compileError("__AnonStruct_f66cdf2b6ec697ff size mismatch");
-        if (@alignOf(__AnonStruct_f66cdf2b6ec697ff) != 8) @compileError("__AnonStruct_f66cdf2b6ec697ff alignment mismatch");
+        if (@sizeOf(__AnonStruct_3c045d25c91603a8) != 16) @compileError("__AnonStruct_3c045d25c91603a8 size mismatch");
+        if (@alignOf(__AnonStruct_3c045d25c91603a8) != 8) @compileError("__AnonStruct_3c045d25c91603a8 alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_566a76c01f44ee92
-pub const __AnonStruct_566a76c01f44ee92 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_c9df5a504e8324c3
+pub const __AnonStruct_c9df5a504e8324c3 = if (@sizeOf(usize) == 4) extern struct {
     changes: i64,
     last_insert_rowid: i64,
-    ncols: u64,
     row_count: u64,
-    cells: RocListWith(__AnonStruct_3a90da783672cf8d, false),
-    names: RocListWith(u8, false),
-    payload: RocListWith(u8, false),
+    cells: RocList(BytesOrIntegerOrNullOrRealOrString),
+    names: RocList(RocStr),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.cells.decref(roc_host);
-        value.names.decref(roc_host);
-        value.payload.decref(roc_host);
+        decrefListOfBytesOrIntegerOrNullOrRealOrString(value.cells, roc_host);
+        decrefListOfStr(value.names, roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -3869,22 +3916,18 @@ pub const __AnonStruct_566a76c01f44ee92 = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.cells.incref(amount);
         value.names.incref(amount);
-        value.payload.incref(amount);
     }
 } else extern struct {
     changes: i64,
     last_insert_rowid: i64,
-    ncols: u64,
     row_count: u64,
-    cells: RocListWith(__AnonStruct_3a90da783672cf8d, false),
-    names: RocListWith(u8, false),
-    payload: RocListWith(u8, false),
+    cells: RocList(BytesOrIntegerOrNullOrRealOrString),
+    names: RocList(RocStr),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.cells.decref(roc_host);
-        value.names.decref(roc_host);
-        value.payload.decref(roc_host);
+        decrefListOfBytesOrIntegerOrNullOrRealOrString(value.cells, roc_host);
+        decrefListOfStr(value.names, roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -3892,128 +3935,63 @@ pub const __AnonStruct_566a76c01f44ee92 = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.cells.incref(amount);
         value.names.incref(amount);
-        value.payload.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_566a76c01f44ee92) != 104) @compileError("__AnonStruct_566a76c01f44ee92 size mismatch");
-        if (@alignOf(__AnonStruct_566a76c01f44ee92) != 8) @compileError("__AnonStruct_566a76c01f44ee92 alignment mismatch");
+        if (@sizeOf(__AnonStruct_c9df5a504e8324c3) != 72) @compileError("__AnonStruct_c9df5a504e8324c3 size mismatch");
+        if (@alignOf(__AnonStruct_c9df5a504e8324c3) != 8) @compileError("__AnonStruct_c9df5a504e8324c3 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_566a76c01f44ee92) != 72) @compileError("__AnonStruct_566a76c01f44ee92 size mismatch");
-        if (@alignOf(__AnonStruct_566a76c01f44ee92) != 8) @compileError("__AnonStruct_566a76c01f44ee92 alignment mismatch");
+        if (@sizeOf(__AnonStruct_c9df5a504e8324c3) != 48) @compileError("__AnonStruct_c9df5a504e8324c3 size mismatch");
+        if (@alignOf(__AnonStruct_c9df5a504e8324c3) != 8) @compileError("__AnonStruct_c9df5a504e8324c3 alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_3a90da783672cf8d
-pub const __AnonStruct_3a90da783672cf8d = if (@sizeOf(usize) == 4) extern struct {
-    integer: i64,
-    len: u64,
-    real: f64,
-    start: u64,
-    kind: u8,
+/// Element type for __AnonStruct_2782504baf739389
+pub const __AnonStruct_2782504baf739389 = if (@sizeOf(usize) == 4) extern struct {
+    value: BytesOrIntegerOrNullOrRealOrString,
+    name: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.value.decref(roc_host);
+        value.name.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.value.incref(amount);
+        value.name.incref(amount);
     }
 } else extern struct {
-    integer: i64,
-    len: u64,
-    real: f64,
-    start: u64,
-    kind: u8,
+    value: BytesOrIntegerOrNullOrRealOrString,
+    name: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.value.decref(roc_host);
+        value.name.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.value.incref(amount);
+        value.name.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_3a90da783672cf8d) != 40) @compileError("__AnonStruct_3a90da783672cf8d size mismatch");
-        if (@alignOf(__AnonStruct_3a90da783672cf8d) != 8) @compileError("__AnonStruct_3a90da783672cf8d alignment mismatch");
+        if (@sizeOf(__AnonStruct_2782504baf739389) != 56) @compileError("__AnonStruct_2782504baf739389 size mismatch");
+        if (@alignOf(__AnonStruct_2782504baf739389) != 8) @compileError("__AnonStruct_2782504baf739389 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_3a90da783672cf8d) != 40) @compileError("__AnonStruct_3a90da783672cf8d size mismatch");
-        if (@alignOf(__AnonStruct_3a90da783672cf8d) != 8) @compileError("__AnonStruct_3a90da783672cf8d alignment mismatch");
-    }
-}
-
-/// Element type for __AnonStruct_90c9f98ccd96f8ce
-pub const __AnonStruct_90c9f98ccd96f8ce = if (@sizeOf(usize) == 4) extern struct {
-    integer: i64,
-    real: f64,
-    blob: RocListWith(u8, false),
-    name: RocStr,
-    text: RocStr,
-    kind: u8,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.blob.decref(roc_host);
-        value.name.decref(roc_host);
-        value.text.decref(roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.blob.incref(amount);
-        value.name.incref(amount);
-        value.text.incref(amount);
-    }
-} else extern struct {
-    integer: i64,
-    real: f64,
-    blob: RocListWith(u8, false),
-    name: RocStr,
-    text: RocStr,
-    kind: u8,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.blob.decref(roc_host);
-        value.name.decref(roc_host);
-        value.text.decref(roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.blob.incref(amount);
-        value.name.incref(amount);
-        value.text.incref(amount);
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_90c9f98ccd96f8ce) != 96) @compileError("__AnonStruct_90c9f98ccd96f8ce size mismatch");
-        if (@alignOf(__AnonStruct_90c9f98ccd96f8ce) != 8) @compileError("__AnonStruct_90c9f98ccd96f8ce alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_90c9f98ccd96f8ce) != 56) @compileError("__AnonStruct_90c9f98ccd96f8ce size mismatch");
-        if (@alignOf(__AnonStruct_90c9f98ccd96f8ce) != 8) @compileError("__AnonStruct_90c9f98ccd96f8ce alignment mismatch");
+        if (@sizeOf(__AnonStruct_2782504baf739389) != 32) @compileError("__AnonStruct_2782504baf739389 size mismatch");
+        if (@alignOf(__AnonStruct_2782504baf739389) != 8) @compileError("__AnonStruct_2782504baf739389 alignment mismatch");
     }
 }
 
@@ -6471,7 +6449,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType423,
+    min_size: AtLeastOrUnconstrainedType429,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6525,7 +6503,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType423,
+    min_size: AtLeastOrUnconstrainedType429,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -11536,7 +11514,7 @@ pub const HostSqlite_openResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostSqlite_openResultPayload = extern union {
-    err: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections,
+    err: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull,
     ok: *u64,
 };
 
@@ -11544,8 +11522,8 @@ pub const HostSqlite_openResultPayload = extern union {
 pub const HostSqlite_openResult = if (@sizeOf(usize) == 4) extern struct {
     payload: [32]u8 align(8),
     tag: HostSqlite_openResultTag,
-    pub fn payload_err(self: *const @This()) PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections {
-        const ptr: *const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull {
+        const ptr: *const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -11564,7 +11542,7 @@ pub const HostSqlite_openResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostSqlite_openResultPayload,
     tag: HostSqlite_openResultTag,
-    pub fn payload_err(self: *const @This()) PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections {
+    pub fn payload_err(self: *const @This()) LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull {
         return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -11594,66 +11572,106 @@ comptime {
     }
 }
 
-/// Tag discriminant for PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections.
-pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsTag = enum(u8) {
-    PathInvalid = 0,
-    PermissionDenied = 1,
-    SqliteErr = 2,
-    TooManyConnections = 3,
+/// Tag discriminant for LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull.
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullTag = enum(u8) {
+    LimitExceedsMax = 0,
+    PathInvalid = 1,
+    PermissionDenied = 2,
+    SqliteError = 3,
+    TooManyConnections = 4,
+    WorkerPoolFull = 5,
 };
 
-/// Payload union for PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections.
-pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsPayload = extern union {
+/// Payload union for LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull.
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullPayload = extern union {
+    limit_exceeds_max: __AnonStruct_fc642424773bfbcb,
     path_invalid: [0]u8,
     permission_denied: [0]u8,
-    sqlite_err: __AnonStruct_22cf486058afc711,
+    sqlite_error: __AnonStruct_22cf486058afc711,
     too_many_connections: [0]u8,
+    worker_pool_full: [0]u8,
 };
 
-/// Tag union: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections
-pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections = if (@sizeOf(usize) == 4) extern struct {
+/// Tag union: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull = if (@sizeOf(usize) == 4) extern struct {
     payload: [24]u8 align(8),
-    tag: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
+    tag: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullTag,
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        const ptr: *const __AnonStruct_fc642424773bfbcb = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
         const ptr: *const __AnonStruct_22cf486058afc711 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(self, roc_host);
+        decrefLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(self, amount);
+        increfLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(self, amount);
     }
 } else extern struct {
-    payload: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsPayload,
-    tag: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
-        return self.payload.sqlite_err;
+    payload: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullPayload,
+    tag: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullTag,
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        return self.payload.limit_exceeds_max;
+    }
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
+        return self.payload.sqlite_error;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(self, roc_host);
+        decrefLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(self, amount);
+        increfLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) != 40) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections size mismatch");
-        if (@alignOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) != 8) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections alignment mismatch");
-        if (@offsetOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections, "tag") != 32) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections tag offset mismatch");
+        if (@sizeOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull) != 40) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull size mismatch");
+        if (@alignOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull) != 8) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull, "tag") != 32) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) != 32) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections size mismatch");
-        if (@alignOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) != 8) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections alignment mismatch");
-        if (@offsetOf(PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections, "tag") != 24) @compileError("PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections tag offset mismatch");
+        if (@sizeOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull) != 32) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull size mismatch");
+        if (@alignOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull) != 8) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull, "tag") != 24) @compileError("LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull tag offset mismatch");
+    }
+}
+
+/// Tag union: ReadOnlyOrReadWriteOrReadWriteCreate
+pub const ReadOnlyOrReadWriteOrReadWriteCreate = enum(u8) {
+    read_only = 0,
+    read_write = 1,
+    read_write_create = 2,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ReadOnlyOrReadWriteOrReadWriteCreate) != 1) @compileError("ReadOnlyOrReadWriteOrReadWriteCreate size mismatch");
+        if (@alignOf(ReadOnlyOrReadWriteOrReadWriteCreate) != 1) @compileError("ReadOnlyOrReadWriteOrReadWriteCreate alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ReadOnlyOrReadWriteOrReadWriteCreate) != 1) @compileError("ReadOnlyOrReadWriteOrReadWriteCreate size mismatch");
+        if (@alignOf(ReadOnlyOrReadWriteOrReadWriteCreate) != 1) @compileError("ReadOnlyOrReadWriteOrReadWriteCreate alignment mismatch");
     }
 }
 
@@ -11724,16 +11742,16 @@ pub const HostSqlite_closeResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostSqlite_closeResultPayload = extern union {
-    err: __AnonStruct_22cf486058afc711,
+    err: PermissionDeniedOrSqliteErrorOrWorkerPoolFull,
     ok: [0]u8,
 };
 
 /// Tag union: Try
 pub const HostSqlite_closeResult = if (@sizeOf(usize) == 4) extern struct {
-    payload: [24]u8 align(8),
+    payload: [32]u8 align(8),
     tag: HostSqlite_closeResultTag,
-    pub fn payload_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
-        const ptr: *const __AnonStruct_22cf486058afc711 = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) PermissionDeniedOrSqliteErrorOrWorkerPoolFull {
+        const ptr: *const PermissionDeniedOrSqliteErrorOrWorkerPoolFull = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -11748,7 +11766,7 @@ pub const HostSqlite_closeResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostSqlite_closeResultPayload,
     tag: HostSqlite_closeResultTag,
-    pub fn payload_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
+    pub fn payload_err(self: *const @This()) PermissionDeniedOrSqliteErrorOrWorkerPoolFull {
         return self.payload.err;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -11764,14 +11782,75 @@ pub const HostSqlite_closeResult = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
+        if (@sizeOf(HostSqlite_closeResult) != 48) @compileError("HostSqlite_closeResult size mismatch");
+        if (@alignOf(HostSqlite_closeResult) != 8) @compileError("HostSqlite_closeResult alignment mismatch");
+        if (@offsetOf(HostSqlite_closeResult, "tag") != 40) @compileError("HostSqlite_closeResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
         if (@sizeOf(HostSqlite_closeResult) != 40) @compileError("HostSqlite_closeResult size mismatch");
         if (@alignOf(HostSqlite_closeResult) != 8) @compileError("HostSqlite_closeResult alignment mismatch");
         if (@offsetOf(HostSqlite_closeResult, "tag") != 32) @compileError("HostSqlite_closeResult tag offset mismatch");
     }
+}
+
+/// Tag discriminant for PermissionDeniedOrSqliteErrorOrWorkerPoolFull.
+pub const PermissionDeniedOrSqliteErrorOrWorkerPoolFullTag = enum(u8) {
+    PermissionDenied = 0,
+    SqliteError = 1,
+    WorkerPoolFull = 2,
+};
+
+/// Payload union for PermissionDeniedOrSqliteErrorOrWorkerPoolFull.
+pub const PermissionDeniedOrSqliteErrorOrWorkerPoolFullPayload = extern union {
+    permission_denied: [0]u8,
+    sqlite_error: __AnonStruct_22cf486058afc711,
+    worker_pool_full: [0]u8,
+};
+
+/// Tag union: PermissionDeniedOrSqliteErrorOrWorkerPoolFull
+pub const PermissionDeniedOrSqliteErrorOrWorkerPoolFull = if (@sizeOf(usize) == 4) extern struct {
+    payload: [24]u8 align(8),
+    tag: PermissionDeniedOrSqliteErrorOrWorkerPoolFullTag,
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
+        const ptr: *const __AnonStruct_22cf486058afc711 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefPermissionDeniedOrSqliteErrorOrWorkerPoolFull(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfPermissionDeniedOrSqliteErrorOrWorkerPoolFull(self, amount);
+    }
+} else extern struct {
+    payload: PermissionDeniedOrSqliteErrorOrWorkerPoolFullPayload,
+    tag: PermissionDeniedOrSqliteErrorOrWorkerPoolFullTag,
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
+        return self.payload.sqlite_error;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefPermissionDeniedOrSqliteErrorOrWorkerPoolFull(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfPermissionDeniedOrSqliteErrorOrWorkerPoolFull(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull) != 40) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull size mismatch");
+        if (@alignOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull) != 8) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull, "tag") != 32) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull tag offset mismatch");
+    }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostSqlite_closeResult) != 32) @compileError("HostSqlite_closeResult size mismatch");
-        if (@alignOf(HostSqlite_closeResult) != 8) @compileError("HostSqlite_closeResult alignment mismatch");
-        if (@offsetOf(HostSqlite_closeResult, "tag") != 24) @compileError("HostSqlite_closeResult tag offset mismatch");
+        if (@sizeOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull) != 32) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull size mismatch");
+        if (@alignOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull) != 8) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(PermissionDeniedOrSqliteErrorOrWorkerPoolFull, "tag") != 24) @compileError("PermissionDeniedOrSqliteErrorOrWorkerPoolFull tag offset mismatch");
     }
 }
 
@@ -11783,7 +11862,7 @@ pub const HostSqlite_prepareResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostSqlite_prepareResultPayload = extern union {
-    err: MultipleStatementsOrSqliteErrOrTooManyStatements,
+    err: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull,
     ok: *u64,
 };
 
@@ -11791,8 +11870,8 @@ pub const HostSqlite_prepareResultPayload = extern union {
 pub const HostSqlite_prepareResult = if (@sizeOf(usize) == 4) extern struct {
     payload: [32]u8 align(8),
     tag: HostSqlite_prepareResultTag,
-    pub fn payload_err(self: *const @This()) MultipleStatementsOrSqliteErrOrTooManyStatements {
-        const ptr: *const MultipleStatementsOrSqliteErrOrTooManyStatements = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull {
+        const ptr: *const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -11811,7 +11890,7 @@ pub const HostSqlite_prepareResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostSqlite_prepareResultPayload,
     tag: HostSqlite_prepareResultTag,
-    pub fn payload_err(self: *const @This()) MultipleStatementsOrSqliteErrOrTooManyStatements {
+    pub fn payload_err(self: *const @This()) MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull {
         return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -11841,64 +11920,68 @@ comptime {
     }
 }
 
-/// Tag discriminant for MultipleStatementsOrSqliteErrOrTooManyStatements.
-pub const MultipleStatementsOrSqliteErrOrTooManyStatementsTag = enum(u8) {
+/// Tag discriminant for MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull.
+pub const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullTag = enum(u8) {
     MultipleStatements = 0,
-    SqliteErr = 1,
-    TooManyStatements = 2,
+    PermissionDenied = 1,
+    SqliteError = 2,
+    TooManyStatements = 3,
+    WorkerPoolFull = 4,
 };
 
-/// Payload union for MultipleStatementsOrSqliteErrOrTooManyStatements.
-pub const MultipleStatementsOrSqliteErrOrTooManyStatementsPayload = extern union {
+/// Payload union for MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull.
+pub const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullPayload = extern union {
     multiple_statements: [0]u8,
-    sqlite_err: __AnonStruct_22cf486058afc711,
+    permission_denied: [0]u8,
+    sqlite_error: __AnonStruct_22cf486058afc711,
     too_many_statements: [0]u8,
+    worker_pool_full: [0]u8,
 };
 
-/// Tag union: MultipleStatementsOrSqliteErrOrTooManyStatements
-pub const MultipleStatementsOrSqliteErrOrTooManyStatements = if (@sizeOf(usize) == 4) extern struct {
+/// Tag union: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull
+pub const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull = if (@sizeOf(usize) == 4) extern struct {
     payload: [24]u8 align(8),
-    tag: MultipleStatementsOrSqliteErrOrTooManyStatementsTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
+    tag: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullTag,
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
         const ptr: *const __AnonStruct_22cf486058afc711 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefMultipleStatementsOrSqliteErrOrTooManyStatements(self, roc_host);
+        decrefMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfMultipleStatementsOrSqliteErrOrTooManyStatements(self, amount);
+        increfMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(self, amount);
     }
 } else extern struct {
-    payload: MultipleStatementsOrSqliteErrOrTooManyStatementsPayload,
-    tag: MultipleStatementsOrSqliteErrOrTooManyStatementsTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
-        return self.payload.sqlite_err;
+    payload: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullPayload,
+    tag: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullTag,
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
+        return self.payload.sqlite_error;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefMultipleStatementsOrSqliteErrOrTooManyStatements(self, roc_host);
+        decrefMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfMultipleStatementsOrSqliteErrOrTooManyStatements(self, amount);
+        increfMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(MultipleStatementsOrSqliteErrOrTooManyStatements) != 40) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements size mismatch");
-        if (@alignOf(MultipleStatementsOrSqliteErrOrTooManyStatements) != 8) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements alignment mismatch");
-        if (@offsetOf(MultipleStatementsOrSqliteErrOrTooManyStatements, "tag") != 32) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements tag offset mismatch");
+        if (@sizeOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull) != 40) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull size mismatch");
+        if (@alignOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull) != 8) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull, "tag") != 32) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(MultipleStatementsOrSqliteErrOrTooManyStatements) != 32) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements size mismatch");
-        if (@alignOf(MultipleStatementsOrSqliteErrOrTooManyStatements) != 8) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements alignment mismatch");
-        if (@offsetOf(MultipleStatementsOrSqliteErrOrTooManyStatements, "tag") != 24) @compileError("MultipleStatementsOrSqliteErrOrTooManyStatements tag offset mismatch");
+        if (@sizeOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull) != 32) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull size mismatch");
+        if (@alignOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull) != 8) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull, "tag") != 24) @compileError("MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull tag offset mismatch");
     }
 }
 
@@ -11910,20 +11993,20 @@ pub const HostSqlite_run_onceResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostSqlite_run_onceResultPayload = extern union {
-    err: MultipleStatementsOrResultTooLargeOrSqliteErr,
-    ok: __AnonStruct_566a76c01f44ee92,
+    err: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull,
+    ok: __AnonStruct_c9df5a504e8324c3,
 };
 
 /// Tag union: Try
 pub const HostSqlite_run_onceResult = if (@sizeOf(usize) == 4) extern struct {
-    payload: [72]u8 align(8),
+    payload: [48]u8 align(8),
     tag: HostSqlite_run_onceResultTag,
-    pub fn payload_err(self: *const @This()) MultipleStatementsOrResultTooLargeOrSqliteErr {
-        const ptr: *const MultipleStatementsOrResultTooLargeOrSqliteErr = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull {
+        const ptr: *const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_566a76c01f44ee92 {
-        const ptr: *const __AnonStruct_566a76c01f44ee92 = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_ok(self: *const @This()) __AnonStruct_c9df5a504e8324c3 {
+        const ptr: *const __AnonStruct_c9df5a504e8324c3 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -11938,10 +12021,10 @@ pub const HostSqlite_run_onceResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostSqlite_run_onceResultPayload,
     tag: HostSqlite_run_onceResultTag,
-    pub fn payload_err(self: *const @This()) MultipleStatementsOrResultTooLargeOrSqliteErr {
+    pub fn payload_err(self: *const @This()) ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull {
         return self.payload.err;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_566a76c01f44ee92 {
+    pub fn payload_ok(self: *const @This()) __AnonStruct_c9df5a504e8324c3 {
         return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -11957,75 +12040,192 @@ pub const HostSqlite_run_onceResult = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostSqlite_run_onceResult) != 112) @compileError("HostSqlite_run_onceResult size mismatch");
-        if (@alignOf(HostSqlite_run_onceResult) != 8) @compileError("HostSqlite_run_onceResult alignment mismatch");
-        if (@offsetOf(HostSqlite_run_onceResult, "tag") != 104) @compileError("HostSqlite_run_onceResult tag offset mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
         if (@sizeOf(HostSqlite_run_onceResult) != 80) @compileError("HostSqlite_run_onceResult size mismatch");
         if (@alignOf(HostSqlite_run_onceResult) != 8) @compileError("HostSqlite_run_onceResult alignment mismatch");
         if (@offsetOf(HostSqlite_run_onceResult, "tag") != 72) @compileError("HostSqlite_run_onceResult tag offset mismatch");
     }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(HostSqlite_run_onceResult) != 56) @compileError("HostSqlite_run_onceResult size mismatch");
+        if (@alignOf(HostSqlite_run_onceResult) != 8) @compileError("HostSqlite_run_onceResult alignment mismatch");
+        if (@offsetOf(HostSqlite_run_onceResult, "tag") != 48) @compileError("HostSqlite_run_onceResult tag offset mismatch");
+    }
 }
 
-/// Tag discriminant for MultipleStatementsOrResultTooLargeOrSqliteErr.
-pub const MultipleStatementsOrResultTooLargeOrSqliteErrTag = enum(u8) {
-    MultipleStatements = 0,
-    ResultTooLarge = 1,
-    SqliteErr = 2,
+/// Tag discriminant for ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull.
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTag = enum(u8) {
+    ColumnNameNotUtf8 = 0,
+    MultipleStatements = 1,
+    PermissionDenied = 2,
+    ResultTooLarge = 3,
+    SqliteError = 4,
+    TextNotUtf8 = 5,
+    UnknownParameter = 6,
+    WorkerPoolFull = 7,
 };
 
-/// Payload union for MultipleStatementsOrResultTooLargeOrSqliteErr.
-pub const MultipleStatementsOrResultTooLargeOrSqliteErrPayload = extern union {
+/// Payload union for ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull.
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullPayload = extern union {
+    column_name_not_utf8: u64,
     multiple_statements: [0]u8,
+    permission_denied: [0]u8,
     result_too_large: [0]u8,
-    sqlite_err: __AnonStruct_22cf486058afc711,
+    sqlite_error: __AnonStruct_22cf486058afc711,
+    text_not_utf8: __AnonStruct_3c045d25c91603a8,
+    unknown_parameter: RocStr,
+    worker_pool_full: [0]u8,
 };
 
-/// Tag union: MultipleStatementsOrResultTooLargeOrSqliteErr
-pub const MultipleStatementsOrResultTooLargeOrSqliteErr = if (@sizeOf(usize) == 4) extern struct {
+/// Tag union: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull = if (@sizeOf(usize) == 4) extern struct {
     payload: [24]u8 align(8),
-    tag: MultipleStatementsOrResultTooLargeOrSqliteErrTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
+    tag: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTag,
+    pub fn payload_column_name_not_utf8(self: *const @This()) u64 {
+        const ptr: *const u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
         const ptr: *const __AnonStruct_22cf486058afc711 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_text_not_utf8(self: *const @This()) __AnonStruct_3c045d25c91603a8 {
+        const ptr: *const __AnonStruct_3c045d25c91603a8 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_unknown_parameter(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefMultipleStatementsOrResultTooLargeOrSqliteErr(self, roc_host);
+        decrefColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfMultipleStatementsOrResultTooLargeOrSqliteErr(self, amount);
+        increfColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(self, amount);
     }
 } else extern struct {
-    payload: MultipleStatementsOrResultTooLargeOrSqliteErrPayload,
-    tag: MultipleStatementsOrResultTooLargeOrSqliteErrTag,
-    pub fn payload_sqlite_err(self: *const @This()) __AnonStruct_22cf486058afc711 {
-        return self.payload.sqlite_err;
+    payload: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullPayload,
+    tag: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTag,
+    pub fn payload_column_name_not_utf8(self: *const @This()) u64 {
+        return self.payload.column_name_not_utf8;
+    }
+    pub fn payload_sqlite_error(self: *const @This()) __AnonStruct_22cf486058afc711 {
+        return self.payload.sqlite_error;
+    }
+    pub fn payload_text_not_utf8(self: *const @This()) __AnonStruct_3c045d25c91603a8 {
+        return self.payload.text_not_utf8;
+    }
+    pub fn payload_unknown_parameter(self: *const @This()) RocStr {
+        return self.payload.unknown_parameter;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefMultipleStatementsOrResultTooLargeOrSqliteErr(self, roc_host);
+        decrefColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfMultipleStatementsOrResultTooLargeOrSqliteErr(self, amount);
+        increfColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(MultipleStatementsOrResultTooLargeOrSqliteErr) != 40) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr size mismatch");
-        if (@alignOf(MultipleStatementsOrResultTooLargeOrSqliteErr) != 8) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr alignment mismatch");
-        if (@offsetOf(MultipleStatementsOrResultTooLargeOrSqliteErr, "tag") != 32) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr tag offset mismatch");
+        if (@sizeOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull) != 40) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull size mismatch");
+        if (@alignOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull) != 8) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull, "tag") != 32) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(MultipleStatementsOrResultTooLargeOrSqliteErr) != 32) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr size mismatch");
-        if (@alignOf(MultipleStatementsOrResultTooLargeOrSqliteErr) != 8) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr alignment mismatch");
-        if (@offsetOf(MultipleStatementsOrResultTooLargeOrSqliteErr, "tag") != 24) @compileError("MultipleStatementsOrResultTooLargeOrSqliteErr tag offset mismatch");
+        if (@sizeOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull) != 32) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull size mismatch");
+        if (@alignOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull) != 8) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull alignment mismatch");
+        if (@offsetOf(ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull, "tag") != 24) @compileError("ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for BytesOrIntegerOrNullOrRealOrString.
+pub const BytesOrIntegerOrNullOrRealOrStringTag = enum(u8) {
+    Bytes = 0,
+    Integer = 1,
+    Null = 2,
+    Real = 3,
+    String = 4,
+};
+
+/// Payload union for BytesOrIntegerOrNullOrRealOrString.
+pub const BytesOrIntegerOrNullOrRealOrStringPayload = extern union {
+    bytes: RocListWith(u8, false),
+    integer: i64,
+    null: [0]u8,
+    real: f64,
+    string: RocStr,
+};
+
+/// Tag union: BytesOrIntegerOrNullOrRealOrString
+pub const BytesOrIntegerOrNullOrRealOrString = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(8),
+    tag: BytesOrIntegerOrNullOrRealOrStringTag,
+    pub fn payload_bytes(self: *const @This()) RocListWith(u8, false) {
+        const ptr: *const RocListWith(u8, false) = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_integer(self: *const @This()) i64 {
+        const ptr: *const i64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_real(self: *const @This()) f64 {
+        const ptr: *const f64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_string(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBytesOrIntegerOrNullOrRealOrString(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBytesOrIntegerOrNullOrRealOrString(self, amount);
+    }
+} else extern struct {
+    payload: BytesOrIntegerOrNullOrRealOrStringPayload,
+    tag: BytesOrIntegerOrNullOrRealOrStringTag,
+    pub fn payload_bytes(self: *const @This()) RocListWith(u8, false) {
+        return self.payload.bytes;
+    }
+    pub fn payload_integer(self: *const @This()) i64 {
+        return self.payload.integer;
+    }
+    pub fn payload_real(self: *const @This()) f64 {
+        return self.payload.real;
+    }
+    pub fn payload_string(self: *const @This()) RocStr {
+        return self.payload.string;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBytesOrIntegerOrNullOrRealOrString(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBytesOrIntegerOrNullOrRealOrString(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(BytesOrIntegerOrNullOrRealOrString) != 32) @compileError("BytesOrIntegerOrNullOrRealOrString size mismatch");
+        if (@alignOf(BytesOrIntegerOrNullOrRealOrString) != 8) @compileError("BytesOrIntegerOrNullOrRealOrString alignment mismatch");
+        if (@offsetOf(BytesOrIntegerOrNullOrRealOrString, "tag") != 24) @compileError("BytesOrIntegerOrNullOrRealOrString tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(BytesOrIntegerOrNullOrRealOrString) != 16) @compileError("BytesOrIntegerOrNullOrRealOrString size mismatch");
+        if (@alignOf(BytesOrIntegerOrNullOrRealOrString) != 8) @compileError("BytesOrIntegerOrNullOrRealOrString alignment mismatch");
+        if (@offsetOf(BytesOrIntegerOrNullOrRealOrString, "tag") != 12) @compileError("BytesOrIntegerOrNullOrRealOrString tag offset mismatch");
     }
 }
 
@@ -13132,61 +13332,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType423Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType429Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType423Payload = extern union {
+pub const AtLeastOrUnconstrainedType429Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType423 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType429 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType423Tag,
+    tag: AtLeastOrUnconstrainedType429Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType423(self, roc_host);
+        decrefAtLeastOrUnconstrainedType429(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType423(self, amount);
+        increfAtLeastOrUnconstrainedType429(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType423Payload,
-    tag: AtLeastOrUnconstrainedType423Tag,
+    payload: AtLeastOrUnconstrainedType429Payload,
+    tag: AtLeastOrUnconstrainedType429Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType423(self, roc_host);
+        decrefAtLeastOrUnconstrainedType429(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType423(self, amount);
+        increfAtLeastOrUnconstrainedType429(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType423) != 12) @compileError("AtLeastOrUnconstrainedType423 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType423) != 4) @compileError("AtLeastOrUnconstrainedType423 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType423, "tag") != 8) @compileError("AtLeastOrUnconstrainedType423 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType429) != 12) @compileError("AtLeastOrUnconstrainedType429 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType429) != 4) @compileError("AtLeastOrUnconstrainedType429 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType429, "tag") != 8) @compileError("AtLeastOrUnconstrainedType429 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType423) != 12) @compileError("AtLeastOrUnconstrainedType423 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType423) != 4) @compileError("AtLeastOrUnconstrainedType423 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType423, "tag") != 8) @compileError("AtLeastOrUnconstrainedType423 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType429) != 12) @compileError("AtLeastOrUnconstrainedType429 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType429) != 4) @compileError("AtLeastOrUnconstrainedType429 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType429, "tag") != 8) @compileError("AtLeastOrUnconstrainedType429 tag offset mismatch");
     }
 }
 
@@ -16882,14 +17082,14 @@ comptime {
 }
 
 /// Arguments for Host.sqlite_close!
-/// Roc signature: Resource.Handle([SqliteDbResource]) => Try({}, [SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]) => Try({}, [PermissionDenied, SqliteError({ code : I64, message : Str }), WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_closeArgs = extern struct {
     arg0: *u64,
 };
 
 /// Arguments for Host.sqlite_exec_script!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try({}, [SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try({}, [PermissionDenied, SqliteError({ code : I64, message : Str }), WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_exec_scriptArgs = extern struct {
     arg0: *u64,
@@ -16897,16 +17097,61 @@ pub const HostSqlite_exec_scriptArgs = extern struct {
 };
 
 /// Arguments for Host.sqlite_open!
-/// Roc signature: Resource.Authority, [InMemory, OnDisk({ dir : Resource.Dir, path : Str })], { busy_timeout_ms : U64, max_result_bytes : U64, mode : U8 } => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
+/// Roc signature: { authority : Resource.Authority, busy_timeout_ms : U64, max_result_bytes : U64, mode : [ReadOnly, ReadWrite, ReadWriteCreate], target : [InMemory, OnDisk({ dir : Resource.Dir, path : Str })] } => Try(Resource.Handle([SqliteDbResource]), [LimitExceedsMax({ max : U64, requested : U64 }), PathInvalid, PermissionDenied, SqliteError({ code : I64, message : Str }), TooManyConnections, WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
-pub const HostSqlite_openArgs = extern struct {
-    arg0: u64,
-    arg1: InMemoryOrOnDisk,
-    arg2: __AnonStruct_f66cdf2b6ec697ff,
+pub const HostSqlite_openArgs = if (@sizeOf(usize) == 4) extern struct {
+    authority: u64,
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    target: InMemoryOrOnDisk,
+    mode: ReadOnlyOrReadWriteOrReadWriteCreate,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.target.decref(roc_host);
+        value.mode.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.target.incref(amount);
+        value.mode.incref(amount);
+    }
+} else extern struct {
+    authority: u64,
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    target: InMemoryOrOnDisk,
+    mode: ReadOnlyOrReadWriteOrReadWriteCreate,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.target.decref(roc_host);
+        value.mode.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.target.incref(amount);
+        value.mode.incref(amount);
+    }
 };
 
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(HostSqlite_openArgs) != 120) @compileError("HostSqlite_openArgs size mismatch");
+        if (@alignOf(HostSqlite_openArgs) != 8) @compileError("HostSqlite_openArgs alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(HostSqlite_openArgs) != 88) @compileError("HostSqlite_openArgs size mismatch");
+        if (@alignOf(HostSqlite_openArgs) != 8) @compileError("HostSqlite_openArgs alignment mismatch");
+    }
+}
+
 /// Arguments for Host.sqlite_prepare!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try(Resource.Handle([SqliteStmtResource]), [MultipleStatements, SqliteErr({ code : I64, message : Str }), TooManyStatements])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try(Resource.Handle([SqliteStmtResource]), [MultipleStatements, PermissionDenied, SqliteError({ code : I64, message : Str }), TooManyStatements, WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_prepareArgs = extern struct {
     arg0: *u64,
@@ -16914,20 +17159,20 @@ pub const HostSqlite_prepareArgs = extern struct {
 };
 
 /// Arguments for Host.sqlite_run_once!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str, List({ blob : List(U8), integer : I64, kind : U8, name : Str, real : F64, text : Str }) => Try({ cells : List({ integer : I64, kind : U8, len : U64, real : F64, start : U64 }), changes : I64, last_insert_rowid : I64, names : List(U8), ncols : U64, payload : List(U8), row_count : U64 }, [MultipleStatements, ResultTooLarge, SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str, List({ name : Str, value : [Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)] }) => Try({ cells : List([Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)]), changes : I64, last_insert_rowid : I64, names : List(Str), row_count : U64 }, [ColumnNameNotUtf8(U64), MultipleStatements, PermissionDenied, ResultTooLarge, SqliteError({ code : I64, message : Str }), TextNotUtf8({ column : U64, row : U64 }), UnknownParameter(Str), WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_run_onceArgs = extern struct {
     arg0: *u64,
     arg1: RocStr,
-    arg2: RocList(__AnonStruct_90c9f98ccd96f8ce),
+    arg2: RocList(__AnonStruct_2782504baf739389),
 };
 
 /// Arguments for Host.sqlite_run_stmt!
-/// Roc signature: Resource.Handle([SqliteStmtResource]), List({ blob : List(U8), integer : I64, kind : U8, name : Str, real : F64, text : Str }) => Try({ cells : List({ integer : I64, kind : U8, len : U64, real : F64, start : U64 }), changes : I64, last_insert_rowid : I64, names : List(U8), ncols : U64, payload : List(U8), row_count : U64 }, [MultipleStatements, ResultTooLarge, SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteStmtResource]), List({ name : Str, value : [Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)] }) => Try({ cells : List([Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)]), changes : I64, last_insert_rowid : I64, names : List(Str), row_count : U64 }, [ColumnNameNotUtf8(U64), MultipleStatements, PermissionDenied, ResultTooLarge, SqliteError({ code : I64, message : Str }), TextNotUtf8({ column : U64, row : U64 }), UnknownParameter(Str), WorkerPoolFull])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_run_stmtArgs = extern struct {
     arg0: *u64,
-    arg1: RocList(__AnonStruct_90c9f98ccd96f8ce),
+    arg1: RocList(__AnonStruct_2782504baf739389),
 };
 
 /// Arguments for Host.stdio_write_bytes!
@@ -18087,43 +18332,57 @@ pub const HostShader_load_sourceArg0 = __AnonStruct_c813cb81fdeac2dc;
 pub const HostShader_load_sourceErr = ResourceLimitOrShaderLoadFailed;
 pub const HostShader_load_storeArg0 = __AnonStruct_3e85b4e878c74d96;
 pub const HostShader_load_storeErr = NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed;
-pub const HostSqlite_closeErr = __AnonStruct_22cf486058afc711;
-pub const SqliteErr = __AnonStruct_22cf486058afc711;
-pub const SqliteErrSqliteErr = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_closeErr = PermissionDeniedOrSqliteErrorOrWorkerPoolFull;
+pub const HostSqlite_closeErrPayload = PermissionDeniedOrSqliteErrorOrWorkerPoolFullPayload;
+pub const HostSqlite_closeErrTag = PermissionDeniedOrSqliteErrorOrWorkerPoolFullTag;
+pub const HostSqlite_closeErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const PermissionDeniedOrSqliteErrorOrWorkerPoolFullSqliteError = __AnonStruct_22cf486058afc711;
 pub const HostSqlite_exec_scriptResult = HostSqlite_closeResult;
 pub const HostSqlite_exec_scriptResultPayload = HostSqlite_closeResultPayload;
 pub const HostSqlite_exec_scriptResultTag = HostSqlite_closeResultTag;
-pub const HostSqlite_exec_scriptErr = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_exec_scriptErr = PermissionDeniedOrSqliteErrorOrWorkerPoolFull;
+pub const HostSqlite_exec_scriptErrPayload = PermissionDeniedOrSqliteErrorOrWorkerPoolFullPayload;
+pub const HostSqlite_exec_scriptErrTag = PermissionDeniedOrSqliteErrorOrWorkerPoolFullTag;
+pub const HostSqlite_exec_scriptErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_openArg0 = __AnonStruct_7bc837ceda5966b4;
 pub const InMemoryOrOnDiskOnDisk = __AnonStruct_40f46e51507c4901;
-pub const HostSqlite_openArg2 = __AnonStruct_f66cdf2b6ec697ff;
-pub const HostSqlite_openErr = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections;
-pub const HostSqlite_openErrPayload = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsPayload;
-pub const HostSqlite_openErrTag = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsTag;
-pub const HostSqlite_openErrSqliteErr = __AnonStruct_22cf486058afc711;
-pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsSqliteErr = __AnonStruct_22cf486058afc711;
-pub const HostSqlite_prepareErr = MultipleStatementsOrSqliteErrOrTooManyStatements;
-pub const HostSqlite_prepareErrPayload = MultipleStatementsOrSqliteErrOrTooManyStatementsPayload;
-pub const HostSqlite_prepareErrTag = MultipleStatementsOrSqliteErrOrTooManyStatementsTag;
-pub const HostSqlite_prepareErrSqliteErr = __AnonStruct_22cf486058afc711;
-pub const MultipleStatementsOrSqliteErrOrTooManyStatementsSqliteErr = __AnonStruct_22cf486058afc711;
-pub const HostSqlite_run_onceArg2 = __AnonStruct_90c9f98ccd96f8ce;
-pub const HostSqlite_run_onceErr = MultipleStatementsOrResultTooLargeOrSqliteErr;
-pub const HostSqlite_run_onceErrPayload = MultipleStatementsOrResultTooLargeOrSqliteErrPayload;
-pub const HostSqlite_run_onceErrTag = MultipleStatementsOrResultTooLargeOrSqliteErrTag;
-pub const HostSqlite_run_onceErrSqliteErr = __AnonStruct_22cf486058afc711;
-pub const HostSqlite_run_onceOk = __AnonStruct_566a76c01f44ee92;
-pub const MultipleStatementsOrResultTooLargeOrSqliteErrSqliteErr = __AnonStruct_22cf486058afc711;
-pub const HostSqlite_run_onceOkCells = __AnonStruct_3a90da783672cf8d;
-pub const HostSqlite_run_stmtArg1 = __AnonStruct_90c9f98ccd96f8ce;
+pub const HostSqlite_openErr = LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull;
+pub const HostSqlite_openErrPayload = LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullPayload;
+pub const HostSqlite_openErrTag = LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullTag;
+pub const HostSqlite_openErrLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
+pub const HostSqlite_openErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullSqliteError = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_prepareErr = MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull;
+pub const HostSqlite_prepareErrPayload = MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullPayload;
+pub const HostSqlite_prepareErrTag = MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullTag;
+pub const HostSqlite_prepareErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullSqliteError = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_run_onceArg2 = __AnonStruct_2782504baf739389;
+pub const HostSqlite_run_onceErr = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull;
+pub const HostSqlite_run_onceErrPayload = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullPayload;
+pub const HostSqlite_run_onceErrTag = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTag;
+pub const HostSqlite_run_onceErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_run_onceErrTextNotUtf8 = __AnonStruct_3c045d25c91603a8;
+pub const HostSqlite_run_onceOk = __AnonStruct_c9df5a504e8324c3;
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullSqliteError = __AnonStruct_22cf486058afc711;
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTextNotUtf8 = __AnonStruct_3c045d25c91603a8;
+pub const HostSqlite_run_onceOkCells = BytesOrIntegerOrNullOrRealOrString;
+pub const HostSqlite_run_onceOkCellsPayload = BytesOrIntegerOrNullOrRealOrStringPayload;
+pub const HostSqlite_run_onceOkCellsTag = BytesOrIntegerOrNullOrRealOrStringTag;
+pub const HostSqlite_run_stmtArg1 = __AnonStruct_2782504baf739389;
 pub const HostSqlite_run_stmtResult = HostSqlite_run_onceResult;
 pub const HostSqlite_run_stmtResultPayload = HostSqlite_run_onceResultPayload;
 pub const HostSqlite_run_stmtResultTag = HostSqlite_run_onceResultTag;
-pub const HostSqlite_run_stmtErr = MultipleStatementsOrResultTooLargeOrSqliteErr;
-pub const HostSqlite_run_stmtErrPayload = MultipleStatementsOrResultTooLargeOrSqliteErrPayload;
-pub const HostSqlite_run_stmtErrTag = MultipleStatementsOrResultTooLargeOrSqliteErrTag;
-pub const HostSqlite_run_stmtErrSqliteErr = __AnonStruct_22cf486058afc711;
-pub const HostSqlite_run_stmtOk = __AnonStruct_566a76c01f44ee92;
-pub const HostSqlite_run_stmtOkCells = __AnonStruct_3a90da783672cf8d;
+pub const HostSqlite_run_stmtErr = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull;
+pub const HostSqlite_run_stmtErrPayload = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullPayload;
+pub const HostSqlite_run_stmtErrTag = ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullTag;
+pub const HostSqlite_run_stmtErrSqliteError = __AnonStruct_22cf486058afc711;
+pub const HostSqlite_run_stmtErrTextNotUtf8 = __AnonStruct_3c045d25c91603a8;
+pub const HostSqlite_run_stmtOk = __AnonStruct_c9df5a504e8324c3;
+pub const HostSqlite_run_stmtOkCells = BytesOrIntegerOrNullOrRealOrString;
+pub const HostSqlite_run_stmtOkCellsPayload = BytesOrIntegerOrNullOrRealOrStringPayload;
+pub const HostSqlite_run_stmtOkCellsTag = BytesOrIntegerOrNullOrRealOrStringTag;
 pub const HostStdio_write_bytesArg1 = __AnonStruct_1e2c59ac4749fc46;
 pub const HostStdio_write_bytesErr = BufferFullOrPermissionDeniedOrTooLargeOrUnavailable;
 pub const HostStdio_write_lineArg1 = __AnonStruct_cf400b8758890da3;
@@ -18232,9 +18491,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType423;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType423Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType423Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType429;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType429Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType429Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_cd2972fe37b52ae5;
 pub const ActiveOrFailedOrFinishedOrIdleActive = __AnonStruct_7536fd9f199c8bf1;
@@ -19935,36 +20194,50 @@ pub const HostSqlite_openResultRelease = struct {
     }
 };
 
-fn decrefPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(value: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections, roc_host: *RocHost) void {
+fn decrefLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(value: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull, roc_host: *RocHost) void {
     switch (value.tag) {
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().decref(roc_host);
+        },
         .PathInvalid => {},
         .PermissionDenied => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().decref(roc_host);
+        .SqliteError => {
+            value.payload_sqlite_error().decref(roc_host);
         },
         .TooManyConnections => {},
+        .WorkerPoolFull => {},
     }
 }
 
-fn increfPathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections(value: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections, amount: isize) void {
+fn increfLimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull(value: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull, amount: isize) void {
     switch (value.tag) {
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().incref(amount);
+        },
         .PathInvalid => {},
         .PermissionDenied => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().incref(amount);
+        .SqliteError => {
+            value.payload_sqlite_error().incref(amount);
         },
         .TooManyConnections => {},
+        .WorkerPoolFull => {},
     }
 }
 
-pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsRelease = struct {
-    pub fn release(value: PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections, roc_host: *RocHost) void {
+pub const LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullRelease = struct {
+    pub fn release(value: LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
 pub const __AnonStruct_22cf486058afc711Release = struct {
     pub fn release(value: __AnonStruct_22cf486058afc711, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_7bc837ceda5966b4Release = struct {
+    pub fn release(value: __AnonStruct_7bc837ceda5966b4, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -19999,12 +20272,6 @@ pub const __AnonStruct_40f46e51507c4901Release = struct {
     }
 };
 
-pub const __AnonStruct_f66cdf2b6ec697ffRelease = struct {
-    pub fn release(value: __AnonStruct_f66cdf2b6ec697ff, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
 fn decrefHostSqlite_closeResult(value: HostSqlite_closeResult, roc_host: *RocHost) void {
     switch (value.tag) {
         .Err => {
@@ -20025,6 +20292,32 @@ fn increfHostSqlite_closeResult(value: HostSqlite_closeResult, amount: isize) vo
 
 pub const HostSqlite_closeResultRelease = struct {
     pub fn release(value: HostSqlite_closeResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefPermissionDeniedOrSqliteErrorOrWorkerPoolFull(value: PermissionDeniedOrSqliteErrorOrWorkerPoolFull, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .PermissionDenied => {},
+        .SqliteError => {
+            value.payload_sqlite_error().decref(roc_host);
+        },
+        .WorkerPoolFull => {},
+    }
+}
+
+fn increfPermissionDeniedOrSqliteErrorOrWorkerPoolFull(value: PermissionDeniedOrSqliteErrorOrWorkerPoolFull, amount: isize) void {
+    switch (value.tag) {
+        .PermissionDenied => {},
+        .SqliteError => {
+            value.payload_sqlite_error().incref(amount);
+        },
+        .WorkerPoolFull => {},
+    }
+}
+
+pub const PermissionDeniedOrSqliteErrorOrWorkerPoolFullRelease = struct {
+    pub fn release(value: PermissionDeniedOrSqliteErrorOrWorkerPoolFull, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20057,28 +20350,32 @@ pub const HostSqlite_prepareResultRelease = struct {
     }
 };
 
-fn decrefMultipleStatementsOrSqliteErrOrTooManyStatements(value: MultipleStatementsOrSqliteErrOrTooManyStatements, roc_host: *RocHost) void {
+fn decrefMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(value: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull, roc_host: *RocHost) void {
     switch (value.tag) {
         .MultipleStatements => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().decref(roc_host);
+        .PermissionDenied => {},
+        .SqliteError => {
+            value.payload_sqlite_error().decref(roc_host);
         },
         .TooManyStatements => {},
+        .WorkerPoolFull => {},
     }
 }
 
-fn increfMultipleStatementsOrSqliteErrOrTooManyStatements(value: MultipleStatementsOrSqliteErrOrTooManyStatements, amount: isize) void {
+fn increfMultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull(value: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull, amount: isize) void {
     switch (value.tag) {
         .MultipleStatements => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().incref(amount);
+        .PermissionDenied => {},
+        .SqliteError => {
+            value.payload_sqlite_error().incref(amount);
         },
         .TooManyStatements => {},
+        .WorkerPoolFull => {},
     }
 }
 
-pub const MultipleStatementsOrSqliteErrOrTooManyStatementsRelease = struct {
-    pub fn release(value: MultipleStatementsOrSqliteErrOrTooManyStatements, roc_host: *RocHost) void {
+pub const MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullRelease = struct {
+    pub fn release(value: MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20111,46 +20408,98 @@ pub const HostSqlite_run_onceResultRelease = struct {
     }
 };
 
-fn decrefMultipleStatementsOrResultTooLargeOrSqliteErr(value: MultipleStatementsOrResultTooLargeOrSqliteErr, roc_host: *RocHost) void {
+fn decrefColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(value: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull, roc_host: *RocHost) void {
     switch (value.tag) {
+        .ColumnNameNotUtf8 => {},
         .MultipleStatements => {},
+        .PermissionDenied => {},
         .ResultTooLarge => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().decref(roc_host);
+        .SqliteError => {
+            value.payload_sqlite_error().decref(roc_host);
+        },
+        .TextNotUtf8 => {
+            value.payload_text_not_utf8().decref(roc_host);
+        },
+        .UnknownParameter => {
+            value.payload_unknown_parameter().decref(roc_host);
+        },
+        .WorkerPoolFull => {},
+    }
+}
+
+fn increfColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull(value: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull, amount: isize) void {
+    switch (value.tag) {
+        .ColumnNameNotUtf8 => {},
+        .MultipleStatements => {},
+        .PermissionDenied => {},
+        .ResultTooLarge => {},
+        .SqliteError => {
+            value.payload_sqlite_error().incref(amount);
+        },
+        .TextNotUtf8 => {
+            value.payload_text_not_utf8().incref(amount);
+        },
+        .UnknownParameter => {
+            value.payload_unknown_parameter().incref(amount);
+        },
+        .WorkerPoolFull => {},
+    }
+}
+
+pub const ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullRelease = struct {
+    pub fn release(value: ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_3c045d25c91603a8Release = struct {
+    pub fn release(value: __AnonStruct_3c045d25c91603a8, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_c9df5a504e8324c3Release = struct {
+    pub fn release(value: __AnonStruct_c9df5a504e8324c3, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefBytesOrIntegerOrNullOrRealOrString(value: BytesOrIntegerOrNullOrRealOrString, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Bytes => {
+            value.payload_bytes().decref(roc_host);
+        },
+        .Integer => {},
+        .Null => {},
+        .Real => {},
+        .String => {
+            value.payload_string().decref(roc_host);
         },
     }
 }
 
-fn increfMultipleStatementsOrResultTooLargeOrSqliteErr(value: MultipleStatementsOrResultTooLargeOrSqliteErr, amount: isize) void {
+fn increfBytesOrIntegerOrNullOrRealOrString(value: BytesOrIntegerOrNullOrRealOrString, amount: isize) void {
     switch (value.tag) {
-        .MultipleStatements => {},
-        .ResultTooLarge => {},
-        .SqliteErr => {
-            value.payload_sqlite_err().incref(amount);
+        .Bytes => {
+            value.payload_bytes().incref(amount);
+        },
+        .Integer => {},
+        .Null => {},
+        .Real => {},
+        .String => {
+            value.payload_string().incref(amount);
         },
     }
 }
 
-pub const MultipleStatementsOrResultTooLargeOrSqliteErrRelease = struct {
-    pub fn release(value: MultipleStatementsOrResultTooLargeOrSqliteErr, roc_host: *RocHost) void {
+pub const BytesOrIntegerOrNullOrRealOrStringRelease = struct {
+    pub fn release(value: BytesOrIntegerOrNullOrRealOrString, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_566a76c01f44ee92Release = struct {
-    pub fn release(value: __AnonStruct_566a76c01f44ee92, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_3a90da783672cf8dRelease = struct {
-    pub fn release(value: __AnonStruct_3a90da783672cf8d, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_90c9f98ccd96f8ceRelease = struct {
-    pub fn release(value: __AnonStruct_90c9f98ccd96f8ce, roc_host: *RocHost) void {
+pub const __AnonStruct_2782504baf739389Release = struct {
+    pub fn release(value: __AnonStruct_2782504baf739389, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20771,7 +21120,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType423(value: AtLeastOrUnconstrainedType423, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -20780,7 +21129,7 @@ fn decrefAtLeastOrUnconstrainedType423(value: AtLeastOrUnconstrainedType423, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType423(value: AtLeastOrUnconstrainedType423, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -20789,8 +21138,8 @@ fn increfAtLeastOrUnconstrainedType423(value: AtLeastOrUnconstrainedType423, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType423Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType423, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType429Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType429, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21128,12 +21477,20 @@ pub fn decrefListOf__AnonStruct_9f9f7e660a5e922b(value: RocList(__AnonStruct_9f9
     value.deinitWith(__AnonStruct_9f9f7e660a5e922bRelease, roc_host);
 }
 
-/// Release one owned reference to a `RocList(__AnonStruct_90c9f98ccd96f8ce)`.
+/// Release one owned reference to a `RocList(BytesOrIntegerOrNullOrRealOrString)`.
 ///
 /// The allocation's final reference is claimed atomically before any element
 /// is read, so concurrent owners cannot skip or duplicate element teardown.
-pub fn decrefListOf__AnonStruct_90c9f98ccd96f8ce(value: RocList(__AnonStruct_90c9f98ccd96f8ce), roc_host: *RocHost) void {
-    value.deinitWith(__AnonStruct_90c9f98ccd96f8ceRelease, roc_host);
+pub fn decrefListOfBytesOrIntegerOrNullOrRealOrString(value: RocList(BytesOrIntegerOrNullOrRealOrString), roc_host: *RocHost) void {
+    value.deinitWith(BytesOrIntegerOrNullOrRealOrStringRelease, roc_host);
+}
+
+/// Release one owned reference to a `RocList(__AnonStruct_2782504baf739389)`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOf__AnonStruct_2782504baf739389(value: RocList(__AnonStruct_2782504baf739389), roc_host: *RocHost) void {
+    value.deinitWith(__AnonStruct_2782504baf739389Release, roc_host);
 }
 
 /// Release one owned reference to a `RocList(HostShaderUniformValue)`.
@@ -21266,19 +21623,22 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocList(__AnonStruct_9f9f7e660a5e922b)) return RocListRelease(RocList(__AnonStruct_9f9f7e660a5e922b), __AnonStruct_9f9f7e660a5e922bRelease);
     if (T == __AnonStruct_9f9f7e660a5e922b) return __AnonStruct_9f9f7e660a5e922bRelease;
     if (T == HostSqlite_openResult) return HostSqlite_openResultRelease;
-    if (T == PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) return PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsRelease;
+    if (T == LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFull) return LimitExceedsMaxOrPathInvalidOrPermissionDeniedOrSqliteErrorOrTooManyConnectionsOrWorkerPoolFullRelease;
     if (T == __AnonStruct_22cf486058afc711) return __AnonStruct_22cf486058afc711Release;
+    if (T == __AnonStruct_7bc837ceda5966b4) return __AnonStruct_7bc837ceda5966b4Release;
     if (T == InMemoryOrOnDisk) return InMemoryOrOnDiskRelease;
     if (T == __AnonStruct_40f46e51507c4901) return __AnonStruct_40f46e51507c4901Release;
     if (T == HostSqlite_closeResult) return HostSqlite_closeResultRelease;
+    if (T == PermissionDeniedOrSqliteErrorOrWorkerPoolFull) return PermissionDeniedOrSqliteErrorOrWorkerPoolFullRelease;
     if (T == HostSqlite_prepareResult) return HostSqlite_prepareResultRelease;
-    if (T == MultipleStatementsOrSqliteErrOrTooManyStatements) return MultipleStatementsOrSqliteErrOrTooManyStatementsRelease;
+    if (T == MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFull) return MultipleStatementsOrPermissionDeniedOrSqliteErrorOrTooManyStatementsOrWorkerPoolFullRelease;
     if (T == HostSqlite_run_onceResult) return HostSqlite_run_onceResultRelease;
-    if (T == MultipleStatementsOrResultTooLargeOrSqliteErr) return MultipleStatementsOrResultTooLargeOrSqliteErrRelease;
-    if (T == __AnonStruct_566a76c01f44ee92) return __AnonStruct_566a76c01f44ee92Release;
-    if (T == RocListWith(__AnonStruct_3a90da783672cf8d, false)) return RocListSpineRelease(RocListWith(__AnonStruct_3a90da783672cf8d, false));
-    if (T == RocList(__AnonStruct_90c9f98ccd96f8ce)) return RocListRelease(RocList(__AnonStruct_90c9f98ccd96f8ce), __AnonStruct_90c9f98ccd96f8ceRelease);
-    if (T == __AnonStruct_90c9f98ccd96f8ce) return __AnonStruct_90c9f98ccd96f8ceRelease;
+    if (T == ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFull) return ColumnNameNotUtf8OrMultipleStatementsOrPermissionDeniedOrResultTooLargeOrSqliteErrorOrTextNotUtf8OrUnknownParameterOrWorkerPoolFullRelease;
+    if (T == __AnonStruct_c9df5a504e8324c3) return __AnonStruct_c9df5a504e8324c3Release;
+    if (T == RocList(BytesOrIntegerOrNullOrRealOrString)) return RocListRelease(RocList(BytesOrIntegerOrNullOrRealOrString), BytesOrIntegerOrNullOrRealOrStringRelease);
+    if (T == BytesOrIntegerOrNullOrRealOrString) return BytesOrIntegerOrNullOrRealOrStringRelease;
+    if (T == RocList(__AnonStruct_2782504baf739389)) return RocListRelease(RocList(__AnonStruct_2782504baf739389), __AnonStruct_2782504baf739389Release);
+    if (T == __AnonStruct_2782504baf739389) return __AnonStruct_2782504baf739389Release;
     if (T == __AnonStruct_8df091c19257c50c) return __AnonStruct_8df091c19257c50cRelease;
     if (T == RocListWith(u32, false)) return RocListSpineRelease(RocListWith(u32, false));
     if (T == RocListWith(__AnonStruct_ca63eb59aed021a5, false)) return RocListSpineRelease(RocListWith(__AnonStruct_ca63eb59aed021a5, false));
@@ -21989,7 +22349,7 @@ pub extern fn roc_shader_load_source_raw(arg0: HostShader_load_sourceArgs) callc
 pub extern fn roc_shader_load_store_raw(arg0: HostShader_load_storeArgs) callconv(.c) HostShader_load_storeResult;
 
 /// Hosted symbol for Host.sqlite_close!
-/// Roc signature: Resource.Handle([SqliteDbResource]) => Try({}, [SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]) => Try({}, [PermissionDenied, SqliteError({ code : I64, message : Str }), WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
@@ -21997,7 +22357,7 @@ pub extern fn roc_shader_load_store_raw(arg0: HostShader_load_storeArgs) callcon
 pub extern fn roc_sqlite_close(arg0: *u64) callconv(.c) HostSqlite_closeResult;
 
 /// Hosted symbol for Host.sqlite_exec_script!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try({}, [SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try({}, [PermissionDenied, SqliteError({ code : I64, message : Str }), WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
@@ -22006,16 +22366,15 @@ pub extern fn roc_sqlite_close(arg0: *u64) callconv(.c) HostSqlite_closeResult;
 pub extern fn roc_sqlite_exec_script(arg0: *u64, arg1: RocStr) callconv(.c) HostSqlite_closeResult;
 
 /// Hosted symbol for Host.sqlite_open!
-/// Roc signature: Resource.Authority, [InMemory, OnDisk({ dir : Resource.Dir, path : Str })], { busy_timeout_ms : U64, max_result_bytes : U64, mode : U8 } => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
+/// Roc signature: { authority : Resource.Authority, busy_timeout_ms : U64, max_result_bytes : U64, mode : [ReadOnly, ReadWrite, ReadWriteCreate], target : [InMemory, OnDisk({ dir : Resource.Dir, path : Str })] } => Try(Resource.Handle([SqliteDbResource]), [LimitExceedsMax({ max : U64, requested : U64 }), PathInvalid, PermissionDenied, SqliteError({ code : I64, message : Str }), TooManyConnections, WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     arg1.decref(roc_host);
-///     arg2.decref(roc_host);
+///     arg0.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_sqlite_open(arg0: u64, arg1: InMemoryOrOnDisk, arg2: __AnonStruct_f66cdf2b6ec697ff) callconv(.c) HostSqlite_openResult;
+pub extern fn roc_sqlite_open(arg0: HostSqlite_openArgs) callconv(.c) HostSqlite_openResult;
 
 /// Hosted symbol for Host.sqlite_prepare!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try(Resource.Handle([SqliteStmtResource]), [MultipleStatements, SqliteErr({ code : I64, message : Str }), TooManyStatements])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try(Resource.Handle([SqliteStmtResource]), [MultipleStatements, PermissionDenied, SqliteError({ code : I64, message : Str }), TooManyStatements, WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
@@ -22024,23 +22383,23 @@ pub extern fn roc_sqlite_open(arg0: u64, arg1: InMemoryOrOnDisk, arg2: __AnonStr
 pub extern fn roc_sqlite_prepare(arg0: *u64, arg1: RocStr) callconv(.c) HostSqlite_prepareResult;
 
 /// Hosted symbol for Host.sqlite_run_once!
-/// Roc signature: Resource.Handle([SqliteDbResource]), Str, List({ blob : List(U8), integer : I64, kind : U8, name : Str, real : F64, text : Str }) => Try({ cells : List({ integer : I64, kind : U8, len : U64, real : F64, start : U64 }), changes : I64, last_insert_rowid : I64, names : List(U8), ncols : U64, payload : List(U8), row_count : U64 }, [MultipleStatements, ResultTooLarge, SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteDbResource]), Str, List({ name : Str, value : [Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)] }) => Try({ cells : List([Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)]), changes : I64, last_insert_rowid : I64, names : List(Str), row_count : U64 }, [ColumnNameNotUtf8(U64), MultipleStatements, PermissionDenied, ResultTooLarge, SqliteError({ code : I64, message : Str }), TextNotUtf8({ column : U64, row : U64 }), UnknownParameter(Str), WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
 ///     arg1.decref(roc_host);
-///     decrefListOf__AnonStruct_90c9f98ccd96f8ce(arg2, roc_host);
+///     decrefListOf__AnonStruct_2782504baf739389(arg2, roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_sqlite_run_once(arg0: *u64, arg1: RocStr, arg2: RocList(__AnonStruct_90c9f98ccd96f8ce)) callconv(.c) HostSqlite_run_onceResult;
+pub extern fn roc_sqlite_run_once(arg0: *u64, arg1: RocStr, arg2: RocList(__AnonStruct_2782504baf739389)) callconv(.c) HostSqlite_run_onceResult;
 
 /// Hosted symbol for Host.sqlite_run_stmt!
-/// Roc signature: Resource.Handle([SqliteStmtResource]), List({ blob : List(U8), integer : I64, kind : U8, name : Str, real : F64, text : Str }) => Try({ cells : List({ integer : I64, kind : U8, len : U64, real : F64, start : U64 }), changes : I64, last_insert_rowid : I64, names : List(U8), ncols : U64, payload : List(U8), row_count : U64 }, [MultipleStatements, ResultTooLarge, SqliteErr({ code : I64, message : Str })])
+/// Roc signature: Resource.Handle([SqliteStmtResource]), List({ name : Str, value : [Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)] }) => Try({ cells : List([Bytes(List(U8)), Integer(I64), Null, Real(F64), String(Str)]), changes : I64, last_insert_rowid : I64, names : List(Str), row_count : U64 }, [ColumnNameNotUtf8(U64), MultipleStatements, PermissionDenied, ResultTooLarge, SqliteError({ code : I64, message : Str }), TextNotUtf8({ column : U64, row : U64 }), UnknownParameter(Str), WorkerPoolFull])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-///     decrefListOf__AnonStruct_90c9f98ccd96f8ce(arg1, roc_host);
+///     decrefListOf__AnonStruct_2782504baf739389(arg1, roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_sqlite_run_stmt(arg0: *u64, arg1: RocList(__AnonStruct_90c9f98ccd96f8ce)) callconv(.c) HostSqlite_run_onceResult;
+pub extern fn roc_sqlite_run_stmt(arg0: *u64, arg1: RocList(__AnonStruct_2782504baf739389)) callconv(.c) HostSqlite_run_onceResult;
 
 /// Hosted symbol for Host.stdio_write_bytes!
 /// Roc signature: Resource.Authority, { bytes : List(U8), stream : [Stderr, Stdout] } => Try({}, [BufferFull, PermissionDenied, TooLarge, Unavailable])

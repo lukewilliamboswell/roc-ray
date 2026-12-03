@@ -3142,10 +3142,7 @@ fn udpRocSlices(
 /// union that has no variant for a host refusal cannot receive one, so those
 /// arms are only compiled where they exist.
 fn sqliteError(comptime Union: type, roc_host: *RocHost, err: i64, message: abi.RocStr) Union {
-    const Failure = abi.HostSqlite_closeErr;
-    const Names = if (@typeInfo(Union) == .@"enum")
-        Union
-    else if (@hasField(Union, "tag")) @FieldType(Union, "tag") else void;
+    const Names = @FieldType(Union, "tag");
     inline for (.{
         .{ "TooManyConnections", sqlite_effect.ERR_TOO_MANY_CONNECTIONS },
         .{ "TooManyStatements", sqlite_effect.ERR_TOO_MANY_STATEMENTS },
@@ -3153,50 +3150,60 @@ fn sqliteError(comptime Union: type, roc_host: *RocHost, err: i64, message: abi.
         .{ "ResultTooLarge", sqlite_effect.ERR_RESULT_TOO_LARGE },
         .{ "PathInvalid", sqlite_effect.ERR_PATH_INVALID },
         .{ "PermissionDenied", sqlite_effect.ERR_PERMISSION_DENIED },
+        .{ "WorkerPoolFull", sqlite_effect.ERR_WORKER_POOL_FULL },
     }) |refusal| {
-        if (comptime Names != void and abiVariantName(Names, refusal[0]) != null) {
+        if (comptime abiVariantName(Names, refusal[0]) != null) {
             if (err == refusal[1]) {
                 message.decref(roc_host);
                 return abiUnionNamed(Union, refusal[0]);
             }
         }
     }
-    const failure = Failure{ .code = err, .message = message };
-    // A single-variant union erases to its payload, so `[SqliteErr(_)]` is the
-    // failure record itself rather than a tagged wrapper around it.
-    if (Union == Failure) return failure;
-    return abiUnionPayload(Union, .SqliteErr, "sqlite_err", failure);
+    const failure: abi.HostSqlite_closeErrSqliteError = .{ .code = err, .message = message };
+    return abiUnionPayload(Union, .SqliteError, "sqlite_error", failure);
 }
 
-/// Hand one finished query over, or the reason there is none.
-///
-/// `run_stmt!` and `run_once!` answer with the same shape and the same
-/// failures, so the two share this rather than repeating it.
+fn sqliteEffectOutcome(err: i64) observatory.EffectOutcome {
+    return switch (err) {
+        sqlite_effect.ERR_TOO_MANY_CONNECTIONS,
+        sqlite_effect.ERR_TOO_MANY_STATEMENTS,
+        sqlite_effect.ERR_RESULT_TOO_LARGE,
+        sqlite_effect.ERR_PATH_INVALID,
+        sqlite_effect.ERR_PERMISSION_DENIED,
+        sqlite_effect.ERR_WORKER_POOL_FULL,
+        sqlite_effect.ERR_LIMIT_EXCEEDS_MAX,
+        => .refused,
+        else => .runtime_error,
+    };
+}
+
+/// Hand one completed SQLite query across the seam.
 fn sqliteQueryResult(
-    comptime Result: type,
     roc_host: *RocHost,
     effect: *EffectScope,
     result: sqlite_effect.QueryOutcome,
-) Result {
+) abi.HostSqlite_run_stmtResult {
+    const Try = abi.HostSqlite_run_stmtResult;
+    const Error = abi.HostSqlite_run_stmtErr;
     if (result.err != 0) {
-        effect.setOutcome(.runtime_error);
-        result.names.decref(roc_host);
-        result.cells.decref(roc_host);
-        result.payload.decref(roc_host);
-        const Union = @typeInfo(@TypeOf(Result.payload_err)).@"fn".return_type.?;
-        return abiTryErr(Result, sqliteError(Union, roc_host, result.err, result.message));
+        effect.setOutcome(sqliteEffectOutcome(result.err));
+        const reason = switch (result.err) {
+            sqlite_effect.ERR_COLUMN_NAME_NOT_UTF8 => column: {
+                result.message.decref(roc_host);
+                break :column abiUnionPayload(Error, .ColumnNameNotUtf8, "column_name_not_utf8", result.bad_text.column);
+            },
+            sqlite_effect.ERR_TEXT_NOT_UTF8 => text: {
+                result.message.decref(roc_host);
+                const location: abi.HostSqlite_run_stmtErrTextNotUtf8 = .{ .row = result.bad_text.row, .column = result.bad_text.column };
+                break :text abiUnionPayload(Error, .TextNotUtf8, "text_not_utf8", location);
+            },
+            sqlite_effect.ERR_UNKNOWN_PARAMETER => abiUnionPayload(Error, .UnknownParameter, "unknown_parameter", result.message),
+            else => sqliteError(Error, roc_host, result.err, result.message),
+        };
+        return abiTryErr(Try, reason);
     }
     result.message.decref(roc_host);
-    const Ok = @typeInfo(@TypeOf(Result.payload_ok)).@"fn".return_type.?;
-    return abiTryOk(Result, Ok{
-        .names = result.names,
-        .ncols = result.ncols,
-        .row_count = result.row_count,
-        .cells = result.cells,
-        .payload = result.payload,
-        .changes = result.changes,
-        .last_insert_rowid = result.last_insert_rowid,
-    });
+    return abiTryOk(Try, result.rows);
 }
 
 /// The `Sqlite` effects.
@@ -3212,22 +3219,19 @@ fn sqliteExecution(phase: Phase) sqlite_effect.Execution {
     return if (phase == .startup) .startup else .unavailable;
 }
 
-const sqlite_open_phase_name = "Sqlite.Service.open!, open_with!, open_configured!, open_read!, open_read_with!, open_memory!, or open_memory_with!";
+const sqlite_open_phase_name = "Sqlite.Service.open!, open_read!, or open_memory!";
 
 /// An on-disk database requires both the SQLite service and the scoped directory.
-fn hostedSqliteOpen(
-    authority: u64,
-    target_arg: abi.InMemoryOrOnDisk,
-    config: abi.HostSqlite_openArg2,
-) callconv(.c) abi.HostSqlite_openResult {
+fn hostedSqliteOpen(args: abi.HostSqlite_openArgs) callconv(.c) abi.HostSqlite_openResult {
     const Result = abi.HostSqlite_openResult;
+    const Error = abi.HostSqlite_openErr;
     const name = "Sqlite.Service.open!";
     enforcePhase(sqlite_open_phase_name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(Result, name, .{target_arg});
+    if (!authorityIsLive(args.authority)) return refuseEffect(Result, name, .{args});
 
-    const disk = if (target_arg.tag == .OnDisk) target_arg.payload_on_disk() else null;
+    const disk = if (args.target.tag == .OnDisk) args.target.payload_on_disk() else null;
     const target: sqlite_effect.OpenTarget = if (disk) |*file| disk_target: {
-        if (!authorityIsLive(file.dir.authority)) return refuseEffect(Result, name, .{target_arg});
+        if (!authorityIsLive(file.dir.authority)) return refuseEffect(Result, name, .{args});
         break :disk_target .{ .disk = .{
             .root = file.dir.root.asSlice(),
             .prefix = file.dir.prefix.asSlice(),
@@ -3235,8 +3239,13 @@ fn hostedSqliteOpen(
         } };
     } else .memory;
     const roc_host = activeHost();
-    defer target_arg.decref(roc_host);
+    defer args.decref(roc_host);
 
+    const mode: sqlite_effect.Mode = switch (args.mode) {
+        .read_write_create => .read_write_create,
+        .read_write => .read_write,
+        .read_only => .read_only,
+    };
     const path_len = if (disk) |*file| file.path.asSlice().len else 0;
     var effect = EffectScope.begin(name, path_len);
     defer effect.end();
@@ -3250,17 +3259,18 @@ fn hostedSqliteOpen(
         roc_host,
         sqliteExecution(scope.resumed),
         target,
-        config.mode,
-        config.busy_timeout_ms,
-        config.max_result_bytes,
+        mode,
+        args.busy_timeout_ms,
+        args.max_result_bytes,
     );
     effect.setWorkerElapsed(worker_started);
     if (result.err != 0) {
-        effect.setOutcome(switch (result.err) {
-            sqlite_effect.ERR_PATH_INVALID, sqlite_effect.ERR_PERMISSION_DENIED, sqlite_effect.ERR_TOO_MANY_CONNECTIONS => .refused,
-            else => .runtime_error,
-        });
-        return abiTryErr(Result, sqliteError(abi.HostSqlite_openErr, roc_host, result.err, result.message));
+        effect.setOutcome(sqliteEffectOutcome(result.err));
+        if (result.limit) |limit| {
+            result.message.decref(roc_host);
+            return abiTryErr(Result, abiUnionPayload(Error, .LimitExceedsMax, "limit_exceeds_max", limit));
+        }
+        return abiTryErr(Result, sqliteError(Error, roc_host, result.err, result.message));
     }
     result.message.decref(roc_host);
     return abiTryOk(Result, result.db);
@@ -3268,8 +3278,8 @@ fn hostedSqliteOpen(
 
 fn hostedSqliteClose(db_arg: *u64) callconv(.c) abi.HostSqlite_closeResult {
     const Result = abi.HostSqlite_closeResult;
-    enforcePhase("Sqlite.Db.close!", during_wait);
-    var effect = EffectScope.begin("Sqlite.Db.close!", 0);
+    enforcePhase("Sqlite.Database.close!", during_wait);
+    var effect = EffectScope.begin("Sqlite.Database.close!", 0);
     defer effect.end();
     const roc_host = activeHost();
     defer releaseResourceBox(roc_host, db_arg);
@@ -3281,7 +3291,7 @@ fn hostedSqliteClose(db_arg: *u64) callconv(.c) abi.HostSqlite_closeResult {
     const result = sqlite_effect.close(roc_host, sqliteExecution(scope.resumed), db_arg);
     effect.setWorkerElapsed(worker_started);
     if (result.err != 0) {
-        effect.setOutcome(.runtime_error);
+        effect.setOutcome(sqliteEffectOutcome(result.err));
         return abiTryErr(Result, sqliteError(abi.HostSqlite_closeErr, roc_host, result.err, result.message));
     }
     result.message.decref(roc_host);
@@ -3290,8 +3300,8 @@ fn hostedSqliteClose(db_arg: *u64) callconv(.c) abi.HostSqlite_closeResult {
 
 fn hostedSqlitePrepare(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.HostSqlite_prepareResult {
     const Result = abi.HostSqlite_prepareResult;
-    enforcePhase("Sqlite.Db.prepare!", during_wait);
-    var effect = EffectScope.begin("Sqlite.Db.prepare!", sql_arg.asSlice().len);
+    enforcePhase("Sqlite.Database.prepare!", during_wait);
+    var effect = EffectScope.begin("Sqlite.Database.prepare!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
     defer releaseResourceBox(roc_host, db_arg);
@@ -3304,7 +3314,7 @@ fn hostedSqlitePrepare(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.HostS
     const result = sqlite_effect.prepare(roc_host, sqliteExecution(scope.resumed), db_arg, sql_arg);
     effect.setWorkerElapsed(worker_started);
     if (result.err != 0) {
-        effect.setOutcome(.runtime_error);
+        effect.setOutcome(sqliteEffectOutcome(result.err));
         return abiTryErr(Result, sqliteError(abi.HostSqlite_prepareErr, roc_host, result.err, result.message));
     }
     result.message.decref(roc_host);
@@ -3315,12 +3325,12 @@ fn hostedSqliteRunStmt(
     stmt_arg: *u64,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) callconv(.c) abi.HostSqlite_run_stmtResult {
-    enforcePhase("Sqlite.Stmt.query!", during_wait);
-    var effect = EffectScope.begin("Sqlite.Stmt.query!", 0);
+    enforcePhase("Sqlite.Statement.query!", during_wait);
+    var effect = EffectScope.begin("Sqlite.Statement.query!", 0);
     defer effect.end();
     const roc_host = activeHost();
     defer releaseResourceBox(roc_host, stmt_arg);
-    defer abi.decrefListOf__AnonStruct_90c9f98ccd96f8ce(bindings_arg, roc_host);
+    defer abi.decrefListOf__AnonStruct_2782504baf739389(bindings_arg, roc_host);
     const scope = WaitScope.enter();
     defer scope.leave();
     const park = AppTasks.observePark("sqlite.run", 0);
@@ -3328,7 +3338,7 @@ fn hostedSqliteRunStmt(
     const worker_started = observatoryMeasurementStart();
     const result = sqlite_effect.runStmt(roc_host, sqliteExecution(scope.resumed), stmt_arg, bindings_arg);
     effect.setWorkerElapsed(worker_started);
-    return sqliteQueryResult(abi.HostSqlite_run_stmtResult, roc_host, &effect, result);
+    return sqliteQueryResult(roc_host, &effect, result);
 }
 
 fn hostedSqliteRunOnce(
@@ -3336,13 +3346,13 @@ fn hostedSqliteRunOnce(
     sql_arg: abi.RocStr,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) callconv(.c) abi.HostSqlite_run_onceResult {
-    enforcePhase("Sqlite.Db.query!", during_wait);
-    var effect = EffectScope.begin("Sqlite.Db.query!", sql_arg.asSlice().len);
+    enforcePhase("Sqlite.Database.query!", during_wait);
+    var effect = EffectScope.begin("Sqlite.Database.query!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
     defer releaseResourceBox(roc_host, db_arg);
     defer sql_arg.decref(roc_host);
-    defer abi.decrefListOf__AnonStruct_90c9f98ccd96f8ce(bindings_arg, roc_host);
+    defer abi.decrefListOf__AnonStruct_2782504baf739389(bindings_arg, roc_host);
     const scope = WaitScope.enter();
     defer scope.leave();
     const park = AppTasks.observePark("sqlite.run", 0);
@@ -3350,13 +3360,13 @@ fn hostedSqliteRunOnce(
     const worker_started = observatoryMeasurementStart();
     const result = sqlite_effect.runOnce(roc_host, sqliteExecution(scope.resumed), db_arg, sql_arg, bindings_arg);
     effect.setWorkerElapsed(worker_started);
-    return sqliteQueryResult(abi.HostSqlite_run_onceResult, roc_host, &effect, result);
+    return sqliteQueryResult(roc_host, &effect, result);
 }
 
 fn hostedSqliteExecScript(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.HostSqlite_exec_scriptResult {
     const Result = abi.HostSqlite_exec_scriptResult;
-    enforcePhase("Sqlite.Db.exec_script!", during_wait);
-    var effect = EffectScope.begin("Sqlite.Db.exec_script!", sql_arg.asSlice().len);
+    enforcePhase("Sqlite.Database.execute_script!", during_wait);
+    var effect = EffectScope.begin("Sqlite.Database.execute_script!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
     defer releaseResourceBox(roc_host, db_arg);
@@ -3369,7 +3379,7 @@ fn hostedSqliteExecScript(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.Ho
     const result = sqlite_effect.execScript(roc_host, sqliteExecution(scope.resumed), db_arg, sql_arg);
     effect.setWorkerElapsed(worker_started);
     if (result.err != 0) {
-        effect.setOutcome(.runtime_error);
+        effect.setOutcome(sqliteEffectOutcome(result.err));
         return abiTryErr(Result, sqliteError(abi.HostSqlite_exec_scriptErr, roc_host, result.err, result.message));
     }
     result.message.decref(roc_host);
@@ -17109,8 +17119,10 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     try expectPermissionDenied(capsExportedStdioWriteText(stub, .{ .stream = .stderr, .text = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
     try expectPermissionDenied(capsExportedStdioWriteBytes(stub, .{ .stream = .stderr, .bytes = abi.RocListWith(u8, false).empty() }));
     try expectPermissionDenied(capsExportedUdpBind(stub, deniedTestArgument(abi.HostUdp_bindArg1)));
-    const sqlite_options = deniedTestArgument(abi.HostSqlite_openArg2);
-    try expectPermissionDenied(hostedSqliteOpen(stub, abiUnionNamed(abi.InMemoryOrOnDisk, "InMemory"), sqlite_options));
+    var sqlite_args = deniedTestArgument(abi.HostSqlite_openArgs);
+    sqlite_args.authority = stub;
+    sqlite_args.target = abiUnionNamed(abi.InMemoryOrOnDisk, "InMemory");
+    try expectPermissionDenied(hostedSqliteOpen(sqlite_args));
     const denied_directory: abi.ResourceDir = .{
         .authority = stub,
         .root = abi.RocStr.fromSlice(long_test_text, &roc_host),
@@ -17120,7 +17132,9 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
         .dir = denied_directory,
         .path = abi.RocStr.fromSlice(long_test_text, &roc_host),
     });
-    try expectPermissionDenied(hostedSqliteOpen(active_io_authority, sqlite_target, sqlite_options));
+    sqlite_args.authority = active_io_authority;
+    sqlite_args.target = sqlite_target;
+    try expectPermissionDenied(hostedSqliteOpen(sqlite_args));
     var store_args = deniedTestArgument(abi.HostStore_openArg1);
     store_args.asset_set = abi.RocStr.fromSlice(long_test_text, &roc_host);
     try expectPermissionDenied(capsExportedStoreOpenRaw(deniedTestArgument(abi.ResourceDir), store_args));

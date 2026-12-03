@@ -1044,58 +1044,44 @@ Host := [].{
 
 	## Sqlite interface
 
-	## One row-major query cell.
-	##
-	## `kind` uses SQLite's type codes `1` through `5`. Numbers use scalar fields;
-	## text and blobs use a range in the shared payload. Unused fields are zero.
-	SqliteCell : {
-		kind : U8,
-		integer : I64,
-		real : F64,
-		start : U64,
-		len : U64,
-	}
+	## One SQLite value. The host validates text before constructing a string.
+	SqliteValue : [Null, Integer(I64), Real(F64), String(Str), Bytes(List(U8))]
 
-	## One flattened binding using `SqliteCell.kind` codes.
-	SqliteBindingWire : {
-		name : Str,
-		kind : U8,
-		integer : I64,
-		real : F64,
-		text : Str,
-		blob : List(U8),
-	}
+	## One named parameter binding.
+	SqliteBinding : { name : Str, value : SqliteValue }
 
-	## One failure SQLite itself reported: its own result code and message.
-	##
-	## The code stays numeric on the wire because it is SQLite's, not this
-	## host's; `Sqlite` names it in the app's vocabulary.
+	## One failure SQLite itself reported.
 	SqliteFailure : { code : I64, message : Str }
 
+	## A connection limit request above the platform ceiling.
+	SqliteLimit : { requested : U64, max : U64 }
+
 	## Failures while opening a connection.
-	SqliteOpenError : [PermissionDenied, PathInvalid, SqliteErr(SqliteFailure), TooManyConnections]
+	SqliteOpenError : [LimitExceedsMax(SqliteLimit), PathInvalid, PermissionDenied, SqliteError(SqliteFailure), TooManyConnections, WorkerPoolFull]
 
 	## Failures with nothing to report but the failure itself.
-	SqliteStatusError : [SqliteErr(SqliteFailure)]
+	SqliteStatusError : [PermissionDenied, SqliteError(SqliteFailure), WorkerPoolFull]
 
 	## Failures while compiling one statement.
-	SqlitePrepareError : [MultipleStatements, SqliteErr(SqliteFailure), TooManyStatements]
+	SqlitePrepareError : [MultipleStatements, PermissionDenied, SqliteError(SqliteFailure), TooManyStatements, WorkerPoolFull]
 
 	## Failures while running one statement to completion.
-	SqliteQueryError : [MultipleStatements, ResultTooLarge, SqliteErr(SqliteFailure)]
+	SqliteQueryError : [
+		ColumnNameNotUtf8(U64),
+		MultipleStatements,
+		PermissionDenied,
+		ResultTooLarge,
+		SqliteError(SqliteFailure),
+		TextNotUtf8({ row : U64, column : U64 }),
+		UnknownParameter(Str),
+		WorkerPoolFull,
+	]
 
-	## One completed query.
-	##
-	## `names` holds NUL-terminated column names; `cells` is row-major; `payload`
-	## is their shared byte buffer.
-	##
-	## `changes` and `last_insert_rowid` describe this statement.
+	## A completed query with row-major cells and the column names in order.
 	SqliteRows : {
-		names : List(U8),
-		ncols : U64,
+		names : List(Str),
 		row_count : U64,
-		cells : List(SqliteCell),
-		payload : List(U8),
+		cells : List(SqliteValue),
 		changes : I64,
 		last_insert_rowid : I64,
 	}
@@ -1104,13 +1090,21 @@ Host := [].{
 	## in-memory database.
 	SqliteOpenTarget : [InMemory, OnDisk({ dir : Resource.Dir, path : Str })]
 
-	## Connection options. `mode` is `0` read/write/create, `1` read/write,
-	## `2` read-only.
-	SqliteOpen : { mode : U8, busy_timeout_ms : U64, max_result_bytes : U64 }
+	## Open mode from the selected service method and optional configuration.
+	SqliteMode : [ReadWriteCreate, ReadWrite, ReadOnly]
+
+	## Parameters for opening or creating a database.
+	SqliteOpenArgs : {
+		authority : Resource.Authority,
+		target : SqliteOpenTarget,
+		mode : SqliteMode,
+		busy_timeout_ms : U64,
+		max_result_bytes : U64,
+	}
 
 	## Open or create a database.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_open! : Resource.Authority, SqliteOpenTarget, SqliteOpen => Try(Resource.Db, SqliteOpenError)
+	sqlite_open! : SqliteOpenArgs => Try(Resource.Db, SqliteOpenError)
 
 	## Close early; final handle release remains the fallback.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
@@ -1122,11 +1116,11 @@ Host := [].{
 
 	## Bind and run a prepared statement to completion, then reset it.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_run_stmt! : Resource.Stmt, List(SqliteBindingWire) => Try(SqliteRows, SqliteQueryError)
+	sqlite_run_stmt! : Resource.Stmt, List(SqliteBinding) => Try(SqliteRows, SqliteQueryError)
 
 	## Prepare, bind, run, and finalize without retaining a statement.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_run_once! : Resource.Db, Str, List(SqliteBindingWire) => Try(SqliteRows, SqliteQueryError)
+	sqlite_run_once! : Resource.Db, Str, List(SqliteBinding) => Try(SqliteRows, SqliteQueryError)
 
 	## Run a script without bindings or returned rows.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.

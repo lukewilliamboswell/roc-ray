@@ -296,15 +296,15 @@ usually the handle for the app's own data directory:
 [source,roc]
 ----
 data = io.files().app_data!()?
-db = io.sqlite().open!(data, "scores.db")?
-db.exec_script!(schema)?
+db = io.sqlite().open!(data, { path: "scores.db" })?
+db.execute_script!(schema)?
 rows = db.query!(top_ten, [])?
 ----
 
-* `io.sqlite().open!(dir, name)` opens or creates a database beneath a `Dir`.
-* `io.sqlite().open_read!(read_dir, name)` opens one read-only beneath a
+* `io.sqlite().open!(dir, { path })` opens or creates a database beneath a `Dir`.
+* `io.sqlite().open_read!(read_dir, { path })` opens one read-only beneath a
   `ReadDir`.
-* `io.sqlite().open_memory!()` creates a private in-memory database, which
+* `io.sqlite().open_memory!({})` creates a private in-memory database, which
   needs no handle.
 
 Every database effect waits, so it runs in `init!` or a task. Use
@@ -319,25 +319,31 @@ file outside its handle. At most eight connections and sixty-four statements
 may be open. A query whose result exceeds one million cells, or the configured
 byte limit (16 MiB by default), is refused rather than truncated.
 Databases and statements close automatically when their last reference goes
-away; `Db.close!` closes one early.
+away; `db.close!()` closes a connection early.
 
-The configured methods accept the same per-connection limits on each kind
-of handle:
+Pass connection limits in the options record:
 
 [source,roc]
 ----
-writable = io.sqlite().open_configured!(data, { path: "scores.db", busy_timeout_ms: 0 })?
-readonly = io.sqlite().open_read_with!(data.read_only(), {
+writable = io.sqlite().open!(data, { path: "scores.db", busy_timeout_ms: 0 })?
+readonly = io.sqlite().open_read!(data.read_only(), {
     path: "scores.db",
     max_result_bytes: 4 * 1024 * 1024,
 })?
-scratch = io.sqlite().open_memory_with!({ max_result_bytes: 0 })?
+scratch = io.sqlite().open_memory!({ max_result_bytes: 0 })?
 ----
 
 The lock timeout defaults to five seconds. Zero means try acquiring the
 lock once. The result ceiling defaults to 16 MiB, with a maximum of 64 MiB.
 A ceiling of zero allows integer, real, null, empty text, and empty blob
-results. The one-million-cell limit applies to every result.
+results. Requests above the supported ceilings return `LimitExceedsMax`.
+The one-million-cell limit applies to every result. If all eight SQLite
+worker slots are in use, the effect returns `WorkerPoolFull`.
+
+A binding with an unknown name returns `UnknownParameter(name)`. Queries
+that encounter invalid UTF-8 in a text cell return
+`TextNotUtf8({ row, column })`, with zero-based indices. Read arbitrary bytes
+from a blob column.
 
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/sqlite_scores/main.roc[SQLite Scores] keeps a high-score table
 that survives a restart.

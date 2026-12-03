@@ -48,12 +48,16 @@ const confined_path = @import("confined_path.zig");
 
 const RocHost = abi.RocHost;
 
-/// Connections open at once. A `Db` costs a file descriptor and a page cache,
+/// Connections open at once. A `Database` costs a file descriptor and a page cache,
 /// so this is deliberately small; an app that wants more should share one.
 pub const max_connections: usize = 8;
 
 /// Prepared statements alive at once, across every connection.
 pub const max_statements: usize = 64;
+
+/// Calls admitted to the blocking pool, including those still queued there.
+pub const max_worker_jobs: usize = max_connections;
+var pending_worker_jobs: usize = 0;
 
 /// Cells one query may return. Guards the `cells` list, which is the part of a
 /// result proportional to rows times columns rather than to payload bytes.
@@ -65,16 +69,15 @@ pub const max_result_payload_bytes: u64 = 64 * 1024 * 1024;
 /// SQLite result codes this file needs by name. From sqlite3.h, whose numbering
 /// is a compatibility guarantee.
 const SQLITE_OK: c_int = 0;
-const SQLITE_BUSY: c_int = 5;
+const SQLITE_INTERNAL: c_int = 2;
+const SQLITE_NOMEM: c_int = 7;
 const SQLITE_INTERRUPT: c_int = 9;
 const SQLITE_CANTOPEN: c_int = 14;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_DONE: c_int = 101;
 const SQLITE_MISUSE: c_int = 21;
-const SQLITE_RANGE: c_int = 25;
 
-/// Column types, as SQLite numbers them. Mirrored by `cell_*` in
-/// `platform/Sqlite.roc`.
+/// The five column types returned by SQLite.
 const COLUMN_INTEGER: c_int = 1;
 const COLUMN_FLOAT: c_int = 2;
 const COLUMN_TEXT: c_int = 3;
@@ -83,7 +86,7 @@ const COLUMN_NULL: c_int = 5;
 
 /// Refusals the host makes on its own behalf. Negative because SQLite's own
 /// result codes never are, so one number never means two things across the
-/// boundary. Mirrored by `err_*` in `platform/Sqlite.roc`.
+/// boundary. The hosted adapter turns these into tagged outcomes.
 pub const ERR_TOO_MANY_CONNECTIONS: i64 = -1;
 
 /// Every statement slot is taken.
@@ -100,6 +103,23 @@ pub const ERR_PATH_INVALID: i64 = -5;
 
 /// The supplied directory handle cannot reach a filesystem root.
 pub const ERR_PERMISSION_DENIED: i64 = -6;
+
+/// The SQLite worker admission limit is reached.
+pub const ERR_WORKER_POOL_FULL: i64 = -7;
+
+/// One connection option exceeds the platform ceiling.
+pub const ERR_LIMIT_EXCEEDS_MAX: i64 = -8;
+
+/// A binding named a parameter the statement does not have.
+pub const ERR_UNKNOWN_PARAMETER: i64 = -9;
+
+/// A TEXT cell did not contain valid UTF-8.
+pub const ERR_TEXT_NOT_UTF8: i64 = -10;
+
+/// A column name did not contain valid UTF-8.
+pub const ERR_COLUMN_NAME_NOT_UTF8: i64 = -11;
+
+const stub_token = std.math.maxInt(u64);
 
 extern fn rocray_sqlite_init() c_int;
 extern fn rocray_sqlite_shutdown() void;
@@ -276,7 +296,7 @@ pub fn initialize() bool {
 
 /// Release SQLite's own global state, after every connection is closed.
 pub fn shutdown() void {
-    std.debug.assert(pending_opens == 0 and pending_prepares == 0);
+    std.debug.assert(pending_opens == 0 and pending_prepares == 0 and pending_worker_jobs == 0);
     if (initialized.swap(false, .acq_rel)) rocray_sqlite_shutdown();
     shutting_down.store(false, .release);
 }
@@ -300,27 +320,50 @@ pub fn interruptAll() void {
     db_heap.forEach(Interrupter.call);
 }
 
-/// One binding, copied out of Roc memory so a worker can read it.
-const BindingBytes = struct {
-    name: [:0]const u8,
-    kind: u8,
+const BindingValue = union(enum) {
+    nil,
     integer: i64,
     real: f64,
-    bytes: []const u8,
+    text: []const u8,
+    blob: []const u8,
 };
 
-/// One encoded cell. Field-for-field the record `Sqlite` decodes.
-const Cell = abi.HostSqlite_run_stmtOkCells;
+/// One binding, copied out of Roc memory for a worker.
+const BindingBytes = struct {
+    name: [:0]const u8,
+    value: BindingValue,
+};
+
+const ByteRange = struct {
+    start: usize,
+    len: usize,
+
+    fn slice(self: ByteRange, bytes: []const u8) []const u8 {
+        return bytes[self.start..][0..self.len];
+    }
+};
+
+/// A worker-owned value. Offsets address validated text or arbitrary blob bytes.
+const Cell = union(enum) {
+    nil,
+    integer: i64,
+    real: f64,
+    text: ByteRange,
+    blob: ByteRange,
+};
+
+const TextLocation = struct { row: u64 = 0, column: u64 = 0 };
 
 /// What a worker filled in, and what the frame thread turns into Roc values.
 const Result = struct {
     allocator: std.mem.Allocator,
     err: i64 = 0,
     message: std.ArrayList(u8),
-    names: std.ArrayList(u8),
+    names: std.ArrayList(ByteRange),
+    name_bytes: std.ArrayList(u8),
     cells: std.ArrayList(Cell),
     payload: std.ArrayList(u8),
-    ncols: u64 = 0,
+    bad_text: TextLocation = .{},
     row_count: u64 = 0,
     changes: i64 = 0,
     last_insert_rowid: i64 = 0,
@@ -330,6 +373,7 @@ const Result = struct {
             .allocator = allocator,
             .message = .empty,
             .names = .empty,
+            .name_bytes = .empty,
             .cells = .empty,
             .payload = .empty,
         };
@@ -338,6 +382,7 @@ const Result = struct {
     fn deinit(self: *Result) void {
         self.message.deinit(self.allocator);
         self.names.deinit(self.allocator);
+        self.name_bytes.deinit(self.allocator);
         self.cells.deinit(self.allocator);
         self.payload.deinit(self.allocator);
     }
@@ -349,10 +394,11 @@ const Result = struct {
     fn fail(self: *Result, code: i64, db: ?*anyopaque) void {
         self.err = code;
         self.names.clearRetainingCapacity();
+        self.name_bytes.clearRetainingCapacity();
         self.cells.clearRetainingCapacity();
         self.payload.clearRetainingCapacity();
-        self.ncols = 0;
         self.row_count = 0;
+        self.message.clearRetainingCapacity();
         if (db) |handle| {
             if (rocray_sqlite_errmsg(handle)) |text| {
                 self.message.appendSlice(self.allocator, std.mem.span(text)) catch {};
@@ -363,9 +409,9 @@ const Result = struct {
     fn failWith(self: *Result, code: i64, text: []const u8) void {
         self.err = code;
         self.names.clearRetainingCapacity();
+        self.name_bytes.clearRetainingCapacity();
         self.cells.clearRetainingCapacity();
         self.payload.clearRetainingCapacity();
-        self.ncols = 0;
         self.row_count = 0;
         self.message.clearRetainingCapacity();
         self.message.appendSlice(self.allocator, text) catch {};
@@ -445,27 +491,26 @@ fn runBlocking(job: *Job) void {
     collectRows(job, stmt, db);
 }
 
-/// Bind every parameter, refusing a name the statement does not have.
-///
-/// A name that binds nothing is `SQLITE_RANGE` rather than a no-op: a typo in a
-/// parameter name would otherwise run the query against a NULL nobody asked
-/// for, which reads as an empty result instead of as a mistake.
+/// Bind parameters by exact name before stepping the statement.
 fn bindAll(job: *Job, stmt: ?*anyopaque, db: ?*anyopaque) bool {
     for (job.bindings) |binding| {
-        const index = rocray_sqlite_bind_index(stmt, binding.name.ptr);
+        const index = if (std.mem.indexOfScalar(u8, binding.name, 0) == null)
+            rocray_sqlite_bind_index(stmt, binding.name.ptr)
+        else
+            0;
         if (index == 0) {
-            job.result.failWith(@intCast(SQLITE_RANGE), "no such parameter in this statement");
+            job.result.failWith(ERR_UNKNOWN_PARAMETER, binding.name);
             return false;
         }
-        const rc = switch (binding.kind) {
-            1 => rocray_sqlite_bind_int64(stmt, index, binding.integer),
-            2 => rocray_sqlite_bind_double(stmt, index, binding.real),
-            3 => rocray_sqlite_bind_text(stmt, index, binding.bytes.ptr, @intCast(binding.bytes.len)),
-            4 => if (binding.bytes.len == 0)
+        const rc = switch (binding.value) {
+            .nil => rocray_sqlite_bind_null(stmt, index),
+            .integer => |value| rocray_sqlite_bind_int64(stmt, index, value),
+            .real => |value| rocray_sqlite_bind_double(stmt, index, value),
+            .text => |bytes| rocray_sqlite_bind_text(stmt, index, bytes.ptr, @intCast(bytes.len)),
+            .blob => |bytes| if (bytes.len == 0)
                 rocray_sqlite_bind_blob(stmt, index, @ptrCast(&empty_blob), 0)
             else
-                rocray_sqlite_bind_blob(stmt, index, @ptrCast(binding.bytes.ptr), @intCast(binding.bytes.len)),
-            else => rocray_sqlite_bind_null(stmt, index),
+                rocray_sqlite_bind_blob(stmt, index, @ptrCast(bytes.ptr), @intCast(bytes.len)),
         };
         if (rc != SQLITE_OK) {
             job.result.fail(@intCast(rocray_sqlite_extended_errcode(db)), db);
@@ -482,7 +527,6 @@ var empty_blob: u8 = 0;
 fn collectRows(job: *Job, stmt: ?*anyopaque, db: ?*anyopaque) void {
     const result = job.result;
     const ncols: usize = @intCast(@max(rocray_sqlite_column_count(stmt), 0));
-    result.ncols = ncols;
 
     var wrote_names = false;
     while (true) {
@@ -499,10 +543,19 @@ fn collectRows(job: *Job, stmt: ?*anyopaque, db: ?*anyopaque) void {
         if (!wrote_names) {
             var column: usize = 0;
             while (column < ncols) : (column += 1) {
-                const name = rocray_sqlite_column_name(stmt, @intCast(column));
-                const text = if (name) |ptr| std.mem.span(ptr) else "";
-                result.names.appendSlice(result.allocator, text) catch return outOfMemory(result);
-                result.names.append(result.allocator, 0) catch return outOfMemory(result);
+                const name = rocray_sqlite_column_name(stmt, @intCast(column)) orelse {
+                    result.failWith(SQLITE_NOMEM, "SQLite did not provide the column name");
+                    return;
+                };
+                const text = std.mem.span(name);
+                if (!std.unicode.utf8ValidateSlice(text)) {
+                    result.bad_text.column = column;
+                    result.failWith(ERR_COLUMN_NAME_NOT_UTF8, "");
+                    return;
+                }
+                const start = result.name_bytes.items.len;
+                result.name_bytes.appendSlice(result.allocator, text) catch return outOfMemory(result);
+                result.names.append(result.allocator, .{ .start = start, .len = text.len }) catch return outOfMemory(result);
             }
             wrote_names = true;
         }
@@ -524,28 +577,13 @@ fn collectRows(job: *Job, stmt: ?*anyopaque, db: ?*anyopaque) void {
     result.last_insert_rowid = rocray_sqlite_last_insert_rowid(db);
 }
 
-/// Encode one column, copying text and blob bytes into the shared payload.
-///
-/// Returns null when the payload cap is reached, having already recorded the
-/// refusal.
+/// Encode a column, validating text before retaining its bytes.
 fn encodeCell(result: *Result, stmt: ?*anyopaque, column: c_int, max_payload: u64) ?Cell {
     const kind = rocray_sqlite_column_type(stmt, column);
     return switch (kind) {
-        COLUMN_INTEGER => .{
-            .kind = 1,
-            .integer = rocray_sqlite_column_int64(stmt, column),
-            .real = 0,
-            .start = 0,
-            .len = 0,
-        },
-        COLUMN_FLOAT => .{
-            .kind = 2,
-            .integer = 0,
-            .real = rocray_sqlite_column_double(stmt, column),
-            .start = 0,
-            .len = 0,
-        },
-        COLUMN_TEXT, COLUMN_BLOB => blk: {
+        COLUMN_INTEGER => .{ .integer = rocray_sqlite_column_int64(stmt, column) },
+        COLUMN_FLOAT => .{ .real = rocray_sqlite_column_double(stmt, column) },
+        COLUMN_TEXT, COLUMN_BLOB => cell: {
             const raw = if (kind == COLUMN_TEXT)
                 rocray_sqlite_column_text(stmt, column)
             else
@@ -553,27 +591,33 @@ fn encodeCell(result: *Result, stmt: ?*anyopaque, column: c_int, max_payload: u6
             const size: usize = @intCast(@max(rocray_sqlite_column_bytes(stmt, column), 0));
             if (size > max_payload - result.payload.items.len) {
                 result.failWith(ERR_RESULT_TOO_LARGE, "query returned more text and blob bytes than this connection will deliver");
-                break :blk null;
+                break :cell null;
             }
-            const start = result.payload.items.len;
-            if (size != 0) {
-                const bytes: [*]const u8 = @ptrCast(raw.?);
-                result.payload.appendSlice(result.allocator, bytes[0..size]) catch {
-                    outOfMemory(result);
-                    break :blk null;
-                };
-            }
-            break :blk .{
-                .kind = if (kind == COLUMN_TEXT) 3 else 4,
-                .integer = 0,
-                .real = 0,
-                .start = start,
-                .len = size,
+            const bytes = if (raw) |pointer| @as([*]const u8, @ptrCast(pointer))[0..size] else no_bytes: {
+                if (size != 0 or kind == COLUMN_TEXT) {
+                    result.failWith(SQLITE_NOMEM, "SQLite did not provide the cell bytes");
+                    break :cell null;
+                }
+                // An empty SQLite BLOB is represented by a null pointer.
+                break :no_bytes &.{};
             };
+            if (kind == COLUMN_TEXT and !std.unicode.utf8ValidateSlice(bytes)) {
+                result.bad_text = .{ .row = result.row_count, .column = @intCast(column) };
+                result.failWith(ERR_TEXT_NOT_UTF8, "");
+                break :cell null;
+            }
+            const range: ByteRange = .{ .start = result.payload.items.len, .len = size };
+            result.payload.appendSlice(result.allocator, bytes) catch {
+                outOfMemory(result);
+                break :cell null;
+            };
+            break :cell if (kind == COLUMN_TEXT) .{ .text = range } else .{ .blob = range };
         },
-        COLUMN_NULL => .{ .kind = 5, .integer = 0, .real = 0, .start = 0, .len = 0 },
-        // SQLite defines no sixth type; answering NULL keeps this total.
-        else => .{ .kind = 5, .integer = 0, .real = 0, .start = 0, .len = 0 },
+        COLUMN_NULL => .nil,
+        else => unknown: {
+            result.failWith(SQLITE_INTERNAL, "SQLite returned an unknown column type");
+            break :unknown null;
+        },
     };
 }
 
@@ -596,6 +640,19 @@ pub const Execution = union(enum) {
     startup,
     pool: *zio.Runtime,
     unavailable,
+
+    // Called only on the frame thread. Hold the slot until the worker has
+    // joined, including during shutdown. No input copies outlive the slot.
+    fn reserve(self: Execution) bool {
+        if (self != .pool) return true;
+        if (pending_worker_jobs == max_worker_jobs) return false;
+        pending_worker_jobs += 1;
+        return true;
+    }
+
+    fn release(self: Execution) void {
+        if (self == .pool) pending_worker_jobs -= 1;
+    }
 };
 
 fn dispatch(execution: Execution, comptime work: anytype, args: anytype, result: *Result) void {
@@ -606,7 +663,7 @@ fn dispatch(execution: Execution, comptime work: anytype, args: anytype, result:
             var blocking = runtime.spawnBlocking(work, args) catch |err| {
                 switch (err) {
                     error.RuntimeShutdown => result.failWith(SQLITE_INTERRUPT, "SQLite worker runtime is shutting down"),
-                    else => result.failWith(SQLITE_BUSY, "SQLite worker could not be started"),
+                    else => result.failWith(SQLITE_NOMEM, "SQLite worker could not be allocated"),
                 }
                 return;
             };
@@ -617,7 +674,7 @@ fn dispatch(execution: Execution, comptime work: anytype, args: anytype, result:
 
 /// The token handed back when there is no resource to hand back.
 ///
-/// Roc still builds a `Db` or `Stmt` from it and later drops it, so it needs a
+/// Roc still builds a `Database` or `Statement` from it and later drops it, so it needs a
 /// refcount word in front like any other handle. Token zero decodes to nothing,
 /// which is what makes every call through it a misuse rather than a wild
 /// pointer.
@@ -648,40 +705,40 @@ fn copyBindings(
     const items = list.items();
     const copied = allocator.alloc(BindingBytes, items.len) catch return null;
     var filled: usize = 0;
-    errdefer freeBindings(allocator, copied[0..filled]);
     for (items) |binding| {
-        const name = allocator.dupeSentinel(u8, binding.name.asSlice(), 0) catch {
+        copied[filled] = copyBinding(allocator, binding) catch {
             freeBindings(allocator, copied[0..filled]);
             allocator.free(copied);
             return null;
-        };
-        const payload: []const u8 = switch (binding.kind) {
-            3 => binding.text.asSlice(),
-            4 => binding.blob.items(),
-            else => &.{},
-        };
-        const bytes = allocator.dupe(u8, payload) catch {
-            allocator.free(name);
-            freeBindings(allocator, copied[0..filled]);
-            allocator.free(copied);
-            return null;
-        };
-        copied[filled] = .{
-            .name = name,
-            .kind = binding.kind,
-            .integer = binding.integer,
-            .real = binding.real,
-            .bytes = bytes,
         };
         filled += 1;
     }
     return copied;
 }
 
+fn copyBinding(allocator: std.mem.Allocator, binding: abi.HostSqlite_run_stmtArg1) !BindingBytes {
+    const name = try allocator.dupeSentinel(u8, binding.name.asSlice(), 0);
+    errdefer allocator.free(name);
+    const value = binding.value;
+    return .{
+        .name = name,
+        .value = switch (value.tag) {
+            .Null => .nil,
+            .Integer => .{ .integer = value.payload_integer() },
+            .Real => .{ .real = value.payload_real() },
+            .String => .{ .text = try allocator.dupe(u8, value.payload_string().asSlice()) },
+            .Bytes => .{ .blob = try allocator.dupe(u8, value.payload_bytes().items()) },
+        },
+    };
+}
+
 fn freeBindings(allocator: std.mem.Allocator, bindings: []const BindingBytes) void {
     for (bindings) |binding| {
         allocator.free(binding.name);
-        allocator.free(binding.bytes);
+        switch (binding.value) {
+            .text, .blob => |bytes| allocator.free(bytes),
+            else => {},
+        }
     }
 }
 
@@ -701,6 +758,7 @@ pub const OpenOutcome = struct {
     err: i64,
     message: abi.RocStr,
     db: *u64,
+    limit: ?abi.HostSqlite_openErrLimitExceedsMax = null,
 };
 
 /// A finished operation that compiled a statement.
@@ -710,67 +768,82 @@ pub const PrepareOutcome = struct {
     stmt: *u64,
 };
 
-/// A finished query, in the flattened row-major form `Sqlite` decodes.
+/// A finished query. Roc allocations are made only after the worker joins.
 pub const QueryOutcome = struct {
     err: i64,
     message: abi.RocStr,
-    names: abi.RocListWith(u8, false),
-    ncols: u64,
-    row_count: u64,
-    cells: abi.RocListWith(Cell, false),
-    payload: abi.RocListWith(u8, false),
-    changes: i64,
-    last_insert_rowid: i64,
-};
-
-/// Turn a worker's buffers into the Roc record the effect answers with.
-///
-/// Every list is copied into a fresh Roc allocation rather than moved: the
-/// worker's buffers belong to the worker allocator, and a result is bounded, so
-/// the copy is paid once against a cap the app already agreed to.
-fn toRocQuery(comptime Record: type, roc_host: *RocHost, result: *const Result) Record {
-    return .{
-        .err = result.err,
-        .message = abi.RocStr.fromSlice(result.message.items, roc_host),
-        .names = abi.RocListWith(u8, false).fromSlice(result.names.items, roc_host),
-        .ncols = result.ncols,
-        .row_count = result.row_count,
-        .cells = abi.RocListWith(Cell, false).fromSlice(result.cells.items, roc_host),
-        .payload = abi.RocListWith(u8, false).fromSlice(result.payload.items, roc_host),
-        .changes = result.changes,
-        .last_insert_rowid = result.last_insert_rowid,
-    };
-}
-
-fn toRocStatus(comptime Record: type, roc_host: *RocHost, result: *const Result) Record {
-    return .{
-        .err = result.err,
-        .message = abi.RocStr.fromSlice(result.message.items, roc_host),
-    };
-}
-
-/// A result that failed before any work was dispatched.
-fn immediateQuery(comptime Record: type, roc_host: *RocHost, code: i64, text: []const u8) Record {
-    return .{
-        .err = code,
-        .message = abi.RocStr.fromSlice(text, roc_host),
-        .names = abi.RocListWith(u8, false).empty(),
-        .ncols = 0,
+    bad_text: TextLocation = .{},
+    rows: abi.HostSqlite_run_stmtOk = .{
+        .names = .empty(),
         .row_count = 0,
-        .cells = abi.RocListWith(Cell, false).empty(),
-        .payload = abi.RocListWith(u8, false).empty(),
+        .cells = .empty(),
         .changes = 0,
         .last_insert_rowid = 0,
+    },
+};
+
+fn toRocQuery(roc_host: *RocHost, result: *const Result) QueryOutcome {
+    if (result.err != 0) return .{
+        .err = result.err,
+        .message = abi.RocStr.fromSlice(result.message.items, roc_host),
+        .bad_text = result.bad_text,
+    };
+    const names = abi.RocList(abi.RocStr).allocate(result.names.items.len, roc_host);
+    for (result.names.items, 0..) |range, index| {
+        names.elements_ptr.?[index] = abi.RocStr.fromSlice(range.slice(result.name_bytes.items), roc_host);
+    }
+    const cells = abi.RocList(abi.HostSqlite_run_stmtOkCells).allocate(result.cells.items.len, roc_host);
+    for (result.cells.items, 0..) |cell, index| {
+        const RocCell = abi.HostSqlite_run_stmtOkCells;
+        cells.elements_ptr.?[index] = switch (cell) {
+            .nil => abiValue(RocCell, .Null, "null", {}),
+            .integer => |value| abiValue(RocCell, .Integer, "integer", value),
+            .real => |value| abiValue(RocCell, .Real, "real", value),
+            .text => |range| abiValue(RocCell, .String, "string", abi.RocStr.fromSlice(range.slice(result.payload.items), roc_host)),
+            .blob => |range| abiValue(RocCell, .Bytes, "bytes", abi.RocListWith(u8, false).fromSlice(range.slice(result.payload.items), roc_host)),
+        };
+    }
+    return .{
+        .err = 0,
+        .message = .empty(),
+        .rows = .{
+            .names = names,
+            .row_count = result.row_count,
+            .cells = cells,
+            .changes = result.changes,
+            .last_insert_rowid = result.last_insert_rowid,
+        },
     };
 }
 
-/// `Sqlite.Mode.ReadWriteCreate` as `Sqlite.roc` numbers it.
-pub const MODE_READ_WRITE_CREATE: u8 = 0;
-/// `Sqlite.Mode.ReadWrite` as `Sqlite.roc` numbers it.
-pub const MODE_READ_WRITE: u8 = 1;
-/// `Sqlite.Mode.ReadOnly` as `Sqlite.roc` numbers it: the one mode a
-/// read-only directory declaration admits.
-pub const MODE_READ_ONLY: u8 = 2;
+/// Construct a value using the generated storage on both ABI widths.
+fn abiValue(comptime T: type, comptime tag: abi.HostSqlite_run_stmtOkCellsTag, comptime field: []const u8, value: anytype) T {
+    var result: T = std.mem.zeroes(T);
+    result.tag = tag;
+    if (@TypeOf(value) != void) {
+        if (@sizeOf(usize) == 4) {
+            const payload: *@TypeOf(value) = @ptrCast(@alignCast(&result.payload));
+            payload.* = value;
+        } else {
+            @field(result.payload, field) = value;
+        }
+    }
+    return result;
+}
+
+fn toRocStatus(roc_host: *RocHost, result: *const Result) StatusOutcome {
+    return .{
+        .err = result.err,
+        .message = abi.RocStr.fromSlice(result.message.items, roc_host),
+    };
+}
+
+fn immediateQuery(roc_host: *RocHost, code: i64, text: []const u8) QueryOutcome {
+    return .{ .err = code, .message = abi.RocStr.fromSlice(text, roc_host) };
+}
+
+/// Open modes as understood by the locked SQLite C shim.
+pub const Mode = enum(c_int) { read_write_create = 0, read_write = 1, read_only = 2 };
 
 const memory_path = ":memory:";
 
@@ -793,7 +866,7 @@ const OpenJob = struct {
     };
 
     target: Target,
-    mode: u8,
+    mode: Mode,
     busy_timeout_ms: c_int,
     result: *Result,
     handle: ?*anyopaque = null,
@@ -821,7 +894,7 @@ const OpenJob = struct {
         defer allocator.free(path);
 
         var handle: ?*anyopaque = null;
-        const rc = rocray_sqlite_open(path.ptr, @intCast(self.mode), self.busy_timeout_ms, &handle);
+        const rc = rocray_sqlite_open(path.ptr, @backingInt(self.mode), self.busy_timeout_ms, &handle);
         if (rc != SQLITE_OK) {
             result.fail(@intCast(rc), handle);
             if (handle) |failed| _ = rocray_sqlite_close(failed);
@@ -845,7 +918,7 @@ const OpenJob = struct {
         const io = threaded.io();
         const dir = try confined_path.openRoot(io, file.root, false);
         defer dir.close(io);
-        const create = self.mode == MODE_READ_WRITE_CREATE;
+        const create = self.mode == .read_write_create;
         const resolved = try confined_path.checkedPath(io, file.root, dir, file.path, create, allocator);
         defer allocator.free(resolved);
         return allocator.dupeSentinel(u8, resolved, 0);
@@ -856,24 +929,30 @@ fn openFailure(roc_host: *RocHost, code: i64, message: []const u8) OpenOutcome {
     return .{ .err = code, .message = abi.RocStr.fromSlice(message, roc_host), .db = invalidHandle() };
 }
 
+fn openLimit(requested: u64, max: u64) OpenOutcome {
+    return .{ .err = ERR_LIMIT_EXCEEDS_MAX, .message = .empty(), .db = invalidHandle(), .limit = .{ .requested = requested, .max = max } };
+}
+
 /// Open a connection within a reservation made before its filesystem work.
 pub fn open(
     roc_host: *RocHost,
     execution: Execution,
     target: OpenTarget,
-    mode: u8,
+    mode: Mode,
     busy_timeout_ms: u64,
     max_result_bytes: u64,
 ) OpenOutcome {
     if (max_result_bytes > max_result_payload_bytes) {
-        return openFailure(roc_host, SQLITE_RANGE, "SQLite result payload limit exceeds 64 MiB");
+        return openLimit(max_result_bytes, max_result_payload_bytes);
     }
     if (busy_timeout_ms > std.math.maxInt(c_int)) {
-        return openFailure(roc_host, SQLITE_RANGE, "SQLite busy timeout exceeds 2147483647 milliseconds");
+        return openLimit(busy_timeout_ms, std.math.maxInt(c_int));
     }
     if (db_heap.active() + pending_opens >= max_connections) {
         return openFailure(roc_host, ERR_TOO_MANY_CONNECTIONS, "too many open database connections");
     }
+    if (!execution.reserve()) return openFailure(roc_host, ERR_WORKER_POOL_FULL, "");
+    defer execution.release();
     pending_opens += 1;
     defer pending_opens -= 1;
 
@@ -882,13 +961,13 @@ pub fn open(
         .memory => .memory,
         .disk => |file| copied: {
             const root = allocator.dupe(u8, file.root) catch
-                return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database directory");
+                return openFailure(roc_host, SQLITE_NOMEM, "not enough memory to copy this database directory");
             const path = (if (file.prefix.len == 0)
                 allocator.dupe(u8, file.path)
             else
                 std.mem.concat(allocator, u8, &.{ file.prefix, "/", file.path })) catch {
                 allocator.free(root);
-                return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database path");
+                return openFailure(roc_host, SQLITE_NOMEM, "not enough memory to copy this database path");
             };
             break :copied .{ .disk = .{ .root = root, .path = path } };
         },
@@ -924,11 +1003,14 @@ pub fn close(
     execution: Execution,
     db_arg: *u64,
 ) StatusOutcome {
+    if (db_arg.* == stub_token) return .{ .err = ERR_PERMISSION_DENIED, .message = .empty() };
     const resource = db_heap.get(db_arg.*) orelse return .{
         .err = SQLITE_MISUSE,
         .message = abi.RocStr.fromSlice("database handle is closed", roc_host),
     };
 
+    if (!execution.reserve()) return .{ .err = ERR_WORKER_POOL_FULL, .message = .empty() };
+    defer execution.release();
     var result = Result.init(workerAllocator());
     defer result.deinit();
     const Closer = struct {
@@ -946,7 +1028,7 @@ pub fn close(
         }
     };
     dispatch(execution, Closer.run, .{ resource, &result }, &result);
-    return toRocStatus(StatusOutcome, roc_host, &result);
+    return toRocStatus(roc_host, &result);
 }
 
 const PrepareJob = struct {
@@ -989,17 +1071,20 @@ pub fn prepare(
     db_arg: *u64,
     sql_arg: abi.RocStr,
 ) PrepareOutcome {
+    if (db_arg.* == stub_token) return prepareFailure(roc_host, ERR_PERMISSION_DENIED, "");
     const resource = db_heap.get(db_arg.*) orelse
         return prepareFailure(roc_host, SQLITE_MISUSE, "database handle is closed");
     if (stmt_heap.active() + pending_prepares >= max_statements) {
         return prepareFailure(roc_host, ERR_TOO_MANY_STATEMENTS, "too many prepared statements");
     }
+    if (!execution.reserve()) return prepareFailure(roc_host, ERR_WORKER_POOL_FULL, "");
+    defer execution.release();
     pending_prepares += 1;
     defer pending_prepares -= 1;
 
     const allocator = workerAllocator();
     const sql = dupeZ(allocator, sql_arg) orelse
-        return prepareFailure(roc_host, SQLITE_BUSY, "not enough memory to prepare this statement");
+        return prepareFailure(roc_host, SQLITE_NOMEM, "not enough memory to prepare this statement");
     defer allocator.free(sql);
 
     var result = Result.init(allocator);
@@ -1019,25 +1104,27 @@ pub fn prepare(
     return .{ .err = 0, .message = abi.RocStr.empty(), .stmt = stored };
 }
 
-/// `Stmt.execute!` / `Stmt.query!`: run an already-compiled statement.
+/// `Statement.execute!` / `Statement.query!`: run an already-compiled statement.
 pub fn runStmt(
     roc_host: *RocHost,
     execution: Execution,
     stmt_arg: *u64,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) QueryOutcome {
-    const Record = QueryOutcome;
     const allocator = workerAllocator();
 
+    if (stmt_arg.* == stub_token) return immediateQuery(roc_host, ERR_PERMISSION_DENIED, "");
     const stmt_resource = stmt_heap.get(stmt_arg.*) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "statement handle is closed");
+        return immediateQuery(roc_host, @intCast(SQLITE_MISUSE), "statement handle is closed");
     const stmt = stmt_resource.stmt orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "statement handle is closed");
+        return immediateQuery(roc_host, @intCast(SQLITE_MISUSE), "statement handle is closed");
     const resource = db_heap.get(stmt_resource.db_token) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "database handle is closed");
+        return immediateQuery(roc_host, @intCast(SQLITE_MISUSE), "database handle is closed");
 
+    if (!execution.reserve()) return immediateQuery(roc_host, ERR_WORKER_POOL_FULL, "");
+    defer execution.release();
     const bindings = copyBindings(allocator, bindings_arg) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "not enough memory to bind this statement");
+        return immediateQuery(roc_host, @intCast(SQLITE_NOMEM), "not enough memory to bind this statement");
     defer {
         freeBindings(allocator, bindings);
         allocator.free(bindings);
@@ -1054,10 +1141,10 @@ pub fn runStmt(
         .result = &result,
     };
     dispatch(execution, runBlocking, .{&job}, &result);
-    return toRocQuery(Record, roc_host, &result);
+    return toRocQuery(roc_host, &result);
 }
 
-/// `Db.execute!` / `Db.query!`: compile, run and finalize in one call.
+/// `Database.execute!` / `Database.query!`: compile, run and finalize in one call.
 pub fn runOnce(
     roc_host: *RocHost,
     execution: Execution,
@@ -1065,18 +1152,20 @@ pub fn runOnce(
     sql_arg: abi.RocStr,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) QueryOutcome {
-    const Record = QueryOutcome;
     const allocator = workerAllocator();
 
+    if (db_arg.* == stub_token) return immediateQuery(roc_host, ERR_PERMISSION_DENIED, "");
     const resource = db_heap.get(db_arg.*) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "database handle is closed");
+        return immediateQuery(roc_host, @intCast(SQLITE_MISUSE), "database handle is closed");
 
+    if (!execution.reserve()) return immediateQuery(roc_host, ERR_WORKER_POOL_FULL, "");
+    defer execution.release();
     const sql = dupeZ(allocator, sql_arg) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "not enough memory to run this query");
+        return immediateQuery(roc_host, @intCast(SQLITE_NOMEM), "not enough memory to run this query");
     defer allocator.free(sql);
 
     const bindings = copyBindings(allocator, bindings_arg) orelse
-        return immediateQuery(Record, roc_host, @intCast(SQLITE_MISUSE), "not enough memory to bind this query");
+        return immediateQuery(roc_host, @intCast(SQLITE_NOMEM), "not enough memory to bind this query");
     defer {
         freeBindings(allocator, bindings);
         allocator.free(bindings);
@@ -1093,26 +1182,28 @@ pub fn runOnce(
         .result = &result,
     };
     dispatch(execution, runBlocking, .{&job}, &result);
-    return toRocQuery(Record, roc_host, &result);
+    return toRocQuery(roc_host, &result);
 }
 
-/// `Db.exec_script!`: run every statement in a script.
+/// `Database.execute_script!`: run every statement in a script.
 pub fn execScript(
     roc_host: *RocHost,
     execution: Execution,
     db_arg: *u64,
     sql_arg: abi.RocStr,
 ) StatusOutcome {
-    const Record = StatusOutcome;
     const allocator = workerAllocator();
 
+    if (db_arg.* == stub_token) return .{ .err = ERR_PERMISSION_DENIED, .message = .empty() };
     const resource = db_heap.get(db_arg.*) orelse return .{
         .err = @intCast(SQLITE_MISUSE),
         .message = abi.RocStr.fromSlice("database handle is closed", roc_host),
     };
 
+    if (!execution.reserve()) return .{ .err = ERR_WORKER_POOL_FULL, .message = .empty() };
+    defer execution.release();
     const sql = dupeZ(allocator, sql_arg) orelse return .{
-        .err = @intCast(SQLITE_MISUSE),
+        .err = @intCast(SQLITE_NOMEM),
         .message = abi.RocStr.fromSlice("not enough memory to run this script", roc_host),
     };
     defer allocator.free(sql);
@@ -1128,7 +1219,7 @@ pub fn execScript(
         .result = &result,
     };
     dispatch(execution, runBlocking, .{&job}, &result);
-    return toRocStatus(Record, roc_host, &result);
+    return toRocStatus(roc_host, &result);
 }
 
 /// Open a scratch in-memory database for a test, straight through the heaps.
@@ -1290,23 +1381,61 @@ test "a query encodes every column type into cells and one payload" {
 
     try std.testing.expectEqual(@as(i64, 0), result.err);
     try std.testing.expectEqual(@as(u64, 1), result.row_count);
-    try std.testing.expectEqual(@as(u64, 5), result.ncols);
-    try std.testing.expectEqualStrings("i\x00r\x00s\x00b\x00n\x00", result.names.items);
+    try std.testing.expectEqual(@as(usize, 5), result.names.items.len);
+    for (result.names.items, [_][]const u8{ "i", "r", "s", "b", "n" }) |name, expected| {
+        try std.testing.expectEqualStrings(expected, name.slice(result.name_bytes.items));
+    }
     try std.testing.expectEqual(@as(usize, 5), result.cells.items.len);
 
-    try std.testing.expectEqual(@as(u8, 1), result.cells.items[0].kind);
-    try std.testing.expectEqual(@as(i64, 7), result.cells.items[0].integer);
-    try std.testing.expectEqual(@as(u8, 2), result.cells.items[1].kind);
-    try std.testing.expectEqual(@as(f64, 1.5), result.cells.items[2 - 1].real);
-    try std.testing.expectEqual(@as(u8, 3), result.cells.items[2].kind);
-    try std.testing.expectEqual(@as(u8, 4), result.cells.items[3].kind);
-    try std.testing.expectEqual(@as(u8, 5), result.cells.items[4].kind);
+    try std.testing.expectEqual(Cell{ .integer = 7 }, result.cells.items[0]);
+    try std.testing.expectEqual(Cell{ .real = 1.5 }, result.cells.items[1]);
+    try std.testing.expectEqualStrings("hi", result.cells.items[2].text.slice(result.payload.items));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2 }, result.cells.items[3].blob.slice(result.payload.items));
+    try std.testing.expectEqual(Cell.nil, result.cells.items[4]);
+}
 
-    // Text and blob share one payload buffer, each cell naming its own slice.
-    const text = result.payload.items[result.cells.items[2].start..][0..result.cells.items[2].len];
-    try std.testing.expectEqualStrings("hi", text);
-    const blob = result.payload.items[result.cells.items[3].start..][0..result.cells.items[3].len];
-    try std.testing.expectEqualSlices(u8, &.{ 1, 2 }, blob);
+test "malformed text rejects the complete result with its position" {
+    defer db_heap.deinitAll();
+    const db = try testOpenMemory();
+    const resource = db_heap.get(db.*).?;
+    var result = Result.init(std.testing.allocator);
+    defer result.deinit();
+    var job = Job{
+        .resource = resource,
+        .borrowed_stmt = null,
+        .sql = "SELECT 1, 'valid' UNION ALL SELECT 2, CAST(x'ff' AS TEXT)",
+        .bindings = &.{},
+        .script = false,
+        .result = &result,
+    };
+    runBlocking(&job);
+    try std.testing.expectEqual(ERR_TEXT_NOT_UTF8, result.err);
+    try std.testing.expectEqual(TextLocation{ .row = 1, .column = 1 }, result.bad_text);
+    try std.testing.expectEqual(@as(usize, 0), result.cells.items.len);
+}
+
+test "worker saturation refuses an open and releases its capacity" {
+    const runtime = try zio.Runtime.init(std.testing.allocator, .{
+        .executors = .exact(1),
+        .enable_main_executor = true,
+    });
+    defer runtime.deinit();
+    const execution: Execution = .{ .pool = runtime };
+    var reserved: usize = 0;
+    defer while (reserved > 0) : (reserved -= 1) execution.release();
+    while (reserved < max_worker_jobs) : (reserved += 1) try std.testing.expect(execution.reserve());
+
+    var env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&env);
+    const refused = open(&host, execution, .memory, .read_write_create, 0, 0);
+    defer refused.message.decref(&host);
+    try std.testing.expectEqual(ERR_WORKER_POOL_FULL, refused.err);
+    try std.testing.expectEqual(@as(usize, 0), pending_opens);
+
+    execution.release();
+    reserved -= 1;
+    try std.testing.expect(execution.reserve());
+    reserved += 1;
 }
 
 test "worker unavailability does not run a waiting SQLite operation inline" {
@@ -1405,10 +1534,7 @@ test "a binding that names no parameter is refused" {
     defer result.deinit();
     const bindings = [_]BindingBytes{.{
         .name = ":nope",
-        .kind = 1,
-        .integer = 1,
-        .real = 0,
-        .bytes = &.{},
+        .value = .{ .integer = 1 },
     }};
     var job = Job{
         .resource = resource,
@@ -1421,7 +1547,8 @@ test "a binding that names no parameter is refused" {
     runBlocking(&job);
     // A typo in a parameter name reads as an empty result if it is ignored, so
     // it is an error instead.
-    try std.testing.expectEqual(@as(i64, SQLITE_RANGE), result.err);
+    try std.testing.expectEqual(ERR_UNKNOWN_PARAMETER, result.err);
+    try std.testing.expectEqualStrings(":nope", result.message.items);
 }
 
 test "a closed connection answers misuse rather than reaching freed memory" {
@@ -1481,10 +1608,7 @@ test "a prepared statement can be run twice with different bindings" {
         defer result.deinit();
         const bindings = [_]BindingBytes{.{
             .name = ":n",
-            .kind = 1,
-            .integer = input,
-            .real = 0,
-            .bytes = &.{},
+            .value = .{ .integer = input },
         }};
         var job = Job{
             .resource = resource,

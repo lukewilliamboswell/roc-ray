@@ -23,7 +23,7 @@ system and a Wayland bundle for Linux. See xref:getting-started.adoc#install[Ins
 
 Capability::
 A value that lets code use a host facility, such as `App.Io`, a `Draw.Frame`,
-a `Files.Dir` handle, or a `Sqlite.Db`. Code cannot make one itself; it has to
+a `Files.Dir` handle, or a `Sqlite.Database`. Code cannot make one itself; it has to
 be given one. So a function you pass only a `Files.ReadDir` can read that
 directory and nothing else. Declarations decide which capabilities the host
 will hand out. See xref:permissions.adoc#permissions-and-capabilities[Declarations and capabilities].

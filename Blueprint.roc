@@ -150,6 +150,7 @@ config = [
 	Task("inspect-msaa-capture", [Use("observatory"), Run(["scripts/inspect_msaa_capture.roc"])]),
 	Task("check-msaa-capture-roc", [Use("windowed-probe"), Run(["python3", "scripts/check_msaa_capture.py", "--roc-verifier"])]),
 	Task("benchmark-observatory", [Use("observatory-bench"), Run(["scripts/benchmark_observatory.roc"])]),
+	Task("profile-example-allocations", [Use("scripts"), Run(["scripts/profile-example-allocations.roc"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("install-link-inputs", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install"])]),
 	Task("install-link-input-candidate", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install-candidate"])]),

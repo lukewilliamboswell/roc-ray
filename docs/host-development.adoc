@@ -329,8 +329,8 @@ Measure steady-state Roc allocation traffic and hosted calls in examples:
 
 [source,bash]
 ----
-scripts/profile-example-allocations.py --build
-scripts/profile-example-allocations.py cave_climb top_down --frames 1000 --sizes
+blueprint run profile-example-allocations -- --build
+blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ----
 
 The allocation profiler subtracts one-frame startup behavior from a longer run.
@@ -353,14 +353,14 @@ That is how the cost of holding a collection in the model was measured:
 
 [source,bash]
 ----
-scripts/test_model_allocation.py --report
+blueprint run test-http-model-probes -- --only model_inplace --report
 ----
 
 Changing one element of a list in the model is an in-place write: the box the
 model arrived in is consumed, so the list is uniquely referenced at the write
-and a frame costs only the model box. `tests/model_inplace` is the probe and
-`scripts/test_model_allocation.py` runs in `all_tests.py`, holding steady-state
-per-frame allocation under a 16 KiB budget.
+and a frame costs only the model box. The `model_inplace` probe in
+`blueprint run test-driver-roc` holds steady-state per-frame allocation under
+a 16 KiB budget.
 
 [#observatory-methodology]
 == Testing and benchmarking the Observatory recorder

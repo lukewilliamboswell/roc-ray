@@ -157,12 +157,12 @@ pub fn build(b: *std.Build) void {
     app_transport_privacy_tests.setCwd(b.path("."));
     test_step.dependOn(&app_transport_privacy_tests.step);
 
-    const numbered_compiler_tests = b.addSystemCommand(&.{
+    const compiler_setup_tests = b.addSystemCommand(&.{
         "python3",
-        "scripts/test_setup_roc_release.py",
+        "scripts/test_setup_roc_toolchain.py",
     });
-    numbered_compiler_tests.setCwd(b.path("."));
-    test_step.dependOn(&numbered_compiler_tests.step);
+    compiler_setup_tests.setCwd(b.path("."));
+    test_step.dependOn(&compiler_setup_tests.step);
 
     const compiler_option_tests = b.addSystemCommand(&.{ "python3", "scripts/test_roc_options.py" });
     compiler_option_tests.setCwd(b.path("."));

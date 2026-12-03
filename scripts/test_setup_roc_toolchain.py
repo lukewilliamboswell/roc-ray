@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the compiler installer used by the Windows release lane."""
+"""Tests for CI compiler and script package provisioning."""
 
 import hashlib
 import json
@@ -11,7 +11,40 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 
+import setup_roc_blueprint
 import setup_roc_release
+
+
+class BlueprintCompilerTests(unittest.TestCase):
+    project = """
+app [config] { bp: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/v1/platform.tar.zst" }
+config = [
+    Environment("script-runtime", [
+        Programs([Fetch("roc-stable", Recipes.roc_nightly("nightly-2026-11-24-ff5e544"))]),
+        RocPackages(["https://example.test/http.tar.zst", "https://example.test/basic-cli.tar.zst"]),
+    ]),
+    Environment("other", [RocPackages(["https://example.test/other.tar.zst"])]),
+]
+"""
+    nightly = "nightly-2026-11-30-67e986d"
+
+    def test_prefetch_uses_only_script_runtime_packages(self) -> None:
+        rendered = setup_roc_blueprint.manifest(self.nightly, self.project)
+        self.assertIn('"x86_64-windows"', rendered)
+        self.assertIn('Fetch("roc-stable", Recipes.roc_nightly("nightly-2026-11-24-ff5e544"))', rendered)
+        self.assertIn('RocPackages([', rendered)
+        self.assertIn('"https://example.test/http.tar.zst"', rendered)
+        self.assertIn('"https://example.test/basic-cli.tar.zst"', rendered)
+        self.assertNotIn('https://example.test/other.tar.zst', rendered)
+
+    def test_refuses_missing_or_nonliteral_script_runtime_packages(self) -> None:
+        for project in (
+            self.project.replace('"script-runtime"', '"renamed-runtime"'),
+            self.project.replace('"https://example.test/http.tar.zst"', 'selected_package'),
+        ):
+            with self.subTest(project=project):
+                with self.assertRaisesRegex(ValueError, "one literal list of script Roc packages"):
+                    setup_roc_blueprint.manifest(self.nightly, project)
 
 
 class NumberedCompilerTests(unittest.TestCase):

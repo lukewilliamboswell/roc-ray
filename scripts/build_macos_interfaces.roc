@@ -12,21 +12,23 @@ import src/MacosInterfaceCatalog
 import src/MacosInterfaces
 import src/Run
 
-Destination : [ArchiveDir(Path), Tree(Path)]
+Destination : [ArchiveDir(Path), Tree(Path), ArchiveBoundTree({ archives : Path, output : Path })]
 
-Payload : { catalog_digest : Str, files : List(DependencyTar.Member) }
+Payload : { catalog_digest : Str, files : List(DependencyTar.Member), interface_count : U64 }
 
 archive_name = "macos-interfaces-macos-sysroot.tar"
+
+origin = "project-generated-macos-interfaces"
 
 ## Build the reviewed macOS interface payload without accessing an SDK.
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	usage = "usage: scripts/build_macos_interfaces.roc (--output DIR | --tree DIRECTORY)"
+	usage = "usage: scripts/build_macos_interfaces.roc (--output DIR | --tree DIRECTORY | --archives DIR --output DIRECTORY)"
 	match parse(args) {
 		Ok(Help) => Run.say!(usage).map_err(|_| Exit(1))
 		Ok(Build(destination)) =>
 			match build!(destination) {
-				Ok(path) => Run.say!(path.display()).map_err(|_| Exit(1))
+				Ok(message) => Run.say!(message).map_err(|_| Exit(1))
 				Err(message) => Run.fail!({ message, code: 1 })
 			}
 		Err(Usage) => Run.fail!({ message: usage, code: 2 })
@@ -36,6 +38,10 @@ main! = |args| {
 parse : List(OsStr) -> Try([Help, Build(Destination)], [Usage])
 parse = |args|
 	match args {
+		[archive_flag, archives, output_flag, output] if archive_flag == OsStr.from_str("--archives") and output_flag == OsStr.from_str("--output") =>
+			Ok(Build(ArchiveBoundTree({ archives: Path.from_os_str(archives), output: Path.from_os_str(output) })))
+		[output_flag, output, archive_flag, archives] if output_flag == OsStr.from_str("--output") and archive_flag == OsStr.from_str("--archives") =>
+			Ok(Build(ArchiveBoundTree({ archives: Path.from_os_str(archives), output: Path.from_os_str(output) })))
 		[flag, path] if flag == OsStr.from_str("--output") => Ok(Build(ArchiveDir(Path.from_os_str(path))))
 		[flag, path] if flag == OsStr.from_str("--tree") => Ok(Build(Tree(Path.from_os_str(path))))
 		[flag] if flag == OsStr.from_str("--help") or flag == OsStr.from_str("-h") => Ok(Help)
@@ -48,22 +54,30 @@ parse = |args|
 		_ => Err(Usage)
 	}
 
-build! : Destination => Try(Path, Str)
+build! : Destination => Try(Str, Str)
 build! = |destination| {
 	program = Env.program_name!() ? |_| "could not locate the macOS interface generator"
 	entry = Path.from_os_str(program).canonicalize!() ? path_error
 	directory = entry.parent() ? |_| "could not locate the generator's source directory"
 	root = directory.parent() ? |_| "could not locate the source tree"
 	inputs = root.join("dependencies/macos-interfaces")
-	payload = load!({ entry, inputs })?
+	archives = match destination {
+		ArchiveBoundTree(options) => Ok(options.archives)
+		_ => Err(NoArchives)
+	}
+	payload = load!({ entry, inputs }, archives)?
 	match destination {
-		ArchiveDir(output) => write_archive!(payload, output)
-		Tree(path) => write_tree!(payload.files, path)
+		ArchiveDir(output) => write_archive!(payload, output).map_ok(Path.display)
+		Tree(path) => write_tree!(payload.files, path).map_ok(Path.display)
+		ArchiveBoundTree({ output, .. }) => {
+			_ = write_tree!(payload.files, output)?
+			Ok("{\"files\": ${payload.interface_count.to_str()}, \"origin\": \"${origin}\"}")
+		}
 	}
 }
 
-load! : { entry : Path, inputs : Path } => Try(Payload, Str)
-load! = |{ entry, inputs }| {
+load! : { entry : Path, inputs : Path }, Try(Path, [NoArchives]) => Try(Payload, Str)
+load! = |{ entry, inputs }, archives| {
 	catalog = inputs.join("interfaces.json").read_bytes!() ? path_error
 	provenance = inputs.join("PROVENANCE.md").read_bytes!() ? path_error
 	generator = entry.read_bytes!() ? path_error
@@ -82,23 +96,55 @@ load! = |{ entry, inputs }| {
 	catalog_digest = sha256!(catalog)?
 	generator_digest = sha256!(generator)?
 	provenance_digest = sha256!(provenance)?
-	manifest = Json.to_str({
+	manifest = {
 		schema_version: 1.U64,
-		origin: "project-generated-macos-interfaces",
+		origin,
 		target: MacosInterfaces.target,
 		catalog_sha256: catalog_digest,
 		generator_sha256: generator_digest,
 		provenance_sha256: provenance_digest,
 		files_sha256: $files_sha256,
-	})
+	}
+	manifest_json = match archives {
+		Ok(path) => {
+			host_archives_sha256 = archive_hashes!(path)?
+			Json.to_str({
+				schema_version: manifest.schema_version,
+				origin: manifest.origin,
+				target: manifest.target,
+				catalog_sha256: manifest.catalog_sha256,
+				generator_sha256: manifest.generator_sha256,
+				provenance_sha256: manifest.provenance_sha256,
+				files_sha256: manifest.files_sha256,
+				host_archives_sha256,
+			})
+		}
+		Err(NoArchives) => Json.to_str(manifest)
+	}
 	Ok({
 		catalog_digest,
+		interface_count: interfaces.len(),
 		files: $members.concat([
 			{ name: "interfaces.json", bytes: catalog },
 			{ name: "PROVENANCE.md", bytes: provenance },
-			{ name: "manifest.json", bytes: "${manifest}\n".to_utf8() },
+			{ name: "manifest.json", bytes: "${manifest_json}\n".to_utf8() },
 		]),
 	})
+}
+
+archive_hashes! : Path => Try(Dict(Str, Str), Str)
+archive_hashes! = |directory| {
+	var $identities = Dict.empty()
+	for name in ["libhost.a", "libraylib.a", "libmsf_gif.a", "libvpx.a", "libsqlite3.a"] {
+		path = directory.join(name)
+		if path.type!() != Ok(IsFile) {
+			return Err("missing or invalid macOS host archive: ${path.display()}")
+		}
+		bytes = path.read_bytes!() ? path_error
+		digest = sha256!(bytes)?
+		$identities = $identities.insert(name, digest)
+	}
+	Ok($identities)
 }
 
 write_archive! : Payload, Path => Try(Path, Str)

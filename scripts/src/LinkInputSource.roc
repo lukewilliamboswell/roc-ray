@@ -7,6 +7,7 @@ package
 	}
 
 import cli.Path
+import ArchivePath
 import DependencyCache
 import DependencyTar
 import Run
@@ -81,7 +82,7 @@ LinkInputSource := [].{
 	inventory! : Path, Profile => Try(Set(Str), Str)
 	inventory! = |root, profile| {
 		header = header_path(profile)
-		path = root.join(header)
+		path = ArchivePath.join(root, header)
 		source = path.read_utf8!() ? |PathErr(cause, _)| "${path.display()}: ${cause.to_str()}"
 		native_target = target(profile)
 		inputs = declared_inputs(source, native_target) ? |_| "${header} declares no ${native_target} inputs"

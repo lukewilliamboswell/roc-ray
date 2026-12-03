@@ -12,6 +12,7 @@ on:
       - scripts/build_macos_interfaces.roc
       - scripts/release_macos_interfaces.roc
       - scripts/verify_dependency_archive.roc
+      - scripts/src/ArchivePath.roc
       - scripts/src/Dependency*.roc
       - scripts/src/Macos*.roc
       - scripts/src/ReleaseFile.roc

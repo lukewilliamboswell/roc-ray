@@ -11,6 +11,7 @@ import cli.File
 import cli.IOErr
 import cli.Path
 import cli.System
+import ArchivePath
 import DependencyCache
 import LinkInputArchive
 import LinkInputFetch
@@ -49,7 +50,7 @@ LinkInputInstall := [].{
 			_ => "HOME"
 		}
 		home = Env.var!(home_key) ? |_| "could not locate the linker-input cache. Set ROC_RAY_LINK_INPUT_CACHE"
-		Ok(Path.from_os_str(home).join(".cache/roc-ray/link-inputs"))
+		Ok(ArchivePath.join(Path.from_os_str(home), ".cache/roc-ray/link-inputs"))
 	}
 
 	## Match the reviewed lock to the checkout before obtaining locked assets.
@@ -145,7 +146,7 @@ install_staged! = |options, source, lock, stage| {
 	}
 	for file in $files {
 		inspect_path!(destination, file.name.split_on("/"), Create)?
-		publish!(file.source, destination.join(file.name))?
+		publish!(file.source, ArchivePath.join(destination, file.name))?
 	}
 	Ok({})
 }
@@ -155,7 +156,7 @@ write_stage! = |folder, checked, targets_only| {
 	var $staged = []
 	for (name, bytes) in LinkInputArchive.files(checked) {
 		if !targets_only or name.starts_with("targets/") {
-			path = folder.join(name)
+			path = ArchivePath.join(folder, name)
 			parent = path.parent() ? |_| "linker-input stage file needs a parent directory"
 			parent.create_all!() ? describe_path_error
 			File.with_writer!(path, RequireNew, {}, |writer| writer.write_bytes!(bytes)) ? |error|

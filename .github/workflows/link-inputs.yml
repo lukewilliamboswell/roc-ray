@@ -51,6 +51,7 @@ on:
       - scripts/link_inputs.py
       - scripts/setup_roc_blueprint.py
       - scripts/setup_roc_release.py
+      - scripts/src/ArchivePath.roc
       - scripts/src/DependencyCache.roc
       - scripts/src/DependencyManifest.roc
       - scripts/src/DependencyTar.roc

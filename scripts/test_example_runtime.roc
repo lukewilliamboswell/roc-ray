@@ -47,18 +47,23 @@ run! = |mode, path, report| {
 	text = path.read_utf8!() ? describe_path
 	manifest : Manifest
 	manifest = Json.parse(text) ? |_| "invalid runtime manifest"
+	host = match System.target!().os() {
+		Linux(_) => "linux"
+		Windows(_) => "windows"
+		_ => "darwin"
+	}
 	failures =
 		if mode == "headless" {
-			headless!(manifest)?
+			headless!(manifest, host)?
 		} else {
 			spec = manifest.windowed ? |_| "windowed runtime requires the test spec"
-			windowed!(manifest, spec)?
+			windowed!(manifest, spec, host)?
 		}
 	report.write_utf8!(Json.to_str(failures)).map_err(describe_path)
 }
 
-headless! : Manifest => Try(List(Str), Str)
-headless! = |manifest| {
+headless! : Manifest, Str => Try(List(Str), Str)
+headless! = |manifest, host| {
 	Run.say!("\nRunning built examples headlessly (${manifest.frames.to_str()} frame(s))...") ? Run.describe
 	var $failures = []
 	for example in manifest.examples {
@@ -69,7 +74,7 @@ headless! = |manifest| {
 			$failures = $failures.append("${label} (missing executable)")
 		} else {
 			args = ExampleRuntime.headless_args(example.name, manifest.frames)
-			command = ExampleRuntime.command(example, manifest.python, args)
+			command = ExampleRuntime.command(example, { interpreter: manifest.python, host }, args)
 			if manifest.verbose {
 				Run.say!("  Running: ${Run.show(command)} (in ${example.cwd})") ? Run.describe
 			}
@@ -100,13 +105,8 @@ headless! = |manifest| {
 	Ok($failures)
 }
 
-windowed! : Manifest, ExampleRuntime.WindowSpec => Try(List(Str), Str)
-windowed! = |manifest, spec| {
-	host = match System.target!().os() {
-		Linux(_) => "linux"
-		Windows(_) => "windows"
-		_ => "darwin"
-	}
+windowed! : Manifest, ExampleRuntime.WindowSpec, Str => Try(List(Str), Str)
+windowed! = |manifest, spec, host| {
 	display = Env.var!("DISPLAY").map_ok(OsStr.display) ?? ""
 	wayland = Env.var!("WAYLAND_DISPLAY").map_ok(OsStr.display) ?? ""
 	if !ExampleRuntime.has_display(host, display, wayland) {
@@ -158,7 +158,7 @@ check_case! = |manifest, example, details, defaults, host| {
 		Err(Missing) => {}
 	}
 	timeout = details.timeout_seconds ?? defaults.timeout_seconds
-	command = ExampleRuntime.command(example, manifest.python, ExampleRuntime.window_args(details, defaults))
+	command = ExampleRuntime.command(example, { interpreter: manifest.python, host }, ExampleRuntime.window_args(details, defaults))
 	if manifest.verbose {
 		Run.say!("    Running: ${Run.show(command)}") ? Run.describe
 	}

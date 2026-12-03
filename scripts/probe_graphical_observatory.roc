@@ -78,7 +78,7 @@ probe! = |{ manifest, example, host }| {
 	directory = executable.parent() ? |_| PathError(NotADirectory, executable)
 	capture = directory.join("graphical-observatory.rrstats")
 	_ = Stdout.write!("\nRunning graphical Observatory probe... ") ? stdout_error
-	command = ExampleRuntime.command(example, manifest.python, GraphicalObservatory.args(example.name, capture.display()))
+	command = ExampleRuntime.command(example, { interpreter: manifest.python, host }, GraphicalObservatory.args(example.name, capture.display()))
 	nanos = (manifest.timeout_seconds * 1_000_000_000.0).ceiling_to_u64_try() ? |_| InvalidTimeout
 	config = Cmd.new(OsStr.from_str(command.program)).args(command.args.map(OsStr.from_str))
 		.cwd(Path.utf8(example.cwd)).stdin(Inherit).timeout(Duration.nanos(nanos)).output_limit(NoLimit)

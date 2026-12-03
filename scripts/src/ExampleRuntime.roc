@@ -39,10 +39,11 @@ ExampleRuntime := [].{
 	}
 
 	## HTTP uses its repository fixture script and inherits the same app arguments.
-	command : Example, Str, List(Str) -> { program : Str, args : List(Str) }
-	command = |example, interpreter, args|
+	command : Example, { interpreter : Str, host : Str }, List(Str) -> { program : Str, args : List(Str) }
+	command = |example, { interpreter, host }, args|
 		if example.name == "http_fetch" {
-			{ program: interpreter, args: ["${example.cwd}/smoke.py", example.executable].concat(args) }
+			separator = if (host == "windows") "\\" else "/"
+			{ program: interpreter, args: ["${example.cwd}${separator}smoke.py", example.executable].concat(args) }
 		} else {
 			{ program: example.executable, args }
 		}
@@ -107,6 +108,13 @@ ExampleRuntime := [].{
 		}
 	}
 }
+
+## A verbatim Windows root keeps native separators in the Python launcher argument.
+expect ExampleRuntime.command(
+	{ name: "http_fetch", cwd: "\\\\?\\C:\\checkout\\examples\\http_fetch", executable: "http.exe" },
+	{ interpreter: "python.exe", host: "windows" },
+	["--host-headless"],
+) == { program: "python.exe", args: ["\\\\?\\C:\\checkout\\examples\\http_fetch\\smoke.py", "http.exe", "--host-headless"] }
 
 has_scale : ExampleRuntime.Png, U64, U64 -> Bool
 has_scale = |{ width, height, .. }, actual_width, actual_height|

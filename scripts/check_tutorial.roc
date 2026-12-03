@@ -86,7 +86,7 @@ run! = |invocation|
 		}
 		Staged({ compiler, scratch, platform_ref, names }) => {
 			root = repository_root!()?
-			check_staged!({ root, compiler, scratch: Path.utf8(scratch), platform_ref, names })
+			check_staged!({ root, compiler, scratch, platform_ref, names })
 		}
 	}
 
@@ -127,7 +127,7 @@ tutorial_names! = |{ root, filter }| {
 	if (names.is_empty()) Err(NoMatchingTutorials(filter)) else Ok(names)
 }
 
-check_staged! : { root : Path, compiler : Str, scratch : Path, platform_ref : Str, names : List(Str) } => Try(I32, CheckError)
+check_staged! : { root : Path, compiler : Str, scratch : Str, platform_ref : Str, names : List(Str) } => Try(I32, CheckError)
 check_staged! = |{ root, compiler, scratch, platform_ref, names }| {
 	target = System.target!()
 	host : RocOptions.Host
@@ -146,7 +146,7 @@ check_staged! = |{ root, compiler, scratch, platform_ref, names }| {
 		source_ok = run_commands!(Tutorial.source_commands(source, { compiler, root: root.display() }))?
 		passed =
 			if source_ok {
-				staged_dir = scratch.join("tutorial").join(name.drop_suffix(".roc"))
+				staged_dir = tutorial_directory(scratch, name, host)
 				staged_source = stage!(source, { directory: staged_dir, platform_ref, host })?
 				plan = Tutorial.test_plan(source, host)
 				flags = match plan {
@@ -186,6 +186,16 @@ check_staged! = |{ root, compiler, scratch, platform_ref, names }| {
 		Ok(0)
 	}
 }
+
+tutorial_directory : Str, Str, RocOptions.Host -> Path
+tutorial_directory = |scratch, name, host| {
+	root = if (host == Windows) Path.windows(scratch) else Path.utf8(scratch)
+	root.join("tutorial").join(name.drop_suffix(".roc"))
+}
+
+## A verbatim scratch path keeps native separators through the application path.
+expect tutorial_directory("\\\\?\\C:\\Tutorial scratch", "smallest.roc", Windows).join("main.exe").display()
+	== "\\\\?\\C:\\Tutorial scratch\\tutorial\\smallest\\main.exe"
 
 stage! : Tutorial.Source, { directory : Path, platform_ref : Str, host : RocOptions.Host } => Try(Path, CheckError)
 stage! = |tutorial, { directory, platform_ref, host }| {

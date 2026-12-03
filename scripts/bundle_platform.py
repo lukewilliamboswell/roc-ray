@@ -4,36 +4,11 @@
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 
-from local_bundles import terminating_signals
-
-
-def terminate(process):
-    """Stop the worker's process group before deleting its input files."""
-    if process.poll() is not None:
-        return
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    else:
-        process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        else:
-            process.kill()
-        process.wait()
+from local_bundles import terminate_worker, terminating_signals
 
 
 def main(arguments):
@@ -51,7 +26,7 @@ def main(arguments):
                 try:
                     result = process.wait()
                 finally:
-                    terminate(process)
+                    terminate_worker(process)
                 return result if result >= 0 else 128 - result
             finally:
                 if not os.environ.get("ROC_RAY_KEEP_BUNDLE_STAGE") or not any(stage.iterdir()):

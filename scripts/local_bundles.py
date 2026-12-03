@@ -585,6 +585,30 @@ def terminating_signals():
                 pass
 
 
+def terminate_worker(process: subprocess.Popen) -> None:
+    """Stop the worker's process group before deleting its input files."""
+    if process.poll() is not None:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            process.kill()
+        process.wait()
+
+
 def _main(argv: list[str]) -> int:
     """Serve the packages and print their URLs; useful for manual debugging."""
     import argparse

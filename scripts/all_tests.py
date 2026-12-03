@@ -93,8 +93,8 @@ import sys
 import tempfile
 import tarfile
 import time
-from functools import partial
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1748,6 +1748,7 @@ def _run_wayland_worker(root: Path, *args: str, worker: Path | None = None) -> b
 def run_wayland_bundle_test(
     root: Path, example: Path, verbose: bool, *, roc_worker: bool = False,
     bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: local_bundles.AppStager | None = None,
     tooling_env: dict[str, str] | None = None,
 ) -> list[str]:
     """Build and inspect the Wayland platform package bundle.
@@ -1782,6 +1783,7 @@ def run_wayland_bundle_test(
     try:
         with local_bundles.serve_packages(
             root, package="wayland", mode="bundle", verbose=verbose, bundle_builder=bundle_builder,
+            app_stager=app_stager,
         ) as packages:
             bundle_path = packages.served_dir / Path(packages.platform_url or "").name
             print(f"  Bundled Wayland platform: {bundle_path.name}", flush=roc_worker)
@@ -1948,6 +1950,16 @@ def _run_roc_lanes(
                 raise local_bundles.LocalBundleError("could not build the Roc bundler")
             return local_bundles.bundle_platform(repository, output, package, roc, worker=platform_bundler)
 
+        def stage_app(entry: Path, packages: local_bundles.ServedPackages, destination: Path) -> Path:
+            import stage_app_roc
+
+            stager = work / ("stage_app.exe" if IS_WINDOWS else "stage_app")
+            if not stager.is_file():
+                source = root / "scripts" / "stage_app.roc"
+                if not _build_roc_worker(source, stager, args.verbose, tooling_env):
+                    raise local_bundles.LocalBundleError("could not build the Roc application stager")
+            return stage_app_roc.stage_app(entry, packages, destination, worker=stager)
+
         def write_manifest(path: Path, entries: dict[Path, Path]) -> None:
             path.write_text(
                 json.dumps([
@@ -2000,6 +2012,7 @@ def _run_roc_lanes(
                 stable_port=not args.ephemeral_port,
                 source_stager=partial(local_bundles.stage_source_with_roc, env=tooling_env) if full else None,
                 bundle_builder=build_bundle if full else None,
+                app_stager=stage_app if full else None,
             ) as packages:
                 print(f"\nServing packages from {packages.base_url}")
                 print(f"  platform: {packages.platform_ref}")
@@ -2056,6 +2069,7 @@ def _run_roc_lanes(
             if compiler:
                 ok = not _run_wayland_lane(
                     args, root, examples, roc_worker=True, bundle_builder=build_bundle if full else None,
+                    app_stager=stage_app if full else None,
                 ) and ok
         except (OSError, subprocess.TimeoutExpired, local_bundles.LocalBundleError) as err:
             print(f"FAILED: {err}", file=sys.stderr)
@@ -2240,6 +2254,7 @@ def main() -> int:
 def _run_wayland_lane(
     args: argparse.Namespace, root: Path, examples: list[Path], *, roc_worker: bool = False,
     bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: local_bundles.AppStager | None = None,
 ) -> list[str]:
     # The default package is covered above; the Wayland package is a separate
     # artifact with a different target list, so it gets its own check.
@@ -2252,6 +2267,7 @@ def _run_wayland_lane(
     else:
         return run_wayland_bundle_test(
             root, examples[0], args.verbose, roc_worker=roc_worker, bundle_builder=bundle_builder,
+            app_stager=app_stager,
             tooling_env=args.roc_runtime_tooling_env if bundle_builder is not None else None,
         )
     return []

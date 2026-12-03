@@ -353,6 +353,9 @@ def stage_platform_source(root: Path, dest: Path) -> Path:
 # --------------------------------------------------------------------------
 
 
+AppStager = Callable[[Path, "ServedPackages", Path], Path]
+
+
 @dataclass
 class ServedPackages:
     """Where an example should look for the platform."""
@@ -364,6 +367,7 @@ class ServedPackages:
     served_dir: Path
     scratch_dir: Path
     notes: list[str] = field(default_factory=list)
+    app_stager: AppStager | None = None
 
     @property
     def platform_ref(self) -> str:
@@ -395,6 +399,7 @@ def serve_packages(
     stable_port: bool = True,
     source_stager: Callable[[Path, Path], Path] | None = None,
     bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: AppStager | None = None,
 ):
     """Bundle and serve roc-ray's packages; yield a `ServedPackages`.
 
@@ -406,6 +411,7 @@ def serve_packages(
     `source_stager` may prepare the fallback source tree instead of the Python
     implementation. It receives the repository and its caller-owned output path.
     `bundle_builder` may build the archive with the held Roc worker.
+    `app_stager` may prepare the staged apps using the resulting package references.
 
     Everything lives in a scratch directory outside the repository, so no exit
     path -- including SIGKILL -- can dirty the working tree.
@@ -468,6 +474,7 @@ def serve_packages(
                 served_dir=served,
                 scratch_dir=scratch,
                 notes=notes,
+                app_stager=app_stager,
             )
     finally:
         _cleanup_scratch()
@@ -504,6 +511,9 @@ def stage_app(entry: Path, packages: "ServedPackages", dest: Path) -> Path:
 
     Returns the staged entrypoint.
     """
+    if packages.app_stager is not None:
+        return packages.app_stager(entry, packages, dest)
+
     source_dir = entry.parent
     dest.mkdir(parents=True, exist_ok=True)
     for module in sorted(source_dir.rglob("*.roc")):

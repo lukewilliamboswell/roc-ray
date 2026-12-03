@@ -2023,9 +2023,10 @@ fn queueStreamWrite(stream: StdioStream, head: []const u8, tail: []const u8) u8 
     return stdio_effect.write(streamRing(stream), head, tail);
 }
 
-/// `Stdout.Writer.write!` and `Stderr.Writer.write!`: the app's string, with nothing added.
 /// Name a queued-write code in `Stdout`'s and `Stderr`'s vocabulary.
-fn stdioWriteResult(comptime Result: type, code: u8) Result {
+/// Zig 0.17.1 ReleaseFast on arm64 macOS can lose the result bytes when it
+/// inlines this two-byte `Try` into an export with a permission-refusal path.
+noinline fn stdioWriteResult(comptime Result: type, code: u8) Result {
     const Union = @typeInfo(@TypeOf(Result.payload_err)).@"fn".return_type.?;
     return switch (code) {
         stdio_effect.OK => abiTryEmptyOk(Result),
@@ -2036,6 +2037,7 @@ fn stdioWriteResult(comptime Result: type, code: u8) Result {
     };
 }
 
+/// `Stdout.Writer.write!` and `Stderr.Writer.write!`: the app's string, with nothing added.
 fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: StdioStream, text_arg: abi.RocStr) u8 {
     const operation: PhaseOperation = if (stream == .stdout) .stdout_writer_write else .stderr_writer_write;
     enforcePhase(operation);
@@ -2124,8 +2126,13 @@ fn hostedCaptureScreenshotTexture(roc_host: *RocHost, args: abi.HostCapture_scre
 }
 
 fn hostedCaptureStartRecording(roc_host: *RocHost, args: abi.HostCapture_start_recordingArg1) callconv(.c) abi.HostCapture_start_recordingResult {
+    return captureStartResult(hostedCaptureStartRecordingCode(roc_host, args));
+}
+
+/// Convert the start outcome outside the recording and permission branches.
+/// Zig 0.17.1 needs this same boundary for `stdioWriteResult`.
+noinline fn captureStartResult(code: u8) abi.HostCapture_start_recordingResult {
     const Result = abi.HostCapture_start_recordingResult;
-    const code = hostedCaptureStartRecordingCode(roc_host, args);
     if (code == capture.err_none) return abiTryEmptyOk(Result);
     return abiTryErr(Result, captureRecordingError(abi.HostCapture_start_recordingErr, code));
 }

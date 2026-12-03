@@ -104,6 +104,7 @@ config = [
 	),
 	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
 	Environment("observatory", [Extend("scripts"), Expect(["sqlite3"])]),
+	Environment("windowed-probe", [Extend("observatory"), Expect(["python3"])]),
 	Environment("observatory-bench", [Extend("observatory"), Expect(["uname"])]),
 	Environment("ci", [Expect(["python3", "roc"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
@@ -145,6 +146,8 @@ config = [
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
+	Task("inspect-msaa-capture", [Use("observatory"), Run(["scripts/inspect_msaa_capture.roc"])]),
+	Task("check-msaa-capture-roc", [Use("windowed-probe"), Run(["python3", "scripts/check_msaa_capture.py", "--roc-verifier"])]),
 	Task("benchmark-observatory", [Use("observatory-bench"), Run(["scripts/benchmark_observatory.roc"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("install-link-inputs", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install"])]),

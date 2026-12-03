@@ -627,7 +627,8 @@ def run_graphical_observatory_probe(
 
 
 def run_msaa_capture_probe(
-    root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None
+    root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None,
+    *, roc_verifier: bool = False,
 ) -> list[str]:
     """Check zero frames, a full screenshot, a Half recording, and the sample count."""
     if not has_display():
@@ -659,8 +660,25 @@ def run_msaa_capture_probe(
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]
 
+    if roc_verifier:
+        try:
+            result = subprocess.run(
+                ["roc-stable", str(root / "scripts" / "inspect_msaa_capture.roc"), str(staged.parent), str(capture)],
+                capture_output=True, text=True,
+            )
+        except OSError as error:
+            return [f"could not launch Roc MSAA verifier: {error}"]
+        if result.returncode != 0:
+            return [result.stderr.strip() or f"MSAA verifier exited with code {result.returncode}"]
+        sys.stdout.write(result.stdout)
+        return []
+    return verify_msaa_capture_outputs(staged.parent, capture)
+
+
+def verify_msaa_capture_outputs(directory: Path, capture: Path) -> list[str]:
+    """Check the stopped probe's images and sample-count fact."""
     try:
-        images = staged.parent / "captures"
+        images = directory / "captures"
         if (images / "empty.gif").exists():
             return ["MSAA zero-frame recording created an empty.gif"]
         full_size = _png_dimensions(images / "screenshot.png")

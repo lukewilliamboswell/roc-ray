@@ -50,18 +50,18 @@ separate lock, `dependencies.lock.json`. See `dependencies/macos-interfaces/`.
 ## Consuming (everyone)
 
 `zig build` installs the locked default-profile inputs and builds the host
-from the checkout. On Unix the install step runs
-`roc-stable scripts/install_link_inputs.roc install-checkout`.
-`blueprint run bundle-platform-roc`
-installs the locked profiles into a fresh staging directory. The Wayland
-package uses its own profile.
+from the checkout. The install step runs
+`roc-stable scripts/install_link_inputs.roc install-checkout` on each native
+host. `blueprint run bundle-platform-roc` installs the locked profiles into a
+fresh staging directory. The Wayland package uses its own profile.
 
-Archives are cached under `~/.cache/roc-ray/link-inputs`, or under
-`$ROC_RAY_LINK_INPUT_CACHE` when it is set. CI caches that directory with a key
-of `hashFiles('link-inputs.lock.json')`. Release publication also runs
-`scripts/link_inputs.py verify-attestations`, which checks GitHub build
-provenance for the manifest and every archive against the locked source commit
-and producer workflow.
+Archives are cached under `.cache/roc-ray/link-inputs` in the user's home
+directory. Set `ROC_RAY_LINK_INPUT_CACHE` to use a different directory. CI keys
+its cache by the digest of `link-inputs.lock.json`. Before assembling the release
+bundles, CI runs the Blueprint `verify-link-input-attestations` task with the
+checkout, lock, and cache paths. The task checks GitHub build provenance for
+the manifest and every profile archive against the source commit, ref, and
+producer workflow in the lock.
 
 ## Vendored binary provenance
 

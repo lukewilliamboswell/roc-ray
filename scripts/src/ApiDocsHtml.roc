@@ -1,3 +1,5 @@
+import ApiDocsEntities
+
 ## Entry and documentation boundaries in the HTML emitted by `roc docs`.
 ApiDocsHtml := [].{
 	Entry : { id : Str, body : Str }
@@ -30,6 +32,20 @@ ApiDocsHtml := [].{
 	normalize_spacing = |text| {
 		spaced = whitespace_text.fold(text, |acc, space| Str.replace_each(acc, space, " "))
 		Str.join_with(spaced.split_on(" ").keep_if(|word| !word.is_empty()), " ")
+	}
+
+	entry_docs : Entry -> List(Str)
+	entry_docs = |entry| section_bodies(entry.body, { opener: "<div class=\"entry-doc\">", closer: "</div>" }, [])
+
+	paragraphs : Str -> List(Str)
+	paragraphs = |source| section_bodies(source, { opener: "<p>", closer: "</p>" }, [])
+
+	## Render code spans as backticks and normalize visible prose.
+	doc_text : ApiDocsEntities.Decoder, Str -> Str
+	doc_text = |decoder, source| {
+		code = restore_backticks(source, [])
+		text = strip_tags(code, [])
+		normalize_spacing(ApiDocsEntities.decode(decoder, text))
 	}
 
 }
@@ -133,3 +149,34 @@ whitespace_text = [
 	"\u(205F)",
 	"\u(3000)",
 ]
+
+# These are the two substitutions the checker performs, in order. Match
+# the first end marker; the compiler's article nesting is handled separately.
+restore_backticks : Str, List(Str) -> Str
+restore_backticks = |input, pieces|
+	match Str.split_first(input, "<code") {
+		Err(_) => Str.join_with(pieces.append(input), "")
+		Ok(open) =>
+			match Str.split_first(open.after, ">") {
+				Err(_) => Str.join_with(pieces.append(input), "")
+				Ok(start) =>
+					match Str.split_first(start.after, "</code>") {
+						Err(_) => Str.join_with(pieces.append(input), "")
+						Ok(end) => restore_backticks(end.after, pieces.append(open.before).append("`${end.before}`"))
+					}
+			}
+	}
+
+strip_tags : Str, List(Str) -> Str
+strip_tags = |input, pieces|
+	match Str.split_first(input, "<") {
+		Err(_) => Str.join_with(pieces.append(input), "")
+		Ok(open) =>
+			match Str.split_first(open.after, ">") {
+				Err(_) => Str.join_with(pieces.append(input), "")
+				Ok(end) => {
+					next = pieces.append(open.before)
+					strip_tags(end.after, if (end.before.is_empty()) next.append("<>") else next)
+				}
+			}
+	}

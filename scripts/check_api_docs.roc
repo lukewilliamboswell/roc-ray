@@ -9,21 +9,26 @@ import cli.Stderr
 import cli.Stdout
 import src/ApiDocsContracts
 import src/ApiDocsEntities
+import src/ApiDocsProse
 import src/ApiDocsTopology
 import src/ApiDocsVisibility
 
-## Inspect an already-generated, polished API site and print one JSON report.
-## Each field has a list of the existing Python checker's diagnostic strings.
-## Run from the repository root. The report contains `modules`, `receivers`,
-## `links`, `phase_sentences` and `visibility`.
-## Exit status 0 means the report was read successfully. Validation messages
-## are data for the caller, and input or I/O errors fail the command.
+## Validate API documentation after the compiler output has been polished.
+## Run from the repository root.
 ##
 ##     scripts/check_api_docs.roc .docs-api/VERSION
+##     scripts/check_api_docs.roc --validate .docs-api/VERSION
+##     scripts/check_api_docs.roc --validate /tmp/preview --label "preview build"
+##
+## The default prints a JSON report and exits successfully even if it contains
+## findings. The validation command prints the existing Python checker's
+## diagnostics in order and exits with status 1 when any check finds a problem.
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
 	match args.map(OsStr.display).keep_if(|arg| arg != "--") {
-		[root] =>
+		["--validate", root, "--label", label] => validate!(Path.utf8(root), label)
+		["--validate", root] => validate!(Path.utf8(root), root)
+		[root] if !root.starts_with("--") =>
 			match report!(Path.utf8(root)) {
 				Ok(report) => Stdout.line!(Json.to_str(report)).map_err(|_| Exit(1))
 				Err(Failed(reason)) => {
@@ -32,13 +37,39 @@ main! = |args| {
 				}
 			}
 		_ => {
-			_ = Stderr.line!("usage: scripts/check_api_docs.roc VERSION_ROOT")
+			_ = Stderr.line!("usage: scripts/check_api_docs.roc VERSION_ROOT | --validate VERSION_ROOT [--label LABEL]")
 			Err(Exit(2))
 		}
 	}
 }
 
-Report : { modules : List(Str), receivers : List(Str), links : List(Str), phase_sentences : List(Str), visibility : List(Str) }
+Report : {
+	modules : List(Str),
+	receivers : List(Str),
+	links : List(Str),
+	phase_sentences : List(Str),
+	prose : List(Str),
+	visibility : List(Str),
+}
+
+validate! : Path, Str => Try({}, [Exit(I32)])
+validate! = |root, label| {
+	report = report!(root) ? |Failed(reason)| {
+		_ = Stderr.line!("ERROR: ${reason}")
+		Exit(1)
+	}
+	problems = report.modules.concat(report.receivers).concat(report.links).concat(report.phase_sentences).concat(report.prose).concat(report.visibility)
+	if problems.is_empty() {
+		Stdout.line!("Docs built and validated: ${label}") ? |_| Exit(1)
+		Stdout.line!("  platform -> ${label}").map_err(|_| Exit(1))
+	} else {
+		_ = Stderr.line!("Docs validation failed for ${label}:")
+		for problem in problems {
+			_ = Stderr.line!("  - ${problem}")
+		}
+		Err(Exit(1))
+	}
+}
 
 Failure : [Failed(Str)]
 
@@ -62,6 +93,7 @@ report! = |root| {
 		receivers: ApiDocsContracts.receivers(pages),
 		links: link_problems!(root, ordered)?,
 		phase_sentences: ApiDocsContracts.phase_sentences(ordered),
+		prose: ApiDocsProse.check(ordered),
 		visibility: ApiDocsVisibility.check({ app_page: app_page.source, platform_pages: pages.map(|page| page.source).prepend(index) }),
 	})
 }

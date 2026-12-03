@@ -74,47 +74,9 @@ has_phase_sentence = |decoder, entry|
 	match ApiDocsHtml.entry_doc(entry) {
 		Err(_) => False
 		Ok(doc) => {
-			text = phase_text(decoder, doc)
+			text = ApiDocsHtml.doc_text(decoder, doc)
 			accepted_phase_sentences.any(|sentence| text.contains(sentence))
 		}
-	}
-
-phase_text : ApiDocsEntities.Decoder, Str -> Str
-phase_text = |decoder, doc| {
-	code = restore_backticks(doc, [])
-	text = strip_tags(code, [])
-	ApiDocsHtml.normalize_spacing(ApiDocsEntities.decode(decoder, text))
-}
-
-# These are the two substitutions the checker performs, in order. Match
-# the first end marker; the compiler's article nesting is handled separately.
-restore_backticks : Str, List(Str) -> Str
-restore_backticks = |input, pieces|
-	match Str.split_first(input, "<code") {
-		Err(_) => Str.join_with(pieces.append(input), "")
-		Ok(open) =>
-			match Str.split_first(open.after, ">") {
-				Err(_) => Str.join_with(pieces.append(input), "")
-				Ok(start) =>
-					match Str.split_first(start.after, "</code>") {
-						Err(_) => Str.join_with(pieces.append(input), "")
-						Ok(end) => restore_backticks(end.after, pieces.append(open.before).append("`${end.before}`"))
-					}
-			}
-	}
-
-strip_tags : Str, List(Str) -> Str
-strip_tags = |input, pieces|
-	match Str.split_first(input, "<") {
-		Err(_) => Str.join_with(pieces.append(input), "")
-		Ok(open) =>
-			match Str.split_first(open.after, ">") {
-				Err(_) => Str.join_with(pieces.append(input), "")
-				Ok(end) => {
-					next = pieces.append(open.before)
-					strip_tags(end.after, if (end.before.is_empty()) next.append("<>") else next)
-				}
-			}
 	}
 
 ## Representative receivers require exact markers on their defining page.
@@ -167,7 +129,7 @@ expect ApiDocsContracts.phase_sentences([
 expect {
 	decoder = ApiDocsEntities.decoder({})
 	[
-		phase_text(decoder, "Leg&#xFFFF;al in&#x85; <code>render!</code> only."),
-		phase_text(decoder, "Legal\u(85)in"),
+		ApiDocsHtml.doc_text(decoder, "Leg&#xFFFF;al in&#x85; <code>render!</code> only."),
+		ApiDocsHtml.doc_text(decoder, "Legal\u(85)in"),
 	] == ["Legal in… `render!` only.", "Legal in"]
 }

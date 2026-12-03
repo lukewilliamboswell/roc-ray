@@ -204,7 +204,11 @@ create! = |build| {
 		if interfaces.type!() != Ok(IsDir) {
 			return Err("missing macOS interface tree: ${build.interfaces.display()}")
 		}
-		interfaces.copy_dir!(ArchivePath.join(stage, "targets/macos-sysroot")) ? copy_error
+		staged_interfaces = ArchivePath.join(stage, "targets/macos-sysroot")
+		match System.target!().os() {
+			Windows(_) => PlatformSource.copy_targets!(interfaces, staged_interfaces) ? PlatformSource.describe
+			_ => interfaces.copy_dir!(staged_interfaces) ? copy_error
+		}
 	}
 	paths = file_names!(stage, "")?
 	selected = archive_plan(paths)

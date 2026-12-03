@@ -383,6 +383,7 @@ def _check_windowed_case(
     verbose: bool,
     *,
     allow_missing_audio: bool = False,
+    reject_framebuffer_warnings: bool = False,
 ) -> list[str]:
     """Run one spec case against the real backend and check what it produced."""
     frames = case.get("frames", defaults["frames"])
@@ -431,6 +432,8 @@ def _check_windowed_case(
         for warning in failed_warnings
     ):
         problems.append("output contains a raylib WARNING ... failed line")
+    if reject_framebuffer_warnings and any(line.startswith("WARNING: FBO:") for line in output.splitlines()):
+        problems.append("output contains a raylib framebuffer warning")
     for needle in case.get("contains", []):
         if needle not in output:
             problems.append(f"output does not contain {needle!r}")
@@ -627,7 +630,12 @@ def run_graphical_observatory_probe(
 
 
 def run_msaa_capture_probe(
-    root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None
+    root: Path,
+    packages: local_bundles.ServedPackages,
+    verbose: bool,
+    dll_dir: Path | None,
+    *,
+    reject_framebuffer_warnings: bool = False,
 ) -> list[str]:
     """Check zero frames, a full screenshot, a Half recording, and the sample count."""
     if not has_display():
@@ -655,6 +663,7 @@ def run_msaa_capture_probe(
         verbose,
         # Hosted runners can lack a playback device. This app does not use audio.
         allow_missing_audio=True,
+        reject_framebuffer_warnings=reject_framebuffer_warnings,
     )
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]

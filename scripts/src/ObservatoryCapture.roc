@@ -71,15 +71,18 @@ ObservatoryCapture := [].{
 	## the whole capture. Keep normal SQLite locking if any sidecar exists.
 	query_finalized! : Path, Str, Parser(row) => Try(List(row), Error)
 	query_finalized! = |input, sql, parse| {
+		database = finalized_database!(input)?
+		read_database!(database, sql, parse)
+	}
+
+	## Resolve the database argument for a caller-owned, stopped recorder.
+	finalized_database! : Path => Try(Str, Error)
+	finalized_database! = |input| {
 		path = input.canonicalize!() ? |PathErr(cause, _)| Failed("cannot open capture read-only: ${cause.to_str()}")
 		name = path.display()
 		has_wal = Path.utf8("${name}-wal").exists!() ? |PathErr(cause, _)| Failed(cause.to_str())
 		has_shm = Path.utf8("${name}-shm").exists!() ? |PathErr(cause, _)| Failed(cause.to_str())
-		if has_wal or has_shm {
-			read!(path, sql, parse)
-		} else {
-			read_database!(immutable_uri(name), sql, parse)
-		}
+		Ok(if (has_wal or has_shm) name else immutable_uri(name))
 	}
 
 	query_one! : Capture, Str, Parser(row) => Try(row, Error)

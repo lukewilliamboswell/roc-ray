@@ -9,6 +9,8 @@ import cli.Env
 import cli.File
 import cli.OsStr
 import cli.Path
+import cli.Sqlite
+import cli.Sqlite.Decoder
 import cli.Stderr
 import cli.Stdout
 import cli.System
@@ -100,9 +102,7 @@ run! = |entry, opt, seconds, { verbose, reject_framebuffer_warnings }| {
 inspect! : Path, Path => Try(Str, Str)
 inspect! = |root, capture| {
 	{ full, half } = image_sizes!(root.join("captures"))?
-	rows = ObservatoryCapture.query_finalized!(capture, "SELECT cycle, name, value_a, value_b FROM gpu_facts WHERE kind=8", Json.parse)
-	facts : List(MsaaCapture.Fact)
-	facts = rows ? |Failed(reason)| "read MSAA capture probe output: ${reason}"
+	facts = read_facts!(capture) ? |reason| "read MSAA capture probe output: ${reason}"
 	uses_msaa = Env.var_str!("ROC_RAY_REQUIRE_MULTISAMPLING") == Ok("1")
 	granted = MsaaCapture.granted(facts, uses_msaa) ? |error|
 		match error {
@@ -115,6 +115,81 @@ inspect! = |root, capture| {
 		}
 	Ok("    requested 4 samples, granted ${granted.to_str()}; screenshot ${MsaaCapture.size_text(full)}, two Half frames ${MsaaCapture.size_text(half)}")
 }
+
+read_facts! : Path => Try(List(MsaaCapture.Fact), Str)
+read_facts! = |capture| {
+	database = ObservatoryCapture.finalized_database!(capture) ? |Failed(reason)| reason
+	db = Sqlite.open!(Path.utf8(database), { mode: ReadOnly }) ? describe_sqlite_error
+	facts = read_snapshot!(db)
+	closed = db.close!().map_err(describe_sqlite_error)
+	match (facts, closed) {
+		(Err(reason), _) => Err(reason)
+		(Ok(_), Err(reason)) => Err(reason)
+		(Ok(rows), Ok({})) => Ok(rows)
+	}
+}
+
+read_snapshot! : Sqlite.Db => Try(List(MsaaCapture.Fact), Str)
+read_snapshot! = |db| {
+	db.execute!("PRAGMA query_only=ON") ? describe_sqlite_error
+	db.execute!("PRAGMA trusted_schema=OFF") ? describe_sqlite_error
+	db.transaction!(|| query_facts!(db).map_err(|reason| FactsReadFailed(reason))).map_err(describe_sqlite_error)
+}
+
+query_facts! : Sqlite.Db => Try(List(MsaaCapture.Fact), Str)
+query_facts! = |db| {
+	# Check the catalog before preparing a query against the capture table. Views
+	# and virtual tables have no root page. Reject shadowing of the built-in
+	# table-valued pragma before using it to admit only ordinary stored columns.
+	catalog =
+		\\SELECT count(*) AS found,
+		\\       count(CASE WHEN type = 'table' AND rootpage > 0
+		\\         AND NOT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE name = 'pragma_table_xinfo' COLLATE NOCASE)
+		\\         THEN 1 END) AS admitted
+		\\FROM main.sqlite_schema WHERE name = 'gpu_facts' COLLATE NOCASE
+	decode_catalog = { found: Decoder.i64("found"), admitted: Decoder.i64("admitted") }.Decoder
+	{ found, admitted } = db.query_one!(Sqlite.Query.new(catalog, []), decode_catalog) ? describe_sqlite_error
+	if found == 0 {
+		return Err("invalid capture schema: no such table: gpu_facts")
+	}
+	if found != 1 or admitted != 1 {
+		return Err("invalid capture schema: expected an ordinary gpu_facts table")
+	}
+	column_info =
+		\\SELECT count(*) AS admitted FROM pragma_table_xinfo('gpu_facts', 'main')
+		\\WHERE name COLLATE NOCASE IN ('cycle', 'name', 'kind', 'value_a', 'value_b') AND hidden = 0
+	columns = db.query_one!(Sqlite.Query.new(column_info, []), Decoder.i64("admitted")) ? describe_sqlite_error
+	if columns != 5 {
+		return Err("invalid capture schema: expected ordinary gpu_facts columns")
+	}
+	# Two rows are enough to prove a duplicate. Keep malformed large values out of
+	# Roc's row buffers while retaining the normal diagnostic for small labels.
+	select =
+		\\SELECT CASE WHEN typeof(cycle) = 'integer' THEN cycle END AS cycle,
+		\\       CASE WHEN typeof(name) = 'text' AND octet_length(name) <= 256 THEN name END AS name,
+		\\       CASE WHEN typeof(value_a) = 'integer' THEN value_a END AS value_a,
+		\\       CASE WHEN typeof(value_b) = 'integer' THEN value_b END AS value_b
+		\\FROM main.gpu_facts WHERE kind=8 AND typeof(kind) = 'integer' LIMIT 2
+	decode = { cycle: Decoder.i64("cycle"), name: Decoder.str("name"), value_a: Decoder.i64("value_a"), value_b: Decoder.i64("value_b") }.Decoder
+	db.query_all!(Sqlite.Query.new(select, []), decode).map_err(describe_sqlite_error)
+}
+
+describe_sqlite_error = |error|
+	match error {
+		BadRow(_) => "invalid capture schema: SQLite query returned unexpected rows"
+		FactsReadFailed(reason) => reason
+		SqliteErr(cause) => {
+			# SQLite errors can include text from the capture schema.
+			message = cause.to_str()
+			bytes = message.to_utf8()
+			if bytes.len() <= 1024 {
+				message
+			} else {
+				Str.from_utf8_lossy(bytes.take_first(1024)).concat("...")
+			}
+		}
+		_ => Str.inspect(error)
+	}
 
 image_sizes! : Path => Try({ full : MsaaCapture.Size, half : MsaaCapture.Size }, Str)
 image_sizes! = |images| {

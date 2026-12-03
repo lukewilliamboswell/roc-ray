@@ -10,6 +10,7 @@ import cli.OsStr
 import cli.Path
 import cli.Signal
 import cli.System
+import src/ArchivePath
 import src/LinkInputInstall
 import src/PlatformSource
 import src/Run
@@ -137,7 +138,7 @@ bundle! = |options| {
 	output = output_arg.canonicalize!() ? path_error
 	interfaces_env = variable!("ROC_RAY_MACOS_INTERFACES_DIR")?
 	default_interfaces = if interfaces_env.display().is_empty() {
-		root.join("platform/targets/macos-sysroot")
+		ArchivePath.join(root, "platform/targets/macos-sysroot")
 	} else {
 		Path.from_os_str(interfaces_env)
 	}
@@ -188,12 +189,12 @@ create! = |build| {
 	platform_dir.join(entry).copy!(stage.join("main.roc")) ? copy_error
 	installer!(build)?
 	for host in host_files(build.profile) {
-		source = platform_dir.join(host)
+		source = ArchivePath.join(platform_dir, host)
 		present = source.canonicalize!() ? |_| missing_host(source)
 		if present.type!() != Ok(IsFile) {
 			return Err(missing_host(source))
 		}
-		pending = stage.join(host)
+		pending = ArchivePath.join(stage, host)
 		parent = pending.parent() ? |_| "bundle host needs a parent directory"
 		parent.create_all!() ? path_error
 		present.copy!(pending) ? copy_error
@@ -203,7 +204,7 @@ create! = |build| {
 		if interfaces.type!() != Ok(IsDir) {
 			return Err("missing macOS interface tree: ${build.interfaces.display()}")
 		}
-		interfaces.copy_dir!(stage.join("targets/macos-sysroot")) ? copy_error
+		interfaces.copy_dir!(ArchivePath.join(stage, "targets/macos-sysroot")) ? copy_error
 	}
 	paths = file_names!(stage, "")?
 	selected = archive_plan(paths)
@@ -312,8 +313,7 @@ archive_plan = |paths| {
 }
 
 file_names! : Path, Str => Try(List(Str), Str)
-file_names! = |root, prefix| {
-	directory = if (prefix.is_empty()) root else root.join(prefix)
+file_names! = |directory, prefix| {
 	var $names = []
 	for child in directory.list!() ? path_error {
 		filename = child.filename() ? |_| "bundle entry needs a filename"
@@ -321,7 +321,7 @@ file_names! = |root, prefix| {
 		path = if (prefix.is_empty()) name else "${prefix}/${name}"
 		match child.type!() ? path_error {
 			IsDir => {
-				$names = $names.concat(file_names!(root, path)?)
+				$names = $names.concat(file_names!(child, path)?)
 			}
 			IsFile => {
 				$names = $names.append(path)

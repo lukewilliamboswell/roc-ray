@@ -46,6 +46,15 @@ blueprint run install-link-input-candidate -- . "$candidate" "$stage" \
     --targets-only --profile x64v1glibc-x11
 ----
 
+The locked installation task downloads missing assets into the cache. For the
+GitHub provenance check on the release manifest and every locked archive, run
+the attestation task with the checkout, lock, and cache.
+
+[source,bash]
+----
+blueprint run verify-link-input-attestations -- . link-inputs.lock.json "$cache"
+----
+
 [#maintaining-macos]
 == macOS linker interfaces
 

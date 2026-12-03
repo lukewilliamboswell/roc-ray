@@ -19,6 +19,8 @@ import Run
 DependencyCache := [].{
 	Verified : { path : Path, bytes : List(U8) }
 	Transfer : { url : Str, timeout_ms : U64 }
+	Length : [Exact(U64), AtMost(U64)]
+	NamedAsset : { filename : Str, sha256 : Str, length : Length }
 
 	## Verify an existing cache entry or download the locked GitHub release asset.
 	fetch! : Path, DependencyManifest.Release => Try(Verified, Str)
@@ -37,19 +39,39 @@ DependencyCache := [].{
 		if locked.size == 0 or locked.size > DependencyManifest.max_archive_bytes {
 			return Err("invalid dependency archive size")
 		}
+		asset = { filename: "${locked.sha256}.tar", sha256: locked.sha256, length: Exact(locked.size) }
+		fetch_named!(cache, asset, transfer)
+	}
+
+	## Verify a named cache asset or atomically publish a bounded download.
+	fetch_named! : Path, NamedAsset, Transfer => Try(Verified, Str)
+	fetch_named! = |cache, asset, transfer| {
+		if !DependencyManifest.valid_sha256(asset.sha256) {
+			return Err("invalid dependency digest")
+		}
+		if !safe_filename(asset.filename) {
+			return Err("invalid dependency cache filename")
+		}
+		if maximum(asset.length) == 0 {
+			return Err("invalid dependency archive size")
+		}
 		cache.create_all!() ? path_error
-		path = cache.join("${locked.sha256}.tar")
+		path = cache.join(asset.filename)
 		match path.type!() {
 			Ok(IsFile) => {}
 			Err(PathErr(NotFound, _)) => {
-				bytes = download!(transfer, locked.size)?
-				verify_digest!(bytes, locked.sha256)?
+				bytes = download!(transfer, asset.length)?
+				verify_digest!(bytes, asset.sha256)?
 				publish!(cache, path, bytes)?
 			}
 			_ => return Err(archive_mismatch)
 		}
 		# Verify the actual cache entry, including a concurrent winner.
-		bytes = read_verified!(path, locked)?
+		size = path.size_in_bytes!() ? |_| archive_mismatch
+		if !accepts_size(asset.length, size) {
+			return Err(archive_mismatch)
+		}
+		bytes = read_sized_verified!(path, { size, sha256: asset.sha256 })?
 		Ok({ path, bytes })
 	}
 
@@ -94,8 +116,9 @@ archive_mismatch = "dependency archive differs from locked digest or size"
 release_url : Str, Str, Str -> Str
 release_url = |repository, release, asset| "https://github.com/${repository}/releases/download/${release}/${asset}"
 
-download! : DependencyCache.Transfer, U64 => Try(List(U8), Str)
-download! = |{ url, timeout_ms }, size| {
+download! : DependencyCache.Transfer, DependencyCache.Length => Try(List(U8), Str)
+download! = |{ url, timeout_ms }, expected| {
+	limit = maximum(expected)
 	request = Request.from_method(GET)
 		.with_uri(url)
 		.add_header("Accept-Encoding", "identity")
@@ -112,21 +135,43 @@ download! = |{ url, timeout_ms }, size| {
 		return Err("dependency download returned HTTP ${status.to_str()}")
 	}
 	match response.content_length() {
-		Known(length) if length > size => return Err("dependency download exceeds locked size")
-		Known(length) if length < size => return Err("truncated dependency download")
+		Known(length) if length > limit => return Err("dependency download exceeds locked size")
+		Known(length) if !accepts_size(expected, length) => return Err("truncated dependency download")
 		_ => {}
 	}
-	body = response.read_to_end!(MaxBytes(size)) ? |error|
+	body = response.read_to_end!(MaxBytes(limit)) ? |error|
 		match error {
 			ReadLimitExceeded(_) => "dependency download exceeds locked size"
 			HttpErr(cause) => download_error(cause)
 			Interrupted => "dependency download interrupted"
 		}
-	if body.len() != size {
+	if !accepts_size(expected, body.len()) {
 		return Err("truncated dependency download")
 	}
 	Ok(body)
 }
+
+maximum : DependencyCache.Length -> U64
+maximum = |bound|
+	match bound {
+		Exact(size) => size
+		AtMost(limit) => limit
+	}
+
+accepts_size : DependencyCache.Length, U64 -> Bool
+accepts_size = |bound, actual|
+	match bound {
+		Exact(size) => actual == size
+		AtMost(limit) => actual > 0 and actual <= limit
+	}
+
+safe_filename : Str -> Bool
+safe_filename = |name|
+	!name.is_empty() and name != "." and name != ".." and name.to_utf8().all(
+		|byte|
+			(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9')
+				or byte == '-' or byte == '_' or byte == '.',
+	)
 
 download_error : Http.TransportErr -> Str
 download_error = |error|
@@ -181,3 +226,11 @@ cleanup_error = |message, PathErr(cause, path)|
 ## A dependency fetch uses its reviewed GitHub release and asset names.
 expect release_url("owner/project", "deps-1", "interfaces.tar")
 	== "https://github.com/owner/project/releases/download/deps-1/interfaces.tar"
+
+## Release-manifest downloads may have a ceiling without a locked exact size.
+expect [0, 1, 1048576, 1048577].map(|size| accepts_size(AtMost(1048576), size))
+	== [False, True, True, False]
+
+## Linker archives use their exact length even at the full-size boundary.
+expect [268435455, 268435456, 268435457].map(|size| accepts_size(Exact(268435456), size))
+	== [False, True, False]

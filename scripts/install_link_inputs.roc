@@ -6,6 +6,7 @@ app [main!] {
 
 import cli.OsStr
 import cli.Path
+import src/LinkInputAttestation
 import src/LinkInputInstall
 import src/LinkInputSource
 import src/Run
@@ -24,8 +25,15 @@ main! = |arguments| {
 		}
 		[mode, root, candidate, destination, .. as extras] if mode == OsStr.from_str("install-candidate") =>
 			run!(root, destination, extras, Candidate(Path.from_os_str(candidate)))
+		[mode, root, lock, cache] if mode == OsStr.from_str("verify-attestations") => {
+			paths = { root: Path.from_os_str(root), lock: Path.from_os_str(lock), cache: Path.from_os_str(cache) }
+			match LinkInputAttestation.verify!(paths) {
+				Ok({}) => Ok({})
+				Err(message) => Run.fail!({ message, code: 1 })
+			}
+		}
 		_ => Run.fail!({
-			message: "usage: scripts/install_link_inputs.roc install ROOT LOCK CACHE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc install-candidate ROOT CANDIDATE DESTINATION [--targets-only] [--profile PROFILE ...]",
+			message: "usage: scripts/install_link_inputs.roc install ROOT LOCK CACHE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc install-candidate ROOT CANDIDATE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc verify-attestations ROOT LOCK CACHE",
 			code: 2,
 		})
 	}

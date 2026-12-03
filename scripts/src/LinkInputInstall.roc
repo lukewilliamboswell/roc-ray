@@ -12,6 +12,7 @@ import cli.IOErr
 import cli.Path
 import DependencyCache
 import LinkInputArchive
+import LinkInputFetch
 import LinkInputManifest
 import LinkInputSource
 
@@ -109,7 +110,7 @@ install_staged! = |options, source, lock, stage| {
 		name = LinkInputSource.profile_name(profile)
 		asset = lock.assets.get(name) ? |_| "linker-input lock must select every profile exactly once"
 		archive = match source {
-			Locked({ cache, .. }) => cache.join("${asset.sha256}-${asset.asset}")
+			Locked({ cache, .. }) => LinkInputFetch.archive!(cache, lock, asset)?
 			Candidate(directory) => directory.join(asset.asset)
 		}
 		checked = LinkInputArchive.verify_profile!(options.root, archive, profile, lock)?

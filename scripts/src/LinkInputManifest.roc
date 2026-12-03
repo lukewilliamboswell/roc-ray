@@ -68,6 +68,11 @@ LinkInputManifest := [].{
 		Ok({ release: "link-inputs-sha256-${digest}", manifest_sha256: digest, source, assets })
 	}
 
+	## Visit archive assets in the profile-name order used for attestations.
+	ordered_assets : Lock -> List(Asset)
+	ordered_assets = |lock|
+		lock.assets.to_list().sort_with(|(left, _), (right, _)| by_name(left, right)).map(|(_, asset)| asset)
+
 	## Check that the content-addressed release manifest agrees with the lock.
 	check_release : Str, Lock -> Try({}, Str)
 	check_release = |json, lock| {

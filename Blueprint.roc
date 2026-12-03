@@ -181,6 +181,7 @@ config = [
 	Task("verify-release-attestations", [Use("dependency-tools"), Run(["scripts/verify_release_attestations.roc"])]),
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
+	Task("test-stage-app-roc", [Use("tutorial-check"), Run(["python3", "scripts/test_stage_app_roc.py"])]),
 	Task("assemble-pages", [Use("scripts"), Run(["scripts/assemble_pages.roc"])]),
 	Task("doom-source-atlas", [Use("doom-source-atlas"), Run(["scripts/doom_assets.roc", "--"])]),
 	Task("package-examples", [Use("release-examples"), Run(["scripts/package_examples.roc"])]),

@@ -1,0 +1,123 @@
+"""Compare the held application stager with the existing Python stager."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from local_bundles import (
+    LocalBundleError,
+    ServedPackages,
+    serve_packages,
+    stage_app as stage_app_legacy,
+)
+from stage_app_roc import stage_app
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def contents(directory: Path) -> dict[Path, bytes]:
+    return {
+        file.relative_to(directory): file.read_bytes()
+        for file in directory.rglob("*")
+        if file.is_file()
+    }
+
+
+class AppStageTest(unittest.TestCase):
+    def compare(self, entry: Path, packages: ServedPackages) -> Path:
+        scratch = packages.scratch_dir
+        old = scratch / "legacy" / entry.parent.name
+        new = scratch / "roc" / entry.parent.name
+        original = contents(entry.parent)
+
+        self.assertEqual(stage_app_legacy(entry, packages, old), old / entry.name)
+        staged = stage_app(entry, packages, new)
+        self.assertEqual(staged, new / entry.name)
+        self.assertEqual(contents(old), contents(new))
+        self.assertEqual(contents(entry.parent), original)
+        return staged
+
+    def test_real_source_staging(self):
+        with serve_packages(ROOT, mode="source", stable_port=False) as packages:
+            for name in ("live_plot", "cave_climb", "roc-doom-e1m1"):
+                with self.subTest(example=name):
+                    self.compare(ROOT / "examples" / name / "main.roc", packages)
+        self.assertFalse(packages.scratch_dir.exists())
+
+    def test_bundle_reference_and_nested_embed(self):
+        with TemporaryDirectory(prefix="rr-stage-app-test-") as temporary:
+            root = Path(temporary)
+            source = root / "application with spaces"
+            nested = source / "modules"
+            nested.mkdir(parents=True)
+            data = source / "assets"
+            data.mkdir()
+            entry = source / "alternate.roc"
+            dependency = b'https://example.test/other.tar.zst'
+            entry.write_bytes(
+                b'app [main!] { rr: platform "old", other: "' + dependency
+                + b'" }\r\nimport Nested\r\n'
+            )
+            (nested / "Nested.roc").write_bytes(
+                'import Other\rimport "../assets/snø data.bin" as data : List(U8)\r'.encode()
+            )
+            payload = b"\0\xff\x1b"
+            (data / "snø data.bin").write_bytes(payload)
+            (data / "runtime.png").write_bytes(b"opened only at runtime")
+            # Keep the module filename and up-level embed resolvable from the
+            # staged entry's directory layout.
+            (nested / "Other.roc").write_text("Other := [].{}\n", encoding="utf-8")
+            scratch = root / "scratch"
+            scratch.mkdir()
+            url = "http://127.0.0.1:8765/platform.tar.zst"
+            packages = ServedPackages("bundle", url, url, None, scratch, scratch)
+
+            staged = self.compare(entry, packages)
+            self.assertIn(url.encode(), staged.read_bytes())
+            self.assertIn(dependency, staged.read_bytes())
+            self.assertEqual((staged.parent / "assets/snø data.bin").read_bytes(), payload)
+            self.assertFalse((staged.parent / "assets/runtime.png").exists())
+
+    def test_refusal_keeps_source_and_existing_destination(self):
+        with TemporaryDirectory(prefix="rr-stage-app-test-") as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            source.mkdir()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            entry = source / "main.roc"
+            entry.write_text('app [main!] { rr: platform "old" }\n', encoding="utf-8")
+            imported = source / "Data.roc"
+            url = "http://127.0.0.1:8765/platform.tar.zst"
+            packages = ServedPackages("bundle", url, url, None, scratch, scratch)
+            destination = scratch / "app"
+
+            for embed, refusal in [
+                ("missing.bin", "which does not exist"),
+                ("../outside.bin", "which is outside"),
+                ("missing/../../outside.bin", "which is outside"),
+            ]:
+                with self.subTest(embed=embed):
+                    imported.write_text(f'import "{embed}" as data : List(U8)\n', encoding="utf-8")
+                    with self.assertRaisesRegex(LocalBundleError, refusal):
+                        stage_app_legacy(entry, packages, scratch / "legacy")
+                    original = contents(source)
+                    with self.assertRaisesRegex(LocalBundleError, refusal):
+                        stage_app(entry, packages, destination)
+                    self.assertFalse(destination.exists())
+                    self.assertEqual(list(scratch.glob("rr-app-stage-*")), [])
+                    self.assertEqual(contents(source), original)
+
+            with self.assertRaisesRegex(LocalBundleError, "overlaps the source"):
+                stage_app(entry, packages, source / "scratch")
+            destination.mkdir()
+            sentinel = destination / "already-present"
+            sentinel.write_bytes(b"must remain")
+            with self.assertRaisesRegex(LocalBundleError, "already exists"):
+                stage_app(entry, packages, destination)
+            self.assertEqual(contents(destination), {Path("already-present"): b"must remain"})
+
+
+if __name__ == "__main__":
+    unittest.main()

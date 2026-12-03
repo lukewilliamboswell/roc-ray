@@ -28,6 +28,17 @@ Msg : [Num(U64), Text(Str), Bytes(List(U8)), Nested(Try(Str, [Bad])), Child(Chil
 ## `msg` -- the closure's type is `ChildMsg`, the host decodes `Msg`.
 ChildMsg : [Loaded(Str), Ticked(U64)]
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
@@ -64,20 +75,49 @@ score = |msg|
 		Child(Ticked(n)) => if (n == 4242) 128 else 0
 	}
 
+## The immediate numeric message scores its bit.
 expect score(Num(77)) == 1
+
+## The parked numeric message scores a different bit.
 expect score(Num(1234)) == 32
+
+## An unrecognized numeric payload scores nothing.
 expect score(Num(0)) == 0
+
+## The exact text payload scores its bit.
 expect score(Text("the quick brown fox")) == 2
+
+## Unexpected text scores nothing.
 expect score(Text("other")) == 0
+
+## The complete byte list scores its bit.
 expect score(Bytes([1, 2, 3, 4, 5, 6, 7, 8])) == 4
+
+## An incomplete byte list scores nothing.
 expect score(Bytes([1, 2, 3])) == 0
+
+## The nested success checks its text payload.
 expect score(Nested(Ok("nested ok"))) == 8
+
+## A nested success with the wrong text scores nothing.
 expect score(Nested(Ok("other"))) == 0
+
+## The nested error scores its bit.
 expect score(Nested(Err(Bad))) == 16
+
+## A wrapped loaded message checks its text payload.
 expect score(Child(Loaded("child payload"))) == 64
+
+## A wrapped loaded message with the wrong text scores nothing.
 expect score(Child(Loaded("other"))) == 0
+
+## A wrapped tick checks its numeric payload.
 expect score(Child(Ticked(4242))) == 128
+
+## A wrapped tick with the wrong number scores nothing.
 expect score(Child(Ticked(0))) == 0
+
+## All eight expected messages add to the expected total.
 expect 1 + 32 + 2 + 4 + 8 + 16 + 64 + 128 == expected_total
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
@@ -115,18 +155,32 @@ update! = |model, input, _io| {
 	received = List.fold(input.messages, model.received, |total, msg| total + score(msg))
 	count = model.count + List.len(input.messages)
 
-	if count >= expected_count {
-		if count == expected_count and received == expected_total {
-			Err(Exit(0))
-		} else {
-			Err(Exit(3))
-		}
-	} else if input.time.cycle_count > 120 {
-		Err(Exit(4))
-	} else {
-		Ok({ received, count })
+	next = { received, count }
+	match verdict(next, input.time.cycle_count) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok(next)
 	}
 }
+
+## Decides whether enough task messages arrived and matched their expected values.
+verdict : Model, U64 -> Try(Verdict, [Pending])
+verdict = |model, cycle|
+	if model.count >= expected_count {
+		Ok(if (model.count == expected_count and model.received == expected_total) Passed else WrongResult)
+	} else if cycle > 120 {
+		Ok(TimedOut)
+	} else {
+		Err(Pending)
+	}
+
+## A complete, correct set of messages passes.
+expect verdict({ count: expected_count, received: expected_total }, 1) == Ok(Passed)
+
+## A complete set with the wrong result fails.
+expect verdict({ count: expected_count, received: 0 }, 1) == Ok(WrongResult)
+
+## An incomplete set remains pending through the deadline and then times out.
+expect verdict({ count: expected_count - 1, received: 0 }, 120 + 1) == Ok(TimedOut)
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

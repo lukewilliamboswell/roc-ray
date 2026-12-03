@@ -51,6 +51,17 @@ Msg : [Fetched(U16, Str, U64), Decoded(Str), Failed(Str)]
 deadline_cycles : U64
 deadline_cycles = 240
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
@@ -139,17 +150,29 @@ update! = |model, input, io| {
 	}
 	outcome = List.fold(input.messages, model.outcome, |current, message| judge(current, message, model.expectation))
 	next = { ..model, cycle: model.cycle + 1, outcome }
-	match next.outcome {
-		Passed => Err(Exit(0))
-		FailedWith(_) => Err(Exit(3))
-		Pending =>
-			if next.cycle > deadline_cycles {
-				Err(Exit(4))
-			} else {
-				Ok(next)
-			}
+	match verdict(outcome, next.cycle) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok(next)
 	}
 }
+
+## Converts a completed check or an expired deadline into the probe verdict.
+verdict : Outcome, U64 -> Try(Verdict, [Pending])
+verdict = |outcome, cycle|
+	match outcome {
+		Passed => Ok(Passed)
+		FailedWith(_) => Ok(WrongResult)
+		Pending => if (cycle > deadline_cycles) Ok(TimedOut) else Err(Pending)
+	}
+
+## A verified outcome passes even on the last cycle.
+expect verdict(Passed, 1) == Ok(Passed)
+
+## A failed assertion returns the wrong-result verdict.
+expect verdict(FailedWith("unexpected result"), 1) == Ok(WrongResult)
+
+## An unresolved outcome times out past its deadline.
+expect verdict(Pending, deadline_cycles + 1) == Ok(TimedOut)
 
 ## The whole exchange, written as if it were synchronous. It is not: the host
 ## parks this coroutine on the socket and the frame loop keeps running.

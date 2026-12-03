@@ -25,6 +25,17 @@ Outcome : [Pending, Passed, FailedWith(Str)]
 
 Msg : []
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 ## Cycles needed to observe key release and both text capacities.
@@ -43,25 +54,41 @@ update! = |model, program_input, _io| {
 	input = program_input.devices
 	cycle = program_input.time.cycle_count
 
-	outcome =
-		match check(cycle, input) {
-			Ok({}) => if (cycle + 1 >= scripted_cycles) Passed else Pending
-			Err(reason) => FailedWith(reason)
-		}
+	outcome = check_cycle({ cycle, devices: input })
 
 	script!(cycle)
 
-	match outcome {
-		Passed => Err(Exit(0))
-		FailedWith(_) => Err(Exit(3))
-		Pending =>
-			if cycle >= scripted_cycles {
-				Err(Exit(4))
-			} else {
-				Ok({ ..model, outcome })
-			}
+	match verdict(outcome, cycle) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok({ ..model, outcome })
 	}
 }
+
+## Converts a completed check or an expired deadline into the probe verdict.
+verdict : Outcome, U64 -> Try(Verdict, [Pending])
+verdict = |outcome, cycle|
+	match outcome {
+		Passed => Ok(Passed)
+		FailedWith(_) => Ok(WrongResult)
+		Pending => if (cycle >= scripted_cycles) Ok(TimedOut) else Err(Pending)
+	}
+
+## A verified outcome passes even on the last cycle.
+expect verdict(Passed, 1) == Ok(Passed)
+
+## A failed assertion returns the wrong-result verdict.
+expect verdict(FailedWith("unexpected result"), 1) == Ok(WrongResult)
+
+## An unresolved outcome times out past its deadline.
+expect verdict(Pending, scripted_cycles) == Ok(TimedOut)
+
+## Checks the current sample and marks the final scripted cycle complete.
+check_cycle : { cycle : U64, devices : Devices.Snapshot } -> Outcome
+check_cycle = |{ cycle, devices }|
+	match check(cycle, devices) {
+		Ok({}) => if (cycle + 1 >= scripted_cycles) Passed else Pending
+		Err(reason) => FailedWith(reason)
+	}
 
 ## Drive the keyboard for the cycle after this one.
 script! : U64 => {}

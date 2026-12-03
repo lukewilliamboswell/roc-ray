@@ -21,6 +21,16 @@ Model : { checked : Bool }
 
 Msg : [Checked(U64)]
 
+Verdict : [Passed, WrongResult]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
@@ -270,19 +280,29 @@ update! = |model, input, io| {
 		Task.spawn!(input, || check!(io))
 		Ok({ checked: Bool.True })
 	} else {
-		match List.first(input.messages) {
-			Ok(Checked(found)) =>
-				if found == expected_score {
-					Err(Exit(0))
-				} else {
-					# Exit 3 means a property did not hold. `found` is a bitmap
-					# of the ones that did, so a `dbg` here names which failed.
-					Err(Exit(3))
-				}
-			Err(_) => Ok(model)
+		match verdict(input.messages) {
+			Ok(result) => Err(Exit(exit_code(result)))
+			Err(Pending) => Ok(model)
 		}
 	}
 }
+
+## Checks the bitmap of successful operations returned by the SQLite task.
+verdict : List(Msg) -> Try(Verdict, [Pending])
+verdict = |messages|
+	match messages.first() {
+		Ok(Checked(found)) => Ok(if (found == expected_score) Passed else WrongResult)
+		Err(_) => Err(Pending)
+	}
+
+## Every operation needs to score its bit.
+expect verdict([Checked(expected_score)]) == Ok(Passed)
+
+## Missing a bit fails the probe.
+expect verdict([Checked(expected_score - 1)]) == Ok(WrongResult)
+
+## The probe waits for the task reply.
+expect verdict([]) == Err(Pending)
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

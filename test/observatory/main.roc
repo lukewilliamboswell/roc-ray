@@ -11,6 +11,15 @@ Model : { cycles : U64 }
 
 Msg : [TaskDone(Str)]
 
+Verdict : [Passed]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, Msg)
@@ -58,18 +67,29 @@ update! = |model, input, _io| {
 			},
 		)
 	}
-	done = List.any(
-		input.messages,
-		|msg| match msg {
-			TaskDone(_) => Bool.True
-		},
-	)
-	if input.time.cycle_count >= 2 and done {
-		Err(Exit(0))
-	} else {
-		Ok({ cycles: model.cycles + 1 })
+	match verdict({ cycle: input.time.cycle_count, messages: input.messages }) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok({ cycles: model.cycles + 1 })
 	}
 }
+
+## Completes after a task reply and at least two Observatory cycles.
+verdict : { cycle : U64, messages : List(Msg) } -> Try(Verdict, [Pending])
+verdict = |{ cycle, messages }|
+	if cycle >= 2 and !messages.is_empty() {
+		Ok(Passed)
+	} else {
+		Err(Pending)
+	}
+
+## A task reply on the second cycle completes the capture.
+expect verdict({ cycle: 2, messages: [TaskDone("probe")] }) == Ok(Passed)
+
+## A task that reports early does not end the capture on the first cycle.
+expect verdict({ cycle: 1, messages: [TaskDone("probe")] }) == Err(Pending)
+
+## With no task reply, the probe keeps capturing.
+expect verdict({ cycle: 2, messages: [] }) == Err(Pending)
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| {

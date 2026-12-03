@@ -28,6 +28,17 @@ Model : { work : Files.Dir }
 
 Msg : [Checked(Bool)]
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 declared_origin = "http://127.0.0.1:9"
@@ -188,12 +199,28 @@ update! = |model, input, _io| {
 		files = model.work
 		Task.spawn!(input, || check!(files))
 	}
-	match List.first(input.messages) {
-		Ok(Checked(Bool.True)) => Err(Exit(0))
-		Ok(Checked(Bool.False)) => Err(Exit(3))
-		Err(_) => if (input.time.cycle_count > 120) Err(Exit(4)) else Ok(model)
+	match verdict({ messages: input.messages, cycle: input.time.cycle_count }) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok(model)
 	}
 }
+
+## Judges the task's reply and the deadline for receiving it.
+verdict : { messages : List(Msg), cycle : U64 } -> Try(Verdict, [Pending])
+verdict = |{ messages, cycle }|
+	match messages.first() {
+		Ok(Checked(passed)) => Ok(if (passed) Passed else WrongResult)
+		Err(_) => if (cycle > 120) Ok(TimedOut) else Err(Pending)
+	}
+
+## The task's complete result passes.
+expect verdict({ messages: [Checked(Bool.True)], cycle: 1 }) == Ok(Passed)
+
+## An incorrect task result fails.
+expect verdict({ messages: [Checked(Bool.False)], cycle: 1 }) == Ok(WrongResult)
+
+## Reaching the deadline without a reply times out.
+expect verdict({ messages: [], cycle: 120 + 1 }) == Ok(TimedOut)
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

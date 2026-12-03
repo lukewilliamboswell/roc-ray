@@ -18,6 +18,17 @@ Model : { seen : U64, sum : U64 }
 
 Msg : [Done(U64)]
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
@@ -32,6 +43,7 @@ wanted = 100
 expected_sum : U64
 expected_sum = wanted * (wanted + 1) / 2
 
+## IDs one through one hundred add to 5050.
 expect expected_sum == 5050
 
 ids : List(U64)
@@ -40,7 +52,10 @@ ids = build_ids([], 1)
 build_ids : List(U64), U64 -> List(U64)
 build_ids = |acc, n| if (n > wanted) acc else build_ids(List.append(acc, n), n + 1)
 
+## The spawn loop has one identifier per requested task.
 expect List.len(ids) == wanted
+
+## The identifiers add to the expected total.
 expect List.fold(ids, 0, |acc, n| acc + n) == expected_sum
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
@@ -68,18 +83,32 @@ update! = |model, input, _io| {
 		},
 	)
 
-	if seen >= wanted {
-		if seen == wanted and sum == expected_sum {
-			Err(Exit(0))
-		} else {
-			Err(Exit(3))
-		}
-	} else if input.time.cycle_count > 300 {
-		Err(Exit(4))
-	} else {
-		Ok({ seen, sum })
+	next = { seen, sum }
+	match verdict(next, input.time.cycle_count) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok(next)
 	}
 }
+
+## Decides whether enough task messages arrived and matched their expected values.
+verdict : Model, U64 -> Try(Verdict, [Pending])
+verdict = |model, cycle|
+	if model.seen >= wanted {
+		Ok(if (model.seen == wanted and model.sum == expected_sum) Passed else WrongResult)
+	} else if cycle > 300 {
+		Ok(TimedOut)
+	} else {
+		Err(Pending)
+	}
+
+## A complete, correct set of messages passes.
+expect verdict({ seen: wanted, sum: expected_sum }, 1) == Ok(Passed)
+
+## A complete set with the wrong result fails.
+expect verdict({ seen: wanted, sum: 0 }, 1) == Ok(WrongResult)
+
+## An incomplete set remains pending through the deadline and then times out.
+expect verdict({ seen: wanted - 1, sum: 0 }, 300 + 1) == Ok(TimedOut)
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

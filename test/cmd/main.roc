@@ -23,6 +23,17 @@ Model : { started_cycle : U64 }
 
 Msg : [Checked(U64)]
 
+Verdict : [Passed, WrongResult, TimedOut]
+
+## Encodes the verdict for the external probe runner.
+exit_code : Verdict -> I64
+exit_code = |verdict|
+	match verdict {
+		Passed => 0
+		WrongResult => 3
+		TimedOut => 4
+	}
+
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
@@ -222,30 +233,31 @@ update! = |model, input, io| {
 		Task.spawn!(input, || check!(io))
 	}
 
-	match List.first(input.messages) {
-		Ok(Checked(total)) => {
-			# The last bit is not the task's to score: it is the frame loop's.
-			# A `run!` that blocked would have finished on the cycle it started
-			# on, because no frame could have been drawn in between.
-			parked = score(cycle >= model.started_cycle + min_parked_cycles, 64)
-			if total + parked == expected_score {
-				Err(Exit(0))
-			} else {
-				# `--host-headless` prints nothing, so the exit code is all
-				# there is: 3 means a property did not hold, 4 means the task
-				# never answered at all.
-				Err(Exit(3))
-			}
-		}
-
-		Err(_) =>
-			if cycle > deadline_cycles {
-				Err(Exit(4))
-			} else {
-				Ok(model)
-			}
+	match verdict({ messages: input.messages, cycle, started_cycle: model.started_cycle }) {
+		Ok(result) => Err(Exit(exit_code(result)))
+		Err(Pending) => Ok(model)
 	}
 }
+
+## Judges the task's reply and the deadline for receiving it.
+verdict : { messages : List(Msg), cycle : U64, started_cycle : U64 } -> Try(Verdict, [Pending])
+verdict = |{ messages, cycle, started_cycle }|
+	match messages.first() {
+		Ok(Checked(total)) => Ok(if (total + score(cycle >= started_cycle + min_parked_cycles, 64) == expected_score) Passed else WrongResult)
+		Err(_) => if (cycle > deadline_cycles) Ok(TimedOut) else Err(Pending)
+	}
+
+## The task's complete result passes.
+expect verdict({ messages: [Checked(expected_score - 64)], cycle: min_parked_cycles, started_cycle: 0 }) == Ok(Passed)
+
+## A command that completes without parking fails even when its reply is correct.
+expect verdict({ messages: [Checked(expected_score - 64)], cycle: 0, started_cycle: 0 }) == Ok(WrongResult)
+
+## An incorrect task result fails.
+expect verdict({ messages: [Checked(0)], cycle: min_parked_cycles, started_cycle: 0 }) == Ok(WrongResult)
+
+## Reaching the deadline without a reply times out.
+expect verdict({ messages: [], cycle: deadline_cycles + 1, started_cycle: 0 }) == Ok(TimedOut)
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

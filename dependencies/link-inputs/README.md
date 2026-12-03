@@ -127,12 +127,19 @@ patches are available from the source package.
 
 ## Changing a linker input (maintainers)
 
-Producer inputs are `link_inputs.zig`, `vendor/{raylib,msf_gif,libvpx,sqlite}`,
-the committed x64v1glibc CRT objects and stub sources, `platform/targets/windows-def`,
-`scripts/build_raylib_wayland.py`, `scripts/link_input_release.py`, and
-`.github/workflows/link-inputs.yml`. Their
-committed git tree is the lock's `input_fingerprint`. Once any of them changes,
-an ordinary build reports the lock as stale until a new release is adopted.
+The legacy lock uses the Python producer's committed Git tree fingerprint.
+Its inputs include the Zig recipes, four vendored input trees, Linux startup
+objects and stubs, Windows definitions, Python composer and producer workflow.
+
+The Roc producer uses the inventory in
+[`producer-sources-v2.txt`](producer-sources-v2.txt), selected by a committed
+`dependencies/link-inputs/fingerprint-v2` marker. The inventory includes the
+marker, profile headers, composer and installer modules, toolchain inputs and
+producer workflow. The digest covers the marker line without its newline,
+one zero byte, and the exact recursive Git tree records of the selected
+paths. Each path must be tracked and resolve to regular Git blobs. The check
+refuses uncommitted edits to the selected sources. Ordinary builds reject a
+stale lock until the newly attested release is adopted.
 
 Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.0 at
 its pinned source commit, checks the source archive's SHA-256, and compiles

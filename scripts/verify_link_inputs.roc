@@ -20,6 +20,12 @@ main! = |arguments| {
 		_ => arguments
 	}
 	match args {
+		[option, root] if option == OsStr.from_str("--fingerprint") => {
+			match LinkInputSource.fingerprint!(Path.from_os_str(root)) {
+				Ok(digest) => Run.say!(digest).map_err(|_| Exit(1))
+				Err(message) => Run.fail!({ message, code: 1 })
+			}
+		}
 		[root, lock, cache, .. as requested] => {
 			paths = { root: Path.from_os_str(root), lock: Path.from_os_str(lock), cache: Path.from_os_str(cache) }
 			match verify!(paths, requested.map(OsStr.display)) {
@@ -27,7 +33,7 @@ main! = |arguments| {
 				Err(message) => Run.fail!({ message, code: 1 })
 			}
 		}
-		_ => Run.fail!({ message: "usage: scripts/verify_link_inputs.roc ROOT LOCK CACHE [PROFILE ...]", code: 2 })
+		_ => Run.fail!({ message: "usage: scripts/verify_link_inputs.roc ROOT LOCK CACHE [PROFILE ...]\n       scripts/verify_link_inputs.roc --fingerprint ROOT", code: 2 })
 	}
 }
 

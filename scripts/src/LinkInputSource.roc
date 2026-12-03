@@ -43,23 +43,38 @@ LinkInputSource := [].{
 	fingerprint! : Path => Try(Str, Str)
 	fingerprint! = |root| {
 		directory = root.to_str() ? |_| "linker-input source path is not UTF-8"
-		prefix = ["-C", directory]
-		suffix = ["--"].concat(producer_paths)
-		diff = Run.capture_bytes!({ program: "git", args: prefix.concat(["diff", "--quiet", "HEAD"]).concat(suffix) })
-		match diff {
-			Ok(_) => {}
-			Err(CommandFailed({ code: 1, .. })) => return Err(dirty_source)
-			Err(cause) => return Err(Run.describe(cause))
+		check_clean!(directory, [marker_path], Bool.True)?
+		marker = committed_tree!(directory, [marker_path])?
+		if marker.is_empty() {
+			check_clean!(directory, legacy_paths, Bool.False)?
+			tree = committed_tree!(directory, legacy_paths)?
+			if tree.is_empty() {
+				return Err("linker-input source inventory is empty")
+			}
+			return DependencyCache.sha256!(tree)
 		}
-		untracked = Run.capture_bytes!({ program: "git", args: prefix.concat(["ls-files", "--others", "--exclude-standard", "-z"]).concat(suffix) }) ? Run.describe
-		if !untracked.is_empty() {
-			return Err(dirty_source)
+
+		check_clean!(directory, [inventory_path], Bool.True)?
+		format = committed_contents!(directory, marker_path)?
+		if format != "${version_domain}\n" {
+			return Err("invalid linker-input producer fingerprint marker")
 		}
-		tree = Run.capture_bytes!({ program: "git", args: prefix.concat(["ls-tree", "-r", "-z", "--full-tree", "HEAD"]).concat(suffix) }) ? Run.describe
-		if tree.is_empty() {
-			return Err("linker-input source inventory is empty")
+		paths = source_paths(committed_contents!(directory, inventory_path)?)?
+		check_clean!(directory, paths, Bool.True)?
+		tree = committed_tree!(directory, paths)?
+		rows = tree.split_on(0).drop_last(1)
+		if !rows.all(|row| regular_entry(row)) {
+			return Err("linker-input producer inventory must contain regular Git blobs")
 		}
-		DependencyCache.sha256!(tree)
+		names = rows.map(bytes_after_tab)
+		for path in paths {
+			name = path.to_utf8()
+			subpath = "${path}/".to_utf8()
+			if !names.any(|tracked| tracked == name or tracked.take_first(subpath.len()) == subpath) {
+				return Err("linker-input producer path is not tracked: ${path}")
+			}
+		}
+		DependencyCache.sha256!(version_domain.to_utf8().append(0).concat(tree))
 	}
 
 	## The exact regular members allowed in an archive, excluding its manifest.
@@ -81,10 +96,9 @@ LinkInputSource := [].{
 	}
 }
 
-# Keep in step with SOURCE_PATHS in the producer. Every one of these paths,
-# including the producer's own Python and workflow, contributes Git records.
-producer_paths : List(Str)
-producer_paths = [
+# The historical fingerprint must match the already attested Python producer.
+legacy_paths : List(Str)
+legacy_paths = [
 	"link_inputs.zig",
 	"vendor/raylib",
 	"vendor/msf_gif",
@@ -100,6 +114,79 @@ producer_paths = [
 	"scripts/link_input_release.py",
 	".github/workflows/link-inputs.yml",
 ]
+
+marker_path = "dependencies/link-inputs/fingerprint-v2"
+
+inventory_path = "dependencies/link-inputs/producer-sources-v2.txt"
+
+version_domain = "roc-ray-link-inputs-v2"
+
+git! : Str, List(Str) => Try(List(U8), Run.Error)
+git! = |directory, args| Run.capture_bytes!({ program: "git", args: ["-C", directory].concat(args) })
+
+committed_tree! : Str, List(Str) => Try(List(U8), Str)
+committed_tree! = |directory, paths|
+	git!(directory, ["ls-tree", "-r", "-z", "--full-tree", "HEAD", "--"].concat(paths)).map_err(Run.describe)
+
+committed_contents! : Str, Str => Try(Str, Str)
+committed_contents! = |directory, path| {
+	bytes = git!(directory, ["show", "HEAD:${path}"]) ? Run.describe
+	Str.from_utf8(bytes).map_err(|_| "invalid linker-input producer file: ${path}")
+}
+
+check_clean! : Str, List(Str), Bool => Try({}, Str)
+check_clean! = |directory, paths, include_ignored| {
+	suffix = ["--"].concat(paths)
+	match git!(directory, ["diff", "--quiet", "HEAD"].concat(suffix)) {
+		Ok(_) => {}
+		Err(CommandFailed({ code: 1, .. })) => return Err(dirty_source)
+		Err(cause) => return Err(Run.describe(cause))
+	}
+	others = if (include_ignored) ["ls-files", "--others", "-z"] else ["ls-files", "--others", "--exclude-standard", "-z"]
+	untracked = git!(directory, others.concat(suffix)) ? Run.describe
+	if (untracked.is_empty()) Ok({}) else Err(dirty_source)
+}
+
+source_paths : Str -> Try(List(Str), Str)
+source_paths = |source| {
+	paths = source.replace_each("\r\n", "\n").drop_suffix("\n").split_on("\n")
+	if paths != paths.sort_with(path_order) or Set.from_list(paths).len() != paths.len()
+		or !paths.contains(marker_path) or !paths.contains(inventory_path) or !paths.all(valid_source_path) {
+		Err("invalid linker-input producer source inventory")
+	} else {
+		Ok(paths)
+	}
+}
+
+valid_source_path : Str -> Bool
+valid_source_path = |path|
+	path.to_utf8().all(|byte| (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or ['.', '_', '/', '-'].contains(byte))
+		and path.split_on("/").all(|component| component != "" and component != "." and component != "..")
+
+path_order : Str, Str -> [Before, Same, After]
+path_order = |left, right| compare_path_bytes(left.to_utf8(), right.to_utf8(), 0)
+
+compare_path_bytes : List(U8), List(U8), U64 -> [Before, Same, After]
+compare_path_bytes = |left, right, index|
+	match (left.get(index), right.get(index)) {
+		(Ok(a), Ok(b)) if a == b => compare_path_bytes(left, right, index + 1)
+		(Ok(a), Ok(b)) => if (a < b) Before else After
+		(Err(_), Err(_)) => Same
+		(Err(_), _) => Before
+		(_, Err(_)) => After
+	}
+
+regular_entry : List(U8) -> Bool
+regular_entry = |row| {
+	prefix = row.take_first(12)
+	prefix == "100644 blob ".to_utf8() or prefix == "100755 blob ".to_utf8()
+}
+
+bytes_after_tab : List(U8) -> List(U8)
+bytes_after_tab = |row| {
+	index = List.find_first_index(row, |byte| byte == 9) ?? row.len()
+	row.drop_first(index + 1)
+}
 
 dirty_source : Str
 dirty_source = "linker-input producer inputs have uncommitted changes; commit them, then run the linker-input producer (see dependencies/link-inputs/README.md)"
@@ -160,3 +247,17 @@ expect declared_inputs("targets: {\n x64mac: { inputs: [\"libhost.a\", \"librayl
 ## A quoted string elsewhere in the source is not a linker declaration.
 expect declared_inputs("targets: {\n x64mac: { inputs: [\"libhost.a\", app] },\n}\nx64win: { inputs: [\"gdi32.lib\"] }\n", "x64win")
 	== Err(MissingInputs)
+
+## Version two requires both control files and sorted workspace-relative paths.
+expect source_paths("${marker_path}\n${inventory_path}\nscripts/link_input_release.roc\n") == Ok([marker_path, inventory_path, "scripts/link_input_release.roc"])
+
+## A traversal, duplicate row or omission never selects a producer tree.
+expect {
+	report = {
+		traversal: source_paths("../other\n${marker_path}\n${inventory_path}\n").is_err(),
+		duplicate: source_paths("${marker_path}\n${marker_path}\n${inventory_path}\n").is_err(),
+		missing: source_paths("${marker_path}\n").is_err(),
+		reordered: source_paths("${inventory_path}\n${marker_path}\n").is_err(),
+	}
+	report == { traversal: Bool.True, duplicate: Bool.True, missing: Bool.True, reordered: Bool.True }
+}

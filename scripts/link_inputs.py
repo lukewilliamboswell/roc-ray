@@ -35,6 +35,7 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from link_input_fingerprint import input_fingerprint  # noqa: E402
 import link_input_release as release  # noqa: E402
 
 ROOT = release.ROOT
@@ -89,7 +90,7 @@ def read_lock(path: Path = LOCK, root: Path = ROOT, check_fingerprint: bool = Tr
                 or type(record["size"]) is not int or not 0 < record["size"] <= MAX_ARCHIVE_BYTES):
             raise LinkInputError(f"invalid linker-input record for {profile}")
     if check_fingerprint:
-        current = release.input_fingerprint(root)
+        current = input_fingerprint(root)
         if source["input_fingerprint"] != current:
             raise LinkInputError(
                 "link-inputs.lock.json is stale: the linker-input recipes or vendored inputs "
@@ -228,7 +229,7 @@ def install_candidate(candidate: Path, profiles, destination: Path, *, targets_o
     manifest_bytes = (candidate / "build-input-release.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     digest = hashlib.sha256(manifest_bytes).hexdigest()
-    if manifest.get("source", {}).get("input_fingerprint") != release.input_fingerprint(root):
+    if manifest.get("source", {}).get("input_fingerprint") != input_fingerprint(root):
         raise LinkInputError("candidate was produced from different linker-input sources")
     lock = {"repository": release.REPOSITORY, "release": f"link-inputs-sha256-{digest}",
             "source": manifest["source"], "targets": manifest["assets"]}

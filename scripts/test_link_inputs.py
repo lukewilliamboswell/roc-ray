@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import tarfile
 import tempfile
@@ -12,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import link_input_fingerprint as fingerprint  # noqa: E402
 import link_input_release as release  # noqa: E402
 import link_inputs  # noqa: E402
 
@@ -69,10 +71,13 @@ def retar(source: Path, output: Path, edit) -> None:
             packed.addfile(member, io.BytesIO(data) if member.isfile() else None)
 
 
-@mock.patch.object(release, "input_fingerprint", return_value=FINGERPRINT)
+@mock.patch.object(link_inputs, "input_fingerprint", return_value=FINGERPRINT)
 class LinkInputTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
+        fingerprint = mock.patch.object(release, "input_fingerprint", return_value=FINGERPRINT)
+        fingerprint.start()
+        self.addCleanup(fingerprint.stop)
         self.root = Path(self.temporary.name)
 
     def tearDown(self):
@@ -216,6 +221,36 @@ class LinkInputTests(unittest.TestCase):
         (tree / "x64win/targets/x64win/ws2_32.lib").unlink()
         with self.assertRaisesRegex(ValueError, "ws2_32.lib"):
             release.compose(tree, self.root / "candidate", {"input_fingerprint": FINGERPRINT})
+
+
+class ProducerInventoryTests(unittest.TestCase):
+    def test_roc_executable_import_closure_is_fingerprinted(self):
+        inventory = set(fingerprint.source_paths((release.ROOT / fingerprint.INVENTORY).read_bytes()))
+        pending = [
+            "scripts/install_link_inputs.roc",
+            "scripts/link_input_release.roc",
+            "scripts/verify_link_inputs.roc",
+        ]
+        walked = set()
+        while pending:
+            source = pending.pop()
+            if source in walked:
+                continue
+            walked.add(source)
+            contents = (release.ROOT / source).read_text()
+            for name in re.findall(r"^import (?:src/)?([A-Z][A-Za-z0-9_]*)$", contents, re.MULTILINE):
+                pending.append(f"scripts/src/{name}.roc")
+        self.assertFalse(walked - inventory, sorted(walked - inventory))
+
+    def test_v2_keeps_controls_and_rejects_paths_outside_the_checkout(self):
+        inventory = f"{fingerprint.MARKER}\n{fingerprint.INVENTORY}\n"
+        self.assertEqual(fingerprint.source_paths(inventory.encode()),
+                         [fingerprint.MARKER, fingerprint.INVENTORY])
+        for malformed in (f"../elsewhere\n{inventory}", f"{inventory}{fingerprint.INVENTORY}\n",
+                          f"{fingerprint.INVENTORY}\n"):
+            with self.subTest(malformed=malformed):
+                with self.assertRaisesRegex(ValueError, "invalid linker-input producer source inventory"):
+                    fingerprint.source_paths(malformed.encode())
 
 
 if __name__ == "__main__":

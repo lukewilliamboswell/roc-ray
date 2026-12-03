@@ -2717,9 +2717,8 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_45d496287297bf7f
-pub const __AnonStruct_45d496287297bf7f = if (@sizeOf(usize) == 4) extern struct {
-    exit_code: i64,
+/// Element type for __AnonStruct_f335567a8bc27935
+pub const __AnonStruct_f335567a8bc27935 = if (@sizeOf(usize) == 4) extern struct {
     stderr: RocListWith(u8, false),
     stdout: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
@@ -2736,7 +2735,6 @@ pub const __AnonStruct_45d496287297bf7f = if (@sizeOf(usize) == 4) extern struct
         value.stdout.incref(amount);
     }
 } else extern struct {
-    exit_code: i64,
     stderr: RocListWith(u8, false),
     stdout: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
@@ -2756,25 +2754,77 @@ pub const __AnonStruct_45d496287297bf7f = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_45d496287297bf7f) != 56) @compileError("__AnonStruct_45d496287297bf7f size mismatch");
-        if (@alignOf(__AnonStruct_45d496287297bf7f) != 8) @compileError("__AnonStruct_45d496287297bf7f alignment mismatch");
+        if (@sizeOf(__AnonStruct_f335567a8bc27935) != 48) @compileError("__AnonStruct_f335567a8bc27935 size mismatch");
+        if (@alignOf(__AnonStruct_f335567a8bc27935) != 8) @compileError("__AnonStruct_f335567a8bc27935 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_45d496287297bf7f) != 32) @compileError("__AnonStruct_45d496287297bf7f size mismatch");
-        if (@alignOf(__AnonStruct_45d496287297bf7f) != 8) @compileError("__AnonStruct_45d496287297bf7f alignment mismatch");
+        if (@sizeOf(__AnonStruct_f335567a8bc27935) != 24) @compileError("__AnonStruct_f335567a8bc27935 size mismatch");
+        if (@alignOf(__AnonStruct_f335567a8bc27935) != 4) @compileError("__AnonStruct_f335567a8bc27935 alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_3fe396bc5ba0c31c
-pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_b6cfca884369d630
+pub const __AnonStruct_b6cfca884369d630 = if (@sizeOf(usize) == 4) extern struct {
+    status: ExitedOrSignaled,
+    stderr: RocListWith(u8, false),
+    stdout: RocListWith(u8, false),
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.status.decref(roc_host);
+        value.stderr.decref(roc_host);
+        value.stdout.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.status.incref(amount);
+        value.stderr.incref(amount);
+        value.stdout.incref(amount);
+    }
+} else extern struct {
+    status: ExitedOrSignaled,
+    stderr: RocListWith(u8, false),
+    stdout: RocListWith(u8, false),
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.status.decref(roc_host);
+        value.stderr.decref(roc_host);
+        value.stdout.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.status.incref(amount);
+        value.stderr.incref(amount);
+        value.stdout.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_b6cfca884369d630) != 64) @compileError("__AnonStruct_b6cfca884369d630 size mismatch");
+        if (@alignOf(__AnonStruct_b6cfca884369d630) != 8) @compileError("__AnonStruct_b6cfca884369d630 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_b6cfca884369d630) != 40) @compileError("__AnonStruct_b6cfca884369d630 size mismatch");
+        if (@alignOf(__AnonStruct_b6cfca884369d630) != 8) @compileError("__AnonStruct_b6cfca884369d630 alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_59e79645a40f0b91
+pub const __AnonStruct_59e79645a40f0b91 = if (@sizeOf(usize) == 4) extern struct {
     stderr_limit_bytes: u64,
     stdout_limit_bytes: u64,
     timeout_ms: u64,
     args: RocList(RocStr),
     envs: RocList(__AnonStruct_82a96c5d55d63488),
     program: RocStr,
-    working_dir: RocStr,
-    clear_envs: bool,
+    working_dir: InheritOrSet,
+    environment: ClearOrInherit,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -2782,6 +2832,7 @@ pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct
         decrefListOf__AnonStruct_82a96c5d55d63488(value.envs, roc_host);
         value.program.decref(roc_host);
         value.working_dir.decref(roc_host);
+        value.environment.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -2791,6 +2842,7 @@ pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct
         value.envs.incref(amount);
         value.program.incref(amount);
         value.working_dir.incref(amount);
+        value.environment.incref(amount);
     }
 } else extern struct {
     stderr_limit_bytes: u64,
@@ -2799,8 +2851,8 @@ pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct
     args: RocList(RocStr),
     envs: RocList(__AnonStruct_82a96c5d55d63488),
     program: RocStr,
-    working_dir: RocStr,
-    clear_envs: bool,
+    working_dir: InheritOrSet,
+    environment: ClearOrInherit,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -2808,6 +2860,7 @@ pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct
         decrefListOf__AnonStruct_82a96c5d55d63488(value.envs, roc_host);
         value.program.decref(roc_host);
         value.working_dir.decref(roc_host);
+        value.environment.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -2817,17 +2870,18 @@ pub const __AnonStruct_3fe396bc5ba0c31c = if (@sizeOf(usize) == 4) extern struct
         value.envs.incref(amount);
         value.program.incref(amount);
         value.working_dir.incref(amount);
+        value.environment.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_3fe396bc5ba0c31c) != 128) @compileError("__AnonStruct_3fe396bc5ba0c31c size mismatch");
-        if (@alignOf(__AnonStruct_3fe396bc5ba0c31c) != 8) @compileError("__AnonStruct_3fe396bc5ba0c31c alignment mismatch");
+        if (@sizeOf(__AnonStruct_59e79645a40f0b91) != 136) @compileError("__AnonStruct_59e79645a40f0b91 size mismatch");
+        if (@alignOf(__AnonStruct_59e79645a40f0b91) != 8) @compileError("__AnonStruct_59e79645a40f0b91 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_3fe396bc5ba0c31c) != 80) @compileError("__AnonStruct_3fe396bc5ba0c31c size mismatch");
-        if (@alignOf(__AnonStruct_3fe396bc5ba0c31c) != 8) @compileError("__AnonStruct_3fe396bc5ba0c31c alignment mismatch");
+        if (@sizeOf(__AnonStruct_59e79645a40f0b91) != 80) @compileError("__AnonStruct_59e79645a40f0b91 size mismatch");
+        if (@alignOf(__AnonStruct_59e79645a40f0b91) != 8) @compileError("__AnonStruct_59e79645a40f0b91 alignment mismatch");
     }
 }
 
@@ -3301,8 +3355,8 @@ comptime {
 
 /// Element type for __AnonStruct_57579d3e61ecb258
 pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType257,
-    width: AtLeastOrUnconstrainedType257,
+    height: AtLeastOrUnconstrainedType264,
+    width: AtLeastOrUnconstrainedType264,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -3317,8 +3371,8 @@ pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType257,
-    width: AtLeastOrUnconstrainedType257,
+    height: AtLeastOrUnconstrainedType264,
+    width: AtLeastOrUnconstrainedType264,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6781,7 +6835,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType448,
+    min_size: AtLeastOrUnconstrainedType455,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6835,7 +6889,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType448,
+    min_size: AtLeastOrUnconstrainedType455,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -10872,20 +10926,20 @@ pub const HostCmd_runResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostCmd_runResultPayload = extern union {
-    err: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable,
-    ok: __AnonStruct_45d496287297bf7f,
+    err: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable,
+    ok: __AnonStruct_b6cfca884369d630,
 };
 
 /// Tag union: Try
 pub const HostCmd_runResult = if (@sizeOf(usize) == 4) extern struct {
     payload: [40]u8 align(8),
     tag: HostCmd_runResultTag,
-    pub fn payload_err(self: *const @This()) AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable {
-        const ptr: *const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable {
+        const ptr: *const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_45d496287297bf7f {
-        const ptr: *const __AnonStruct_45d496287297bf7f = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_ok(self: *const @This()) __AnonStruct_b6cfca884369d630 {
+        const ptr: *const __AnonStruct_b6cfca884369d630 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -10900,10 +10954,10 @@ pub const HostCmd_runResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostCmd_runResultPayload,
     tag: HostCmd_runResultTag,
-    pub fn payload_err(self: *const @This()) AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable {
+    pub fn payload_err(self: *const @This()) AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable {
         return self.payload.err;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_45d496287297bf7f {
+    pub fn payload_ok(self: *const @This()) __AnonStruct_b6cfca884369d630 {
         return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -10930,76 +10984,247 @@ comptime {
     }
 }
 
-/// Tag discriminant for AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable.
-pub const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag = enum(u8) {
+/// Tag discriminant for AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable.
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag = enum(u8) {
     AccessRefused = 0,
     Busy = 1,
     CommandNotFound = 2,
-    PermissionDenied = 3,
-    SpawnFailed = 4,
-    StderrLimitExceeded = 5,
-    StdoutLimitExceeded = 6,
-    Timeout = 7,
-    Unavailable = 8,
+    InvalidEnvName = 3,
+    LimitExceedsMax = 4,
+    PermissionDenied = 5,
+    SpawnFailed = 6,
+    StderrLimitExceeded = 7,
+    StdoutLimitExceeded = 8,
+    Timeout = 9,
+    Unavailable = 10,
 };
 
-/// Payload union for AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable.
-pub const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload = extern union {
+/// Payload union for AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable.
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload = extern union {
     access_refused: [0]u8,
     busy: [0]u8,
     command_not_found: [0]u8,
+    invalid_env_name: RocStr,
+    limit_exceeds_max: __AnonStruct_fc642424773bfbcb,
     permission_denied: [0]u8,
     spawn_failed: [0]u8,
     stderr_limit_exceeded: [0]u8,
     stdout_limit_exceeded: [0]u8,
-    timeout: __AnonStruct_45d496287297bf7f,
+    timeout: __AnonStruct_f335567a8bc27935,
     unavailable: [0]u8,
 };
 
-/// Tag union: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable
-pub const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable = if (@sizeOf(usize) == 4) extern struct {
-    payload: [32]u8 align(8),
-    tag: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag,
-    pub fn payload_timeout(self: *const @This()) __AnonStruct_45d496287297bf7f {
-        const ptr: *const __AnonStruct_45d496287297bf7f = @ptrCast(@alignCast(&self.payload));
+/// Tag union: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable = if (@sizeOf(usize) == 4) extern struct {
+    payload: [24]u8 align(8),
+    tag: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag,
+    pub fn payload_invalid_env_name(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        const ptr: *const __AnonStruct_fc642424773bfbcb = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_timeout(self: *const @This()) __AnonStruct_f335567a8bc27935 {
+        const ptr: *const __AnonStruct_f335567a8bc27935 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, roc_host);
+        decrefAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, amount);
+        increfAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, amount);
     }
 } else extern struct {
-    payload: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload,
-    tag: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag,
-    pub fn payload_timeout(self: *const @This()) __AnonStruct_45d496287297bf7f {
+    payload: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload,
+    tag: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag,
+    pub fn payload_invalid_env_name(self: *const @This()) RocStr {
+        return self.payload.invalid_env_name;
+    }
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        return self.payload.limit_exceeds_max;
+    }
+    pub fn payload_timeout(self: *const @This()) __AnonStruct_f335567a8bc27935 {
         return self.payload.timeout;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, roc_host);
+        decrefAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, amount);
+        increfAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 64) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable size mismatch");
-        if (@alignOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 8) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable alignment mismatch");
-        if (@offsetOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, "tag") != 56) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable tag offset mismatch");
+        if (@sizeOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 56) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable size mismatch");
+        if (@alignOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 8) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable alignment mismatch");
+        if (@offsetOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, "tag") != 48) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 40) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable size mismatch");
-        if (@alignOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 8) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable alignment mismatch");
-        if (@offsetOf(AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, "tag") != 32) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable tag offset mismatch");
+        if (@sizeOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 32) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable size mismatch");
+        if (@alignOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) != 8) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable alignment mismatch");
+        if (@offsetOf(AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, "tag") != 24) @compileError("AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for ExitedOrSignaled.
+pub const ExitedOrSignaledTag = enum(u8) {
+    Exited = 0,
+    Signaled = 1,
+};
+
+/// Payload union for ExitedOrSignaled.
+pub const ExitedOrSignaledPayload = extern union {
+    exited: i64,
+    signaled: i64,
+};
+
+/// Tag union: ExitedOrSignaled
+pub const ExitedOrSignaled = if (@sizeOf(usize) == 4) extern struct {
+    payload: [8]u8 align(8),
+    tag: ExitedOrSignaledTag,
+    pub fn payload_exited(self: *const @This()) i64 {
+        const ptr: *const i64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_signaled(self: *const @This()) i64 {
+        const ptr: *const i64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefExitedOrSignaled(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfExitedOrSignaled(self, amount);
+    }
+} else extern struct {
+    payload: ExitedOrSignaledPayload,
+    tag: ExitedOrSignaledTag,
+    pub fn payload_exited(self: *const @This()) i64 {
+        return self.payload.exited;
+    }
+    pub fn payload_signaled(self: *const @This()) i64 {
+        return self.payload.signaled;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefExitedOrSignaled(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfExitedOrSignaled(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ExitedOrSignaled) != 16) @compileError("ExitedOrSignaled size mismatch");
+        if (@alignOf(ExitedOrSignaled) != 8) @compileError("ExitedOrSignaled alignment mismatch");
+        if (@offsetOf(ExitedOrSignaled, "tag") != 8) @compileError("ExitedOrSignaled tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ExitedOrSignaled) != 16) @compileError("ExitedOrSignaled size mismatch");
+        if (@alignOf(ExitedOrSignaled) != 8) @compileError("ExitedOrSignaled alignment mismatch");
+        if (@offsetOf(ExitedOrSignaled, "tag") != 8) @compileError("ExitedOrSignaled tag offset mismatch");
+    }
+}
+
+/// Tag union: ClearOrInherit
+pub const ClearOrInherit = enum(u8) {
+    clear = 0,
+    inherit = 1,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ClearOrInherit) != 1) @compileError("ClearOrInherit size mismatch");
+        if (@alignOf(ClearOrInherit) != 1) @compileError("ClearOrInherit alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ClearOrInherit) != 1) @compileError("ClearOrInherit size mismatch");
+        if (@alignOf(ClearOrInherit) != 1) @compileError("ClearOrInherit alignment mismatch");
+    }
+}
+
+/// Tag discriminant for InheritOrSet.
+pub const InheritOrSetTag = enum(u8) {
+    Inherit = 0,
+    Set = 1,
+};
+
+/// Payload union for InheritOrSet.
+pub const InheritOrSetPayload = extern union {
+    inherit: [0]u8,
+    set: RocStr,
+};
+
+/// Tag union: InheritOrSet
+pub const InheritOrSet = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: InheritOrSetTag,
+    pub fn payload_set(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefInheritOrSet(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfInheritOrSet(self, amount);
+    }
+} else extern struct {
+    payload: InheritOrSetPayload,
+    tag: InheritOrSetTag,
+    pub fn payload_set(self: *const @This()) RocStr {
+        return self.payload.set;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefInheritOrSet(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfInheritOrSet(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(InheritOrSet) != 32) @compileError("InheritOrSet size mismatch");
+        if (@alignOf(InheritOrSet) != 8) @compileError("InheritOrSet alignment mismatch");
+        if (@offsetOf(InheritOrSet, "tag") != 24) @compileError("InheritOrSet tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(InheritOrSet) != 16) @compileError("InheritOrSet size mismatch");
+        if (@alignOf(InheritOrSet) != 4) @compileError("InheritOrSet alignment mismatch");
+        if (@offsetOf(InheritOrSet, "tag") != 12) @compileError("InheritOrSet tag offset mismatch");
     }
 }
 
@@ -11908,61 +12133,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType257Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType264Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType257Payload = extern union {
+pub const AtLeastOrUnconstrainedType264Payload = extern union {
     at_least: i32,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType257 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType264 = if (@sizeOf(usize) == 4) extern struct {
     payload: [4]u8 align(4),
-    tag: AtLeastOrUnconstrainedType257Tag,
+    tag: AtLeastOrUnconstrainedType264Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         const ptr: *const i32 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType257(self, roc_host);
+        decrefAtLeastOrUnconstrainedType264(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType257(self, amount);
+        increfAtLeastOrUnconstrainedType264(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType257Payload,
-    tag: AtLeastOrUnconstrainedType257Tag,
+    payload: AtLeastOrUnconstrainedType264Payload,
+    tag: AtLeastOrUnconstrainedType264Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType257(self, roc_host);
+        decrefAtLeastOrUnconstrainedType264(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType257(self, amount);
+        increfAtLeastOrUnconstrainedType264(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType257) != 8) @compileError("AtLeastOrUnconstrainedType257 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType257) != 4) @compileError("AtLeastOrUnconstrainedType257 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType257, "tag") != 4) @compileError("AtLeastOrUnconstrainedType257 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType264) != 8) @compileError("AtLeastOrUnconstrainedType264 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType264) != 4) @compileError("AtLeastOrUnconstrainedType264 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType264, "tag") != 4) @compileError("AtLeastOrUnconstrainedType264 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType257) != 8) @compileError("AtLeastOrUnconstrainedType257 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType257) != 4) @compileError("AtLeastOrUnconstrainedType257 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType257, "tag") != 4) @compileError("AtLeastOrUnconstrainedType257 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType264) != 8) @compileError("AtLeastOrUnconstrainedType264 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType264) != 4) @compileError("AtLeastOrUnconstrainedType264 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType264, "tag") != 4) @compileError("AtLeastOrUnconstrainedType264 tag offset mismatch");
     }
 }
 
@@ -14035,61 +14260,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType448Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType455Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType448Payload = extern union {
+pub const AtLeastOrUnconstrainedType455Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType448 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType455 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType448Tag,
+    tag: AtLeastOrUnconstrainedType455Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType448(self, roc_host);
+        decrefAtLeastOrUnconstrainedType455(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType448(self, amount);
+        increfAtLeastOrUnconstrainedType455(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType448Payload,
-    tag: AtLeastOrUnconstrainedType448Tag,
+    payload: AtLeastOrUnconstrainedType455Payload,
+    tag: AtLeastOrUnconstrainedType455Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType448(self, roc_host);
+        decrefAtLeastOrUnconstrainedType455(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType448(self, amount);
+        increfAtLeastOrUnconstrainedType455(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType448) != 12) @compileError("AtLeastOrUnconstrainedType448 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType448) != 4) @compileError("AtLeastOrUnconstrainedType448 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType448, "tag") != 8) @compileError("AtLeastOrUnconstrainedType448 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType455) != 12) @compileError("AtLeastOrUnconstrainedType455 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType455) != 4) @compileError("AtLeastOrUnconstrainedType455 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType455, "tag") != 8) @compileError("AtLeastOrUnconstrainedType455 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType448) != 12) @compileError("AtLeastOrUnconstrainedType448 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType448) != 4) @compileError("AtLeastOrUnconstrainedType448 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType448, "tag") != 8) @compileError("AtLeastOrUnconstrainedType448 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType455) != 12) @compileError("AtLeastOrUnconstrainedType455 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType455) != 4) @compileError("AtLeastOrUnconstrainedType455 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType455, "tag") != 8) @compileError("AtLeastOrUnconstrainedType455 tag offset mismatch");
     }
 }
 
@@ -15569,11 +15794,11 @@ pub const HostCapture_stop_recordingArgs = extern struct {
 };
 
 /// Arguments for Host.cmd_run!
-/// Roc signature: Resource.Authority, { args : List(Str), clear_envs : Bool, envs : List({ name : Str, value : Str }), program : Str, stderr_limit_bytes : U64, stdout_limit_bytes : U64, timeout_ms : U64, working_dir : Str } => Try({ exit_code : I64, stderr : List(U8), stdout : List(U8) }, [AccessRefused, Busy, CommandNotFound, PermissionDenied, SpawnFailed, StderrLimitExceeded, StdoutLimitExceeded, Timeout({ exit_code : I64, stderr : List(U8), stdout : List(U8) }), Unavailable])
+/// Roc signature: Resource.Authority, { args : List(Str), environment : [Clear, Inherit], envs : List({ name : Str, value : Str }), program : Str, stderr_limit_bytes : U64, stdout_limit_bytes : U64, timeout_ms : U64, working_dir : [Inherit, Set(Str)] } => Try({ status : [Exited(I64), Signaled(I64)], stderr : List(U8), stdout : List(U8) }, [AccessRefused, Busy, CommandNotFound, InvalidEnvName(Str), LimitExceedsMax({ max : U64, requested : U64 }), PermissionDenied, SpawnFailed, StderrLimitExceeded, StdoutLimitExceeded, Timeout({ stderr : List(U8), stdout : List(U8) }), Unavailable])
 /// Refcounted fields are owned by the hosted function.
 pub const HostCmd_runArgs = extern struct {
     arg0: u64,
-    arg1: __AnonStruct_3fe396bc5ba0c31c,
+    arg1: __AnonStruct_59e79645a40f0b91,
 };
 
 /// Arguments for Host.draw_begin_blend!
@@ -18787,8 +19012,8 @@ pub const HostWindow_set_target_fpsArgs = extern struct {
 /// Roc signature: { height : [AtLeast(I32), Unconstrained], width : [AtLeast(I32), Unconstrained] } => Try({}, [NotSupported])
 /// Refcounted fields are owned by the hosted function.
 pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType257,
-    width: AtLeastOrUnconstrainedType257,
+    height: AtLeastOrUnconstrainedType264,
+    width: AtLeastOrUnconstrainedType264,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -18803,8 +19028,8 @@ pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern stru
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType257,
-    width: AtLeastOrUnconstrainedType257,
+    height: AtLeastOrUnconstrainedType264,
+    width: AtLeastOrUnconstrainedType264,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -18964,14 +19189,16 @@ pub const HostCapture_start_recordingArg1 = __AnonStruct_96bd4e483c462501;
 pub const HostCapture_start_recordingErr = AlreadyRecordingOrBusyOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrUnavailableOrUnsupportedFormatOrWriteFailed;
 pub const HostCapture_stop_recordingErr = BudgetExceededOrBusyOrNotRecordingOrPermissionDeniedOrReadbackFailedOrTargetUnavailableOrUnavailable;
 pub const HostCapture_stop_recordingOk = __AnonStruct_5c978c17ba0c990a;
-pub const HostCmd_runArg1 = __AnonStruct_3fe396bc5ba0c31c;
+pub const HostCmd_runArg1 = __AnonStruct_59e79645a40f0b91;
 pub const HostCmd_runArg1Envs = __AnonStruct_82a96c5d55d63488;
-pub const HostCmd_runErr = AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable;
-pub const HostCmd_runErrPayload = AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload;
-pub const HostCmd_runErrTag = AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag;
-pub const HostCmd_runErrTimeout = __AnonStruct_45d496287297bf7f;
-pub const HostCmd_runOk = __AnonStruct_45d496287297bf7f;
-pub const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTimeout = __AnonStruct_45d496287297bf7f;
+pub const HostCmd_runErr = AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable;
+pub const HostCmd_runErrPayload = AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailablePayload;
+pub const HostCmd_runErrTag = AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTag;
+pub const HostCmd_runErrLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
+pub const HostCmd_runErrTimeout = __AnonStruct_f335567a8bc27935;
+pub const HostCmd_runOk = __AnonStruct_b6cfca884369d630;
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableTimeout = __AnonStruct_f335567a8bc27935;
 pub const HostDraw_begin_blendErr = ScopeLimitOrScopeUnavailable;
 pub const HostDraw_begin_cameraResult = HostDraw_begin_blendResult;
 pub const HostDraw_begin_cameraResultPayload = HostDraw_begin_blendResultPayload;
@@ -19234,12 +19461,12 @@ pub const HostWindow_scale_dpi = __AnonStruct_2818a50bdccefb1e;
 pub const HostWindow_set_clipboard_textErr = PermissionDeniedOrTooLargeOrUnavailable;
 pub const HostWindow_set_target_fpsResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_min_sizeArg0 = __AnonStruct_57579d3e61ecb258;
-pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType257;
-pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType257Payload;
-pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType257Tag;
-pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType257;
-pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType257Payload;
-pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType257Tag;
+pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType264;
+pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType264Payload;
+pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType264Tag;
+pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType264;
+pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType264Payload;
+pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType264Tag;
 pub const HostWindow_suggest_min_sizeResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_monitorErr = MonitorUnavailableOrNotSupported;
 pub const HostWindow_suggest_positionArg0 = __AnonStruct_3560e04f2553d83d;
@@ -19258,9 +19485,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType448;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType448Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType448Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType455;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType455Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType455Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_916ebcf0cf60efbc;
 pub const ActiveOrFailedOrFinishedOrIdleActive = __AnonStruct_7536fd9f199c8bf1;
@@ -20537,11 +20764,17 @@ pub const HostCmd_runResultRelease = struct {
     }
 };
 
-fn decrefAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(value: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, roc_host: *RocHost) void {
+fn decrefAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(value: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, roc_host: *RocHost) void {
     switch (value.tag) {
         .AccessRefused => {},
         .Busy => {},
         .CommandNotFound => {},
+        .InvalidEnvName => {
+            value.payload_invalid_env_name().decref(roc_host);
+        },
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().decref(roc_host);
+        },
         .PermissionDenied => {},
         .SpawnFailed => {},
         .StderrLimitExceeded => {},
@@ -20553,11 +20786,17 @@ fn decrefAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrSt
     }
 }
 
-fn increfAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(value: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, amount: isize) void {
+fn increfAccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable(value: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, amount: isize) void {
     switch (value.tag) {
         .AccessRefused => {},
         .Busy => {},
         .CommandNotFound => {},
+        .InvalidEnvName => {
+            value.payload_invalid_env_name().incref(amount);
+        },
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().incref(amount);
+        },
         .PermissionDenied => {},
         .SpawnFailed => {},
         .StderrLimitExceeded => {},
@@ -20569,20 +20808,72 @@ fn increfAccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrSt
     }
 }
 
-pub const AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableRelease = struct {
-    pub fn release(value: AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, roc_host: *RocHost) void {
+pub const AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableRelease = struct {
+    pub fn release(value: AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_45d496287297bf7fRelease = struct {
-    pub fn release(value: __AnonStruct_45d496287297bf7f, roc_host: *RocHost) void {
+pub const __AnonStruct_f335567a8bc27935Release = struct {
+    pub fn release(value: __AnonStruct_f335567a8bc27935, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_3fe396bc5ba0c31cRelease = struct {
-    pub fn release(value: __AnonStruct_3fe396bc5ba0c31c, roc_host: *RocHost) void {
+pub const __AnonStruct_b6cfca884369d630Release = struct {
+    pub fn release(value: __AnonStruct_b6cfca884369d630, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefExitedOrSignaled(value: ExitedOrSignaled, roc_host: *RocHost) void {
+    _ = roc_host;
+    switch (value.tag) {
+        .Exited => {},
+        .Signaled => {},
+    }
+}
+
+fn increfExitedOrSignaled(value: ExitedOrSignaled, amount: isize) void {
+    _ = amount;
+    switch (value.tag) {
+        .Exited => {},
+        .Signaled => {},
+    }
+}
+
+pub const ExitedOrSignaledRelease = struct {
+    pub fn release(value: ExitedOrSignaled, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_59e79645a40f0b91Release = struct {
+    pub fn release(value: __AnonStruct_59e79645a40f0b91, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefInheritOrSet(value: InheritOrSet, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Inherit => {},
+        .Set => {
+            value.payload_set().decref(roc_host);
+        },
+    }
+}
+
+fn increfInheritOrSet(value: InheritOrSet, amount: isize) void {
+    switch (value.tag) {
+        .Inherit => {},
+        .Set => {
+            value.payload_set().incref(amount);
+        },
+    }
+}
+
+pub const InheritOrSetRelease = struct {
+    pub fn release(value: InheritOrSet, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20937,7 +21228,7 @@ pub const __AnonStruct_57579d3e61ecb258Release = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType257(value: AtLeastOrUnconstrainedType257, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, roc_host: *RocHost) void {
     _ = roc_host;
     switch (value.tag) {
         .AtLeast => {},
@@ -20945,7 +21236,7 @@ fn decrefAtLeastOrUnconstrainedType257(value: AtLeastOrUnconstrainedType257, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType257(value: AtLeastOrUnconstrainedType257, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, amount: isize) void {
     _ = amount;
     switch (value.tag) {
         .AtLeast => {},
@@ -20953,8 +21244,8 @@ fn increfAtLeastOrUnconstrainedType257(value: AtLeastOrUnconstrainedType257, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType257Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType257, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType264Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType264, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22061,7 +22352,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType448(value: AtLeastOrUnconstrainedType448, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -22070,7 +22361,7 @@ fn decrefAtLeastOrUnconstrainedType448(value: AtLeastOrUnconstrainedType448, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType448(value: AtLeastOrUnconstrainedType448, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -22079,8 +22370,8 @@ fn increfAtLeastOrUnconstrainedType448(value: AtLeastOrUnconstrainedType448, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType448Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType448, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType455Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType455, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22547,10 +22838,12 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_82a96c5d55d63488) return __AnonStruct_82a96c5d55d63488Release;
     if (T == __AnonStruct_e75328cbe4daec30) return __AnonStruct_e75328cbe4daec30Release;
     if (T == HostCmd_runResult) return HostCmd_runResultRelease;
-    if (T == AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) return AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableRelease;
-    if (T == __AnonStruct_45d496287297bf7f) return __AnonStruct_45d496287297bf7fRelease;
-    if (T == __AnonStruct_3fe396bc5ba0c31c) return __AnonStruct_3fe396bc5ba0c31cRelease;
+    if (T == AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) return AccessRefusedOrBusyOrCommandNotFoundOrInvalidEnvNameOrLimitExceedsMaxOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableRelease;
+    if (T == __AnonStruct_f335567a8bc27935) return __AnonStruct_f335567a8bc27935Release;
+    if (T == __AnonStruct_b6cfca884369d630) return __AnonStruct_b6cfca884369d630Release;
+    if (T == __AnonStruct_59e79645a40f0b91) return __AnonStruct_59e79645a40f0b91Release;
     if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
+    if (T == InheritOrSet) return InheritOrSetRelease;
     if (T == __AnonStruct_cf400b8758890da3) return __AnonStruct_cf400b8758890da3Release;
     if (T == __AnonStruct_1e2c59ac4749fc46) return __AnonStruct_1e2c59ac4749fc46Release;
     if (T == HostUdp_bindResult) return HostUdp_bindResultRelease;
@@ -22922,12 +23215,12 @@ pub extern fn roc_capture_start_recording(arg0: u64, arg1: __AnonStruct_96bd4e48
 pub extern fn roc_capture_stop_recording(arg0: u64) callconv(.c) HostCapture_stop_recordingResult;
 
 /// Hosted symbol for Host.cmd_run!
-/// Roc signature: Resource.Authority, { args : List(Str), clear_envs : Bool, envs : List({ name : Str, value : Str }), program : Str, stderr_limit_bytes : U64, stdout_limit_bytes : U64, timeout_ms : U64, working_dir : Str } => Try({ exit_code : I64, stderr : List(U8), stdout : List(U8) }, [AccessRefused, Busy, CommandNotFound, PermissionDenied, SpawnFailed, StderrLimitExceeded, StdoutLimitExceeded, Timeout({ exit_code : I64, stderr : List(U8), stdout : List(U8) }), Unavailable])
+/// Roc signature: Resource.Authority, { args : List(Str), environment : [Clear, Inherit], envs : List({ name : Str, value : Str }), program : Str, stderr_limit_bytes : U64, stdout_limit_bytes : U64, timeout_ms : U64, working_dir : [Inherit, Set(Str)] } => Try({ status : [Exited(I64), Signaled(I64)], stderr : List(U8), stdout : List(U8) }, [AccessRefused, Busy, CommandNotFound, InvalidEnvName(Str), LimitExceedsMax({ max : U64, requested : U64 }), PermissionDenied, SpawnFailed, StderrLimitExceeded, StdoutLimitExceeded, Timeout({ stderr : List(U8), stdout : List(U8) }), Unavailable])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg1.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_cmd_run(arg0: u64, arg1: __AnonStruct_3fe396bc5ba0c31c) callconv(.c) HostCmd_runResult;
+pub extern fn roc_cmd_run(arg0: u64, arg1: __AnonStruct_59e79645a40f0b91) callconv(.c) HostCmd_runResult;
 
 /// Hosted symbol for Host.draw_begin_blend!
 /// Roc signature: [AddColors, Additive, Alpha, AlphaPremultiply, Multiplied, SubtractColors] => Try({}, [ScopeLimit, ScopeUnavailable])

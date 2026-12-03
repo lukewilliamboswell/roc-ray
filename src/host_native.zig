@@ -2837,26 +2837,20 @@ fn hostProcessEnviron() std.process.Environ {
     return .empty;
 }
 
-/// Name a run code in `Cmd.Runner.run!`'s vocabulary.
-///
-/// `Timeout` is absent: it is the one variant carrying the output captured
-/// before the deadline, so only the caller holding that output can build it.
-fn cmdRunError(code: u8) abi.HostCmd_runErr {
+fn cmdRunFailure(reason: cmd_effect.Failure) abi.HostCmd_runResult {
     const Union = abi.HostCmd_runErr;
-    return switch (code) {
-        cmd_effect.ERR_COMMAND_NOT_FOUND => abiUnion(Union, .CommandNotFound),
-        cmd_effect.ERR_BUSY => abiUnion(Union, .Busy),
-        cmd_effect.ERR_UNAVAILABLE => abiUnion(Union, .Unavailable),
-        cmd_effect.ERR_STDOUT_LIMIT => abiUnion(Union, .StdoutLimitExceeded),
-        cmd_effect.ERR_STDERR_LIMIT => abiUnion(Union, .StderrLimitExceeded),
-        cmd_effect.ERR_ACCESS_REFUSED => abiUnion(Union, .AccessRefused),
-        else => abiUnion(Union, .SpawnFailed),
-    };
+    return abiTryErr(abi.HostCmd_runResult, switch (reason) {
+        .access_refused => abiUnion(Union, .AccessRefused),
+        .command_not_found => abiUnion(Union, .CommandNotFound),
+        .spawn_failed => abiUnion(Union, .SpawnFailed),
+        .stderr_limit_exceeded => abiUnion(Union, .StderrLimitExceeded),
+        .stdout_limit_exceeded => abiUnion(Union, .StdoutLimitExceeded),
+        .unavailable => abiUnion(Union, .Unavailable),
+    });
 }
 
-/// A run that started no child, carrying only its refusal.
-fn cmdRunFailure(code: u8) abi.HostCmd_runResult {
-    return abiTryErr(abi.HostCmd_runResult, cmdRunError(code));
+fn cmdRunTimeout(streams: abi.HostCmd_runErrTimeout) abi.HostCmd_runResult {
+    return abiTryErr(abi.HostCmd_runResult, abiUnionPayload(abi.HostCmd_runErr, .Timeout, "timeout", streams));
 }
 
 /// Copy the command out of the Roc record into host-owned storage.
@@ -2867,7 +2861,6 @@ fn cmdRunFailure(code: u8) abi.HostCmd_runResult {
 /// into an arena the frame thread owns and discards when the run returns.
 fn copyCmdSpec(arena: std.mem.Allocator, args: abi.HostCmd_runArg1) ?cmd_effect.Spec {
     const program = arena.dupe(u8, args.program.asSlice()) catch return null;
-    const working_dir = arena.dupe(u8, args.working_dir.asSlice()) catch return null;
 
     const arg_items = args.args.items();
     const copied_args = arena.alloc([]const u8, arg_items.len) catch return null;
@@ -2888,8 +2881,14 @@ fn copyCmdSpec(arena: std.mem.Allocator, args: abi.HostCmd_runArg1) ?cmd_effect.
         .program = program,
         .args = copied_args,
         .envs = copied_envs,
-        .clear_envs = args.clear_envs,
-        .working_dir = working_dir,
+        .environment = switch (args.environment) {
+            .inherit => .inherit,
+            .clear => .clear,
+        },
+        .working_dir = switch (args.working_dir.tag) {
+            .Inherit => .inherit,
+            .Set => .{ .set = arena.dupe(u8, args.working_dir.payload_set().asSlice()) catch return null },
+        },
         .timeout_ms = args.timeout_ms,
         .stdout_limit_bytes = args.stdout_limit_bytes,
         .stderr_limit_bytes = args.stderr_limit_bytes,
@@ -2918,9 +2917,26 @@ fn hostedCmdRun(roc_host: *RocHost, args: abi.HostCmd_runArg1) callconv(.c) abi.
     defer effect.end();
     defer args.decref(roc_host);
 
+    const requested = @max(args.stdout_limit_bytes, args.stderr_limit_bytes);
+    if (requested > cmd_effect.max_output_bytes) {
+        effect.setOutcome(.refused);
+        const limit: abi.HostCmd_runErrLimitExceedsMax = .{ .requested = requested, .max = cmd_effect.max_output_bytes };
+        return abiTryErr(Result, abiUnionPayload(abi.HostCmd_runErr, .LimitExceedsMax, "limit_exceeds_max", limit));
+    }
+    for (args.envs.items()) |pair| {
+        if (!cmd_effect.validEnvName(pair.name.asSlice())) {
+            effect.setOutcome(.refused);
+            pair.name.incref(1);
+            return abiTryErr(Result, abiUnionPayload(abi.HostCmd_runErr, .InvalidEnvName, "invalid_env_name", pair.name));
+        }
+    }
+    if (args.timeout_ms == 0) {
+        effect.setOutcome(.runtime_error);
+        return cmdRunTimeout(.{ .stdout = .empty(), .stderr = .empty() });
+    }
     if (!cmd_effect.reserve()) {
         effect.setOutcome(.refused);
-        return cmdRunFailure(cmd_effect.ERR_BUSY);
+        return abiTryErr(Result, abiUnion(abi.HostCmd_runErr, .Busy));
     }
     defer cmd_effect.release();
 
@@ -2930,7 +2946,7 @@ fn hostedCmdRun(roc_host: *RocHost, args: abi.HostCmd_runArg1) callconv(.c) abi.
     const spec = copyCmdSpec(arena_state.allocator(), args) orelse
         {
             effect.setOutcome(.runtime_error);
-            return cmdRunFailure(cmd_effect.ERR_SPAWN_FAILED);
+            return cmdRunFailure(.spawn_failed);
         };
 
     const environ = hostProcessEnviron();
@@ -2939,43 +2955,46 @@ fn hostedCmdRun(roc_host: *RocHost, args: abi.HostCmd_runArg1) callconv(.c) abi.
     const park = AppTasks.observePark("cmd", spec.timeout_ms);
     defer AppTasks.observeResume(park, "cmd");
 
+    const worker_allocator = std.heap.smp_allocator;
     const worker_started = observatoryMeasurementStart();
     const outcome = outcome: {
         // No runtime means `init!` on a host whose task runtime never started,
         // so the child runs inline the way a file write does there.
         const rt = AppTasks.currentRuntime() orelse
-            break :outcome cmd_effect.run(allocator, environ, spec);
+            break :outcome cmd_effect.run(worker_allocator, environ, spec);
         // A pool that would not take the work is reported rather than run
         // here: this is the frame thread, and a command may wait a deadline
         // the app chose to be as long as it likes.
-        var blocking = rt.spawnBlocking(cmd_effect.run, .{ allocator, environ, spec }) catch
-            break :outcome cmd_effect.Outcome{
-                .err = cmd_effect.ERR_SPAWN_FAILED,
-                .exit_code = 0,
-                .stdout = &.{},
-                .stderr = &.{},
-            };
+        var blocking = rt.spawnBlocking(cmd_effect.run, .{ worker_allocator, environ, spec }) catch
+            break :outcome cmd_effect.Outcome{ .failed = .spawn_failed };
         break :outcome blocking.join();
     };
     effect.setWorkerElapsed(worker_started);
-    defer outcome.deinit(allocator);
-    if (outcome.err != 0) effect.setOutcome(.runtime_error);
-
-    // A timeout keeps whatever the child managed to write, so its output is
-    // built on that path too and handed over inside the `Timeout` variant.
-    const captured = abi.HostCmd_runOk{
-        .exit_code = outcome.exit_code,
-        .stdout = abi.RocListWith(u8, false).fromSlice(outcome.stdout, roc_host),
-        .stderr = abi.RocListWith(u8, false).fromSlice(outcome.stderr, roc_host),
-    };
-    if (outcome.err == cmd_effect.ERR_TIMED_OUT) {
-        return abiTryErr(Result, abiUnionPayload(abi.HostCmd_runErr, .Timeout, "timeout", captured));
+    defer outcome.deinit(worker_allocator);
+    switch (outcome) {
+        .completed => |completion| {
+            const Status = @FieldType(abi.HostCmd_runOk, "status");
+            return abiTryOk(Result, abi.HostCmd_runOk{
+                .status = switch (completion.status) {
+                    .exited => |code| abiUnionPayload(Status, .Exited, "exited", code),
+                    .signaled => |signal| abiUnionPayload(Status, .Signaled, "signaled", signal),
+                },
+                .stdout = abi.RocListWith(u8, false).fromSlice(completion.streams.stdout, roc_host),
+                .stderr = abi.RocListWith(u8, false).fromSlice(completion.streams.stderr, roc_host),
+            });
+        },
+        .timed_out => |streams| {
+            effect.setOutcome(.runtime_error);
+            return cmdRunTimeout(.{
+                .stdout = abi.RocListWith(u8, false).fromSlice(streams.stdout, roc_host),
+                .stderr = abi.RocListWith(u8, false).fromSlice(streams.stderr, roc_host),
+            });
+        },
+        .failed => |reason| {
+            effect.setOutcome(.runtime_error);
+            return cmdRunFailure(reason);
+        },
     }
-    if (outcome.err != 0) {
-        captured.decref(roc_host);
-        return cmdRunFailure(outcome.err);
-    }
-    return abiTryOk(Result, captured);
 }
 
 fn exportedCmdRun(args: abi.HostCmd_runArg1) callconv(.c) abi.HostCmd_runResult {

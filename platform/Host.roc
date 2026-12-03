@@ -703,49 +703,47 @@ Host := [].{
 
 	## Cmd interface
 	## One child-process environment variable.
-	CmdEnvPair : {
-		name : Str,
-		value : Str,
-	}
+	CmdEnvPair : { name : Str, value : Str }
 
-	## A validated command with explicit bounds.
-	##
-	## `program` is `argv[0]` and uses `PATH` only without a separator. Arguments
-	## bypass the shell.
-	##
-	## The host clamps the timeout and output limits to its ceilings.
+	## Whether the child starts with a copy of the app environment.
+	CmdEnvironment : [Inherit, Clear]
+
+	## The child's working directory.
+	CmdWorkingDir : [Inherit, Set(Str)]
+
+	## A program, its inputs, and the requested run limits.
 	CmdRunArgs : {
 		program : Str,
 		args : List(Str),
 		envs : List(CmdEnvPair),
-		clear_envs : Bool,
-		working_dir : Str,
+		environment : CmdEnvironment,
+		working_dir : CmdWorkingDir,
 		timeout_ms : U64,
 		stdout_limit_bytes : U64,
 		stderr_limit_bytes : U64,
 	}
 
-	## A finished child. A nonzero `exit_code` is a finished child, not a
-	## failure to run one.
-	CmdOutput : {
-		exit_code : I64,
-		stdout : List(U8),
-		stderr : List(U8),
-	}
+	## How a completed child stopped.
+	CmdStatus : [Exited(I64), Signaled(I64)]
+
+	## Byte streams captured before a deadline.
+	CmdCaptured : { stdout : List(U8), stderr : List(U8) }
+
+	## A completed child and both of its captured streams.
+	CmdOutput : { status : CmdStatus, stdout : List(U8), stderr : List(U8) }
 
 	## Failures while starting or waiting on a child process.
-	##
-	## `Timeout` carries the output captured before the deadline expired, which
-	## is why it is the one variant with a payload.
 	CmdRunError : [
 		AccessRefused,
 		Busy,
 		CommandNotFound,
+		InvalidEnvName(Str),
+		LimitExceedsMax({ requested : U64, max : U64 }),
 		PermissionDenied,
 		SpawnFailed,
 		StderrLimitExceeded,
 		StdoutLimitExceeded,
-		Timeout(CmdOutput),
+		Timeout(CmdCaptured),
 		Unavailable,
 	]
 

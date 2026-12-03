@@ -10,8 +10,8 @@ import rr.Permission
 ##
 ## A headless run only asserts an exit code, so a `run!` that started nothing,
 ## captured nothing, ignored its deadline, or blocked the frame loop would pass
-## every other stage of the suite. This probe runs six commands and exits
-## non-zero unless every property below holds.
+## every other stage of the suite. This probe checks capture, typed refusals,
+## terminal status, and frame progress.
 ##
 ## It picks its shell from the machine it is on: `/bin/sh` where that exists,
 ## and `cmd.exe` otherwise, which is what makes the same probe meaningful on
@@ -43,9 +43,10 @@ init! = App.init(
 ## A correct run scores every bit. Any property that does not hold subtracts
 ## its own bit, so the exit code's companion -- the score -- says which one.
 expected_score : U64
-expected_score = 127
+expected_score = 4095
 
-expect 1 + 2 + 4 + 8 + 16 + 32 + 64 == expected_score
+## The expected score includes all twelve properties.
+expect 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 + 2048 == expected_score
 
 ## What the probe's command prints, and expects to read back.
 probe_text : Str
@@ -70,7 +71,10 @@ deadline_cycles = 400
 score : Bool, U64 -> U64
 score = |held, bit| if (held) bit else 0
 
+## A property that held contributes its bit.
 expect score(Bool.True, 4) == 4
+
+## An unmet property contributes nothing.
 expect score(Bool.False, 4) == 0
 
 ## Run every command and score what came back. Runs on a task, where `run!`
@@ -91,62 +95,125 @@ check! = |io| {
 	exit_args = if (posix) ["-c", "exit 3"] else ["/c", "exit", "3"]
 	sleep_args = if (posix) ["-c", "sleep 30"] else ["/c", "ping", "-n", "30", "127.0.0.1"]
 
-	# A program runs, and what it wrote comes back. `echo` adds a line ending
-	# on Windows, so this asks whether the text is in the output rather than
-	# whether it is the whole of it.
-	echoed =
-		match io.commands().run!(Cmd.new(shell).with_args(echo_args)) {
-			Ok(output) =>
-				output.exit_code == 0 and Str.contains(Str.from_utf8_lossy(output.stdout), probe_text)
+	commands = io.commands()
+	missing_program = "roc-ray-definitely-not-a-program"
+	capture_limit = 64 * 1024 * 1024
+	bad_name = "INVALID=ROC_RAY_COMMAND_ENVIRONMENT_NAME"
 
-			Err(_) => Bool.False
-		}
+	echoed = commands.run_utf8!({ program: shell, args: echo_args })
+	missing = commands.run!({ program: missing_program })
+	undeclared = commands.run!({ program: "roc-ray-undeclared-program" })
+	bounded = commands.run!({ program: shell, args: echo_args, stdout_limit_bytes: 2 })
+	exited = commands.run!({ program: shell, args: exit_args })
+	timeout_args = if (posix) ["-c", "printf started; sleep 30"] else sleep_args
+	timed_out = commands.run!({ program: shell, args: timeout_args, timeout_ms })
+	bad_dir = commands.run!({ program: shell, args: exit_args, working_dir: Set("roc-ray-no-such-dir") })
+	empty_dir = commands.run!({ program: shell, args: exit_args, working_dir: Set("") })
+	expired = commands.run!({ program: missing_program, timeout_ms: 0 })
+	stdout_over = commands.run!({ program: missing_program, stdout_limit_bytes: capture_limit + 1 })
+	stderr_over = commands.run!({ program: missing_program, stderr_limit_bytes: capture_limit + 1 })
+	bad_env = commands.run!({ program: missing_program, envs: [{ name: bad_name, value: "value" }] })
 
-	# A program that is not there is named, rather than reported as a generic
-	# failure or as a child that exited non-zero.
-	# A declared program that is not installed is not found; an undeclared
-	# one is refused before anything looks for it.
-	missing =
-		io.commands().run!(Cmd.new("roc-ray-definitely-not-a-program")) == Err(CommandNotFound)
-			and io.commands().run!(Cmd.new("roc-ray-undeclared-program")) == Err(PermissionDenied)
-
-	# More output than the command allowed is refused outright: no truncated
-	# prefix, and no `Ok`.
-	bounded =
-		io.commands().run!(Cmd.new(shell).with_args(echo_args).with_stdout_limit(2))
-			== Err(StdoutLimitExceeded)
-
-	# A non-zero exit status is data. It arrives as `Ok`, carrying the code.
-	exited =
-		match io.commands().run!(Cmd.new(shell).with_args(exit_args)) {
-			Ok(output) => output.exit_code == 3
-			Err(_) => Bool.False
-		}
-
-	# The deadline expires and the host kills the child, rather than waiting
-	# out the thirty seconds the command asked for.
-	timed_out =
-		match io.commands().run!(Cmd.new(shell).with_args(sleep_args).with_timeout_ms(timeout_ms)) {
-			Err(Timeout(_)) => Bool.True
-			Ok(_) => Bool.False
-			Err(_) => Bool.False
-		}
-
-	# A working directory that is not there is refused, and is not confused
-	# with the program being missing.
-	no_such_dir =
-		io.commands().run!(Cmd.new(shell).with_args(exit_args).with_working_dir("roc-ray-no-such-dir"))
-			== Err(SpawnFailed)
+	posix_results = if posix {
+		CheckedPosix({
+			signaled: commands.run!({ program: shell, args: ["-c", "kill -TERM $$"] }),
+			bad_text: commands.run_utf8!({ program: shell, args: ["-c", "printf '\\377'"] }),
+		})
+	} else {
+		Skipped
+	}
 
 	Checked(
-		score(echoed, 1)
-			+ score(missing, 2)
-			+ score(bounded, 4)
-			+ score(exited, 8)
-			+ score(timed_out, 16)
-			+ score(no_such_dir, 32),
+		command_score({
+			posix,
+			echoed,
+			missing,
+			undeclared,
+			bounded,
+			exited,
+			timed_out,
+			bad_dir,
+			empty_dir,
+			expired,
+			stdout_over,
+			stderr_over,
+			bad_env,
+			posix_results,
+		}),
 	)
 }
+
+## Score the outcomes without performing an effect.
+command_score : {
+	posix : Bool,
+	echoed : Try(Cmd.Utf8Output, Cmd.RunError),
+	missing : Try(Cmd.Output, Cmd.RunError),
+	undeclared : Try(Cmd.Output, Cmd.RunError),
+	bounded : Try(Cmd.Output, Cmd.RunError),
+	exited : Try(Cmd.Output, Cmd.RunError),
+	timed_out : Try(Cmd.Output, Cmd.RunError),
+	bad_dir : Try(Cmd.Output, Cmd.RunError),
+	empty_dir : Try(Cmd.Output, Cmd.RunError),
+	expired : Try(Cmd.Output, Cmd.RunError),
+	stdout_over : Try(Cmd.Output, Cmd.RunError),
+	stderr_over : Try(Cmd.Output, Cmd.RunError),
+	bad_env : Try(Cmd.Output, Cmd.RunError),
+	posix_results : [CheckedPosix({ signaled : Try(Cmd.Output, Cmd.RunError), bad_text : Try(Cmd.Utf8Output, Cmd.RunError) }), Skipped],
+} -> U64
+command_score = |observed| {
+	echoed = match observed.echoed {
+		Ok({ status: Exited(0), stdout, .. }) => stdout.contains(probe_text)
+		_ => Bool.False
+	}
+	exited = match observed.exited {
+		Ok({ status: Exited(3), .. }) => Bool.True
+		_ => Bool.False
+	}
+	timed_out = match observed.timed_out {
+		Err(Timeout(output)) => if (observed.posix) output.stdout == "started".to_utf8() else Bool.True
+		_ => Bool.False
+	}
+	limit = Err(LimitExceedsMax({ requested: 67108865, max: 67108864 }))
+	bad_name = "INVALID=ROC_RAY_COMMAND_ENVIRONMENT_NAME"
+	posix_score = match observed.posix_results {
+		CheckedPosix({ signaled, bad_text }) => {
+			signal_matches = match signaled {
+				Ok({ status: Signaled(15), .. }) => Bool.True
+				_ => Bool.False
+			}
+			score(signal_matches, 1024) + score(bad_text == Err(OutputNotUtf8), 2048)
+		}
+		Skipped => 1024 + 2048
+	}
+	score(echoed, 1)
+		+ score(observed.missing == Err(CommandNotFound) and observed.undeclared == Err(PermissionDenied), 2)
+		+ score(observed.bounded == Err(StdoutLimitExceeded), 4)
+		+ score(exited, 8)
+		+ score(timed_out, 16)
+		+ score(observed.bad_dir == Err(SpawnFailed) and observed.empty_dir == Err(SpawnFailed), 32)
+		+ score(observed.expired == Err(Timeout({ stdout: [], stderr: [] })), 128)
+		+ score(observed.stdout_over == limit and observed.stderr_over == limit, 256)
+		+ score(observed.bad_env == Err(InvalidEnvName(bad_name)), 512)
+		+ posix_score
+}
+
+## A POSIX run that returns only SpawnFailed satisfies the bad-directory check.
+expect command_score({
+	posix: Bool.True,
+	echoed: Err(SpawnFailed),
+	missing: Err(SpawnFailed),
+	undeclared: Err(SpawnFailed),
+	bounded: Err(SpawnFailed),
+	exited: Err(SpawnFailed),
+	timed_out: Err(SpawnFailed),
+	bad_dir: Err(SpawnFailed),
+	empty_dir: Err(SpawnFailed),
+	expired: Err(SpawnFailed),
+	stdout_over: Err(SpawnFailed),
+	stderr_over: Err(SpawnFailed),
+	bad_env: Err(SpawnFailed),
+	posix_results: CheckedPosix({ signaled: Err(SpawnFailed), bad_text: Err(SpawnFailed) }),
+}) == 32
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, io| {

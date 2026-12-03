@@ -125,7 +125,7 @@ Declare each facility as narrowly as possible.
 |===
 |Declaration |Permits
 
-|`Command(program)` |Running one program, named exactly as the app names it to `Cmd.new`. `Command("git")` permits running `"git"`, looked up on `PATH`, and not `"/usr/bin/git"`.
+|`Command(program)` |Running one program, named exactly as the app names it in the command's `program` field. `Command("git")` permits running `"git"`, looked up on `PATH`, and not `"/usr/bin/git"`.
 |`CommandAny` |Running any program. A child process has all of the user's authority, so this is the widest declaration there is.
 |===
 

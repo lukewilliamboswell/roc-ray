@@ -3,7 +3,6 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 import rr.App
 import rr.Stdout
 import rr.Assets
-import rr.Cmd
 import rr.Capture
 import rr.Files
 import rr.Permission
@@ -99,7 +98,7 @@ init! = App.init_for_args(
 			"scoped" => scoped!(io)
 			"undeclared-http" => undeclared!(denied(io.http().get_utf8!("http://127.0.0.1:1/")))
 			"undeclared-udp" => undeclared!(denied(io.udp().bind!({ ip: "127.0.0.1", port: 0 })))
-			"undeclared-command" => undeclared!(denied(io.commands().run!(Cmd.new("roc-ray-caps-command-must-not-run"))))
+			"undeclared-command" => undeclared!(denied(io.commands().run!({ program: "roc-ray-caps-command-must-not-run" })))
 			"undeclared-env" => undeclared!(denied(io.environment().read!("PATH")))
 			"undeclared-clipboard-read" => undeclared!(denied(io.clipboard().read_text!()))
 			"undeclared-clipboard-write" => undeclared!(denied(io.clipboard().set_text!("must never reach the clipboard")))
@@ -134,7 +133,7 @@ scoped! = |io| {
 	outside =
 		denied(io.http().get_utf8!("http://127.0.0.1:1/"))
 			and denied(io.udp().bind!({ ip: "127.0.0.1", port: 40001 }))
-			and denied(io.commands().run!(Cmd.new("roc-ray-caps-command-must-not-run")))
+			and denied(io.commands().run!({ program: "roc-ray-caps-command-must-not-run" }))
 			and denied(io.environment().read!("PATH"))
 			and denied(io.files().open_dir_read!("/etc"))
 	if !outside {

@@ -155,4 +155,13 @@ Escape to quit.
 | `Directory(path, mode)` | `Directory({ path, mode })` | State the path and its access mode together.
 | `LimitExceedsMax` on file reads | `LimitExceedsMax({ requested, max })` | Read both limits from the refusal.
 | Replacement characters in directory entry names | Handle `InvalidName` from `list!`. | A listing refuses non-UTF-8 names.
+|`Cmd.new(program)` and the argument setters |Pass `{ program, args }` to `io.commands().run!` or `run_utf8!`. |The command record fills omitted fields from their defaults.
+|`with_env`, `with_envs`, and `with_clear_envs` |Set `envs` and choose `environment: Inherit` or `Clear`. |Choose inheritance explicitly when overriding the default.
+|`with_working_dir(path)` |Use `working_dir: Set(path)`. |Omit the field or use `Inherit` to keep the app's directory.
+|`with_timeout_ms(ms)`, `with_stdout_limit(bytes)`, and `with_stderr_limit(bytes)` |Set `timeout_ms`, `stdout_limit_bytes`, or `stderr_limit_bytes`. |Zero milliseconds expires before launch. Oversized capture requests return `LimitExceedsMax({ requested, max })`.
+|`output.exit_code`, with negative values for signals |Match `output.status` as `Exited(code)` or `Signaled(signal)`. |Exit codes and signal numbers are distinct.
+|`Timeout` carrying an output with `exit_code: -1` |Read `Timeout({ stdout, stderr })`. |The deadline carries captured bytes.
+|`Cmd.CmdErr` |`Cmd.RunError` |Use the full error type name.
+|`SpawnFailed` for an invalid environment name |Handle `InvalidEnvName(name)`. |The error identifies the name before launching the child.
+|Lossy text from `run_utf8!` |Handle `OutputNotUtf8`, or use `run!` for bytes. |Invalid UTF-8 is reported when reading text.
 |===

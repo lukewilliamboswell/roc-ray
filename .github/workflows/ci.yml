@@ -7,8 +7,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   # The platform names no compiler; it is tested with the latest nightly. That
@@ -18,6 +17,8 @@ jobs:
     name: Resolve the latest Roc nightly
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       nightly-tag: ${{ steps.nightly.outputs.tag }}
     steps:
@@ -50,6 +51,8 @@ jobs:
     name: Graphical smoke tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +70,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -118,6 +123,8 @@ jobs:
     name: Build and Test (${{ matrix.os }})
     needs: resolve
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     env:
       # This nightly's LLVM speed pipeline exceeds hosted-runner limits on the
       # larger examples. The native backend still validates linking and runtime.
@@ -138,6 +145,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the toolchain
         uses: ./.github/actions/setup-toolchain

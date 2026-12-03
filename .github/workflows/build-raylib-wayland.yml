@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -78,7 +80,9 @@ jobs:
           git checkout -b "$branch"
           git add vendor/raylib/linux-x64-wayland/libraylib.a
           git commit -m "Add raylib ${version} Wayland archive"
-          git push -u origin "$branch"
+          git -c credential.https://github.com.helper= \
+            -c 'credential.https://github.com.helper=!gh auth git-credential' \
+            push -u origin "$branch"
 
           manual_pr_url="https://github.com/${{ github.repository }}/pull/new/${branch}"
 

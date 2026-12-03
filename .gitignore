@@ -37,6 +37,7 @@ app
 !README.md
 !CONTRIBUTING.md
 !AGENTS.md
+!/SECURITY.md
 !THIRD-PARTY-LICENCES.md
 # Never ignore a third-party licence or attribution notice. Retaining
 # these is a redistribution condition for several vendored components,

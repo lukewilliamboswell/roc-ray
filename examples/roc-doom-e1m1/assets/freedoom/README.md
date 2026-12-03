@@ -39,6 +39,18 @@ python3 scripts/doom_wad.py
 python3 scripts/doom_wad.py --check
 ```
 
+Generate and verify a complete tree with the Roc task from the checkout root:
+
+```sh
+work=$(mktemp -d)
+blueprint run extract-doom-wad -- --fetch "$work/cache" "$work/e1m1"
+blueprint run extract-doom-wad -- --fetch "$work/cache" --check "$work/e1m1"
+```
+
+The Roc task requires a fresh output directory for generation. Its check
+compares every generated file, including `THING_COVERAGE.md`, which the
+checkout ignores.
+
 It downloads the official binary release, verifies both the ZIP and embedded
 `freedoom1.wad`, parses the classic Doom map lumps, and composes every wall
 texture plus every flat and thing sprite referenced by E1M1. It also extracts
@@ -47,14 +59,14 @@ level can produce during play. It also decodes the strict E1M1 gameplay sound
 set from WAD DMX lumps to deterministic mono 8-bit PCM WAV files under
 `generated/e1m1/sounds/`; the manifest records logical names, source lumps,
 sample metadata, and source/output checksums. See
-`docs/E1M1.md` for the generated schema and known scope limits. The 61 MB ZIP
-and 28 MB WAD are not committed; `--archive` permits an offline rebuild.
+`docs/E1M1.md` for the generated schema and known scope limits.
 
 For an offline source-atlas rebuild, download the archive named in
 `source/manifest.json` and pass it to `doom_assets.py --archive` or
 `blueprint run doom-source-atlas -- --archive PATH`. For an offline
 E1M1 WAD rebuild, use the release ZIP named in `source/e1m1_release.json` with
-`doom_wad.py --archive`. Each script verifies its archive SHA-256 before
+`doom_wad.py --archive` or `blueprint run extract-doom-wad -- --archive ZIP DIRECTORY`.
+Each script verifies its archive SHA-256 before
 reading it. The source-atlas stage selects only its listed upstream files and
 the WAD stage extracts only its declared map/gameplay set; both write their
 outputs deterministically.
@@ -74,7 +86,7 @@ manifest, and this notice with redistributed generated assets.
 
 Freedoom 0.13.0 supplies E1M1 as standard MIDI. The WAD stage retains the exact
 MIDI and renders `generated/e1m1/music/e1m1.wav` with the project-authored,
-dependency-free procedural bank in `scripts/doom_midi.py`. No soundfont or
+dependency-free procedural bank in `scripts/src/DoomMidi.roc`. No soundfont or
 third-party instrument samples are incorporated. The renderer validates every
 used program and percussion note, supports the file's tempo, volume, pitch-bend
 and pitch-sensitivity events, and writes deterministic mono 16-bit PCM suitable

@@ -500,7 +500,7 @@ which sets a few rules:
 * Use `[source,roc]` blocks for Roc. Include code from `docs/tutorial/` with
   `+include::tutorial/<file>.roc[tag=<name>,indent=0]+`, where the tagged
   region ends on code rather than a blank line;
-  `scripts/check_tutorial.py` compiles, tests and runs those files.
+  `blueprint run check-tutorial` compiles, tests and runs those files.
 * Raster images must be non-interlaced 8-bit RGB or RGBA PNGs. Write diagrams
   as `[mermaid]` blocks; the renderer produces website SVGs and vector PDF
   figures during the ordinary build. No separate diagram preparation is needed.

@@ -104,8 +104,16 @@ run_supervisor! = |command, root|
 repository_root! : () => Try(Path, CheckError)
 repository_root! = || {
 	program = Env.program_name!() ? |_| ScriptLocationUnavailable
-	script = Path.from_os_str(program).canonicalize!() ? path_error
+	program_path = Path.from_os_str(program)
+	filename = program_path.filename() ? |_| ScriptLocationUnavailable
+	script = program_path.canonicalize!() ? path_error
 	scripts_dir = script.parent() ? |_| ScriptLocationUnavailable
+	directory = scripts_dir.filename() ? |_| ScriptLocationUnavailable
+	# Linux Roc can report its generated executable here, using the source
+	# filename. Blueprint and the staging supervisor run from the checkout root.
+	if filename.display() != "check_tutorial.roc" or directory.display() != "scripts" {
+		return Env.cwd!().map_err(|_| ScriptLocationUnavailable)
+	}
 	root = scripts_dir.parent() ? |_| ScriptLocationUnavailable
 	Ok(root)
 }

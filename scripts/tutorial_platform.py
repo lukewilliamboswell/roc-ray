@@ -2,7 +2,6 @@
 """Keep the existing staging context alive while the Roc tutorial checker runs."""
 
 from pathlib import Path
-import subprocess
 import sys
 
 import local_bundles
@@ -23,7 +22,7 @@ def main(args: list[str]) -> int:
             # All tutorial stages are siblings under scratch/tutorial.
             platform_ref = packages.ref_for(packages.scratch_dir / "tutorial" / "app")
             worker = ["roc-stable", str(driver), "--", "--staged", compiler, str(packages.scratch_dir), platform_ref, *names]
-            result = subprocess.run(worker, cwd=root, check=False)
+            result = local_bundles.run_staged_worker(worker, cwd=root)
             return result.returncode if result.returncode >= 0 else 128 - result.returncode
     except (local_bundles.LocalBundleError, OSError) as err:
         print(f"error: {err}", file=sys.stderr)

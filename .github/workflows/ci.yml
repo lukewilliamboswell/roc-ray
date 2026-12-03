@@ -327,7 +327,7 @@ jobs:
       - name: Check the tutorial's apps
         timeout-minutes: 10
         run: |
-          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
             blueprint run check-tutorial
           else
             python3 scripts/check_tutorial.py

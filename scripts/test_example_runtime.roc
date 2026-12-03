@@ -114,7 +114,7 @@ windowed! = |manifest, spec, host| {
 		return Ok([])
 	}
 	match manifest.dll_dir {
-		Ok(dir) => install_dlls!(manifest, dir)?
+		Ok(dir) => install_dlls!(manifest, dir, host)?
 		Err(Missing) => {}
 	}
 	Run.say!("\nRunning built examples in a real hidden window...") ? Run.describe
@@ -150,7 +150,7 @@ check_case! : Manifest, ExampleRuntime.Example, ExampleRuntime.WindowCase, Examp
 check_case! = |manifest, example, details, defaults, host| {
 	match details.expect_png {
 		Ok(png) => {
-			stale = glob!(manifest, example.cwd, png.glob)?
+			stale = glob!(manifest, example.cwd, png.glob, host)?
 			for path in stale {
 				path.delete!() ? describe_path
 			}
@@ -171,7 +171,7 @@ check_case! = |manifest, example, details, defaults, host| {
 	actual = case_code(output.status, host)
 	diagnostics = ExampleRuntime.diagnostics({ expected: details.exit_code ?? defaults.exit_code, actual, contains: details.contains ?? [], output: combined })
 	pictures = match details.expect_png {
-		Ok(png) => check_pictures!(manifest, example.cwd, png)?
+		Ok(png) => check_pictures!(manifest, example.cwd, png, host)?
 		Err(Missing) => []
 	}
 	problems = diagnostics.concat(pictures)
@@ -181,9 +181,9 @@ check_case! = |manifest, example, details, defaults, host| {
 	Ok(problems)
 }
 
-check_pictures! : Manifest, Str, ExampleRuntime.Png => Try(List(Str), Str)
-check_pictures! = |manifest, cwd, png| {
-	found = glob!(manifest, cwd, png.glob)?
+check_pictures! : Manifest, Str, ExampleRuntime.Png, Str => Try(List(Str), Str)
+check_pictures! = |manifest, cwd, png, host| {
+	found = glob!(manifest, cwd, png.glob, host)?
 	latest = match found.last() {
 		Ok(path) => path
 		Err(_) => return Ok(["no file matched ${png.glob}"])
@@ -197,25 +197,37 @@ check_pictures! = |manifest, cwd, png| {
 	Ok(problems)
 }
 
-install_dlls! : Manifest, Str => Try({}, Str)
-install_dlls! = |manifest, directory| {
-	libraries = glob!(manifest, directory, "*.dll")?
+install_dlls! : Manifest, Str, Str => Try({}, Str)
+install_dlls! = |manifest, directory, host| {
+	libraries = glob!(manifest, directory, "*.dll", host)?
 	for library in libraries {
 		name = library.filename().map_ok(Path.display) ? |_| "invalid runtime DLL filename"
 		for example in manifest.examples {
-			bin = Path.utf8(example.executable).parent() ? |_| "runtime executable has no parent directory"
+			bin = runtime_path(example.executable, host).parent() ? |_| "runtime executable has no parent directory"
 			library.copy!(bin.join(name)) ? |CopyErr({ error, .. })| "could not copy ${library.display()}: ${error.to_str()}"
 		}
 	}
 	Ok({})
 }
 
-glob! : Manifest, Str, Str => Try(List(Path), Str)
-glob! = |manifest, directory, pattern| {
+glob! : Manifest, Str, Str, Str => Try(List(Path), Str)
+glob! = |manifest, directory, pattern, host| {
 	output = Run.capture!({ program: manifest.python, args: [manifest.glob_helper, directory, pattern] }) ? Run.describe
 	paths : List(Str)
 	paths = Json.parse(output) ? |_| "invalid glob output"
-	Ok(paths.map(Path.utf8))
+	Ok(paths.map(|path| runtime_path(path, host)))
+}
+
+runtime_path : Str, Str -> Path
+runtime_path = |path, host| if (host == "windows") Path.windows(path) else Path.utf8(path)
+
+## The runtime glob and executable paths keep Windows filenames and parents.
+expect {
+	dll = runtime_path("C:\\Mesa libraries\\opengl32.dll", "windows")
+	exe = runtime_path("\\\\?\\C:\\suite\\hello_world\\main.exe", "windows")
+	name = dll.filename().map_ok(Path.display) ?? ""
+	destination = exe.parent().map_ok(|dir| dir.join(name).display())
+	destination == Ok("\\\\?\\C:\\suite\\hello_world\\opengl32.dll")
 }
 
 execute! : Run.Command, Str, F64, Bool => Try(Output, Str)

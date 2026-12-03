@@ -88,6 +88,8 @@ jobs:
             libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev \
             libgl1-mesa-dev libglx-mesa0 mesa-utils
 
+      # Xvfb's software GLX can grant zero samples when the app asks for four.
+      # The smoke checks the driver outcome and still exercises both readbacks.
       - name: Run graphical smoke tests (Xvfb)
         if: runner.os == 'Linux'
         env:
@@ -120,6 +122,7 @@ jobs:
         # driver, which the runner's virtual GPU cannot service.
         env:
           GALLIUM_DRIVER: llvmpipe
+          ROC_RAY_REQUIRE_MULTISAMPLING: "1"
         run: ./zig-out/bin/graphical-smoke.exe
 
       - name: Install Roc for the windowed capture probe
@@ -133,6 +136,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
           ROC_RAY_WINDOWED_DLL_DIR: ${{ runner.os == 'Windows' && 'zig-out/bin' || '' }}
+          ROC_RAY_REQUIRE_MULTISAMPLING: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: |
           zig build
           if [ "$RUNNER_OS" = "Linux" ]; then

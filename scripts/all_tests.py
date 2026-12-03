@@ -324,7 +324,7 @@ TEST_SPEC_PATH = Path(__file__).resolve().parent / "test_spec.json"
 # process, so a missing texture or a dead GL context is only visible here.
 _CRASH_MARKER = "[ROC CRASHED]"
 _RAYLIB_ERROR_RE = re.compile(r"^\s*ERROR:", re.MULTILINE)
-_RAYLIB_WARNING_FAILED_RE = re.compile(r"^\s*WARNING:.*failed", re.MULTILINE | re.IGNORECASE)
+_RAYLIB_WARNING_FAILED_RE = re.compile(r"^[^\S\n]*WARNING:[^\n]*failed[^\n]*", re.MULTILINE | re.IGNORECASE)
 
 _PLATFORM_KEY = "windows" if IS_WINDOWS else ("linux" if IS_LINUX else "darwin")
 
@@ -377,7 +377,13 @@ def _png_dimensions(path: Path) -> tuple[int, int] | None:
 
 
 def _check_windowed_case(
-    root: Path, executable: Path, case: dict, defaults: dict, verbose: bool
+    root: Path,
+    executable: Path,
+    case: dict,
+    defaults: dict,
+    verbose: bool,
+    *,
+    allow_missing_audio: bool = False,
 ) -> list[str]:
     """Run one spec case against the real backend and check what it produced."""
     frames = case.get("frames", defaults["frames"])
@@ -420,7 +426,11 @@ def _check_windowed_case(
         problems.append("output contains [ROC CRASHED]")
     if _RAYLIB_ERROR_RE.search(output):
         problems.append("output contains a raylib ERROR line")
-    if _RAYLIB_WARNING_FAILED_RE.search(output):
+    failed_warnings = _RAYLIB_WARNING_FAILED_RE.findall(output)
+    if any(
+        not (allow_missing_audio and warning.strip() == "WARNING: AUDIO: Failed to initialize playback device")
+        for warning in failed_warnings
+    ):
         problems.append("output contains a raylib WARNING ... failed line")
     for needle in case.get("contains", []):
         if needle not in output:
@@ -644,6 +654,8 @@ def run_msaa_capture_probe(
         {"args": [f"--host-stats-output={capture}"]},
         {"frames": 601, "exit_code": 0, "timeout_seconds": 60},
         verbose,
+        # The hosted Windows runner has no playback device. This app does not use audio.
+        allow_missing_audio=IS_WINDOWS,
     )
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]
@@ -674,8 +686,8 @@ def run_msaa_capture_probe(
     if len(facts) != 1 or facts[0][:3] != (0, "default_framebuffer_samples", 4) or facts[0][3] < 0:
         return [f"MSAA Observatory sample counts are missing or invalid: {facts}"]
     granted = facts[0][3]
-    if os.environ.get("GALLIUM_DRIVER") == "llvmpipe" and granted < 2:
-        return [f"MSAA probe requested 4 samples but llvmpipe granted {granted}"]
+    if os.environ.get("ROC_RAY_REQUIRE_MULTISAMPLING") == "1" and granted < 2:
+        return [f"MSAA probe requested 4 samples but the driver granted {granted}"]
     print(f"    requested 4 samples, granted {granted}; screenshot {full_size}, two Half frames {half_size}")
     return []
 

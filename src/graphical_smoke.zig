@@ -664,8 +664,7 @@ fn chartPrimitivesRoundTrip() !void {
 
 /// Render representative primitives and assert exact framebuffer pixels.
 pub fn main(init: std.process.Init) !void {
-    const driver = init.environ_map.get("GALLIUM_DRIVER") orelse "";
-    const requires_msaa = std.mem.eql(u8, driver, "llvmpipe");
+    const requires_msaa = std.mem.eql(u8, init.environ_map.get("ROC_RAY_REQUIRE_MULTISAMPLING") orelse "", "1");
     try runGraphicalSmoke(false, 0);
     try runGraphicalSmoke(true, if (requires_msaa) 2 else 0);
 }

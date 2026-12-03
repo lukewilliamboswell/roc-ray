@@ -34,6 +34,18 @@ from the repository root. List profile names at the end to check a subset.
 blueprint run verify-link-inputs -- . link-inputs.lock.json ~/.cache/roc-ray/link-inputs
 ----
 
+For a targets-only installation into a staging directory, select the needed
+profiles. Use the candidate task to validate files from an unpublished producer
+run.
+
+[source,bash]
+----
+blueprint run install-link-inputs -- . link-inputs.lock.json "$cache" "$stage" \
+    --targets-only --profile x64v1glibc-x11
+blueprint run install-link-input-candidate -- . "$candidate" "$stage" \
+    --targets-only --profile x64v1glibc-x11
+----
+
 [#maintaining-macos]
 == macOS linker interfaces
 

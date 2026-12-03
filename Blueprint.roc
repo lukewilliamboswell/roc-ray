@@ -141,6 +141,8 @@ config = [
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
+	Task("install-link-inputs", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install"])]),
+	Task("install-link-input-candidate", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install-candidate"])]),
 	Task("verify-link-inputs", [Use("dependency-tools"), Run(["scripts/verify_link_inputs.roc", "--"])]),
 	Task("verify-dependency-archive", [Use("dependency-tools"), Run(["scripts/verify_dependency_archive.roc", "--"])]),
 	Task("materialize-dependency-archive", [Use("dependency-tools"), Run(["scripts/verify_dependency_archive.roc", "--", "--materialize"])]),

@@ -55,6 +55,19 @@ LinkInputManifest := [].{
 		Ok({ release, manifest_sha256, source, assets })
 	}
 
+	## Read an unpublished candidate only for an explicitly selected installation.
+	read_candidate : Str, Str, List(Str) -> Try(Lock, Str)
+	read_candidate = |json, digest, profiles| {
+		invalid = "unsupported linker-input candidate manifest"
+		fields = parse_document(json, invalid)?
+		if number(fields, "schema_version") != Ok(1) or text(fields, "kind") != kind {
+			return Err(invalid)
+		}
+		source = read_source(fields)?
+		assets = read_assets(fields, "assets", profiles)?
+		Ok({ release: "link-inputs-sha256-${digest}", manifest_sha256: digest, source, assets })
+	}
+
 	## Check that the content-addressed release manifest agrees with the lock.
 	check_release : Str, Lock -> Try({}, Str)
 	check_release = |json, lock| {

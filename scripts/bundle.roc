@@ -18,6 +18,8 @@ import src/ScriptLocation
 
 Package : [Default, Wayland]
 
+Host : [Windows, Unix]
+
 Options : { profile : Str, root : Try(Path, [Unset]), output : Try(Path, [Unset]), interfaces : Try(Path, [Unset]), compiler : Try(OsStr, [Unset]), forward : List(OsStr) }
 
 Flag : [PlatformPackage, RepositoryRoot, OutputDirectory, InterfacesDirectory, Compiler]
@@ -182,19 +184,23 @@ catch_interrupts! = || {
 create! : Build => Try(I32, Str)
 create! = |build| {
 	stage = build.stage
+	host = match System.target!().os() {
+		Windows(_) => Windows
+		_ => Unix
+	}
 	platform_dir = build.root.join("platform")
 	stage.join("targets").create_dir!() ? path_error
 	PlatformSource.copy_shared_modules!({ source: platform_dir, destination: stage }) ? PlatformSource.describe
 	entry = if (build.profile == Default) "main.roc" else "main-wayland.roc"
 	platform_dir.join(entry).copy!(stage.join("main.roc")) ? copy_error
 	installer!(build)?
-	for host in host_files(build.profile) {
-		source = ArchivePath.join(platform_dir, host)
+	for member in host_files(build.profile) {
+		source = ArchivePath.join(platform_dir, member)
 		present = source.canonicalize!() ? |_| missing_host(source)
 		if present.type!() != Ok(IsFile) {
 			return Err(missing_host(source))
 		}
-		pending = ArchivePath.join(stage, host)
+		pending = ArchivePath.join(stage, member)
 		parent = pending.parent() ? |_| "bundle host needs a parent directory"
 		parent.create_all!() ? path_error
 		present.copy!(pending) ? copy_error
@@ -205,16 +211,16 @@ create! = |build| {
 			return Err("missing macOS interface tree: ${build.interfaces.display()}")
 		}
 		staged_interfaces = ArchivePath.join(stage, "targets/macos-sysroot")
-		match System.target!().os() {
-			Windows(_) => PlatformSource.copy_targets!(interfaces, staged_interfaces) ? PlatformSource.describe
-			_ => interfaces.copy_dir!(staged_interfaces) ? copy_error
+		match host {
+			Windows => PlatformSource.copy_targets!(interfaces, staged_interfaces) ? PlatformSource.describe
+			Unix => interfaces.copy_dir!(staged_interfaces) ? copy_error
 		}
 	}
 	paths = file_names!(stage, "")?
 	selected = archive_plan(paths)
 	name = package_name(build.profile)
-	lines = ["Bundling:", "  - platform package: ${name}", "  - ${selected.modules.len().to_str()} .roc files", "  - ${selected.libraries.len().to_str()} library files", "  - ${selected.stubs.len().to_str()} sysroot TBD files", "  - ${selected.provenance.len().to_str()} sysroot provenance files"]
-	report = if (build.keep) lines.append("  - staged at: ${stage.display()}") else lines
+	summary = ["Bundling:", "  - platform package: ${name}", "  - ${selected.modules.len().to_str()} .roc files", "  - ${selected.libraries.len().to_str()} library files", "  - ${selected.stubs.len().to_str()} sysroot TBD files", "  - ${selected.provenance.len().to_str()} sysroot provenance files"]
+	report = if (build.keep) summary.append("  - staged at: ${stage.display()}") else summary
 	Run.say!(Str.join_with(report, "\n")) ? Run.describe
 	staged_output = stage.join(".bundle-output")
 	staged_output.create_dir!() ? path_error
@@ -222,29 +228,59 @@ create! = |build| {
 	args = [OsStr.from_str("bundle")].concat(members.map(OsStr.from_str)).append("--output-dir").append(staged_output.to_os_str()).concat(build.forward)
 	child = Cmd.new(build.compiler).args(args).cwd(stage).stderr(Inherit).run!() ? describe_command_error
 	stdout = Str.from_utf8(child.stdout_bytes) ? |_| "Roc bundle output is not UTF-8"
-	for line in trim_newlines(stdout).split_on("\n") {
+	lines = trim_newlines(stdout.replace_each("\r\n", "\n")).split_on("\n")
+	code = match child.status {
+		Exited(status) => status
+		Signaled(signal) => 128 + signal
+	}
+	if code != 0 {
+		for line in lines {
+			Run.say!(line) ? Run.describe
+		}
+		return Ok(code)
+	}
+	created = archive_name(lines, host)?
+	final = build.output.join("${name}-${created}")
+	publish!(staged_output.join(created), final, build.output, host)?
+	for line in lines {
 		if line.starts_with("Created:") {
-			original = Path.utf8(line.drop_prefix("Created:").trim_start())
-			filename = original.filename() ? |_| "Roc bundle produced an invalid archive name"
-			created = filename.to_str() ? |_| "Roc bundle produced an invalid archive name"
-			if created.is_empty() or created == "." {
-				return Err("Roc bundle produced an invalid archive name")
-			}
-			final = build.output.join("${name}-${created}")
-			publish!(staged_output.join(created), final, build.output)?
 			Run.say!("Created: ${final.display()}") ? Run.describe
 		} else {
 			Run.say!(line) ? Run.describe
 		}
 	}
-	match child.status {
-		Exited(code) => Ok(code)
-		Signaled(signal) => Ok(128 + signal)
+	Ok(0)
+}
+
+archive_name : List(Str), Host -> Try(Str, Str)
+archive_name = |lines, host| {
+	created = match lines.keep_if(|line| line.starts_with("Created:")) {
+		[line] => line.drop_prefix("Created:").trim()
+		[] => return Err("Roc bundle succeeded without reporting an archive")
+		_ => return Err("Roc bundle reported more than one archive for the profile")
 	}
+	path = if (host == Windows) Path.windows(created) else Path.utf8(created)
+	name = path.filename().map_ok(Path.display) ? |_| "Roc bundle produced an invalid archive name"
+	if (name.is_empty() or name == "." or name == "..") Err("Roc bundle produced an invalid archive name") else Ok(name)
 }
 
 trim_newlines : Str -> Str
 trim_newlines = |text| if (text.ends_with("\n")) trim_newlines(text.drop_suffix("\n")) else text
+
+## Windows and Unix compiler receipts yield only the staged archive basename.
+expect {
+	windows: archive_name(["Created: \\\\?\\C:\\bundle stage\\hash.tar.zst\r"], Windows),
+	unix: archive_name(["Created: /tmp/bundle stage/hash.tar.zst"], Unix),
+} == { windows: Ok("hash.tar.zst"), unix: Ok("hash.tar.zst") }
+
+## A successful compiler must report exactly one archive for the selected profile.
+expect {
+	missing: archive_name(["Compressed size: 1024 bytes"], Windows),
+	duplicate: archive_name(["Created: one.tar.zst", "Created: two.tar.zst"], Unix),
+} == {
+	missing: Err("Roc bundle succeeded without reporting an archive"),
+	duplicate: Err("Roc bundle reported more than one archive for the profile"),
+}
 
 host_files : Package -> List(Str)
 host_files = |profile| {
@@ -270,16 +306,15 @@ installer! = |build| {
 	LinkInputInstall.install!({ root: build.root, destination: build.stage, profiles, targets_only: False }, source)
 }
 
-publish! : Path, Path, Path => Try({}, Str)
-publish! = |archive, final, output| {
+publish! : Path, Path, Path, Host => Try({}, Str)
+publish! = |archive, final, output, host| {
 	if archive.type!() != Ok(IsFile) {
 		return Err("missing Roc bundle output: ${archive.display()}")
 	}
-	# Use mv into a sibling temporary directory for cross-device copies, then
-	# publish the complete archive with a rename local to the output filesystem.
+	# Stage complete bytes on the output volume before renaming them into place.
 	scratch = Env.create_temp_dir_in!(output, ".bundle-stage-publish.") ? |TempDirErr(cause)| cause.to_str()
 	staged = scratch.join("archive")
-	result = move_archive!(archive, staged, final)
+	result = publish_archive!(archive, staged, final, host)
 	match (result, scratch.delete_all!()) {
 		(Ok({}), Ok({})) => Ok({})
 		(Err(reason), Ok({})) => Err(reason)
@@ -288,10 +323,15 @@ publish! = |archive, final, output| {
 	}
 }
 
-move_archive! : Path, Path, Path => Try({}, Str)
-move_archive! = |archive, staged, final| {
-	child = Cmd.new("mv").args(["-f", archive.to_os_str(), staged.to_os_str()]).stdout(Inherit).stderr(Inherit).run!() ? describe_command_error
-	require_success(child.status, "archive move")?
+publish_archive! : Path, Path, Path, Host => Try({}, Str)
+publish_archive! = |archive, staged, final, host| {
+	match host {
+		Windows => PlatformSource.copy_targets!(archive, staged) ? PlatformSource.describe
+		Unix => {
+			child = Cmd.new("mv").args(["-f", archive.to_os_str(), staged.to_os_str()]).stdout(Inherit).stderr(Inherit).run!() ? describe_command_error
+			require_success(child.status, "archive move")?
+		}
+	}
 	Path.rename!(staged, final).map_err(path_error)
 }
 

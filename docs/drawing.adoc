@@ -352,6 +352,10 @@ validates those names and types once. A graphical target reports
 `UniformReflectionUnavailable` rather than accepting an unvalidated schema if
 its OpenGL uniform-reflection functions are unavailable.
 
+A render texture has one sample per pixel. `App.default.with_msaa(Bool.True)`
+smooths edges drawn to the window but not edges drawn into a render texture,
+so a scene drawn offscreen keeps hard edges when it is drawn to the window.
+
 `shader.with_uniforms(record)` is pure and accepts only the shader's original
 closed record shape and field types. `frame.with_shader!` uploads that complete
 record immediately before drawing. Nested shader scopes restore and re-upload

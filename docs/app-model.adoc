@@ -168,6 +168,7 @@ https://github.com/roc-lang/roc/blob/main/docs/langref/static-dispatch.md[Static
 |`with_min_size({ width, height })` |A minimum size for a resizable window
 |`with_resizable(bool)`, `with_fullscreen(bool)` |Window behaviour
 |`with_visible(bool)` |Whether the window is shown; a hidden window still renders, which is useful for recording to a file
+|`with_msaa(bool)` |Whether to ask for 4x multisample anti-aliasing, which smooths the edges of shapes and lines drawn to the window (off by default; see xref:drawing.adoc#drawing[Drawing])
 |`with_frame_pacing(pacing)` |How often cycles run: `VSync`, `Capped(fps)`, or `Uncapped`; see xref:input.adoc#input-frame-pacing[Frame pacing]
 |`with_exit_key(key)` |The key that ends the app at once: `ExitKey(key)`, or `NoExitKey` for none (see xref:app-model.adoc#app-model-closing[Closing the window])
 |`with_close_request(mode)` |What closing the window does: `Exit` ends the app (the default); `Deliver` reports the request to `update!` instead (see xref:app-model.adoc#app-model-closing[Closing the window])

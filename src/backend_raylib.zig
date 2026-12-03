@@ -2565,10 +2565,13 @@ pub fn setConfigFlags(flags: c_uint) void {
 }
 
 /// Build raylib window config flags from Roc app config booleans.
-pub fn windowConfigFlags(resizable: bool, fullscreen: bool, vsync: bool, visible: bool) c_uint {
+pub fn windowConfigFlags(resizable: bool, fullscreen: bool, msaa: bool, vsync: bool, visible: bool) c_uint {
     var flags: c_uint = @as(c_uint, @intCast(rl.FLAG_WINDOW_HIGHDPI));
     if (resizable) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_RESIZABLE));
     if (fullscreen) flags |= @as(c_uint, @intCast(rl.FLAG_FULLSCREEN_MODE));
+    // Multisamples the default framebuffer only; a render texture stays
+    // single-sampled, since LoadRenderTexture attaches a plain texture.
+    if (msaa) flags |= @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
     if (vsync) flags |= @as(c_uint, @intCast(rl.FLAG_VSYNC_HINT));
     // A hidden window still renders on the GPU, so captures work normally.
     // This is not the same as the `--host-headless` stub backend, which draws
@@ -2576,6 +2579,12 @@ pub fn windowConfigFlags(resizable: bool, fullscreen: bool, vsync: bool, visible
     // machine without one).
     if (!visible) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_HIDDEN));
     return flags;
+}
+
+test "window config flags request MSAA only when asked" {
+    const msaa_flag = @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
+    try std.testing.expectEqual(@as(c_uint, 0), windowConfigFlags(false, false, false, false, true) & msaa_flag);
+    try std.testing.expectEqual(msaa_flag, windowConfigFlags(false, false, true, false, true) & msaa_flag);
 }
 
 /// Close the window. The input callbacks chained on it go with it.

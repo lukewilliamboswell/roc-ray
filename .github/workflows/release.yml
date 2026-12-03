@@ -435,8 +435,8 @@ jobs:
 
       # The numbered compiler setup installs only roc. The Blueprint tasks
       # provide their separately locked roc-stable for the check workers.
-      - name: Set up Blueprint for the numbered Linux checks
-        if: runner.os == 'Linux' && matrix.compiler == 'numbered'
+      - name: Set up Blueprint for numbered Unix checks
+        if: (runner.os == 'Linux' || runner.os == 'macOS') && matrix.compiler == 'numbered'
         uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
 
       - name: Download release bundles
@@ -446,8 +446,7 @@ jobs:
           path: .release/test-bundles
 
       # Test both profile bundles here. The examples ZIP covers Default.
-      # Windows and macOS keep their existing runner until workflow parity
-      # has been verified on those targets.
+      # Windows keeps the existing runner until hosted parity is verified.
       - name: Test release bundle
         env:
           BUNDLE_FILE: ${{ matrix.bundle.artifact_file }}
@@ -461,7 +460,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             args=(--port 8765 "${args[@]}")
           fi
-          if [[ "$RUNNER_OS" == Linux ]]; then
+          if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
             blueprint run test-bundle-artifact-roc -- "${args[@]}"
           else
             python3 scripts/test_bundle_artifact.py "${args[@]}"
@@ -484,7 +483,7 @@ jobs:
         run: |
           args=(--archive ".release/examples/roc-ray-examples-$RELEASE_VERSION.zip"
                 --bundle ".release/test-bundles/$BUNDLE_FILE")
-          if [[ "$RUNNER_OS" == Linux ]]; then
+          if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
             blueprint run test-examples-archive-roc -- "${args[@]}"
           else
             python3 scripts/test_examples_archive.py "${args[@]}"

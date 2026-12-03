@@ -33,6 +33,14 @@ MsaaCapture := [].{
 			_ => Err(InvalidFacts)
 		}
 
+	## Search each captured stream separately so a line cannot be joined to a
+	## partial line from the other stream.
+	has_framebuffer_warning : List(Str) -> Bool
+	has_framebuffer_warning = |streams| streams.any(
+		|stream|
+			stream.replace_each("\r", "\n").split_on("\n").any(|line| line.starts_with("WARNING: FBO:")),
+	)
+
 	frame_name : Str -> Bool
 	frame_name = |name| name.starts_with("half_") and name.ends_with(".png")
 
@@ -65,3 +73,11 @@ expect {
 	[MsaaCapture.granted([fact], False), MsaaCapture.granted([fact], True), MsaaCapture.granted([fact, fact], False), MsaaCapture.granted([{ ..fact, value_b: -1 }], False)]
 		== [Ok(0), Err(TooFew(0)), Err(InvalidFacts), Err(InvalidFacts)]
 }
+
+## An FBO warning at the start of either stream or a line is strict evidence.
+expect [
+	MsaaCapture.has_framebuffer_warning(["ordinary output without a newline", "WARNING: FBO: Attachment is incomplete"]),
+	MsaaCapture.has_framebuffer_warning(["first line\r\nWARNING: FBO: Buffer is incomplete", ""]),
+	MsaaCapture.has_framebuffer_warning(["WARNING: AUDIO: Failed to initialize playback device", "INFO: WARNING: FBO: quoted text"]),
+	MsaaCapture.has_framebuffer_warning(["WARNING: ", "FBO: two unrelated streams"]),
+] == [Bool.True, Bool.True, Bool.False, Bool.False]

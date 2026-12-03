@@ -23,9 +23,15 @@ main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
 	result = match args {
 		[output, capture] => inspect!(Path.from_os_str(output), Path.from_os_str(capture))
-		[mode, entry, opt, seconds, trace] if mode == "run" and (trace == "quiet" or trace == "verbose") =>
-			run!(Path.from_os_str(entry), opt, seconds.display(), trace == "verbose")
-		_ => return Run.fail!({ message: "usage: scripts/inspect_msaa_capture.roc RESULT_DIRECTORY CAPTURE.rrstats | run STAGED_MAIN OPT TIMEOUT_SECS quiet|verbose", code: 2 })
+		[mode, entry, opt, seconds, trace, .. as options] if mode == "run" and (trace == "quiet" or trace == "verbose") => {
+			reject_framebuffer_warnings = match options {
+				[] => Bool.False
+				[flag] if flag == "--reject-framebuffer-warnings" => Bool.True
+				_ => return usage!()
+			}
+			run!(Path.from_os_str(entry), opt, seconds.display(), { verbose: trace == "verbose", reject_framebuffer_warnings })
+		}
+		_ => return usage!()
 	}
 	match result {
 		Ok(message) => Run.say!(message).map_err(|_| Exit(1))
@@ -33,8 +39,14 @@ main! = |args| {
 	}
 }
 
-run! : Path, OsStr, Str, Bool => Try(Str, Str)
-run! = |entry, opt, seconds, verbose| {
+usage! : () => Try({}, [Exit(I32)])
+usage! = || Run.fail!({
+	message: "usage: scripts/inspect_msaa_capture.roc RESULT_DIRECTORY CAPTURE.rrstats | run STAGED_MAIN OPT TIMEOUT_SECS quiet|verbose [--reject-framebuffer-warnings]",
+	code: 2,
+})
+
+run! : Path, OsStr, Str, { verbose : Bool, reject_framebuffer_warnings : Bool } => Try(Str, Str)
+run! = |entry, opt, seconds, { verbose, reject_framebuffer_warnings }| {
 	root = entry.parent() ? |_| "missing MSAA fixture directory"
 	filename = entry.filename() ? |_| "missing MSAA fixture filename"
 	timeout = F64.from_str(seconds) ? |_| "invalid MSAA build timeout"
@@ -65,8 +77,15 @@ run! = |entry, opt, seconds, verbose| {
 		Exited(status) => status.to_i64()
 		Signaled(signal) => -signal.to_i64()
 	}
-	output = Str.from_utf8_lossy(ran.stdout_bytes).concat(Str.from_utf8_lossy(ran.stderr_bytes))
-	problems = ExampleRuntime.diagnostics_with_audio({ expected: 0, actual: code, contains: [], output }, True)
+	stdout = Str.from_utf8_lossy(ran.stdout_bytes)
+	stderr = Str.from_utf8_lossy(ran.stderr_bytes)
+	output = stdout.concat(stderr)
+	ordinary = ExampleRuntime.diagnostics_with_audio({ expected: 0, actual: code, contains: [], output }, True)
+	problems = if reject_framebuffer_warnings and MsaaCapture.has_framebuffer_warning([stdout, stderr]) {
+		ordinary.append("output contains a raylib framebuffer warning")
+	} else {
+		ordinary
+	}
 	if !problems.is_empty() {
 		if !verbose and !output.is_empty() {
 			_ = Run.say!(output)

@@ -386,6 +386,7 @@ def _check_windowed_case(
     verbose: bool,
     *,
     allow_missing_audio: bool = False,
+    reject_framebuffer_warnings: bool = False,
 ) -> list[str]:
     """Run one spec case against the real backend and check what it produced."""
     frames = case.get("frames", defaults["frames"])
@@ -434,6 +435,12 @@ def _check_windowed_case(
         for warning in failed_warnings
     ):
         problems.append("output contains a raylib WARNING ... failed line")
+    if reject_framebuffer_warnings and any(
+        line.startswith("WARNING: FBO:")
+        for stream in (result.stdout, result.stderr)
+        for line in (stream or "").splitlines()
+    ):
+        problems.append("output contains a raylib framebuffer warning")
     for needle in case.get("contains", []):
         if needle not in output:
             problems.append(f"output does not contain {needle!r}")
@@ -630,8 +637,14 @@ def run_graphical_observatory_probe(
 
 
 def run_msaa_capture_probe(
-    root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None,
-    *, roc_verifier: bool = False, tooling_env: dict[str, str] | None = None,
+    root: Path,
+    packages: local_bundles.ServedPackages,
+    verbose: bool,
+    dll_dir: Path | None,
+    *,
+    roc_verifier: bool = False,
+    tooling_env: dict[str, str] | None = None,
+    reject_framebuffer_warnings: bool = False,
 ) -> list[str]:
     """Check zero frames, a full screenshot, a Half recording, and the sample count."""
     if not has_display():
@@ -650,9 +663,10 @@ def run_msaa_capture_probe(
             _install_runtime_dlls(dll_dir, {staged.parent})
         opt = ROC_BUILD_ARGS[0].removeprefix("--opt=")
         trace = "verbose" if verbose else "quiet"
-        result = local_bundles.run_staged_worker(
-            [str(worker), "run", str(staged), opt, str(COMMAND_TIMEOUT_SECONDS), trace],
-        )
+        command = [str(worker), "run", str(staged), opt, str(COMMAND_TIMEOUT_SECONDS), trace]
+        if reject_framebuffer_warnings:
+            command.append("--reject-framebuffer-warnings")
+        result = local_bundles.run_staged_worker(command)
         return [f"Roc MSAA probe exited with code {result.returncode}"] if result.returncode else []
 
     if not run_cmd(
@@ -674,6 +688,7 @@ def run_msaa_capture_probe(
         verbose,
         # Hosted runners can lack a playback device. This app does not use audio.
         allow_missing_audio=True,
+        reject_framebuffer_warnings=reject_framebuffer_warnings,
     )
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]

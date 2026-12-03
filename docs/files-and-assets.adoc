@@ -289,9 +289,15 @@ For an exact content expectation, pass `Sha256` with a validated
 `Assets.Sha256` digest. Quoted literals are checked at compile time.
 Use `Assets.Sha256.from_hex` for a digest supplied at runtime.
 
-The repository's `scripts/asset_manifest.py` generates and verifies a
-deterministic manifest for a directory of loose assets, which gives packaging
-and CI a stable content revision.
+Use `blueprint run asset-manifest` to generate a deterministic manifest for
+a directory of loose assets. Run the same command with `check` to verify the
+manifest during packaging or CI.
+
+[source,bash]
+----
+blueprint run asset-manifest -- write assets --asset-set demo --schema 1 --content-version 4
+blueprint run asset-manifest -- check assets --asset-set demo --schema 1 --content-version 4
+----
 
 == SQLite databases
 

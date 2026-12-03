@@ -472,6 +472,7 @@ jobs:
 
       - run: blueprint run compiler-version
       - run: blueprint run check
+      - run: blueprint run test-asset-manifest
       - name: Check the generated ABI
         env:
           GH_TOKEN: ${{ github.token }}

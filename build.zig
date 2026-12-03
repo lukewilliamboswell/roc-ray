@@ -157,13 +157,6 @@ pub fn build(b: *std.Build) void {
     app_transport_privacy_tests.setCwd(b.path("."));
     test_step.dependOn(&app_transport_privacy_tests.step);
 
-    const asset_manifest_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_asset_manifest.py",
-    });
-    asset_manifest_tests.setCwd(b.path("."));
-    test_step.dependOn(&asset_manifest_tests.step);
-
     const numbered_compiler_tests = b.addSystemCommand(&.{
         "python3",
         "scripts/test_setup_roc_release.py",
@@ -481,6 +474,10 @@ pub fn build(b: *std.Build) void {
         const link_input_composer_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-link-input-composer" });
         link_input_composer_tests.setCwd(b.path("."));
         test_step.dependOn(&link_input_composer_tests.step);
+
+        const asset_manifest_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-asset-manifest" });
+        asset_manifest_tests.setCwd(b.path("."));
+        test_step.dependOn(&asset_manifest_tests.step);
 
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{

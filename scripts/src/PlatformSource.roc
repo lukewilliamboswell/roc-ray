@@ -1,0 +1,191 @@
+## Assemble the source fallback used when a local platform bundle is unavailable.
+## The locked platform dependency also lets this module's expects run alone.
+package
+	[]
+	{
+		cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	}
+
+import cli.IOErr
+import cli.Path
+
+PlatformSource := [].{
+	Interfaces : [FromTargets, Override(Path)]
+
+	Error : [
+		PathError({ path : Path, cause : IOErr }),
+		FileCopyFailed({ operation : Str, source : Path, destination : Path, error : IOErr }),
+		InvalidFilename(Path),
+		InvalidInterfaces(Path),
+	]
+
+	## Copy only the platform's Roc modules. Link the native inputs so they
+	## keep their original layout and remain available to the staged compiler.
+	stage! : { root : Path, destination : Path, interfaces : Interfaces } => Try({}, Error)
+	stage! = |{ root, destination, interfaces }| {
+		absolute_root = root.absolute!() ? path_error
+		source_dir = absolute_root.join("platform")
+		destination.create_all!() ? path_error
+		copy_modules!({ source: source_dir, destination }, PlatformRoot)?
+		input_dir = source_dir.join("targets")
+		staged = destination.join("targets")
+		match interfaces {
+			FromTargets => {
+				present = exists_following_links!(staged)?
+				if !present {
+					link_or_copy!(input_dir, staged, Directory)?
+				}
+				Ok({})
+			}
+			Override(candidate) => stage_targets!({ input_dir, staged, candidate })
+		}
+	}
+
+	describe : Error -> Str
+	describe = |error|
+		match error {
+			PathError({ path, cause }) => "${path.display()}: ${cause.to_str()}"
+			FileCopyFailed({ operation, source, destination, error: cause }) =>
+				"${operation} ${source.display()} to ${destination.display()}: ${cause.to_str()}"
+			InvalidFilename(path) => "cannot read a platform filename at ${path.display()}"
+			InvalidInterfaces(path) => "invalid macOS interface tree: ${path.display()}"
+		}
+}
+
+TreeLevel : [PlatformRoot, Subdirectory]
+
+ModuleEntry : [Skip, WalkDirectory, CopyModule]
+
+entry_for_modules : { name : Str, kind : [IsFile, IsDir, IsSymLink, IsOther], level : TreeLevel } -> ModuleEntry
+entry_for_modules = |{ name, kind, level }|
+	match kind {
+		IsDir if level == PlatformRoot and name == "targets" => Skip
+		IsDir => WalkDirectory
+		_ if name.ends_with(".roc") => CopyModule
+		_ => Skip
+	}
+
+copy_modules! : { source : Path, destination : Path }, TreeLevel => Try({}, PlatformSource.Error)
+copy_modules! = |{ source, destination }, level| {
+	children = source.list!() ? path_error
+	for child in children {
+		name = filename(child)?
+		kind = child.type!() ? path_error
+		match entry_for_modules({ name, kind, level }) {
+			Skip => {}
+			WalkDirectory => copy_modules!({ source: child, destination: destination.join(name) }, Subdirectory)?
+			CopyModule => {
+				destination.create_all!() ? path_error
+				body = child.read_bytes!() ? path_error
+				destination.join(name).write_bytes!(body) ? path_error
+			}
+		}
+	}
+	Ok({})
+}
+
+stage_targets! : { input_dir : Path, staged : Path, candidate : Path } => Try({}, PlatformSource.Error)
+stage_targets! = |{ input_dir, staged, candidate }| {
+	absolute = candidate.absolute!() ? path_error
+	resolved = resolve_interface_location!(absolute)?
+	system_library = resolved.join("usr").join("lib").join("libSystem.tbd")
+	path = system_library.canonicalize!() ? |_| InvalidInterfaces(resolved)
+	is_file = path.is_file!() ? path_error
+	if (!is_file) return Err(InvalidInterfaces(resolved))
+
+	staged.create_dir!() ? path_error
+	children = input_dir.list!() ? path_error
+	for entry in children {
+		name = filename(entry)?
+		source = interface_source({ name, entry, override: resolved })
+		kind = target_kind!(source)?
+		link_or_copy!(source, staged.join(name), kind)?
+	}
+	Ok({})
+}
+
+## Keep the same absolute diagnostic for a not-yet-created interface tree.
+## Resolve the existing ancestors even when the final directory is missing.
+resolve_interface_location! : Path => Try(Path, PlatformSource.Error)
+resolve_interface_location! = |path|
+	match path.canonicalize!() {
+		Ok(resolved) => Ok(resolved)
+		Err(PathErr(NotFound, _)) => match path.parent() {
+			Ok(parent) => {
+				resolved = resolve_interface_location!(parent)?
+				name = filename(path)?
+				Ok(resolved.join(name))
+			}
+			Err(NoParent) => Ok(path)
+		}
+		Err(_) => Err(InvalidInterfaces(path))
+	}
+
+interface_source : { name : Str, entry : Path, override : Path } -> Path
+interface_source = |{ name, entry, override }| if (name == "macos-sysroot") override else entry
+
+exists_following_links! : Path => Try(Bool, PlatformSource.Error)
+exists_following_links! = |path|
+	match path.canonicalize!() {
+		Ok(_) => Ok(Bool.True)
+		Err(PathErr(NotFound, _)) => Ok(Bool.False)
+		Err(error) => Err(path_error(error))
+	}
+
+target_kind! : Path => Try([File, Directory], PlatformSource.Error)
+target_kind! = |path|
+	match path.canonicalize!() {
+		Ok(resolved) => {
+			is_directory = resolved.is_dir!() ? path_error
+			Ok(if (is_directory) Directory else File)
+		}
+		Err(PathErr(NotFound, _)) => Ok(File)
+		Err(error) => Err(path_error(error))
+	}
+
+link_or_copy! : Path, Path, [File, Directory] => Try({}, PlatformSource.Error)
+link_or_copy! = |source, destination, kind|
+	match source.symlink!(destination, kind) {
+		Ok({}) => Ok({})
+		Err(_) => {
+			# Windows runners without symlink privileges need the same input
+			# contents copied into the same relative target directory.
+			copied = match kind {
+				Directory => source.copy_dir!(destination)
+				File => source.copy!(destination)
+			}
+			match copied {
+				Ok({}) => Ok({})
+				Err(CopyErr(error)) => Err(FileCopyFailed(error))
+			}
+		}
+	}
+
+filename : Path -> Try(Str, PlatformSource.Error)
+filename = |path| {
+	name = path.filename() ? |_| InvalidFilename(path)
+	name.to_str().map_err(|_| InvalidFilename(path))
+}
+
+path_error : [PathErr(IOErr, Path)] -> PlatformSource.Error
+path_error = |PathErr(cause, path)| PathError({ path, cause })
+
+## Native inputs are staged separately from source modules.
+expect entry_for_modules({ name: "targets", kind: IsDir, level: PlatformRoot }) == Skip
+
+## A nested ordinary directory is searched for modules.
+expect entry_for_modules({ name: "targets", kind: IsDir, level: Subdirectory }) == WalkDirectory
+
+## Source files and symlinked modules are read, while unrelated files are skipped.
+expect [
+	entry_for_modules({ name: "main.roc", kind: IsFile, level: PlatformRoot }),
+	entry_for_modules({ name: "Inner.roc", kind: IsSymLink, level: Subdirectory }),
+	entry_for_modules({ name: "notes.md", kind: IsFile, level: Subdirectory }),
+	entry_for_modules({ name: "more", kind: IsSymLink, level: Subdirectory }),
+] == [CopyModule, CopyModule, Skip, Skip]
+
+## The override changes only the macOS interfaces and leaves other profiles intact.
+expect [
+	interface_source({ name: "macos-sysroot", entry: "/repo/platform/targets/macos-sysroot", override: "/pinned/interfaces" }),
+	interface_source({ name: "arm64mac", entry: "/repo/platform/targets/arm64mac", override: "/pinned/interfaces" }),
+] == ["/pinned/interfaces", "/repo/platform/targets/arm64mac"]

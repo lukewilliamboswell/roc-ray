@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -375,6 +376,7 @@ def serve_packages(
     verbose: bool = False,
     roc: str = "roc",
     stable_port: bool = True,
+    source_stager: Callable[[Path, Path], Path] | None = None,
 ):
     """Bundle and serve roc-ray's packages; yield a `ServedPackages`.
 
@@ -382,6 +384,9 @@ def serve_packages(
     "bundle" (fail if the platform cannot be bundled) or "source".
     `stable_port` prefers this checkout's derived port so the bundle hashes --
     and the Roc package cache entries behind them -- stay put between runs.
+
+    `source_stager` may prepare the fallback source tree instead of the Python
+    implementation. It receives the repository and its caller-owned output path.
 
     Everything lives in a scratch directory outside the repository, so no exit
     path -- including SIGKILL -- can dirty the working tree.
@@ -432,9 +437,8 @@ def serve_packages(
 
             platform_source: Path | None = None
             if resolved_mode != "bundle":
-                platform_source = stage_platform_source(
-                    root, scratch / "platform-src"
-                )
+                stage_source = source_stager or stage_platform_source
+                platform_source = stage_source(root, scratch / "platform-src")
                 platform_url = None
                 resolved_mode = "source"
 

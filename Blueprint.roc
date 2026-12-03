@@ -104,6 +104,7 @@ config = [
 	),
 	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
 	Environment("observatory", [Extend("scripts"), Expect(["sqlite3"])]),
+	Environment("observatory-bench", [Extend("observatory"), Expect(["uname"])]),
 	Environment("ci", [Expect(["python3", "roc"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
@@ -143,6 +144,7 @@ config = [
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
+	Task("benchmark-observatory", [Use("observatory-bench"), Run(["scripts/benchmark_observatory.roc"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("install-link-inputs", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install"])]),
 	Task("install-link-input-candidate", [Use("dependency-tools"), Run(["scripts/install_link_inputs.roc", "--", "install-candidate"])]),

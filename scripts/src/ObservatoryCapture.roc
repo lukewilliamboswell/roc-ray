@@ -57,6 +57,23 @@ ObservatoryCapture := [].{
 	query! : Capture, Str, Parser(row) => Try(List(row), Error)
 	query! = |capture, sql, parse| read!(capture.path, sql, parse)
 
+	## Query a stopped recorder that the caller owns, including captures whose
+	## final checkpoint removed both WAL sidecars. A read-only SQLite shell
+	## can require fresh sidecars even when the checkpointed main file holds
+	## the whole capture. Keep normal SQLite locking if any sidecar exists.
+	query_finalized! : Path, Str, Parser(row) => Try(List(row), Error)
+	query_finalized! = |input, sql, parse| {
+		path = input.canonicalize!() ? |PathErr(cause, _)| Failed("cannot open capture read-only: ${cause.to_str()}")
+		name = path.display()
+		has_wal = Path.utf8("${name}-wal").exists!() ? |PathErr(cause, _)| Failed(cause.to_str())
+		has_shm = Path.utf8("${name}-shm").exists!() ? |PathErr(cause, _)| Failed(cause.to_str())
+		if has_wal or has_shm {
+			read!(path, sql, parse)
+		} else {
+			read_database!(immutable_uri(name), sql, parse)
+		}
+	}
+
 	query_one! : Capture, Str, Parser(row) => Try(row, Error)
 	query_one! = |capture, sql, parse| {
 		rows = query!(capture, sql, parse)?
@@ -107,10 +124,12 @@ validate_metadata = |metadata| {
 Parser(row) : Str -> Try(List(row), [InvalidJson(Str)])
 
 read! : Path, Str, Parser(row) => Try(List(row), ObservatoryCapture.Error)
-read! = |path, sql, parse| {
-	# Absolute native paths are passed as arguments, never as URI text or SQL.
-	# Skip user init scripts, enable shell safe mode, and independently
-	# restrict writes and schema capabilities on each fresh connection.
+read! = |path, sql, parse| read_database!(path.display(), sql, parse)
+
+read_database! : Str, Str, Parser(row) => Try(List(row), ObservatoryCapture.Error)
+read_database! = |database, sql, parse| {
+	# Pass the database as a separate argument and keep captures read-only.
+	# Skip user init scripts and disable untrusted schema capabilities.
 	arguments = [
 		"-batch",
 		"-bail",
@@ -119,7 +138,7 @@ read! = |path, sql, parse| {
 		"-json",
 		"-init",
 		"/dev/null",
-		path.display(),
+		database,
 		"PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; ${sql}",
 	]
 	output = Run.capture!({ program: "sqlite3", args: arguments }) ? sqlite_error
@@ -129,6 +148,29 @@ read! = |path, sql, parse| {
 		parse(output).map_err(|_| Failed("invalid capture schema: SQLite query returned unexpected rows"))
 	}
 }
+
+# Each byte except "/" is escaped. This preserves native UTF-8 filenames
+# containing SQLite URI parameters, spaces, or percent escapes.
+immutable_uri : Str -> Str
+immutable_uri = |path| {
+	digits = "0123456789ABCDEF".to_utf8()
+	escaped = path.to_utf8().fold(
+		[],
+		|result, byte| {
+			if byte == '/' {
+				result.append('/')
+			} else {
+				high = digits.get((byte / 16).to_u64()) ?? crash "invalid high URI digit"
+				low = digits.get((byte % 16).to_u64()) ?? crash "invalid low URI digit"
+				result.append('%').append(high).append(low)
+			}
+		},
+	)
+	"file:${Str.from_utf8_lossy(escaped)}?mode=ro&immutable=1"
+}
+
+## A filename cannot inject SQLite URI parameters into a checkpointed read.
+expect immutable_uri("/a#? é") == "file:/%61%23%3F%20%C3%A9?mode=ro&immutable=1"
 
 sqlite_error : Run.Error -> ObservatoryCapture.Error
 sqlite_error = |error|

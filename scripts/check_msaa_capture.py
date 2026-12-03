@@ -7,48 +7,32 @@ from pathlib import Path
 import sys
 
 from all_tests import has_display, run_msaa_capture_probe
-from local_bundles import LocalBundleError, serve_packages, terminating_signals
+from local_bundles import (
+    LocalBundleError,
+    run_staged_roc_script,
+    run_staged_worker,
+    serve_packages,
+    terminating_signals,
+)
 
 
-def check_wayland_pixels(captures: Path) -> list[str]:
-    """Check the fixture's gradient and compare Half pixels with the screenshot."""
+def check_wayland_pixels(captures: Path, worker: Path | None = None) -> list[str]:
+    """Run the pixel verdict with the same Python interpreter for Pillow."""
+    scripts = Path(__file__).resolve().parent
+    args = ["pixels", str(captures.resolve()), sys.executable, str(scripts / "src" / "msaa_png_codec.py")]
     try:
-        from PIL import Image
-    except ImportError:
-        return ["Wayland MSAA pixel verification requires Pillow."]
-
-    def read_pixels(path: Path):
-        with Image.open(path) as image:
-            return image.convert("RGBA")
-
-    def has_upright_gradient(image) -> bool:
-        width, height = image.size
-        upper = image.getpixel((width // 2, height * 18 // 100))
-        lower = image.getpixel((width // 2, height * 82 // 100))
-        return (
-            image.getpixel((0, 0)) == (0, 0, 0, 255)
-            and upper[0] - upper[2] >= 100
-            and lower[2] - lower[0] >= 100
-        )
-
-    try:
-        full = read_pixels(captures / "screenshot.png")
-        if not has_upright_gradient(full):
-            return ["MSAA screenshot does not show the expected upright gradient."]
-        for name in ("half_00000.png", "half_00001.png"):
-            half = read_pixels(captures / name)
-            if not has_upright_gradient(half):
-                return [f"MSAA {name} does not show the expected upright gradient."]
-            # Sample the interior of the gradient away from antialiased edges.
-            for column, row in ((25, 33), (50, 27), (50, 46), (50, 71), (75, 54)):
-                x, y = half.width * column // 100, half.height * row // 100
-                source = [full.getpixel((2 * x + dx, 2 * y + dy)) for dy in (0, 1) for dx in (0, 1)]
-                expected = [sum(channel) / 4 for channel in zip(*source)]
-                if any(abs(actual - average) > 2 for actual, average in zip(half.getpixel((x, y)), expected)):
-                    return [f"MSAA {name} pixel at {x},{y} does not match its 2×2 screenshot average."]
+        if worker is None:
+            result = run_staged_roc_script(
+                scripts / "inspect_msaa_capture.roc", *args, cwd=scripts.parent, capture_output=True,
+            )
+        else:
+            result = run_staged_worker([str(worker), *args], capture_output=True)
     except OSError as error:
-        return [f"read MSAA capture pixels: {error}"]
-    print("    screenshot and Half PNG pixels match the expected gradient")
+        return [f"run Roc MSAA pixel check: {error}"]
+    if result.returncode:
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        return [reason or f"Roc MSAA pixel check exited with code {result.returncode}"]
+    sys.stdout.write(result.stdout.decode("utf-8", "replace"))
     return []
 
 
@@ -76,7 +60,8 @@ def main() -> int:
                 reject_framebuffer_warnings=wayland,
             )
             if wayland and not failures:
-                failures = check_wayland_pixels(packages.scratch_dir / "msaa_capture" / "captures")
+                worker = packages.scratch_dir / "inspect_msaa_capture" if args.roc_verifier else None
+                failures = check_wayland_pixels(packages.scratch_dir / "msaa_capture" / "captures", worker)
     except LocalBundleError as error:
         failures = [str(error)]
     for failure in failures:

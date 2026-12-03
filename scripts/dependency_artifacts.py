@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sys
 import tarfile
 import tempfile
 from urllib.request import urlopen
@@ -33,7 +34,11 @@ def stream_sha256(source) -> str:
 
 
 def read_lock(path: Path) -> dict:
-    lock = json.loads(path.read_text())
+    return parse_lock(path.read_text())
+
+
+def parse_lock(text: str) -> dict:
+    lock = json.loads(text)
     if set(lock) != {"schema_version", "artifacts"} or lock["schema_version"] != 1:
         raise ValueError("unsupported dependency lock")
     if not isinstance(lock["artifacts"], dict) or not lock["artifacts"]:
@@ -156,6 +161,12 @@ if __name__ == "__main__":
     parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--artifact", required=True)
     parser.add_argument("--cache", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--output", type=Path)
+    action.add_argument("--fetch-only", action="store_true", help="fetch the archive without extracting it; use --lock - to read standard input")
     args = parser.parse_args()
-    materialize(args.lock, args.artifact, args.cache, args.output)
+    if args.fetch_only:
+        lock = parse_lock(sys.stdin.read()) if args.lock == Path("-") else read_lock(args.lock)
+        fetch(lock["artifacts"][args.artifact], args.cache)
+    else:
+        materialize(args.lock, args.artifact, args.cache, args.output)

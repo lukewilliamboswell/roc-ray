@@ -2,11 +2,20 @@
 ## the regular archive members. Archive and member bytes are hashed by the caller.
 DependencyManifest := [].{
 	Locked : { name : Str, target : Str, size : U64, sha256 : Str }
+	Release : { identity : Str, locked : Locked, repository : Str, signer_workflow : Str, source_sha : Str, source_ref : Str }
 	FileRecord : { size : U64, sha256 : Str }
 
 	## Select one dependency only after validating every entry in the lock.
 	read_lock : Str, Str -> Try(Locked, Str)
 	read_lock = |text, identity| {
+		entries = read_entries(text)?
+		entry = entries.find_first(|candidate| candidate.identity == identity) ? |_| "dependency artifact is absent from the lock"
+		Ok(entry.locked)
+	}
+
+	## Validate the whole lock before any archive is fetched or attested.
+	read_entries : Str -> Try(List(Release), Str)
+	read_entries = |text| {
 		decoded : Try(Dict(Str, LockField), _)
 		decoded = Json.parse(text)
 		fields = decoded ? |_| "unsupported dependency lock"
@@ -18,14 +27,12 @@ DependencyManifest := [].{
 			Ok(Artifacts(entries)) if !entries.is_empty() => entries
 			_ => return Err("dependency lock must contain artifacts")
 		}
-		var $found = Err("dependency artifact is absent from the lock")
+		var $releases = []
 		for (key, entry_fields) in artifacts.to_list() {
 			entry = validate_entry(key, entry_fields)?
-			if key == identity {
-				$found = Ok(entry)
-			}
+			$releases = $releases.append(entry)
 		}
-		$found
+		Ok($releases)
 	}
 
 	## The embedded manifest may include producer metadata in addition to the
@@ -107,7 +114,7 @@ Field := [Text(Str), Number(U64), Boolean].{
 	}
 }
 
-validate_entry : Str, Dict(Str, Field) -> Try(DependencyManifest.Locked, Str)
+validate_entry : Str, Dict(Str, Field) -> Try(DependencyManifest.Release, Str)
 validate_entry = |identity, fields| {
 	invalid = "invalid dependency lock entry"
 	required = ["name", "target", "repository", "release", "asset", "sha256", "size", "source_sha", "source_ref", "signer_workflow", "input_fingerprint"]
@@ -154,7 +161,7 @@ validate_entry = |identity, fields| {
 	if !workflow.starts_with(Str.concat(repository, "/.github/workflows/")) {
 		return Err(workflow_error)
 	}
-	Ok({ name, target, sha256, size })
+	Ok({ identity, locked: { name, target, sha256, size }, repository, signer_workflow: workflow, source_sha, source_ref })
 }
 
 string : Dict(Str, Field), Str, Str -> Try(Str, Str)

@@ -106,6 +106,7 @@ config = [
 	Environment("ci", [Expect(["python3", "roc"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
+	Environment("release-attestations", [Extend("scripts"), Expect(["python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
@@ -129,6 +130,7 @@ config = [
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("verify-dependency-archive", [Use("scripts"), Run(["scripts/verify_dependency_archive.roc", "--"])]),
+	Task("verify-release-attestations", [Use("release-attestations"), Run(["scripts/verify_release_attestations.roc"])]),
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),

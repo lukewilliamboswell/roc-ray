@@ -1551,101 +1551,95 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_c813cb81fdeac2dc
-pub const __AnonStruct_c813cb81fdeac2dc = if (@sizeOf(usize) == 4) extern struct {
-    fragment_source: RocStr,
-    vertex_source: RocStr,
+/// Element type for __AnonStruct_bd37f68ef8db1eaa
+pub const __AnonStruct_bd37f68ef8db1eaa = if (@sizeOf(usize) == 4) extern struct {
+    fragment: RocStr,
+    vertex: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_source.decref(roc_host);
-        value.vertex_source.decref(roc_host);
+        value.fragment.decref(roc_host);
+        value.vertex.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_source.incref(amount);
-        value.vertex_source.incref(amount);
+        value.fragment.incref(amount);
+        value.vertex.incref(amount);
     }
 } else extern struct {
-    fragment_source: RocStr,
-    vertex_source: RocStr,
+    fragment: RocStr,
+    vertex: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_source.decref(roc_host);
-        value.vertex_source.decref(roc_host);
+        value.fragment.decref(roc_host);
+        value.vertex.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_source.incref(amount);
-        value.vertex_source.incref(amount);
+        value.fragment.incref(amount);
+        value.vertex.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_c813cb81fdeac2dc) != 48) @compileError("__AnonStruct_c813cb81fdeac2dc size mismatch");
-        if (@alignOf(__AnonStruct_c813cb81fdeac2dc) != 8) @compileError("__AnonStruct_c813cb81fdeac2dc alignment mismatch");
+        if (@sizeOf(__AnonStruct_bd37f68ef8db1eaa) != 48) @compileError("__AnonStruct_bd37f68ef8db1eaa size mismatch");
+        if (@alignOf(__AnonStruct_bd37f68ef8db1eaa) != 8) @compileError("__AnonStruct_bd37f68ef8db1eaa alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_c813cb81fdeac2dc) != 24) @compileError("__AnonStruct_c813cb81fdeac2dc size mismatch");
-        if (@alignOf(__AnonStruct_c813cb81fdeac2dc) != 4) @compileError("__AnonStruct_c813cb81fdeac2dc alignment mismatch");
+        if (@sizeOf(__AnonStruct_bd37f68ef8db1eaa) != 24) @compileError("__AnonStruct_bd37f68ef8db1eaa size mismatch");
+        if (@alignOf(__AnonStruct_bd37f68ef8db1eaa) != 4) @compileError("__AnonStruct_bd37f68ef8db1eaa alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_b5b4a0890a59c554
-pub const __AnonStruct_b5b4a0890a59c554 = if (@sizeOf(usize) == 4) extern struct {
-    fragment_path: DefaultOrFromFile,
+/// Element type for __AnonStruct_76d0dab2d1e58e7d
+pub const __AnonStruct_76d0dab2d1e58e7d = if (@sizeOf(usize) == 4) extern struct {
+    stages: BothOrFragmentOrVertex,
     store: *u64,
-    vertex_path: DefaultOrFromFile,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_path.decref(roc_host);
+        value.stages.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
-        value.vertex_path.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_path.incref(amount);
+        value.stages.incref(amount);
         increfBox(@ptrCast(value.store), amount);
-        value.vertex_path.incref(amount);
     }
 } else extern struct {
-    fragment_path: DefaultOrFromFile,
+    stages: BothOrFragmentOrVertex,
     store: *u64,
-    vertex_path: DefaultOrFromFile,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_path.decref(roc_host);
+        value.stages.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
-        value.vertex_path.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_path.incref(amount);
+        value.stages.incref(amount);
         increfBox(@ptrCast(value.store), amount);
-        value.vertex_path.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_b5b4a0890a59c554) != 72) @compileError("__AnonStruct_b5b4a0890a59c554 size mismatch");
-        if (@alignOf(__AnonStruct_b5b4a0890a59c554) != 8) @compileError("__AnonStruct_b5b4a0890a59c554 alignment mismatch");
+        if (@sizeOf(__AnonStruct_76d0dab2d1e58e7d) != 64) @compileError("__AnonStruct_76d0dab2d1e58e7d size mismatch");
+        if (@alignOf(__AnonStruct_76d0dab2d1e58e7d) != 8) @compileError("__AnonStruct_76d0dab2d1e58e7d alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_b5b4a0890a59c554) != 36) @compileError("__AnonStruct_b5b4a0890a59c554 size mismatch");
-        if (@alignOf(__AnonStruct_b5b4a0890a59c554) != 4) @compileError("__AnonStruct_b5b4a0890a59c554 alignment mismatch");
+        if (@sizeOf(__AnonStruct_76d0dab2d1e58e7d) != 32) @compileError("__AnonStruct_76d0dab2d1e58e7d size mismatch");
+        if (@alignOf(__AnonStruct_76d0dab2d1e58e7d) != 4) @compileError("__AnonStruct_76d0dab2d1e58e7d alignment mismatch");
     }
 }
 
@@ -8803,6 +8797,81 @@ comptime {
     }
 }
 
+/// Tag discriminant for BothOrFragmentOrVertex.
+pub const BothOrFragmentOrVertexTag = enum(u8) {
+    Both = 0,
+    Fragment = 1,
+    Vertex = 2,
+};
+
+/// Payload union for BothOrFragmentOrVertex.
+pub const BothOrFragmentOrVertexPayload = extern union {
+    both: __AnonStruct_bd37f68ef8db1eaa,
+    fragment: RocStr,
+    vertex: RocStr,
+};
+
+/// Tag union: BothOrFragmentOrVertex
+pub const BothOrFragmentOrVertex = if (@sizeOf(usize) == 4) extern struct {
+    payload: [24]u8 align(4),
+    tag: BothOrFragmentOrVertexTag,
+    pub fn payload_both(self: *const @This()) __AnonStruct_bd37f68ef8db1eaa {
+        const ptr: *const __AnonStruct_bd37f68ef8db1eaa = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_fragment(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_vertex(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBothOrFragmentOrVertex(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBothOrFragmentOrVertex(self, amount);
+    }
+} else extern struct {
+    payload: BothOrFragmentOrVertexPayload,
+    tag: BothOrFragmentOrVertexTag,
+    pub fn payload_both(self: *const @This()) __AnonStruct_bd37f68ef8db1eaa {
+        return self.payload.both;
+    }
+    pub fn payload_fragment(self: *const @This()) RocStr {
+        return self.payload.fragment;
+    }
+    pub fn payload_vertex(self: *const @This()) RocStr {
+        return self.payload.vertex;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBothOrFragmentOrVertex(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBothOrFragmentOrVertex(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(BothOrFragmentOrVertex) != 56) @compileError("BothOrFragmentOrVertex size mismatch");
+        if (@alignOf(BothOrFragmentOrVertex) != 8) @compileError("BothOrFragmentOrVertex alignment mismatch");
+        if (@offsetOf(BothOrFragmentOrVertex, "tag") != 48) @compileError("BothOrFragmentOrVertex tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(BothOrFragmentOrVertex) != 28) @compileError("BothOrFragmentOrVertex size mismatch");
+        if (@alignOf(BothOrFragmentOrVertex) != 4) @compileError("BothOrFragmentOrVertex alignment mismatch");
+        if (@offsetOf(BothOrFragmentOrVertex, "tag") != 24) @compileError("BothOrFragmentOrVertex tag offset mismatch");
+    }
+}
+
 /// Tag discriminant for Try.
 pub const HostShader_load_storeResultTag = enum(u8) {
     Err = 0,
@@ -8897,65 +8966,6 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed) != 1) @compileError("NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed size mismatch");
         if (@alignOf(NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed) != 1) @compileError("NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed alignment mismatch");
-    }
-}
-
-/// Tag discriminant for DefaultOrFromFile.
-pub const DefaultOrFromFileTag = enum(u8) {
-    Default = 0,
-    FromFile = 1,
-};
-
-/// Payload union for DefaultOrFromFile.
-pub const DefaultOrFromFilePayload = extern union {
-    default: [0]u8,
-    from_file: RocStr,
-};
-
-/// Tag union: DefaultOrFromFile
-pub const DefaultOrFromFile = if (@sizeOf(usize) == 4) extern struct {
-    payload: [12]u8 align(4),
-    tag: DefaultOrFromFileTag,
-    pub fn payload_from_file(self: *const @This()) RocStr {
-        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
-        return ptr.*;
-    }
-    /// Recursively decrement Roc-owned payloads.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefDefaultOrFromFile(self, roc_host);
-    }
-
-    /// Increment Roc-owned payloads.
-    pub fn incref(self: @This(), amount: isize) void {
-        increfDefaultOrFromFile(self, amount);
-    }
-} else extern struct {
-    payload: DefaultOrFromFilePayload,
-    tag: DefaultOrFromFileTag,
-    pub fn payload_from_file(self: *const @This()) RocStr {
-        return self.payload.from_file;
-    }
-    /// Recursively decrement Roc-owned payloads.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefDefaultOrFromFile(self, roc_host);
-    }
-
-    /// Increment Roc-owned payloads.
-    pub fn incref(self: @This(), amount: isize) void {
-        increfDefaultOrFromFile(self, amount);
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(DefaultOrFromFile) != 32) @compileError("DefaultOrFromFile size mismatch");
-        if (@alignOf(DefaultOrFromFile) != 8) @compileError("DefaultOrFromFile alignment mismatch");
-        if (@offsetOf(DefaultOrFromFile, "tag") != 24) @compileError("DefaultOrFromFile tag offset mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(DefaultOrFromFile) != 16) @compileError("DefaultOrFromFile size mismatch");
-        if (@alignOf(DefaultOrFromFile) != 4) @compileError("DefaultOrFromFile alignment mismatch");
-        if (@offsetOf(DefaultOrFromFile, "tag") != 12) @compileError("DefaultOrFromFile tag offset mismatch");
     }
 }
 
@@ -18547,103 +18557,56 @@ pub const HostShader_bind_uniformsArgs = extern struct {
 };
 
 /// Arguments for Host.shader_load_source!
-/// Roc signature: { fragment_source : Str, vertex_source : Str } => Try(Resource.Handle([ShaderResource]), [ResourceLimit, ShaderLoadFailed])
+/// Roc signature: [Both({ fragment : Str, vertex : Str }), Fragment(Str), Vertex(Str)] => Try(Resource.Handle([ShaderResource]), [ResourceLimit, ShaderLoadFailed])
 /// Refcounted fields are owned by the hosted function.
-pub const HostShader_load_sourceArgs = if (@sizeOf(usize) == 4) extern struct {
-    fragment_source: RocStr,
-    vertex_source: RocStr,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.fragment_source.decref(roc_host);
-        value.vertex_source.decref(roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.fragment_source.incref(amount);
-        value.vertex_source.incref(amount);
-    }
-} else extern struct {
-    fragment_source: RocStr,
-    vertex_source: RocStr,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.fragment_source.decref(roc_host);
-        value.vertex_source.decref(roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.fragment_source.incref(amount);
-        value.vertex_source.incref(amount);
-    }
+pub const HostShader_load_sourceArgs = extern struct {
+    arg0: BothOrFragmentOrVertex,
 };
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostShader_load_sourceArgs) != 48) @compileError("HostShader_load_sourceArgs size mismatch");
-        if (@alignOf(HostShader_load_sourceArgs) != 8) @compileError("HostShader_load_sourceArgs alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostShader_load_sourceArgs) != 24) @compileError("HostShader_load_sourceArgs size mismatch");
-        if (@alignOf(HostShader_load_sourceArgs) != 4) @compileError("HostShader_load_sourceArgs alignment mismatch");
-    }
-}
 
 /// Arguments for Host.shader_load_store!
-/// Roc signature: { fragment_path : [Default, FromFile(Str)], store : Resource.Handle([StoreResource]), vertex_path : [Default, FromFile(Str)] } => Try(Resource.Handle([ShaderResource]), [NotFound, PathInvalid, ReadFailed, ResourceLimit, ShaderLoadFailed])
+/// Roc signature: { stages : [Both({ fragment : Str, vertex : Str }), Fragment(Str), Vertex(Str)], store : Resource.Handle([StoreResource]) } => Try(Resource.Handle([ShaderResource]), [NotFound, PathInvalid, ReadFailed, ResourceLimit, ShaderLoadFailed])
 /// Refcounted fields are owned by the hosted function.
 pub const HostShader_load_storeArgs = if (@sizeOf(usize) == 4) extern struct {
-    fragment_path: DefaultOrFromFile,
+    stages: BothOrFragmentOrVertex,
     store: *u64,
-    vertex_path: DefaultOrFromFile,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_path.decref(roc_host);
+        value.stages.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
-        value.vertex_path.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_path.incref(amount);
+        value.stages.incref(amount);
         increfBox(@ptrCast(value.store), amount);
-        value.vertex_path.incref(amount);
     }
 } else extern struct {
-    fragment_path: DefaultOrFromFile,
+    stages: BothOrFragmentOrVertex,
     store: *u64,
-    vertex_path: DefaultOrFromFile,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.fragment_path.decref(roc_host);
+        value.stages.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
-        value.vertex_path.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.fragment_path.incref(amount);
+        value.stages.incref(amount);
         increfBox(@ptrCast(value.store), amount);
-        value.vertex_path.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostShader_load_storeArgs) != 72) @compileError("HostShader_load_storeArgs size mismatch");
+        if (@sizeOf(HostShader_load_storeArgs) != 64) @compileError("HostShader_load_storeArgs size mismatch");
         if (@alignOf(HostShader_load_storeArgs) != 8) @compileError("HostShader_load_storeArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostShader_load_storeArgs) != 36) @compileError("HostShader_load_storeArgs size mismatch");
+        if (@sizeOf(HostShader_load_storeArgs) != 32) @compileError("HostShader_load_storeArgs size mismatch");
         if (@alignOf(HostShader_load_storeArgs) != 4) @compileError("HostShader_load_storeArgs alignment mismatch");
     }
 }
@@ -19913,9 +19876,9 @@ pub const HostShader_bind_uniformsErrPayload = ResourceLimitOrUniformNotFoundOrU
 pub const HostShader_bind_uniformsErrTag = ResourceLimitOrUniformNotFoundOrUniformReflectionUnavailableOrUniformTypeMismatchTag;
 pub const HostShader_bind_uniformsErrUniformTypeMismatch = __AnonStruct_48aba1d11a9a806a;
 pub const ResourceLimitOrUniformNotFoundOrUniformReflectionUnavailableOrUniformTypeMismatchUniformTypeMismatch = __AnonStruct_48aba1d11a9a806a;
-pub const HostShader_load_sourceArg0 = __AnonStruct_c813cb81fdeac2dc;
+pub const BothOrFragmentOrVertexBoth = __AnonStruct_bd37f68ef8db1eaa;
 pub const HostShader_load_sourceErr = ResourceLimitOrShaderLoadFailed;
-pub const HostShader_load_storeArg0 = __AnonStruct_b5b4a0890a59c554;
+pub const HostShader_load_storeArg0 = __AnonStruct_76d0dab2d1e58e7d;
 pub const HostShader_load_storeErr = NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrShaderLoadFailed;
 pub const HostSqlite_closeErr = PermissionDeniedOrSqliteErrorOrWorkerPoolFull;
 pub const HostSqlite_closeErrPayload = PermissionDeniedOrSqliteErrorOrWorkerPoolFullPayload;
@@ -20504,8 +20467,42 @@ pub const HostShader_load_sourceResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_c813cb81fdeac2dcRelease = struct {
-    pub fn release(value: __AnonStruct_c813cb81fdeac2dc, roc_host: *RocHost) void {
+fn decrefBothOrFragmentOrVertex(value: BothOrFragmentOrVertex, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Both => {
+            value.payload_both().decref(roc_host);
+        },
+        .Fragment => {
+            value.payload_fragment().decref(roc_host);
+        },
+        .Vertex => {
+            value.payload_vertex().decref(roc_host);
+        },
+    }
+}
+
+fn increfBothOrFragmentOrVertex(value: BothOrFragmentOrVertex, amount: isize) void {
+    switch (value.tag) {
+        .Both => {
+            value.payload_both().incref(amount);
+        },
+        .Fragment => {
+            value.payload_fragment().incref(amount);
+        },
+        .Vertex => {
+            value.payload_vertex().incref(amount);
+        },
+    }
+}
+
+pub const BothOrFragmentOrVertexRelease = struct {
+    pub fn release(value: BothOrFragmentOrVertex, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_bd37f68ef8db1eaaRelease = struct {
+    pub fn release(value: __AnonStruct_bd37f68ef8db1eaa, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20538,32 +20535,8 @@ pub const HostShader_load_storeResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_b5b4a0890a59c554Release = struct {
-    pub fn release(value: __AnonStruct_b5b4a0890a59c554, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-fn decrefDefaultOrFromFile(value: DefaultOrFromFile, roc_host: *RocHost) void {
-    switch (value.tag) {
-        .Default => {},
-        .FromFile => {
-            value.payload_from_file().decref(roc_host);
-        },
-    }
-}
-
-fn increfDefaultOrFromFile(value: DefaultOrFromFile, amount: isize) void {
-    switch (value.tag) {
-        .Default => {},
-        .FromFile => {
-            value.payload_from_file().incref(amount);
-        },
-    }
-}
-
-pub const DefaultOrFromFileRelease = struct {
-    pub fn release(value: DefaultOrFromFile, roc_host: *RocHost) void {
+pub const __AnonStruct_76d0dab2d1e58e7dRelease = struct {
+    pub fn release(value: __AnonStruct_76d0dab2d1e58e7d, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -23549,10 +23522,10 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_e1165210b218b76c) return __AnonStruct_e1165210b218b76cRelease;
     if (T == __AnonStruct_7f4d6dac6c3eef5e) return __AnonStruct_7f4d6dac6c3eef5eRelease;
     if (T == HostShader_load_sourceResult) return HostShader_load_sourceResultRelease;
-    if (T == __AnonStruct_c813cb81fdeac2dc) return __AnonStruct_c813cb81fdeac2dcRelease;
+    if (T == BothOrFragmentOrVertex) return BothOrFragmentOrVertexRelease;
+    if (T == __AnonStruct_bd37f68ef8db1eaa) return __AnonStruct_bd37f68ef8db1eaaRelease;
     if (T == HostShader_load_storeResult) return HostShader_load_storeResultRelease;
-    if (T == __AnonStruct_b5b4a0890a59c554) return __AnonStruct_b5b4a0890a59c554Release;
-    if (T == DefaultOrFromFile) return DefaultOrFromFileRelease;
+    if (T == __AnonStruct_76d0dab2d1e58e7d) return __AnonStruct_76d0dab2d1e58e7dRelease;
     if (T == RocList(__AnonStruct_a3e1a06b0ef2a409)) return RocListRelease(RocList(__AnonStruct_a3e1a06b0ef2a409), __AnonStruct_a3e1a06b0ef2a409Release);
     if (T == __AnonStruct_a3e1a06b0ef2a409) return __AnonStruct_a3e1a06b0ef2a409Release;
     if (T == HostStore_openResult) return HostStore_openResultRelease;
@@ -24307,15 +24280,15 @@ pub extern fn roc_random_i32(arg0: HostRandom_i32Args) callconv(.c) i32;
 pub extern fn roc_shader_bind_uniforms_raw(arg0: *u64, arg1: RocList(__AnonStruct_a3e1a06b0ef2a409)) callconv(.c) HostShader_bind_uniformsResult;
 
 /// Hosted symbol for Host.shader_load_source!
-/// Roc signature: { fragment_source : Str, vertex_source : Str } => Try(Resource.Handle([ShaderResource]), [ResourceLimit, ShaderLoadFailed])
+/// Roc signature: [Both({ fragment : Str, vertex : Str }), Fragment(Str), Vertex(Str)] => Try(Resource.Handle([ShaderResource]), [ResourceLimit, ShaderLoadFailed])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_shader_load_source_raw(arg0: HostShader_load_sourceArgs) callconv(.c) HostShader_load_sourceResult;
+pub extern fn roc_shader_load_source_raw(arg0: BothOrFragmentOrVertex) callconv(.c) HostShader_load_sourceResult;
 
 /// Hosted symbol for Host.shader_load_store!
-/// Roc signature: { fragment_path : [Default, FromFile(Str)], store : Resource.Handle([StoreResource]), vertex_path : [Default, FromFile(Str)] } => Try(Resource.Handle([ShaderResource]), [NotFound, PathInvalid, ReadFailed, ResourceLimit, ShaderLoadFailed])
+/// Roc signature: { stages : [Both({ fragment : Str, vertex : Str }), Fragment(Str), Vertex(Str)], store : Resource.Handle([StoreResource]) } => Try(Resource.Handle([ShaderResource]), [NotFound, PathInvalid, ReadFailed, ResourceLimit, ShaderLoadFailed])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);

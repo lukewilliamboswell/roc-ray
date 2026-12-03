@@ -308,7 +308,7 @@ shader.with_uniforms({ time: elapsed })
 ----
 
 Use attached constructors such as `Draw.RenderTexture.load!` and
-`Shader.from_store!` when creation naturally belongs to the result type.
+`Shader.load!` when creation naturally belongs to the result type.
 Textures use standalone `Assets` functions for loading and mutation; their
 value type and pure helpers live in the platform's `Texture` module.
 

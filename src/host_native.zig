@@ -5087,8 +5087,8 @@ const TempCString = struct {
 const OptionalTempCString = struct {
     value: ?TempCString,
 
-    fn init(allocator: std.mem.Allocator, stack: *[CSTRING_STACK_CAPACITY:0]u8, bytes: []const u8) !OptionalTempCString {
-        if (bytes.len == 0) return .{ .value = null };
+    fn init(allocator: std.mem.Allocator, stack: *[CSTRING_STACK_CAPACITY:0]u8, source: ?[]const u8) !OptionalTempCString {
+        const bytes = source orelse return .{ .value = null };
         return .{ .value = try makeTempCString(allocator, stack, bytes) };
     }
 
@@ -6488,8 +6488,7 @@ test "resource-free draw handles are inert, and leave real resources alone" {
 
         const store_shader = hostedShaderLoadStoreRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
-            .vertex_path = abiUnion(ShaderStorePath, .Default),
-            .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
+            .stages = abiUnionPayload(ShaderStages, .Fragment, "fragment", abi.RocStr.fromSlice("blur.fs", &roc_host)),
         });
         try std.testing.expectEqual(abi.HostShader_load_storeResultTag.Err, store_shader.tag);
         try std.testing.expectEqual(abi.HostShader_load_storeErr.read_failed, store_shader.payload_err());
@@ -6917,10 +6916,7 @@ test "every fixed resource heap reports capacity plus one as ResourceLimit" {
 
     var shaders: [32]*u64 = undefined;
     for (&shaders) |*shader| shader.* = storeShader(headlessShaderResource()).?;
-    const refused_shader = hostedShaderLoadSourceRaw(&roc_host, .{
-        .fragment_source = abi.RocStr.fromSlice("shader", &roc_host),
-        .vertex_source = abi.RocStr.empty(),
-    });
+    const refused_shader = hostedShaderLoadSourceRaw(&roc_host, abiUnionPayload(ShaderStages, .Fragment, "fragment", abi.RocStr.fromSlice("shader", &roc_host)));
     try std.testing.expectEqual(abi.HostShader_load_sourceResultTag.Err, refused_shader.tag);
     try std.testing.expectEqual(abi.HostShader_load_sourceErr.resource_limit, refused_shader.payload_err());
     for (shaders) |shader| releaseResourceBox(&roc_host, shader);
@@ -8049,67 +8045,79 @@ fn hostedTextureLoadRenderTargetRaw(args: abi.HostTexture_load_render_targetArgs
     return abiTryOk(Result, abi.Texture{ .handle = stored, .height = @floatFromInt(args.height), .width = @floatFromInt(args.width) });
 }
 
-fn hostedShaderLoadSourceRaw(host: *RocHost, args: abi.HostShader_load_sourceArgs) callconv(.c) abi.HostShader_load_sourceResult {
-    const Result = abi.HostShader_load_sourceResult;
-    const Error = abi.HostShader_load_sourceErr;
-    enforcePhase("Draw.Shader.from_source!", during_load);
-    const effect = EffectScope.begin("Draw.Shader.from_source!", args.fragment_source.asSlice().len);
-    defer effect.end();
-    defer args.vertex_source.decref(host);
-    defer args.fragment_source.decref(host);
-    const vertex_slice = args.vertex_source.asSlice();
-    const fragment_slice = args.fragment_source.asSlice();
-    if (vertex_slice.len == 0 and fragment_slice.len == 0) return abiTryErr(Result, Error.shader_load_failed);
-    if (headlessMode()) {
-        const shader = storeShader(headlessShaderResource()) orelse return abiTryErr(Result, Error.resource_limit);
-        return abiTryOk(Result, shader);
-    }
+const ShaderStages = abi.BothOrFragmentOrVertex;
 
-    const allocator = allocatorFromHost(host);
+const ShaderStagePair = struct {
+    vertex: ?[]const u8 = null,
+    fragment: ?[]const u8 = null,
+
+    fn fromAbi(stages: *const ShaderStages) ShaderStagePair {
+        return switch (stages.tag) {
+            .Fragment => .{ .fragment = payloadIn(abi.RocStr, stages).asSlice() },
+            .Vertex => .{ .vertex = payloadIn(abi.RocStr, stages).asSlice() },
+            .Both => blk: {
+                const pair = payloadIn(abi.BothOrFragmentOrVertexBoth, stages);
+                break :blk .{ .vertex = pair.vertex.asSlice(), .fragment = pair.fragment.asSlice() };
+            },
+        };
+    }
+};
+
+fn compileShader(allocator: std.mem.Allocator, sources: ShaderStagePair) error{ ShaderLoadFailed, ResourceLimit, OutOfMemory }!*u64 {
+    // Only an omitted stage selects the built-in GLSL. A NUL would truncate an authored stage.
+    for ([_]?[]const u8{ sources.vertex, sources.fragment }) |source| {
+        if (source) |bytes| {
+            if (bytes.len == 0 or std.mem.indexOfScalar(u8, bytes, 0) != null) return error.ShaderLoadFailed;
+        }
+    }
+    if (headlessMode()) return storeShader(headlessShaderResource()) orelse error.ResourceLimit;
+
     var vertex_stack: [CSTRING_STACK_CAPACITY:0]u8 = undefined;
     var fragment_stack: [CSTRING_STACK_CAPACITY:0]u8 = undefined;
-    var vertex = OptionalTempCString.init(allocator, &vertex_stack, vertex_slice) catch return abiTryErr(Result, Error.shader_load_failed);
+    var vertex = try OptionalTempCString.init(allocator, &vertex_stack, sources.vertex);
     defer vertex.deinit();
-    var fragment = OptionalTempCString.init(allocator, &fragment_stack, fragment_slice) catch return abiTryErr(Result, Error.shader_load_failed);
+    var fragment = try OptionalTempCString.init(allocator, &fragment_stack, sources.fragment);
     defer fragment.deinit();
-    const shader = raylib.loadShaderFromMemory(vertex.ptr(), fragment.ptr()) orelse return abiTryErr(Result, Error.shader_load_failed);
-    const stored = storeShader(nativeShaderResource(shader)) orelse return abiTryErr(Result, Error.resource_limit);
-    return abiTryOk(Result, stored);
+    const shader = raylib.loadShaderFromMemory(vertex.ptr(), fragment.ptr()) orelse return error.ShaderLoadFailed;
+    return storeShader(nativeShaderResource(shader)) orelse error.ResourceLimit;
 }
 
-fn exportedShaderLoadSourceRaw(args: abi.HostShader_load_sourceArgs) callconv(.c) abi.HostShader_load_sourceResult {
-    return hostedShaderLoadSourceRaw(activeHost(), args);
-}
-
-const ShaderStorePath = @FieldType(abi.HostShader_load_storeArgs, "vertex_path");
-
-fn shaderFilePath(path: *const ShaderStorePath) ?[]const u8 {
-    return switch (path.tag) {
-        .Default => null,
-        .FromFile => payloadIn(abi.RocStr, path).asSlice(),
+fn hostedShaderLoadSourceRaw(host: *RocHost, stages: ShaderStages) callconv(.c) abi.HostShader_load_sourceResult {
+    const Result = abi.HostShader_load_sourceResult;
+    const Error = abi.HostShader_load_sourceErr;
+    enforcePhase("Shader.compile!", during_load);
+    defer stages.decref(host);
+    const sources = ShaderStagePair.fromAbi(&stages);
+    const vertex_size = if (sources.vertex) |bytes| bytes.len else 0;
+    const fragment_size = if (sources.fragment) |bytes| bytes.len else 0;
+    const effect = EffectScope.begin("Shader.compile!", vertex_size +| fragment_size);
+    defer effect.end();
+    const shader = compileShader(allocatorFromHost(host), sources) catch |failure| switch (failure) {
+        error.ShaderLoadFailed, error.OutOfMemory => return abiTryErr(Result, Error.shader_load_failed),
+        error.ResourceLimit => return abiTryErr(Result, Error.resource_limit),
     };
+    return abiTryOk(Result, shader);
 }
 
-/// `Draw.Shader.from_store!`: read one or two shader sources and compile them.
-///
-/// Reading the sources waits -- it parks a task and blocks `init!` -- and the
-/// compile runs on the frame thread once both reads have answered.
+fn exportedShaderLoadSourceRaw(stages: ShaderStages) callconv(.c) abi.HostShader_load_sourceResult {
+    return hostedShaderLoadSourceRaw(activeHost(), stages);
+}
+
+/// `Shader.load!` reads the selected files and compiles them on the frame thread.
+/// Reading parks a task or blocks `init!` until the bytes are ready.
 fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs) callconv(.c) abi.HostShader_load_storeResult {
     const Result = abi.HostShader_load_storeResult;
     const Error = abi.HostShader_load_storeErr;
-    enforcePhase("Draw.Shader.from_store!", during_wait);
-    const effect = EffectScope.begin("Draw.Shader.from_store!", 0);
+    enforcePhase("Shader.load!", during_wait);
+    const effect = EffectScope.begin("Shader.load!", 0);
     defer effect.end();
-    defer args.vertex_path.decref(host);
-    defer args.fragment_path.decref(host);
+    defer args.stages.decref(host);
     defer releaseResourceBox(host, args.store);
-    const vertex_path = shaderFilePath(&args.vertex_path);
-    const fragment_path = shaderFilePath(&args.fragment_path);
-    if (vertex_path == null and fragment_path == null) return abiTryErr(Result, Error.path_invalid);
+    const paths = ShaderStagePair.fromAbi(&args.stages);
     const store = store_heap.get(args.store.*) orelse return abiTryErr(Result, Error.read_failed);
     const allocator = allocatorFromHost(host);
 
-    const vertex_read = if (vertex_path) |path| readStoreAsset(allocator, store, path) else null;
+    const vertex_read = if (paths.vertex) |path| readStoreAsset(allocator, store, path) else null;
     const vertex_bytes = if (vertex_read) |result| switch (result) {
         .path_invalid => return abiTryErr(Result, Error.path_invalid),
         .not_found => return abiTryErr(Result, Error.not_found),
@@ -8118,7 +8126,7 @@ fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs)
     } else null;
     defer if (vertex_bytes) |bytes| allocator.free(bytes);
 
-    const fragment_read = if (fragment_path) |path| readStoreAsset(allocator, store, path) else null;
+    const fragment_read = if (paths.fragment) |path| readStoreAsset(allocator, store, path) else null;
     const fragment_bytes = if (fragment_read) |result| switch (result) {
         .path_invalid => return abiTryErr(Result, Error.path_invalid),
         .not_found => return abiTryErr(Result, Error.not_found),
@@ -8127,19 +8135,12 @@ fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs)
     } else null;
     defer if (fragment_bytes) |bytes| allocator.free(bytes);
 
-    if (headlessMode()) {
-        const shader = storeShader(headlessShaderResource()) orelse return abiTryErr(Result, Error.resource_limit);
-        return abiTryOk(Result, shader);
-    }
-    var vertex_stack: [CSTRING_STACK_CAPACITY:0]u8 = undefined;
-    var fragment_stack: [CSTRING_STACK_CAPACITY:0]u8 = undefined;
-    var vertex = if (vertex_bytes) |bytes| OptionalTempCString.init(allocator, &vertex_stack, bytes) catch return abiTryErr(Result, Error.read_failed) else OptionalTempCString{ .value = null };
-    defer vertex.deinit();
-    var fragment = if (fragment_bytes) |bytes| OptionalTempCString.init(allocator, &fragment_stack, bytes) catch return abiTryErr(Result, Error.read_failed) else OptionalTempCString{ .value = null };
-    defer fragment.deinit();
-    const shader = raylib.loadShaderFromMemory(vertex.ptr(), fragment.ptr()) orelse return abiTryErr(Result, Error.shader_load_failed);
-    const stored = storeShader(nativeShaderResource(shader)) orelse return abiTryErr(Result, Error.resource_limit);
-    return abiTryOk(Result, stored);
+    const shader = compileShader(allocator, .{ .vertex = vertex_bytes, .fragment = fragment_bytes }) catch |failure| switch (failure) {
+        error.ShaderLoadFailed => return abiTryErr(Result, Error.shader_load_failed),
+        error.OutOfMemory => return abiTryErr(Result, Error.read_failed),
+        error.ResourceLimit => return abiTryErr(Result, Error.resource_limit),
+    };
+    return abiTryOk(Result, shader);
 }
 
 fn exportedShaderLoadStoreRaw(args: abi.HostShader_load_storeArgs) callconv(.c) abi.HostShader_load_storeResult {
@@ -8187,7 +8188,7 @@ fn shaderBindError(comptime variant: @TypeOf(.enum_literal), comptime field: []c
 fn hostedShaderBindUniformsRaw(host: *RocHost, shader_owner: *u64, schema_owner: abi.RocList(abi.HostShader_bind_uniformsArg1)) callconv(.c) abi.HostShader_bind_uniformsResult {
     const Result = abi.HostShader_bind_uniformsResult;
     const Union = abi.HostShader_bind_uniformsErr;
-    const effect_name = "Draw.Shader.bind_uniforms!";
+    const effect_name = "Shader.bind_uniforms!";
     enforcePhase(effect_name, during_load);
     var payload_bytes: usize = 0;
     for (schema_owner.items()) |entry| payload_bytes +|= entry.name.asSlice().len;
@@ -9025,6 +9026,8 @@ test "the store-backed font and shader loaders wait rather than load" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "body.ttf", .data = "not rasterized in headless tests" });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "blur.fs", .data = "not compiled in headless tests" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "blur.vs", .data = "another authored shader stage" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "empty.fs", .data = "" });
     var root_path: [256]u8 = undefined;
     const relative_root = try std.fmt.bufPrint(&root_path, testing_tmp_prefix ++ "{s}", .{tmp.sub_path});
 
@@ -9051,11 +9054,10 @@ test "the store-backed font and shader loaders wait rather than load" {
         last_phase_violation = null;
         _ = hostedShaderLoadStoreRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
-            .vertex_path = abiUnion(ShaderStorePath, .Default),
-            .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
+            .stages = abiUnionPayload(ShaderStages, .Fragment, "fragment", abi.RocStr.fromSlice("blur.fs", &roc_host)),
         });
         const shader_violation = last_phase_violation orelse return error.OperationWasNotRejected;
-        try std.testing.expectEqualStrings("Draw.Shader.from_store!", shader_violation.operation);
+        try std.testing.expectEqualStrings("Shader.load!", shader_violation.operation);
         try std.testing.expect(shader_violation.allowed.eql(during_wait));
         try std.testing.expectEqual(Phase.update, shader_violation.actual);
 
@@ -9072,7 +9074,7 @@ test "the store-backed font and shader loaders wait rather than load" {
         last_phase_violation = null;
         _ = hostedShaderBindUniformsRaw(&roc_host, allocateTestResourceStub(&roc_host), abi.RocList(abi.HostShader_bind_uniformsArg1).empty());
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
-        try std.testing.expectEqualStrings("Draw.Shader.bind_uniforms!", violation.operation);
+        try std.testing.expectEqualStrings("Shader.bind_uniforms!", violation.operation);
         try std.testing.expect(violation.allowed.eql(during_load));
         try std.testing.expectEqual(Phase.render, violation.actual);
     }
@@ -9090,13 +9092,40 @@ test "the store-backed font and shader loaders wait rather than load" {
     try std.testing.expectEqual(abi.HostText_load_store_fontResultTag.Ok, font.tag);
     font.decref(&roc_host);
 
+    const empty_file = hostedShaderLoadStoreRaw(&roc_host, .{
+        .store = retainTestResourceBox(opened.payload_ok()),
+        .stages = abiUnionPayload(ShaderStages, .Fragment, "fragment", abi.RocStr.fromSlice("empty.fs", &roc_host)),
+    });
+    try std.testing.expectEqual(abi.HostShader_load_storeResultTag.Err, empty_file.tag);
+    try std.testing.expectEqual(abi.HostShader_load_storeErr.shader_load_failed, empty_file.payload_err());
+
     const shader = hostedShaderLoadStoreRaw(&roc_host, .{
         .store = opened.payload_ok(),
-        .vertex_path = abiUnion(ShaderStorePath, .Default),
-        .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
+        .stages = abiUnionPayload(ShaderStages, .Both, "both", abi.BothOrFragmentOrVertexBoth{
+            .vertex = abi.RocStr.fromSlice("blur.vs", &roc_host),
+            .fragment = abi.RocStr.fromSlice("blur.fs", &roc_host),
+        }),
     });
     try std.testing.expectEqual(abi.HostShader_load_storeResultTag.Ok, shader.tag);
     releaseResourceBox(&roc_host, shader.payload_ok());
+
+    const invalid_sources = [_]ShaderStages{
+        abiUnionPayload(ShaderStages, .Fragment, "fragment", abi.RocStr.empty()),
+        abiUnionPayload(ShaderStages, .Vertex, "vertex", abi.RocStr.fromSlice("vertex\x00truncated", &roc_host)),
+        abiUnionPayload(ShaderStages, .Both, "both", abi.BothOrFragmentOrVertexBoth{
+            .vertex = abi.RocStr.empty(),
+            .fragment = abi.RocStr.fromSlice("fragment", &roc_host),
+        }),
+    };
+    for (invalid_sources) |stages| {
+        const invalid = hostedShaderLoadSourceRaw(&roc_host, stages);
+        try std.testing.expectEqual(abi.HostShader_load_sourceResultTag.Err, invalid.tag);
+        try std.testing.expectEqual(abi.HostShader_load_sourceErr.shader_load_failed, invalid.payload_err());
+    }
+
+    const vertex_only = hostedShaderLoadSourceRaw(&roc_host, abiUnionPayload(ShaderStages, .Vertex, "vertex", abi.RocStr.fromSlice("non-empty vertex shader", &roc_host)));
+    try std.testing.expectEqual(abi.HostShader_load_sourceResultTag.Ok, vertex_only.tag);
+    releaseResourceBox(&roc_host, vertex_only.payload_ok());
     try std.testing.expect(last_phase_violation == null);
 }
 

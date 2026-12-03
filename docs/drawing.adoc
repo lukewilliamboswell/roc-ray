@@ -361,9 +361,13 @@ directly to the window. A scene drawn offscreen keeps its rendered edges
 when presented on the window.
 
 `Draw.RenderTexture.load!({ width, height })` creates a render texture and
-`Shader.from_source!` compiles a shader from GLSL source text. Both are
-legal in `init!`, `update!`, and tasks. `Shader.from_store!` loads a
+`Shader.compile!` compiles a shader from GLSL source text. Both are
+legal in `init!`, `update!`, and tasks. `Shader.load!` loads a
 shader from an asset store and waits, so it belongs in `init!` or a task.
+Use `Fragment(fragment)`, `Vertex(vertex)`, or `Both({ vertex, fragment })` to
+select the authored GLSL stages. A single-stage selection uses the backend’s
+built-in shader for the other stage. An empty authored stage returns
+`ShaderLoadFailed`.
 A shader _uniform_ is a value the app passes to the shader, such as a time or
 a colour. Pass the initial complete record when constructing the shader. Every
 record field must exactly name an active application uniform and have its

@@ -213,14 +213,10 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	text_prepare! : TextPrepare => Try(TextPreparedResult, TextPrepareError)
 
-	## Vertex and fragment shader sources.
-	ShaderLoadSource : { vertex_source : Str, fragment_source : Str }
+	## Authored shader stages carrying GLSL source or a store-relative path.
+	ShaderStages : [Fragment(Str), Vertex(Str), Both({ vertex : Str, fragment : Str })]
 
-	## Store-relative vertex and fragment shader paths.
-	ShaderStorePath : [Default, FromFile(Str)]
-
-	## The selected vertex and fragment stages for a stored shader.
-	ShaderLoadStore : { store : Resource.Store, vertex_path : ShaderStorePath, fragment_path : ShaderStorePath }
+	ShaderLoadStore : { store : Resource.Store, stages : ShaderStages }
 
 	ShaderUniformKind : [Float, Int, Bool, Vec2, Vec3, Vec4, Sampler2D]
 
@@ -265,7 +261,7 @@ Host := [].{
 
 	## Load a shader from source strings.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	shader_load_source! : ShaderLoadSource => Try(Resource.Shader, ShaderLoadSourceError)
+	shader_load_source! : ShaderStages => Try(Resource.Shader, ShaderLoadSourceError)
 
 	## Load a shader from an asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.

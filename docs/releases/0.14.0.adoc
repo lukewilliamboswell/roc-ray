@@ -203,7 +203,10 @@ Escape to quit.
 | Unvalidated text in `Sha256(hash)` | Use a quoted `Assets.Sha256` or `Assets.Sha256.from_hex(text)`. | Validate the digest before opening a store.
 | `InvalidExpectedContentHash` from `Assets.open!` | Handle `InvalidSha256Hex(text)` from `Assets.Sha256.from_hex`. | Report invalid dynamic digests at construction.
 | Bare strings for asset loader and capture output paths | Use quoted `Files.RelativePath` values or validate dynamic strings with `from_str`. | Form validated paths before calling an effect.
-| Empty shader-stage paths | Use `Default` or `FromFile(path)` for each stage. | State explicitly whether to use a built-in stage.
+| `Shader.from_source!(sources, uniforms)` | `Shader.compile!(stages, uniforms)` | Pass `Fragment(source)`, `Vertex(source)`, or `Both({ vertex, fragment })`.
+| `Shader.from_store!(store, paths, uniforms)` | `Shader.load!(store, stages, uniforms)` | Use the same stage tags with `Files.RelativePath` payloads.
+| Empty shader-stage strings | Omit a stage by selecting only the other. | At least one stage is required. Empty authored source returns `ShaderLoadFailed`.
+| `ShaderUniformType` | `Shader.UniformType` | Names the reflected and expected uniform types.
 |`Camera.new(settings)` returning a camera |Handle the `Try` from `Camera.new(settings)`. |Non-finite settings and zero zoom return typed errors.
 |`Camera.centered(target, screen)` |`Camera.centered(target, { screen })` returning a `Try` |The named screen and target must be finite.
 |`Camera.follow(target, options)` returning a camera |Handle `NonFiniteCamera` or `ZeroZoom` from `Camera.follow`. |Following cameras validate their target, screen, and zoom.

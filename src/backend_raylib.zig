@@ -1716,7 +1716,8 @@ pub fn renderTextureColor(target: RenderTexture) Texture {
 /// Load shader source code, using raylib's default stage when a pointer is null.
 pub fn loadShaderFromMemory(vertex_source: ?[*:0]const u8, fragment_source: ?[*:0]const u8) ?Shader {
     const shader = rl.LoadShaderFromMemory(vertex_source, fragment_source);
-    if (!rl.IsShaderValid(shader)) return null;
+    // Raylib returns its default program when the authored program fails.
+    if (shader.id == rl.rlGetShaderIdDefault() or !rl.IsShaderValid(shader)) return null;
     return shader;
 }
 

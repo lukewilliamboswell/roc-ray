@@ -91,7 +91,7 @@ init! = App.init(
 		sprite_atlas = Assets.load_texture!(store, "freedoom/generated/e1m1/sprite_atlas.png")?
 		Assets.set_texture_filter!(world_atlas, Point)
 		Assets.set_texture_filter!(sprite_atlas, Point)
-		sprite_shader = Shader.from_source!({ vertex_source: "", fragment_source: sprite_fragment_shader }, {})?
+		sprite_shader = Shader.compile!(Fragment(sprite_fragment_shader), {})?
 		logical_target = Draw.RenderTexture.load!({ width: 320.I32, height: 200.I32 })?
 		sounds = load_sounds!(store)?
 		title_font = Draw.read_builtin_font!()

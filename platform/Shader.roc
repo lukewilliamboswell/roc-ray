@@ -13,20 +13,32 @@ import Math
 
 Shader(uniforms) :: { resource : Resource.Shader, uniforms : uniforms, values : List(Host.ShaderUniformValue) }.{
 
+	## The authored stages. If only one is supplied, the backend provides the other.
+	Stages(stage) : [Fragment(stage), Vertex(stage), Both({ vertex : stage, fragment : stage })]
+
+	## The type of an active uniform as reported by the shader backend.
+	UniformType : [Array(U32), Bool, Float, Int, Sampler2D, Vec2, Vec3, Vec4, Unknown(U32)]
+
+	UniformMismatch : { name : Str, expected : UniformType, actual : UniformType }
+
+	CompileError : [ShaderLoadFailed, ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch(UniformMismatch), UnsupportedUniformType(Str)]
+
+	LoadError : [PathInvalid, NotFound, ReadFailed, ShaderLoadFailed, ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch(UniformMismatch), UnsupportedUniformType(Str)]
+
 	## Compile shader stages from source strings and validate the complete
 	## application-uniform schema. Legal in `init!`, `update!`, and tasks;
 	## refused in `render!`.
-	from_source! : LoadShaderSource, uniforms => Try(Shader(uniforms), [ShaderLoadFailed, ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch({ name : Str, expected : ShaderUniformType, actual : ShaderUniformType }), UnsupportedUniformType(Str)])
+	compile! : Stages(Str), uniforms => Try(Shader(uniforms), CompileError)
 		where [
 			uniforms.encoder_for : UniformFormat -> (uniforms, UniformState -> Try(UniformState, UniformEncodeError)),
 		]
-	from_source! = |cfg, uniforms| {
+	compile! = |stages, uniforms| {
 		schema = uniform_schema(uniforms)?
 		# Rebuilt with a match, never `?`. A hosted call's error union is fixed
 		# by the host, so it cannot widen into this function's row. The compiler
 		# misses that when the row is an alias such as `ShaderLoadSourceError`,
 		# and `?` then reads the host's `Ok` as an `Err` (roc-lang/roc#12555).
-		shader = match Host.shader_load_source!(cfg) {
+		shader = match Host.shader_load_source!(stages) {
 			Ok(loaded) => loaded
 			Err(ShaderLoadFailed) => return Err(ShaderLoadFailed)
 			Err(ResourceLimit) => return Err(ResourceLimit)
@@ -39,14 +51,14 @@ Shader(uniforms) :: { resource : Resource.Shader, uniforms : uniforms, values : 
 	## Compile shader stage files resolved through an explicit asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 	## the task; refused in `update!` and `render!`.
-	from_store! : Assets.Store, LoadShader, uniforms => Try(Shader(uniforms), [PathInvalid, NotFound, ReadFailed, ShaderLoadFailed, ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch({ name : Str, expected : ShaderUniformType, actual : ShaderUniformType }), UnsupportedUniformType(Str)])
+	load! : Assets.Store, Stages(Files.RelativePath), uniforms => Try(Shader(uniforms), LoadError)
 		where [
 			uniforms.encoder_for : UniformFormat -> (uniforms, UniformState -> Try(UniformState, UniformEncodeError)),
 		]
-	from_store! = |store, cfg, uniforms| {
+	load! = |store, stages, uniforms| {
 		schema = uniform_schema(uniforms)?
-		# Rebuilt with a match, never `?`; see `from_source!`.
-		shader = match Host.shader_load_store!({ store: store.for_host(), vertex_path: shader_path_for_host(cfg.vertex_path), fragment_path: shader_path_for_host(cfg.fragment_path) }) {
+		# Rebuilt with a match, never `?`; see `compile!`.
+		shader = match Host.shader_load_store!({ store: store.for_host(), stages: path_stages_for_host(stages) }) {
 			Ok(loaded) => loaded
 			Err(PathInvalid) => return Err(PathInvalid)
 			Err(NotFound) => return Err(NotFound)
@@ -86,33 +98,23 @@ Shader(uniforms) :: { resource : Resource.Shader, uniforms : uniforms, values : 
 
 }
 
-ShaderUniformType : [Array(U32), Bool, Float, Int, Sampler2D, Vec2, Vec3, Vec4, Unknown(U32)]
-
-## Pick the backend's built-in stage or read a file beneath the asset store.
-ShaderPath : [Default, FromFile(Files.RelativePath)]
-
-LoadShader : {
-	vertex_path : ShaderPath,
-	fragment_path : ShaderPath,
-}
-
-shader_path_for_host : ShaderPath -> Host.ShaderStorePath
-shader_path_for_host = |path|
-	match path {
-		Default => Default
-		FromFile(file) => FromFile(file.to_str())
+path_stages_for_host : Shader.Stages(Files.RelativePath) -> Host.ShaderStages
+path_stages_for_host = |stages|
+	match stages {
+		Fragment(fragment) => Fragment(fragment.to_str())
+		Vertex(vertex) => Vertex(vertex.to_str())
+		Both({ vertex, fragment }) => Both({ vertex: vertex.to_str(), fragment: fragment.to_str() })
 	}
 
-## A built-in shader stage needs no path.
-expect shader_path_for_host(Default) == Default
+## A fragment-only selection keeps its validated path.
+expect path_stages_for_host(Fragment("shaders/post.fs")) == Fragment("shaders/post.fs")
 
-## An authored shader stage keeps its validated relative path.
-expect shader_path_for_host(FromFile("shaders/post.fs")) == FromFile("shaders/post.fs")
+## A vertex-only selection keeps its validated path.
+expect path_stages_for_host(Vertex("shaders/post.vs")) == Vertex("shaders/post.vs")
 
-LoadShaderSource : {
-	vertex_source : Str,
-	fragment_source : Str,
-}
+## A two-stage selection preserves the vertex and fragment paths.
+expect path_stages_for_host(Both({ vertex: "shaders/post.vs", fragment: "shaders/post.fs" }))
+	== Both({ vertex: "shaders/post.vs", fragment: "shaders/post.fs" })
 
 UniformFormat := [Default].{
 	rename_field : UniformFormat, Str -> Str
@@ -171,7 +173,7 @@ empty_uniform_state = |mode| { field: NoField, mode, schema: [], values: [] }
 record_uniform : UniformState, Host.ShaderUniformKind, Host.ShaderUniformValue -> Try(UniformState, UniformEncodeError)
 record_uniform = |state, kind, value| {
 	match state.field {
-		NoField => crash "uniform value was encoded outside its record field"
+		NoField => crash "Shader.record_uniform: uniform value was encoded outside a record field"
 		Field(name) => match state.mode {
 			SchemaMode => Ok({ ..state, schema: state.schema.append({ kind, name }) })
 			ValueMode => Ok({ ..state, values: state.values.append(value) })
@@ -200,10 +202,10 @@ uniform_values : uniforms -> UniformState
 uniform_values = |uniforms|
 	match encode_uniforms(uniforms, ValueMode) {
 		Ok(state) => state
-		Err(NestedUniformRecord(_)) => crash "nested shader uniform record escaped construction validation"
+		Err(NestedUniformRecord(name)) => crash "Shader.uniform_values: uniform ${name} contains a nested record"
 	}
 
-bind_shader_uniforms! : Resource.Shader, List(Host.ShaderUniformSchema) => Try({}, [ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch({ name : Str, expected : ShaderUniformType, actual : ShaderUniformType })])
+bind_shader_uniforms! : Resource.Shader, List(Host.ShaderUniformSchema) => Try({}, [ResourceLimit, UniformNotFound(Str), UniformReflectionUnavailable, UniformTypeMismatch(Shader.UniformMismatch)])
 bind_shader_uniforms! = |shader, schema|
 	match Host.shader_bind_uniforms!(shader, schema) {
 		Ok({}) => Ok({})
@@ -220,10 +222,10 @@ schema_entry : List(Host.ShaderUniformSchema), U8 -> Host.ShaderUniformSchema
 schema_entry = |schema, index|
 	match List.get(schema, U8.to_u64(index)) {
 		Ok(entry) => entry
-		Err(_) => crash "shader host returned an invalid uniform index"
+		Err(_) => crash "Shader.schema_entry: host returned an out-of-bounds uniform index"
 	}
 
-shader_type_from_kind : Host.ShaderUniformSchema -> ShaderUniformType
+shader_type_from_kind : Host.ShaderUniformSchema -> Shader.UniformType
 shader_type_from_kind = |kind|
 	match kind.kind {
 		Float => Float
@@ -235,7 +237,7 @@ shader_type_from_kind = |kind|
 		Sampler2D => Sampler2D
 	}
 
-shader_type_from_gl : U32, U32 -> ShaderUniformType
+shader_type_from_gl : U32, U32 -> Shader.UniformType
 shader_type_from_gl = |gl_type, array_len|
 	if array_len != 1 {
 		Array(array_len)
@@ -255,7 +257,10 @@ shader_type_from_gl = |gl_type, array_len|
 normalized_color : Color.Rgba -> { x : F32, y : F32, z : F32, w : F32 }
 normalized_color = |color| { x: U8.to_f32(color.r) / 255, y: U8.to_f32(color.g) / 255, z: U8.to_f32(color.b) / 255, w: U8.to_f32(color.a) / 255 }
 
+## An empty uniform record binds no application uniforms.
 expect uniform_schema({}) == Ok([])
+
+## Schema encoding preserves field names and their types.
 expect {
 	uniforms : { amount : F32, enabled : Bool, index : I32 }
 	uniforms = { amount: 1.5, enabled: Bool.True, index: 2 }
@@ -265,3 +270,23 @@ expect {
 		{ kind: Host.shader_uniform_kind_int, name: "index" },
 	])
 }
+
+## A nested uniform record is rejected at schema construction.
+expect {
+	uniforms : { nested : { amount : F32 } }
+	uniforms = { nested: { amount: 1.5 } }
+	uniform_schema(uniforms) == Err(UnsupportedUniformType("nested"))
+}
+
+## Reflection reports each supported uniform type, arrays, and unknown GL codes.
+expect [
+	shader_type_from_gl(0x1406, 1),
+	shader_type_from_gl(0x1404, 1),
+	shader_type_from_gl(0x8B56, 1),
+	shader_type_from_gl(0x8B50, 1),
+	shader_type_from_gl(0x8B51, 1),
+	shader_type_from_gl(0x8B52, 1),
+	shader_type_from_gl(0x8B5E, 1),
+	shader_type_from_gl(0x1406, 3),
+	shader_type_from_gl(0x1234, 1),
+] == [Float, Int, Bool, Vec2, Vec3, Vec4, Sampler2D, Array(3), Unknown(0x1234)]

@@ -254,7 +254,7 @@ Load from a store with:
 |`Audio.load_music!(store, path)` |A music track, streamed
 |`Tilemap.load_tmx!(store, path)` |A parsed Tiled map, ready to bind to textures
 |`Draw.load_store_font!(store, font)` |A font
-|`Shader.from_store!(store, shader, initial_uniforms)` |A shader typed by its validated uniform record
+|`Shader.load!(store, stages, initial_uniforms)` |A shader typed by its validated uniform record
 |===
 
 Opening a store and loading from it wait, so they belong in `init!` or a
@@ -265,7 +265,7 @@ message contains.
 Asset loaders take a `Files.RelativePath` beneath the store. Validate a
 dynamic path with `Files.RelativePath.from_str`. A symbolic link beneath
 the store returns `PathInvalid` when the loader would traverse it. Shader
-stages select `Default` or `FromFile(path)`.
+stages use `Fragment(path)`, `Vertex(path)`, or `Both({ vertex, fragment })`.
 
 The host keeps a fixed number of each kind of resource: for example, 128
 textures and 128 sounds at once. A load past that number returns

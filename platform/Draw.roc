@@ -18,11 +18,11 @@
 ##
 ## Every effect that takes a `Frame` is legal only in `render!`. Resource
 ## constructors `read_builtin_font!`, `decode_font!`,
-## `RenderTexture.load!` and `Shader.from_source!` allocate host resources from
+## `RenderTexture.load!` and `Shader.compile!` allocate host resources from
 ## what the app already has, so they are
 ## legal in `init!`, `update!`, and tasks. The two
 ## that read files out of an asset store, `load_store_font!` and
-## `Shader.from_store!`, wait instead: each is legal in `init!`, where it
+## `Shader.load!`, wait instead: each is legal in `init!`, where it
 ## blocks startup, and in tasks, where it parks the task, and refused in
 ## `update!` and `render!`. Create long-lived resources in `init!` and retain
 ## them in the model.

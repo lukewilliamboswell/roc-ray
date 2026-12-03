@@ -88,13 +88,13 @@ jobs:
 
       # Xvfb provides the display; the X11 dev packages are what raylib links
       # against, and mesa's software rasteriser is what gives xvfb a GL context.
-      - name: Install X11, GL and SQLite dependencies
+      - name: Install X11 and GL dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libx11-dev libxcursor-dev libxext-dev \
             libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev \
-            libgl1-mesa-dev libglx-mesa0 mesa-utils sqlite3
+            libgl1-mesa-dev libglx-mesa0 mesa-utils
 
       # Xvfb's software GLX can grant zero samples when the app asks for four.
       # The smoke checks the driver outcome and still exercises both readbacks.
@@ -138,10 +138,6 @@ jobs:
         with:
           release-version: "0.1.0"
           zig: "false"
-
-      - name: Install SQLite CLI for Windows
-        if: runner.os == 'Windows' && runner.arch == 'X64'
-        uses: ./.github/actions/setup-windows-sqlite
 
       - name: Check multisampled screenshot and recording
         env:

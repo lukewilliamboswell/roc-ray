@@ -122,9 +122,14 @@ bundle! = |options| {
 		Ok(value) => value
 		Err(Unset) => variable!("ROC")?
 	}
-	compiler = if compiler_path.display().is_empty() {
+	host = match System.target!().os() {
+		Windows(_) => Windows
+		_ => Unix
+	}
+	compiler_text = compiler_path.display()
+	compiler = if compiler_text.is_empty() {
 		OsStr.from_str("roc")
-	} else if compiler_path.display().contains("/") {
+	} else if compiler_is_path(compiler_text, host) {
 		path = Path.from_os_str(compiler_path).absolute!() ? path_error
 		path.to_os_str()
 	} else {
@@ -168,6 +173,21 @@ bundle! = |options| {
 		(Err(reason), Ok({})) => Err(reason)
 		(Ok(_), Err(error)) => Err(path_error(error))
 		(Err(reason), Err(error)) => Err("${reason}\n${path_error(error)}")
+	}
+}
+
+## Resolve explicit executable paths before changing to the bundle stage.
+compiler_is_path : Str, Host -> Bool
+compiler_is_path = |compiler, host| {
+	if compiler.contains("/") {
+		True
+	} else if host == Unix {
+		False
+	} else {
+		match compiler.to_utf8() {
+			[drive, ':', ..] if (drive >= 'A' and drive <= 'Z') or (drive >= 'a' and drive <= 'z') => True
+			_ => compiler.contains("\\")
+		}
 	}
 }
 
@@ -416,6 +436,15 @@ copy_error = |CopyErr(detail)| "could not copy ${detail.source.display()} to ${d
 
 ## The old x11 name keeps resolving to the default package.
 expect ["default", "x11", "wayland", "other"].map(selected_package) == [Ok(Default), Ok(Default), Ok(Wayland), Err("unknown platform package 'other' (expected default or wayland)")]
+
+## Windows recognizes native separators and drive-relative paths without rebasing bare compiler names.
+expect {
+	inputs = ["roc", "roc.exe", "./roc", ".\\tools with spaces\\roc.exe", "C:roc.exe", "d:roc.exe", "1:roc.exe", "\\\\?\\D:\\Roc\\roc.exe"]
+	{
+		windows: inputs.map(|path| compiler_is_path(path, Windows)),
+		unix: inputs.map(|path| compiler_is_path(path, Unix)),
+	} == { windows: [False, False, True, True, True, True, False, True], unix: [False, False, True, False, False, False, False, False] }
+}
 
 ## The separator leaves any subsequent platform-looking arguments for Roc.
 expect {

@@ -427,6 +427,93 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertIn(f'platform "{NEXT_URL}"', pong)
 
 
+class BundleLaunchTests(unittest.TestCase):
+    def test_standalone_windows_builds_relative_source_and_inherits_caller_directory(self) -> None:
+        import bundle_platform
+
+        arguments = [
+            "--root", "candidate checkout", "--output-dir=relative output",
+            "--macos-interfaces-dir", "relative SDK", "--roc", r".\tools with spaces\roc.exe",
+            "--", "--forwarded-argument",
+        ]
+        configured = {
+            "ROC": r".\environment compiler\roc.exe",
+            "ROC_RAY_MACOS_INTERFACES_DIR": "environment SDK",
+            "ROC_RAY_LINK_INPUT_CANDIDATE": "linker candidate",
+        }
+        for build_status in (0, 7):
+            with self.subTest(build_status=build_status), tempfile.TemporaryDirectory() as temporary:
+                checkout = Path(temporary).resolve() / "checkout with spaces"
+                checkout.mkdir()
+                caller = checkout.parent / "caller directory"
+                caller.mkdir()
+                worker = None
+                bundle_stage = None
+
+                def launch(command, *, cwd, **options):
+                    nonlocal worker, bundle_stage
+                    self.assertEqual(caller, Path.cwd())
+                    if cwd == checkout:
+                        self.assertEqual(["roc-stable", "build", str(Path("scripts") / "bundle.roc")], command[:3])
+                        self.assertEqual(4, len(command))
+                        self.assertTrue(command[3].startswith("--output="))
+                        worker = Path(command[3].removeprefix("--output="))
+                        self.assertEqual("bundle.exe", worker.name)
+                        self.assertEqual(checkout, worker.parent.parent)
+                        self.assertTrue(worker.parent.is_dir())
+                        worker.write_bytes(b"fixture executable")
+                        return subprocess.CompletedProcess(command, build_status)
+                    self.assertIsNone(cwd)
+                    self.assertEqual([str(worker), "--root", str(checkout), *arguments], command)
+                    self.assertTrue(worker.is_file())
+                    env = options["env"]
+                    self.assertEqual(configured, {key: env[key] for key in configured})
+                    bundle_stage = Path(env["ROC_RAY_BUNDLE_STAGE_PARENT"])
+                    self.assertEqual(checkout, bundle_stage.parent)
+                    return subprocess.CompletedProcess(command, 0)
+
+                previous = Path.cwd()
+                try:
+                    os.chdir(caller)
+                    with (
+                        unittest.mock.patch.object(bundle_platform, "__file__", str(checkout / "scripts/bundle_platform.py")),
+                        unittest.mock.patch.object(bundle_platform, "IS_WINDOWS", True),
+                        unittest.mock.patch.object(bundle_platform, "run_staged_worker", side_effect=launch) as run,
+                        unittest.mock.patch.dict(os.environ, configured),
+                    ):
+                        self.assertEqual(build_status, bundle_platform.main(arguments))
+                    self.assertEqual(1 if build_status else 2, run.call_count)
+                finally:
+                    os.chdir(previous)
+                self.assertFalse(worker.parent.exists())
+                if bundle_stage is not None:
+                    self.assertFalse(bundle_stage.exists())
+
+    def test_windows_explicit_source_uses_relative_path_and_default_keeps_shell(self) -> None:
+        import bundle_platform
+        import local_bundles
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            output = root / "output"
+            created = subprocess.CompletedProcess([], 0, "Created: default-fixture.tar.zst\n", "")
+            with (
+                unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
+                unittest.mock.patch.object(bundle_platform, "run_bundle", return_value=created) as run,
+                unittest.mock.patch.object(local_bundles, "_bundle_with_shell", return_value="shell-bundle") as shell,
+            ):
+                self.assertEqual("default-fixture.tar.zst", local_bundles.bundle_platform(root, output, use_roc=True))
+                self.assertEqual(
+                    ["roc-stable", str(Path("scripts") / "bundle.roc"), "--root", str(root),
+                     "--platform", "default", "--output-dir", str(output), "--roc", "roc"],
+                    run.call_args.args[1],
+                )
+                self.assertEqual(root, run.call_args.kwargs["cwd"])
+                self.assertEqual("shell-bundle", local_bundles.bundle_platform(root, output))
+                shell.assert_called_once_with(root, output, "default", "roc")
+                run.assert_called_once()
+
+
 class BundleArtifactWorkerTests(unittest.TestCase):
     def test_accepts_only_newly_built_executables(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -255,7 +255,10 @@ def bundle_platform(
     from bundle_platform import run_bundle
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    program = [str(worker)] if worker is not None else ["roc-stable", str(root / "scripts" / "bundle.roc")]
+    source = Path("scripts") / "bundle.roc"
+    if not IS_WINDOWS:
+        source = root / source
+    program = [str(worker)] if worker is not None else ["roc-stable", str(source)]
     command = [*program, "--root", str(root), "--platform", package, "--output-dir", str(output_dir), "--roc", roc]
     try:
         result = run_bundle(root, command, cwd=root, env=_bundle_env(output_dir), capture_output=True)

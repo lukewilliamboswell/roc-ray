@@ -1712,7 +1712,18 @@ def _read_tar_zst(bundle_path: Path) -> tarfile.TarFile:
     return tarfile.open(fileobj=io.BytesIO(zstd_proc.stdout), mode="r:")
 
 
-def run_wayland_bundle_test(root: Path, example: Path, verbose: bool) -> list[str]:
+def _run_wayland_worker(root: Path, *args: str) -> bool:
+    command = ["roc-stable", str(root / "scripts" / "check_wayland_bundle.roc"), "--", *args]
+    try:
+        return subprocess.run(command, cwd=root, check=False).returncode == 0
+    except OSError as err:
+        print(f"  Wayland bundle worker FAILED: {err}")
+        return False
+
+
+def run_wayland_bundle_test(
+    root: Path, example: Path, verbose: bool, *, roc_worker: bool = False
+) -> list[str]:
     """Build and inspect the Wayland platform package bundle.
 
     The default package is already exercised by every other stage, which builds
@@ -1722,7 +1733,7 @@ def run_wayland_bundle_test(root: Path, example: Path, verbose: bool) -> list[st
     """
     failed: list[str] = []
 
-    print("\nRunning Wayland bundle package test...")
+    print("\nRunning Wayland bundle package test...", flush=roc_worker)
 
     fixture_archive = root / "vendor/raylib/linux-x64/libraylib.a"
     wayland_archive = root / "vendor/raylib/linux-x64-wayland/libraylib.a"
@@ -1747,17 +1758,32 @@ def run_wayland_bundle_test(root: Path, example: Path, verbose: bool) -> list[st
             root, package="wayland", mode="bundle", verbose=verbose
         ) as packages:
             bundle_path = packages.served_dir / Path(packages.platform_url or "").name
-            print(f"  Bundled Wayland platform: {bundle_path.name}")
+            print(f"  Bundled Wayland platform: {bundle_path.name}", flush=roc_worker)
 
-            failed.extend(_inspect_wayland_bundle(bundle_path))
-            if failed:
-                return failed
+            if roc_worker:
+                if not _run_wayland_worker(root, "inspect", str(bundle_path)):
+                    return ["wayland bundle inventory"]
+            else:
+                failed.extend(_inspect_wayland_bundle(bundle_path))
+                if failed:
+                    return failed
 
             name = example_name(example)
             staged = local_bundles.stage_app(
                 example, packages, packages.scratch_dir / "wayland-example"
             )
             command = "build" if IS_LINUX else "check"
+            if roc_worker:
+                ok = _run_wayland_worker(
+                    root,
+                    "staged",
+                    str(staged),
+                    name,
+                    ROC_BUILD_ARGS[0].removeprefix("--opt="),
+                    str(COMMAND_TIMEOUT_SECONDS),
+                    "verbose" if verbose else "quiet",
+                )
+                return [] if ok else [f"wayland bundle {command} {name}"]
             build_args = ROC_BUILD_ARGS if command == "build" else []
             ok = run_cmd(
                 ["roc", command, *build_args, staged.name, *LIMITS],

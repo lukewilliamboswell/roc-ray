@@ -279,7 +279,7 @@ apply = |state, { message, fetch, waited }|
 				status,
 				lines: body.split_on("\n").take_first(preview_lines).map(clip),
 				bytes: body.count_utf8_bytes(),
-				waited_ms: F32.floor_to_u64_try(waited * 1000) ?? 0,
+				waited_ms: F32.floor_to_u64_try(waited * 1000) ?? crash "http_fetch.apply: elapsed request time was outside U64 milliseconds",
 			})
 		Broke({ fetch: id, problem }) if id == fetch => Failed(problem)
 		_ => state
@@ -495,6 +495,12 @@ expect match smoke_verdict(Loaded({ status: 200, lines: [smoke_body], bytes: smo
 ## An HTTP status different from the fixture contract fails the smoke test.
 expect match smoke_verdict(Loaded({ status: 404, lines: [], bytes: 0, waited_ms: 20 }), 3) {
 	UnexpectedResponse => Bool.True
+	_ => Bool.False
+}
+
+## A request failure keeps the specific problem for the smoke report.
+expect match smoke_verdict(Failed(MissingUrl), 3) {
+	FixtureFailed(MissingUrl) => Bool.True
 	_ => Bool.False
 }
 

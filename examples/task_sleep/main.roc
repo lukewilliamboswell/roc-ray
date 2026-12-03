@@ -206,4 +206,5 @@ describe = |state|
 		Woke({ arrived_on }) => "task finished: message arrived on cycle ${U64.to_str(arrived_on)} (spawned on cycle 0)"
 	}
 
+## The on-screen message identifies the cycle that delivered the wake.
 expect describe(Woke({ arrived_on: 74 })) == "task finished: message arrived on cycle 74 (spawned on cycle 0)"

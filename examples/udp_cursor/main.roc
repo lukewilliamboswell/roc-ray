@@ -149,7 +149,7 @@ encode : Math.Vec2 -> List(U8)
 encode = |pointer| {
 	coordinate = |value| {
 		clamped = F32.min(F32.max(value, 0), 65535)
-		whole = F32.to_u64_try(clamped) ?? 0
+		whole = F32.to_u64_try(clamped) ?? crash "udp_cursor.encode: clamped coordinate did not fit U64"
 		U64.to_u16_wrap(whole)
 	}
 	x = coordinate(pointer.x)

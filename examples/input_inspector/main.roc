@@ -17,6 +17,7 @@ import rr.Keys
 import rr.Mouse
 import rr.App
 import rr.Capture
+import rr.Stdout
 
 ## State kept between updates: accumulated typed text, clipboard feedback, the
 ## latest device snapshot, and the last colour read beneath the pointer. The
@@ -27,7 +28,7 @@ Model : {
 
 	## Text typed since the last clear, and what the clipboard last did with it.
 	typed : Str,
-	clipboard_status : Str,
+	clipboard_status : Feedback,
 
 	## The cycle this view describes. An input inspector's whole job is to show
 	## the snapshot, so here the snapshot genuinely is the model.
@@ -76,8 +77,24 @@ program = { init!, update!, render! }
 ## cycle that asked for it.
 Msg : []
 
-## What a clipboard read can come back with.
-Paste : Try(Str, [PermissionDenied, Unavailable, TooLarge, Busy])
+Feedback : [
+	Idle,
+	Copied,
+	Pasted,
+	Cleared,
+	ExitKeyArmed,
+	MinimumSuggested,
+	CopyRefused(Window.ClipboardWriteError),
+	PasteRefused(Window.ClipboardReadError),
+	ExitKeyRefused(U64),
+	MinimumRefused([InvalidMinimumSize(Window.MinimumSize), NotSupported]),
+]
+
+TextFeedback : { typed : Str, clipboard_status : Feedback }
+
+Shortcut : [Copy, Paste, Clear, ArmExitKey, SuggestMinimum, NoShortcut]
+
+CursorRequest : [KeepCursorMode, ChangeCursorMode(Mouse.CursorMode)]
 
 init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
@@ -113,7 +130,7 @@ init! = App.init(
 				mouse_up: Text.Run.{ content: "Mouse up", font, size: 17 }.prepare!()?,
 			},
 			typed: "",
-			clipboard_status: "clipboard idle",
+			clipboard_status: Idle,
 			devices: Devices.none,
 			picked: Err(Unavailable),
 			events_line: "events: none yet",
@@ -140,67 +157,25 @@ window_help = "Ctrl+E re-arms Esc as the exit key | Ctrl+M sets a 640x480 minimu
 ascii_typed : Str -> Str
 ascii_typed = |text| {
 	bytes = text.to_utf8().keep_if(|byte| byte >= 32 and byte < 127)
-	Str.from_utf8(bytes) ?? crash "expected printable ASCII"
+	Str.from_utf8(bytes) ?? crash "input_inspector.ascii_typed: expected printable ASCII"
 }
 
 ## Every host effect this app uses is an ordinary call. Reading the clipboard
 ## answers immediately -- the windowing backend hands over a pointer on the
 ## window's own thread -- so its result feeds the frame that asked for it and
 ## nothing has to be carried across a cycle boundary.
-update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64), OutputFailed(Stdout.WriteError)])
 update! = |model, input, io| {
 	devices = input.devices
 
-	ctrl_held = devices.is_key_down(KeyLeftControl) or devices.is_key_down(KeyRightControl)
-	typed_this_frame = if (ctrl_held) "" else ascii_typed(devices.text_input)
-	buffered = Str.concat(model.typed, typed_this_frame)
-
-	# One chain, so two shortcuts pressed together still resolve in this order.
-	clipboard = if ctrl_held and devices.is_key_pressed(KeyC) {
-		status = match io.clipboard().set_text!(buffered) {
-			Ok({}) => "copied to clipboard"
-			Err(PermissionDenied) => "clipboard access was not granted"
-			Err(TooLarge) => "text is too large for the clipboard"
-			Err(Unavailable) => "clipboard write is unavailable"
-		}
-		{ typed: buffered, clipboard_status: status }
-	} else if ctrl_held and devices.is_key_pressed(KeyV) {
-		# The read returns its answer, so the pasted text lands on this frame.
-		apply_paste({ typed: buffered, clipboard_status: model.clipboard_status }, io.clipboard().read_text!())
-	} else if ctrl_held and devices.is_key_pressed(KeyX) {
-		{ typed: "", clipboard_status: "cleared" }
-	} else if ctrl_held and devices.is_key_pressed(KeyE) {
-		# The same setting the startup config takes, applied mid-run.
-		status = match Keys.set_exit_key!(ExitKey(KeyEscape)) {
-			Ok({}) => "Esc now exits again"
-			Err(InvalidExitKey(code)) => "exit key ${U64.to_str(code)} is invalid"
-		}
-		{ typed: buffered, clipboard_status: status }
-	} else if ctrl_held and devices.is_key_pressed(KeyM) {
-		status = match Window.suggest_min_size!({ width: AtLeast(640), height: AtLeast(480) }) {
-			Ok({}) => "window minimum suggested as 640x480"
-			Err(InvalidMinimumSize(_)) => "window minimum is invalid"
-			Err(NotSupported) => "window minimum is unavailable"
-		}
-		{ typed: buffered, clipboard_status: status }
+	typed_this_frame = if has_control(devices) {
+		""
 	} else {
-		{ typed: buffered, clipboard_status: model.clipboard_status }
+		ascii_typed(devices.text_input)
 	}
-
-	# Headless runs have no native cursor.
-	if devices.is_key_pressed(KeyH) {
-		Mouse.set_cursor_mode!(Hidden) ?? {}
-	}
-	if devices.is_key_pressed(KeyJ) {
-		Mouse.set_cursor_mode!(Visible) ?? {}
-	}
-	if devices.is_key_pressed(KeyK) {
-		Mouse.set_cursor_mode!(Locked) ?? {}
-	}
-	if devices.is_key_pressed(KeyL) {
-		Mouse.set_cursor_mode!(Visible) ?? {}
-	}
-	Mouse.set_cursor!(if (devices.mouse.is_button_down(Left)) Crosshair else Arrow) ?? {}
+	buffered = "${model.typed}${typed_this_frame}"
+	clipboard = apply_shortcut!(io, { shortcut: shortcut_for(devices), state: { typed: buffered, clipboard_status: model.clipboard_status } })
+	update_cursor!(devices)
 
 	# The eyedropper. One point of the frame the player is looking at, read
 	# here rather than in `render!`, where reading the pixels this frame has
@@ -214,11 +189,11 @@ update! = |model, input, io| {
 	# notch and character in the order it happened. A cycle with nothing in
 	# it keeps the previous line on screen and prints nothing.
 	events_line =
-		if List.is_empty(devices.events) {
+		if devices.events.is_empty() {
 			model.events_line
 		} else {
 			line = describe_events(devices.events, devices.events_status)
-			_ = io.stdout().line!(line)
+			io.stdout().line!(line) ? OutputFailed
 			line
 		}
 
@@ -226,6 +201,112 @@ update! = |model, input, io| {
 		Err(Exit(0))
 	} else {
 		Ok({ font: model.font, chips: model.chips, typed: clipboard.typed, clipboard_status: clipboard.clipboard_status, devices: devices, picked: picked, events_line: events_line })
+	}
+}
+
+has_control : Devices.Snapshot -> Bool
+has_control = |devices| devices.is_key_down(KeyLeftControl) or devices.is_key_down(KeyRightControl)
+
+## When several shortcuts arrive together, the clipboard keys take priority.
+shortcut_for : Devices.Snapshot -> Shortcut
+shortcut_for = |devices| {
+	if !has_control(devices) {
+		return NoShortcut
+	}
+	if devices.is_key_pressed(KeyC) {
+		Copy
+	} else if devices.is_key_pressed(KeyV) {
+		Paste
+	} else if devices.is_key_pressed(KeyX) {
+		Clear
+	} else if devices.is_key_pressed(KeyE) {
+		ArmExitKey
+	} else if devices.is_key_pressed(KeyM) {
+		SuggestMinimum
+	} else {
+		NoShortcut
+	}
+}
+
+## V alone remains ordinary text input.
+expect shortcut_for(Devices.none.with_key_pressed(KeyV)) == NoShortcut
+
+## Ctrl+V requests the current contents of the clipboard.
+expect shortcut_for(Devices.none.with_key_down(KeyLeftControl).with_key_pressed(KeyV)) == Paste
+
+## When copy and paste are pressed together, copy wins.
+expect shortcut_for(Devices.none.with_key_down(KeyRightControl).with_key_pressed(KeyC).with_key_pressed(KeyV)) == Copy
+
+apply_shortcut! : App.Io, { shortcut : Shortcut, state : TextFeedback } => TextFeedback
+apply_shortcut! = |io, { shortcut, state }|
+	match shortcut {
+		Copy =>
+			match io.clipboard().set_text!(state.typed) {
+				Ok({}) => { ..state, clipboard_status: Copied }
+				Err(error) => { ..state, clipboard_status: CopyRefused(error) }
+			}
+		Paste => apply_paste(state.typed, io.clipboard().read_text!())
+		Clear => { typed: "", clipboard_status: Cleared }
+		ArmExitKey =>
+			match Keys.set_exit_key!(ExitKey(KeyEscape)) {
+				Ok({}) => { ..state, clipboard_status: ExitKeyArmed }
+				Err(InvalidExitKey(code)) => { ..state, clipboard_status: ExitKeyRefused(code) }
+			}
+		SuggestMinimum =>
+			match Window.suggest_min_size!(minimum_size) {
+				Ok({}) => { ..state, clipboard_status: MinimumSuggested }
+				Err(error) => { ..state, clipboard_status: MinimumRefused(error) }
+			}
+		NoShortcut => state
+	}
+
+minimum_width : I32
+minimum_width = 640
+
+minimum_height : I32
+minimum_height = 480
+
+minimum_size : Window.MinimumSize
+minimum_size = { width: AtLeast(minimum_width), height: AtLeast(minimum_height) }
+
+cursor_for : Devices.Snapshot -> CursorRequest
+cursor_for = |devices|
+	if devices.is_key_pressed(KeyL) {
+		ChangeCursorMode(Visible)
+	} else if devices.is_key_pressed(KeyK) {
+		ChangeCursorMode(Locked)
+	} else if devices.is_key_pressed(KeyJ) {
+		ChangeCursorMode(Visible)
+	} else if devices.is_key_pressed(KeyH) {
+		ChangeCursorMode(Hidden)
+	} else {
+		KeepCursorMode
+	}
+
+## Unlock wins if both lock keys are pressed.
+expect cursor_for(Devices.none.with_key_pressed(KeyK).with_key_pressed(KeyL)) == ChangeCursorMode(Visible)
+
+## No cursor key leaves the current mode alone.
+expect cursor_for(Devices.none) == KeepCursorMode
+
+## A headless run inspects the same input even without a native cursor.
+update_cursor! : Devices.Snapshot => {}
+update_cursor! = |devices| {
+	match cursor_for(devices) {
+		KeepCursorMode => {}
+		ChangeCursorMode(mode) =>
+			match Mouse.set_cursor_mode!(mode) {
+				Ok({}) | Err(NotSupported) => {}
+			}
+	}
+	match Mouse.set_cursor!(
+		if devices.mouse.is_button_down(Left) {
+			Crosshair
+		} else {
+			Arrow
+		},
+	) {
+		Ok({}) | Err(NotSupported) => {}
 	}
 }
 
@@ -261,11 +342,22 @@ describe_events = |events, status| {
 	if (status == Overflowed) "events: ${labels} (overflowed)" else "events: ${labels}"
 }
 
+## A key press records the platform key code.
 expect event_label(KeyPressed(KeyA)) == "KeyPressed(65)"
+
+## A mouse release includes its button and position.
 expect event_label(ButtonReleased(Left, { x: 12, y: 34 })) == "ButtonReleased(Left at 12,34)"
+
+## A wheel event shows both axes.
 expect event_label(Wheel({ x: 0, y: 1 })) == "Wheel(0,1)"
+
+## A text event displays the quoted text.
 expect event_label(Text("h")) == "Text(\"h\")"
+
+## The event line preserves arrival order.
 expect describe_events([KeyPressed(KeyA), KeyReleased(KeyA), Text("h")], Complete) == "events: KeyPressed(65) KeyReleased(65) Text(\"h\")"
+
+## An overflowed event list gets a suffix.
 expect describe_events([Text("h")], Overflowed) == "events: Text(\"h\") (overflowed)"
 
 ## Say what the eyedropper found, or why it found nothing.
@@ -287,8 +379,13 @@ eyedropper_label = |picked|
 		Err(ReadbackFailed) => "Under the pointer: readback failed"
 	}
 
+## A sampled pixel shows all four color components.
 expect eyedropper_label(Ok(Color.rgba(1, 2, 3, 255))) == "Under the pointer: rgba(1, 2, 3, 255)"
+
+## Invalid screen coordinates produce an off-screen label.
 expect eyedropper_label(Err(RegionOutOfBounds)) == "Under the pointer: off screen"
+
+## Before presentation the eyedropper reports the missing framebuffer.
 expect eyedropper_label(Err(Unavailable)) == "Under the pointer: no frame to read yet"
 
 ## The swatch colour to draw for one reading. A failed read shows the same
@@ -300,37 +397,50 @@ eyedropper_swatch = |picked|
 		Err(_) => theme.idle
 	}
 
+## A sampled color fills the swatch.
 expect eyedropper_swatch(Ok(Color.rgba(9, 9, 9, 255))) == Color.rgba(9, 9, 9, 255)
+
+## Busy readback uses the idle swatch.
 expect eyedropper_swatch(Err(Busy)) == theme.idle
 
 ## Fold one clipboard read's outcome into the text field.
 ##
-## Pure, so the interesting half of Ctrl+V is testable without a window.
-##
-## `TooLarge` is its own outcome rather than being folded into `NoText`: there
-## *is* text, the host just would not copy that much of it onto the frame
-## thread, and telling someone their clipboard is empty when it is not would be
-## a lie the app is in a position to avoid.
-##
-## `Busy` is separate again, and for the same reason in reverse: the clipboard
-## is fine and so is this app, the host simply had no room to start the read.
-## That is the one outcome here worth asking for a second time.
-apply_paste : { typed : Str, clipboard_status : Str }, Paste -> { typed : Str, clipboard_status : Str }
-apply_paste = |state, result|
+## A paste appends the text and retains the typed rejection when it fails.
+apply_paste : Str, Try(Str, Window.ClipboardReadError) -> TextFeedback
+apply_paste = |typed, result|
 	match result {
-		Ok(text) => { typed: Str.concat(state.typed, text), clipboard_status: "pasted from clipboard" }
-		# One error covers an empty clipboard and non-text content alike; the
-		# windowing backend does not tell them apart.
-		Err(PermissionDenied) => { ..state, clipboard_status: "clipboard access was not granted" }
-		Err(Unavailable) => { ..state, clipboard_status: "clipboard has no text" }
-		Err(TooLarge) => { ..state, clipboard_status: "clipboard holds too much text to paste" }
-		Err(Busy) => { ..state, clipboard_status: "host was busy -- press Ctrl+V again" }
+		Ok(text) => { typed: "${typed}${text}", clipboard_status: Pasted }
+		Err(error) => { typed, clipboard_status: PasteRefused(error) }
 	}
 
-expect apply_paste(apply_paste({ typed: "", clipboard_status: "idle" }, Ok("first")), Ok(" second"))
-	== { typed: "first second", clipboard_status: "pasted from clipboard" }
-expect apply_paste({ typed: "kept", clipboard_status: "idle" }, Err(Unavailable))
-	== { typed: "kept", clipboard_status: "clipboard has no text" }
+describe_feedback : Feedback -> Str
+describe_feedback = |status|
+	match status {
+		Idle => "clipboard idle"
+		Copied => "copied to clipboard"
+		Pasted => "pasted from clipboard"
+		Cleared => "cleared"
+		ExitKeyArmed => "Esc now exits again"
+		MinimumSuggested => "window minimum suggested as ${minimum_width.to_str()}x${minimum_height.to_str()}"
+		CopyRefused(PermissionDenied) | PasteRefused(PermissionDenied) => "clipboard access was not granted"
+		CopyRefused(TooLarge) => "text is too large for the clipboard"
+		CopyRefused(Unavailable) => "clipboard write is unavailable"
+		PasteRefused(Unavailable) => "clipboard has no text"
+		PasteRefused(TooLarge) => "clipboard holds too much text to paste"
+		PasteRefused(Busy) => "host was busy -- press Ctrl+V again"
+		ExitKeyRefused(code) => "exit key ${code.to_str()} is invalid"
+		MinimumRefused(InvalidMinimumSize(_)) => "window minimum is invalid"
+		MinimumRefused(NotSupported) => "window minimum is unavailable"
+	}
+
+## Repeated pastes append the text in order.
+expect apply_paste(apply_paste("", Ok("first")).typed, Ok(" second")) == { typed: "first second", clipboard_status: Pasted }
+
+## An empty or non-text clipboard keeps the current buffer.
+expect apply_paste("kept", Err(Unavailable)) == { typed: "kept", clipboard_status: PasteRefused(Unavailable) }
+
+## Clipboard size refusal is distinct from no usable clipboard content.
+expect describe_feedback(PasteRefused(TooLarge)) == "clipboard holds too much text to paste"
 
 ## The shared surface palette. Every panel, label and indicator in the
 ## inspector reads from this one record, so the whole window keeps one theme.
@@ -450,8 +560,8 @@ render! = |model, frame| {
 	line!(frame, font, { x: 250, y: 510, text: cursor_help_locking, color: theme.muted })
 	line!(frame, font, { x: 30, y: 536, text: clipboard_help, color: theme.muted })
 	line!(frame, font, { x: 30, y: 560, text: window_help, color: theme.muted })
-	line!(frame, font, { x: 30, y: 586, text: Str.concat("Buffer: ", model.typed), color: theme.ink })
-	line!(frame, font, { x: 30, y: 610, text: model.clipboard_status, color: theme.muted })
+	line!(frame, font, { x: 30, y: 586, text: "Buffer: ${model.typed}", color: theme.ink })
+	line!(frame, font, { x: 30, y: 610, text: describe_feedback(model.clipboard_status), color: theme.muted })
 	frame.rounded_rectangle!({ x: 30, y: 632, width: 22, height: 22, radius: 6, segments: 6, style: Draw.filled_and_outlined({ fill: eyedropper_swatch(model.picked), outline: theme.edge, thickness: 1 }) })
 	line!(frame, font, { x: 62, y: 634, text: eyedropper_label(model.picked), color: theme.muted })
 

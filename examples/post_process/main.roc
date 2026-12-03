@@ -80,9 +80,9 @@ render! = |model, frame| {
 				|blend_frame| {
 					# Three lobes on a shared orbit. Additive blending is what
 					# turns their overlaps into the bright core in the middle.
-					lobe!(blend_frame, center, model.seconds, 0, Color.from_hex_rgb(0x2f6bff))
-					lobe!(blend_frame, center, model.seconds, 2.0943952, Color.from_hex_rgb(0xff3366))
-					lobe!(blend_frame, center, model.seconds, 4.1887903, Color.from_hex_rgb(0x18d69b))
+					lobe!(blend_frame, { center, seconds: model.seconds, phase: 0, color: Color.from_hex_rgb(0x2f6bff) })
+					lobe!(blend_frame, { center, seconds: model.seconds, phase: 2.0943952, color: Color.from_hex_rgb(0xff3366) })
+					lobe!(blend_frame, { center, seconds: model.seconds, phase: 4.1887903, color: Color.from_hex_rgb(0x18d69b) })
 					Ok({})
 				},
 			)?
@@ -115,8 +115,8 @@ render! = |model, frame| {
 
 ## One orbiting lobe, drawn as a soft radial gradient so the additive overlaps
 ## fall off smoothly instead of banding at a hard circle edge.
-lobe! : Draw.Frame, Math.Vec2, F32, F32, Color.Rgba => {}
-lobe! = |frame, center, seconds, phase, color| {
+lobe! : Draw.Frame, { center : Math.Vec2, seconds : F32, phase : F32, color : Color.Rgba } => {}
+lobe! = |frame, { center, seconds, phase, color }| {
 	angle = seconds * 0.7 + phase
 	pos = { x: center.x + 110 * F32.cos(angle), y: center.y + 70 * F32.sin(angle * 1.3) }
 	frame.circle_gradient!({ center: pos, radius: 150, color_inner: Color.with_alpha(color, 170), color_outer: Color.with_alpha(color, 0) })

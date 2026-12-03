@@ -9,6 +9,7 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 import rr.App
 import rr.Capture
 import rr.Color
+import rr.Devices
 import rr.Draw
 import rr.Math
 import rr.Task
@@ -27,25 +28,38 @@ Model : {
 	## part of the postcard.
 	chrome : { help : Text.Prepared, idle : Text.Prepared, saving : Text.Prepared, saved : Text.Prepared, failed : Text.Prepared },
 	poster : Draw.RenderTexture,
-	theme : U64,
+	theme : Colourway,
 	sun : Math.Vec2,
-	status : Text.Prepared,
-	demo : Bool,
+	status : ExportStatus,
+	mode : Mode,
 }
 
 Msg : [PostcardExported(Try({}, Capture.TextureExportError))]
+
+Colourway := [Dawn, Twilight, Ocean].{
+	is_eq : _
+}
+
+ExportStatus := [Idle, Saving, Saved, SaveFailed(Capture.TextureExportError)].{
+	is_eq : _
+}
+
+Mode := [Interactive, RecordingDemo].{
+	is_eq : _
+}
 
 program = { init!, update!, render! }
 
 ## The window, and the poster it is a view of. Everything drawn into the poster
 ## is in poster coordinates, so the two only meet where the target is blitted.
-window_width = 720.F32
+window_size : App.Dimensions
+window_size = { width: 720, height: 480 }
 
-window_height = 480.F32
+poster_scale : I32
+poster_scale = 2
 
-poster_width = 1440.F32
-
-poster_height = 960.F32
+poster_size : App.Dimensions
+poster_size = { width: window_size.width * poster_scale, height: window_size.height * poster_scale }
 
 ## Recording mode. `--record-demo` hides the window, moves the sun and the
 ## colourway along `demo_sun` and `demo_theme` instead of following the mouse
@@ -71,7 +85,7 @@ postcard_config = |args| {
 	base =
 		{
 			title: "RocRay Postcard Studio",
-			size: { width: 720, height: 480 },
+			size: window_size,
 			frame_pacing: Capped(120),
 		}
 	if (List.contains(args, record_demo_flag)) {
@@ -82,8 +96,8 @@ postcard_config = |args| {
 }
 
 ## The demo's colourway on a given cycle: each of the three in turn.
-demo_theme : U64 -> U64
-demo_theme = |cycle| if (cycle < 42) 0 else if (cycle < 84) 1 else 2
+demo_theme : U64 -> Colourway
+demo_theme = |cycle| if (cycle < 42) Dawn else if (cycle < 84) Twilight else Ocean
 
 ## The demo's sun on a given cycle: an arc across the sky, dipping in the
 ## middle, repeated every `demo_frames` cycles.
@@ -99,13 +113,15 @@ init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, Re
 init! = App.init_for_args(
 	postcard_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
+		mode = if io.read_args!().contains(record_demo_flag) {
 			io.capture().start!(demo_recording)?
+			RecordingDemo
+		} else {
+			Interactive
 		}
 
 		font = Draw.read_builtin_font!()
-		idle = Text.Run.{ content: "Ready to export 1440x960", font, size: 14 }.prepare!()?
+		idle = Text.Run.{ content: "Ready to export ${poster_size.width.to_str()}x${poster_size.height.to_str()}", font, size: 14 }.prepare!()?
 		Ok({
 			card: {
 				title: Text.Run.{ content: "POSTCARD STUDIO", font, size: 68 }.prepare!()?,
@@ -118,11 +134,11 @@ init! = App.init_for_args(
 				saved: Text.Run.{ content: "Saved postcards/sunrise.png", font, size: 14 }.prepare!()?,
 				failed: Text.Run.{ content: "Export failed", font, size: 14 }.prepare!()?,
 			},
-			poster: Draw.RenderTexture.load!({ width: 1440, height: 960 })?,
-			theme: 0,
+			poster: Draw.RenderTexture.load!(poster_size)?,
+			theme: Dawn,
 			sun: { x: 520, y: 170 },
-			status: idle,
-			demo,
+			status: Idle,
+			mode,
 		})
 	},
 )
@@ -130,52 +146,60 @@ init! = App.init_for_args(
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, io| {
 	devices = input.devices
-	chrome = model.chrome
-	resolved = List.fold(
-		input.messages,
-		model,
-		|current, message|
-			match message {
-				PostcardExported(Ok(_)) => { ..current, status: chrome.saved }
-				PostcardExported(Err(_)) => { ..current, status: chrome.failed }
-			},
-	)
-
+	resolved_status = input.messages.fold(model.status, resolve_export)
 	cycle = input.time.cycle_count
-	theme =
-		if (resolved.demo) demo_theme(cycle)
-		else if (devices.is_key_pressed(Key1)) 0
-		else if (devices.is_key_pressed(Key2)) 1
-		else if (devices.is_key_pressed(Key3)) 2
-		else resolved.theme
+	theme = if (model.mode == RecordingDemo) demo_theme(cycle) else key_theme(model.theme, devices)
 
 	save = devices.is_key_pressed(KeyS)
-	sun = if (resolved.demo) demo_sun(cycle) else Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
+	sun = if (model.mode == RecordingDemo) demo_sun(cycle) else Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
 	next = {
-		..resolved,
+		..model,
 		theme,
 		sun,
-		status: if (save) chrome.saving else resolved.status,
+		status: if (save) Saving else resolved_status,
 	}
 
 	if save {
 		Task.spawn!(input, || PostcardExported(io.capture().screenshot_texture!(next.poster, "sunrise.png")))
 	}
 
-	if resolved.demo {
+	if model.mode == RecordingDemo {
 		input.capture.exit_when_finished()?
 	}
 	Ok(next)
 }
 
+key_theme : Colourway, Devices.Snapshot -> Colourway
+key_theme = |current, devices|
+	if (devices.is_key_pressed(Key1)) Dawn
+	else if (devices.is_key_pressed(Key2)) Twilight
+	else if (devices.is_key_pressed(Key3)) Ocean
+	else current
+
+resolve_export : ExportStatus, Msg -> ExportStatus
+resolve_export = |_current, message|
+	match message {
+		PostcardExported(Ok(_)) => Saved
+		PostcardExported(Err(error)) => SaveFailed(error)
+	}
+
+export_label : Model -> Text.Prepared
+export_label = |model|
+	match model.status {
+		Idle => model.chrome.idle
+		Saving => model.chrome.saving
+		Saved => model.chrome.saved
+		SaveFailed(_) => model.chrome.failed
+	}
+
 ## The five colours needed to render one postcard colourway.
 Palette := { sky_top : Color.Rgba, sky_bottom : Color.Rgba, sun : Color.Rgba, sea : Color.Rgba, ink : Color.Rgba }.{
-	for_theme : U64 -> Palette
+	for_theme : Colourway -> Palette
 	for_theme = |theme|
 		match theme {
-			0 => { sky_top: Color.from_hex_rgb(0x23395d), sky_bottom: Color.from_hex_rgb(0xf4a261), sun: Color.from_hex_rgb(0xffd166), sea: Color.from_hex_rgb(0x1d5b79), ink: Color.from_hex_rgb(0xfff4dd) }
-			1 => { sky_top: Color.from_hex_rgb(0x512b58), sky_bottom: Color.from_hex_rgb(0xe07a5f), sun: Color.from_hex_rgb(0xf2cc8f), sea: Color.from_hex_rgb(0x3d405b), ink: Color.white }
-			_ => { sky_top: Color.from_hex_rgb(0x0b525b), sky_bottom: Color.from_hex_rgb(0x56cfe1), sun: Color.from_hex_rgb(0xffe66d), sea: Color.from_hex_rgb(0x144552), ink: Color.from_hex_rgb(0xf7fff7) }
+			Dawn => { sky_top: Color.from_hex_rgb(0x23395d), sky_bottom: Color.from_hex_rgb(0xf4a261), sun: Color.from_hex_rgb(0xffd166), sea: Color.from_hex_rgb(0x1d5b79), ink: Color.from_hex_rgb(0xfff4dd) }
+			Twilight => { sky_top: Color.from_hex_rgb(0x512b58), sky_bottom: Color.from_hex_rgb(0xe07a5f), sun: Color.from_hex_rgb(0xf2cc8f), sea: Color.from_hex_rgb(0x3d405b), ink: Color.white }
+			Ocean => { sky_top: Color.from_hex_rgb(0x0b525b), sky_bottom: Color.from_hex_rgb(0x56cfe1), sun: Color.from_hex_rgb(0xffe66d), sea: Color.from_hex_rgb(0x144552), ink: Color.from_hex_rgb(0xf7fff7) }
 		}
 }
 
@@ -183,6 +207,12 @@ render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit, ScopeUnavailable]
 render! = |model, frame| {
 	colors = Palette.for_theme(model.theme)
 	card = model.card
+	window_width = window_size.width.to_f32()
+	window_height = window_size.height.to_f32()
+	poster_width = poster_size.width.to_f32()
+	poster_height = poster_size.height.to_f32()
+	scale = poster_scale.to_f32()
+	waterline = 680
 
 	# Everything the postcard is made of, drawn at the size it is exported at.
 	# The mouse arrives in window coordinates, so it is the one value that has
@@ -190,9 +220,9 @@ render! = |model, frame| {
 	frame.with_render_texture!(
 		model.poster,
 		|poster| {
-			poster.rectangle_gradient_v!({ x: 0, y: 0, width: poster_width, height: 680, color_top: colors.sky_top, color_bottom: colors.sky_bottom })
-			poster.circle_gradient!({ center: { x: model.sun.x * 2, y: model.sun.y * 2 }, radius: 156, color_inner: colors.sun, color_outer: Color.with_alpha(colors.sun, 0) })
-			poster.rectangle!({ x: 0, y: 680, width: poster_width, height: poster_height - 680, style: Draw.filled(colors.sea) })
+			poster.rectangle_gradient_v!({ x: 0, y: 0, width: poster_width, height: waterline, color_top: colors.sky_top, color_bottom: colors.sky_bottom })
+			poster.circle_gradient!({ center: { x: model.sun.x * scale, y: model.sun.y * scale }, radius: 156, color_inner: colors.sun, color_outer: Color.with_alpha(colors.sun, 0) })
+			poster.rectangle!({ x: 0, y: waterline, width: poster_width, height: poster_height - waterline, style: Draw.filled(colors.sea) })
 
 			# A few repeated strokes suggest moving water without needing an
 			# image asset.
@@ -219,11 +249,25 @@ render! = |model, frame| {
 
 	chrome = model.chrome
 	chrome.help.draw!(frame, { position: { x: 24, y: window_height - 23 }, color: Color.with_alpha(colors.ink, 170), align: { vertical: Middle, horizontal: Left } })
-	model.status.draw!(frame, { position: { x: 696, y: window_height - 23 }, color: colors.ink, align: { vertical: Middle, horizontal: Right } })
+	export_label(model).draw!(frame, { position: { x: window_width - 24, y: window_height - 23 }, color: colors.ink, align: { vertical: Middle, horizontal: Right } })
 
 	Ok({})
 }
 
-## The demo shows every colourway, and its sun starts low on the left.
-expect demo_theme(0) == 0 and demo_theme(60) == 1 and demo_theme(120) == 2
-expect demo_sun(0).x == 110
+## The demo shows every colourway in order.
+expect [0, 60, 120].map(demo_theme) == [Dawn, Twilight, Ocean]
+
+## The demo sun starts low on the left.
+expect demo_sun(0) == { x: 110, y: 235 }
+
+## The second colourway key chooses twilight.
+expect key_theme(Dawn, Devices.none.with_key_pressed(Key2)) == Twilight
+
+## With no colourway key the current choice stays selected.
+expect key_theme(Ocean, Devices.none) == Ocean
+
+## The task's write failure reaches the model intact.
+expect resolve_export(Saving, PostcardExported(Err(WriteFailed))) == SaveFailed(WriteFailed)
+
+## A completed export changes the status to saved.
+expect resolve_export(Saving, PostcardExported(Ok({}))) == Saved

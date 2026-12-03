@@ -80,19 +80,36 @@ init! = App.init(
 ## the devices and the clock, not asked for with an effect.
 Msg : []
 
+PlotProgress : { elapsed : F32, frames : U64 }
+
+## Use the host progress sample. A headless run reports Idle and keeps running.
+advance_plot : PlotProgress, { capture : Capture.Status, dt : F32 } -> Try(PlotProgress, [Exit(I64)])
+advance_plot = |plot, { capture, dt }| {
+	capture.exit_when_finished()?
+	frames = match capture {
+		Active(progress) => progress.frames
+		_ => plot.frames
+	}
+	Ok({ elapsed: plot.elapsed + dt, frames })
+}
+
+## An idle host cycle still advances the plot.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Idle, dt: 0.5 }) == Ok({ elapsed: 1.5, frames: 0 })
+
+## An active recording uses the recorded frame count.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Active({ frames: 3, dropped: 0 }), dt: 0.5 })
+	== Ok({ elapsed: 1.5, frames: 3 })
+
+## A finalized recording exits successfully.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Finished({ frames: 3, bytes: 8 }), dt: 0.5 }) == Err(Exit(0))
+
+## A failed encoder exits with a failure status.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Failed({ frames: 0, reason: WriteFailed }), dt: 0.5 }) == Err(Exit(1))
+
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	# The host finalizes the file itself once the recording reaches its frame
-	# cap, and says so with `Finished`. Match on that rather than on `Idle`:
-	# `Idle` is also what a run with no recording at all looks like -- a
-	# headless run is exactly that -- so treating it as done would exit on the
-	# first cycle having captured nothing and call it a success.
-	match input.capture {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		Idle => Ok({ ..model, elapsed: model.elapsed + input.time.elapsed_seconds })
-		Active(progress) => Ok({ ..model, elapsed: model.elapsed + input.time.elapsed_seconds, frames: progress.frames })
-	}
+	next = advance_plot({ elapsed: model.elapsed, frames: model.frames }, { capture: input.capture, dt: input.time.elapsed_seconds })?
+	Ok({ ..model, elapsed: next.elapsed, frames: next.frames })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -108,25 +125,25 @@ render! = |model, frame| {
 	frame.circle!({ center: { x: 38, y: 66 }, radius: pulse, style: Draw.filled(rec) })
 	model.status.draw!(frame, { position: { x: 52, y: 58 }, color: muted })
 
-	draw_progress!(frame, { x: size.width - 232, y: 34, width: 200 }, model.frames)
-	draw_bars!(frame, model.elapsed, size)
+	draw_progress!(frame, { x: size.width - 232, y: 34, width: 200, frames: model.frames })
+	draw_bars!(frame, { elapsed: model.elapsed, size })
 	Ok({})
 }
 
 ## How much of the recording is written, as a bar and a count. `frames` comes
 ## from `input.capture`, so this is the host's number rather than a guess.
-draw_progress! : Draw.Frame, { x : F32, y : F32, width : F32 }, U64 => {}
-draw_progress! = |frame, at, frames| {
-	share = F32.min(U64.to_f32(frames) / U64.to_f32(recorded_frames), 1)
-	frame.text_at!({ position: { x: at.x, y: at.y }, text: "${U64.to_str(frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
+draw_progress! : Draw.Frame, { x : F32, y : F32, width : F32, frames : U64 } => {}
+draw_progress! = |frame, at| {
+	share = F32.min(U64.to_f32(at.frames) / U64.to_f32(recorded_frames), 1)
+	frame.text_at!({ position: { x: at.x, y: at.y }, text: "${U64.to_str(at.frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
 	frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width, height: 6, radius: 0.5, segments: 6, style: Draw.filled(track) })
 	if share > 0 {
 		frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width * share, height: 6, radius: 0.5, segments: 6, style: Draw.filled(rec) })
 	}
 }
 
-draw_bars! : Draw.Frame, F32, Math.Size => {}
-draw_bars! = |frame, elapsed, size| {
+draw_bars! : Draw.Frame, { elapsed : F32, size : Math.Size } => {}
+draw_bars! = |frame, { elapsed, size }| {
 	baseline = size.height - 44
 
 	# Four gridlines behind the bars, so the wave has something to be measured

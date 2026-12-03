@@ -9,6 +9,8 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 import rr.App
 import rr.Color
 import rr.Draw
+import rr.Devices
+import rr.Mouse
 import rr.Text
 import rr.Math
 
@@ -22,7 +24,7 @@ Model : {
 	## How wide the title is drawn, measured once so `render!` can underline it.
 	title_width : F32,
 	pointer : { x : F32, y : F32 },
-	accent_on : Bool,
+	accent : Accent,
 
 	## Seconds since launch, folded in from `input.time`. `render!` gets no
 	## input, so anything that moves has to be read off the model like this.
@@ -34,6 +36,18 @@ Model : {
 title_text = "Roc :heart: Raylib"
 
 title_size = 38.F32
+
+Accent : [Resting, Pressed]
+
+accent_for : Mouse.Snapshot -> Accent
+accent_for = |mouse| if mouse.is_button_down(Left) {
+	Pressed
+} else {
+	Resting
+}
+
+## The inactive mouse uses the resting accent.
+expect accent_for(Devices.none.mouse) == Resting
 
 program = { init!, update!, render! }
 
@@ -53,7 +67,7 @@ init! = App.init(
 			help: Text.Run.{ content: "Move the pointer  -  hold to turn red  -  Escape quits", font, size: 18 }.prepare!()?,
 			title_width: font.measure({ text: title_text, size: title_size, spacing: Text.default_spacing }).width,
 			pointer: { x: 400, y: 300 },
-			accent_on: Bool.False,
+			accent: Resting,
 			elapsed: 0,
 		})
 	},
@@ -70,7 +84,7 @@ update! = |model, input, _io| {
 	Ok({
 		..model,
 		pointer: devices.mouse.position(),
-		accent_on: devices.mouse.is_button_down(Left),
+		accent: accent_for(devices.mouse),
 		elapsed: model.elapsed + input.time.elapsed_seconds,
 	})
 }
@@ -83,7 +97,10 @@ render! = |model, frame| {
 	center_x = size.width * 0.5
 	panel = { x: center_x - 280, y: size.height * 0.5 - 150, width: 560, height: 300 }
 
-	accent = if (model.accent_on) Color.from_hex_rgb(0xf94144) else Color.from_hex_rgb(0x2f80ed)
+	accent = match model.accent {
+		Resting => Color.from_hex_rgb(0x2f80ed)
+		Pressed => Color.from_hex_rgb(0xf94144)
+	}
 	# One slow sine drives every moving part, so the scene breathes together.
 	pulse = 0.5 + 0.5 * F32.sin(model.elapsed * 1.6)
 

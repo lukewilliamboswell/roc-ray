@@ -36,10 +36,11 @@ Model : {
 	palette : U64,
 	last_cell : PaintState,
 	mouse : Math.Vec2,
-	demo : Bool,
-	demo_frame : U64,
+	mode : Mode,
 	ui : { title : Text.Prepared, help : Text.Prepared, palette : Text.Prepared },
 }
+
+Mode : [Interactive, RecordingDemo({ frame : U64 })]
 
 program = { init!, update!, render! }
 
@@ -120,9 +121,11 @@ init! : App.Init(Model, [AlreadyRecording, DurationOutOfRange(Audio.DurationErro
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
+		mode = if io.read_args!().contains(record_demo_flag) {
 			io.capture().start!(demo_recording)?
+			RecordingDemo({ frame: 0 })
+		} else {
+			Interactive
 		}
 
 		font = Draw.read_builtin_font!()
@@ -139,8 +142,7 @@ init! = App.init_for_args(
 			palette: 1,
 			last_cell: Idle,
 			mouse: { x: 0, y: 0 },
-			demo,
-			demo_frame: 0,
+			mode,
 			ui: {
 				title: Text.Run.{ content: "Pixel Workshop", font, size: 26 }.prepare!()?,
 				help: Text.Run.{ content: "Drag to paint  |  1-4 pick a colour  |  C restores the design  |  ESC quits", font, size: 14 }.prepare!()?,
@@ -284,8 +286,8 @@ theme = {
 swatch_bounds : U64 -> Math.Rect
 swatch_bounds = |index| Math.rect(610, 180 + U64.to_f32(index) * 70, 118, 50)
 
-draw_swatch! : Draw.Frame, Text.Font, U64, U64, Math.Vec2 => {}
-draw_swatch! = |frame, font, index, selected, mouse| {
+draw_swatch! : Draw.Frame, { font : Text.Font, index : U64, selected : U64, mouse : Math.Vec2 } => {}
+draw_swatch! = |frame, { font, index, selected, mouse }| {
 	bounds = swatch_bounds(index)
 	chosen = index == selected
 	hovered = bounds.contains(mouse)
@@ -316,7 +318,7 @@ perform_edit! = |texture, edit| {
 		}
 	match result {
 		Ok({}) => {}
-		Err(_) => crash "generated_assets: a texture upload did not fit its texture"
+		Err(error) => crash "generated_assets.perform_edit!: the editor could not upload pixels to its mutable texture (${Str.inspect(error)})"
 	}
 }
 
@@ -324,7 +326,10 @@ Msg : []
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	devices = if (model.demo) demo_input(model.demo_frame) else input.devices
+	devices = match model.mode {
+		Interactive => input.devices
+		RecordingDemo({ frame }) => demo_input(frame)
+	}
 
 	next = update_editor(model, devices)
 	for edit in next.edits {
@@ -333,17 +338,22 @@ update! = |model, input, _io| {
 
 	mouse = Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
 	# Headless runs have no native cursor.
-	Mouse.set_cursor!(
-		match cell_at(mouse) {
-			Ok(_) => Crosshair
-			Err(_) => Arrow
-		},
-	) ?? {}
-
-	if model.demo {
-		input.capture.exit_when_finished()?
+	cursor = match cell_at(mouse) {
+		Ok(_) => Crosshair
+		Err(Outside) => Arrow
 	}
-	Ok({ ..next.model, mouse, demo_frame: model.demo_frame + 1 })
+	match Mouse.set_cursor!(cursor) {
+		Ok({}) | Err(NotSupported) => {}
+	}
+
+	mode = match model.mode {
+		Interactive => Interactive
+		RecordingDemo({ frame }) => {
+			input.capture.exit_when_finished()?
+			RecordingDemo({ frame: frame + 1 })
+		}
+	}
+	Ok({ ..next.model, mouse, mode })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -371,10 +381,10 @@ render! = |model, frame| {
 
 	frame.rounded_rectangle!({ x: 594, y: 108, width: 150, height: 348, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
 	ui.palette.draw!(frame, { position: { x: 610, y: 126 }, color: theme.ink })
-	draw_swatch!(frame, model.font, 0, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 1, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 2, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 3, model.palette, model.mouse)
+	draw_swatch!(frame, { font: model.font, index: 0, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 1, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 2, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 3, selected: model.palette, mouse: model.mouse })
 	ui.help.draw!(frame, { position: { x: canvas_x, y: 562 }, color: theme.faint })
 
 	Ok({})
@@ -382,13 +392,23 @@ render! = |model, frame| {
 
 ## Every swatch stays inside the palette panel, which is what makes the hover
 ## test against the same rectangle honest.
-expect swatch_bounds(0).x >= 594 and swatch_bounds(3).y + swatch_bounds(3).height <= 456
+expect {
+	report = { within_left: swatch_bounds(0).x >= 594, within_bottom: swatch_bounds(3).bottom() <= 456 }
+	report == { within_left: Bool.True, within_bottom: Bool.True }
+}
 
+## Key 3 selects the third paint color.
 expect palette_from_input(0, Devices.none.with_key_pressed(Key3)) == 2
+
+## Without a key press the brush keeps its color.
 expect palette_from_input(2, Devices.none) == 2
 
 ## The canvas maps the pointer to a cell index; anything off it is `Outside`,
 ## which is also what switches the cursor back to an arrow.
 expect cell_at({ x: canvas_x + cell_size * 1.5, y: canvas_y + cell_size * 2.5 }) == Ok(2 * grid_side + 1)
+
+## A point left of the canvas cannot paint.
 expect cell_at({ x: canvas_x - 1, y: canvas_y }) == Err(Outside)
+
+## The right border is outside the last paint cell.
 expect cell_at({ x: canvas_x + canvas_size, y: canvas_y }) == Err(Outside)

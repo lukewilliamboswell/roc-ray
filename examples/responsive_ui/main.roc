@@ -77,7 +77,11 @@ Model : {
 	simulation_nanos : U64,
 	monitors : List(Window.Monitor),
 	monitor_choice : U64,
-	demo : Bool,
+	mode : Mode,
+}
+
+Mode := [Interactive, RecordingDemo].{
+	is_eq : _
 }
 
 program = { init!, update!, render! }
@@ -132,9 +136,11 @@ init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, Re
 init! = App.init_for_args(
 	responsive_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
+		mode = if io.read_args!().contains(record_demo_flag) {
 			io.capture().start!(demo_recording)?
+			RecordingDemo
+		} else {
+			Interactive
 		}
 
 		font = Draw.read_builtin_font!()
@@ -156,7 +162,7 @@ init! = App.init_for_args(
 			simulation_nanos: 0,
 			monitors: Window.list_monitors!(),
 			monitor_choice: 0,
-			demo,
+			mode,
 		})
 	},
 )
@@ -194,8 +200,8 @@ monitor_line = |monitors, choice|
 			Str.join_with(
 				[
 					monitor.name,
-					Str.join_with([I32.to_str(monitor.size.width), I32.to_str(monitor.size.height)], " x "),
-					Str.concat(I32.to_str(monitor.refresh_hz), " Hz"),
+					"${monitor.size.width.to_str()} x ${monitor.size.height.to_str()}",
+					"${monitor.refresh_hz.to_str()} Hz",
 				],
 				"  |  ",
 			)
@@ -206,17 +212,11 @@ monitor_line = |monitors, choice|
 ## The framebuffer the logical size is drawn into, which is the resolution a
 ## `Capture` of this window records at.
 framebuffer_line : Math.Size, { x : F32, y : F32 } -> Str
-framebuffer_line = |screen, scale|
-	Str.concat(
-		Str.join_with(
-			[
-				I32.to_str(F32.to_i32_wrap(screen.width * scale.x)),
-				I32.to_str(F32.to_i32_wrap(screen.height * scale.y)),
-			],
-			" x ",
-		),
-		" framebuffer pixels",
-	)
+framebuffer_line = |screen, scale| {
+	width = F32.to_i32_wrap(screen.width * scale.x)
+	height = F32.to_i32_wrap(screen.height * scale.y)
+	"${width.to_str()} x ${height.to_str()} framebuffer pixels"
+}
 
 ## The shared surface palette for this screen: one dark ground, one panel
 ## fill, one edge, and two accents.
@@ -236,8 +236,8 @@ theme = {
 ## A nav row in one of three states: selected, hovered, or resting. The lit
 ## bar down the left edge is what makes the selected row readable at a glance
 ## without shouting over the panel it sits in.
-draw_menu_item! : Draw.Frame, Math.Rect, Text.Prepared, Bool, Bool => {}
-draw_menu_item! = |frame, bounds, label, selected, hovered| {
+draw_menu_item! : Draw.Frame, { bounds : Math.Rect, label : Text.Prepared, selected : Bool, hovered : Bool } => {}
+draw_menu_item! = |frame, { bounds, label, selected, hovered }| {
 	fill = if (selected) theme.accent_soft else if (hovered) theme.panel_high else Color.from_hex_rgb(0x141d2f)
 	outline = if (selected) theme.accent else if (hovered) theme.edge else Color.with_alpha(theme.edge, 140)
 	frame.rounded_rectangle!({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, radius: 10, segments: 8, style: Draw.filled_and_outlined({ fill: fill, outline: outline, thickness: if (selected) 2 else 1 }) })
@@ -247,14 +247,16 @@ draw_menu_item! = |frame, bounds, label, selected, hovered| {
 	label.draw!(frame, { position: { x: bounds.x + 22, y: bounds.y + bounds.height * 0.5 }, color: if (selected) theme.ink else theme.muted, align: { vertical: Middle, horizontal: Left } })
 }
 
-draw_key! : Draw.Frame, Text.Font, F32, F32, Str => {}
-draw_key! = |frame, font, x, y, label| {
+draw_key! : Draw.Frame, { font : Text.Font, x : F32, y : F32, label : Str } => {}
+draw_key! = |frame, { font, x, y, label }| {
 	frame.rounded_rectangle!({ x, y, width: 68, height: 44, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel_high, outline: theme.edge, thickness: 2 }) })
 	Text.Run.{ content: label, font, size: 18 }.draw!(frame, { position: { x: x + 34, y: y + 22 }, color: theme.ink, align: { vertical: Middle, horizontal: Center } })
 }
 
-draw_preview! : Draw.Frame, Math.Rect, Selection, UiCopy, Math.Size, Model => {}
-draw_preview! = |frame, bounds, selection, ui, screen, model| {
+draw_preview! : Draw.Frame, { bounds : Math.Rect, screen : Math.Size, model : Model } => {}
+draw_preview! = |frame, { bounds, screen, model }| {
+	selection = model.selection
+	ui = model.ui
 	simulation_nanos = model.simulation_nanos
 	frame.rectangle_gradient_v!({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, color_top: Color.from_hex_rgb(0x182540), color_bottom: Color.from_hex_rgb(0x0f1728) })
 
@@ -269,7 +271,7 @@ draw_preview! = |frame, bounds, selection, ui, screen, model| {
 
 	match selection {
 		Display => {
-			size_text = Str.concat(I32.to_str(F32.to_i32_wrap(screen.width)), Str.concat(" x ", I32.to_str(F32.to_i32_wrap(screen.height))))
+			size_text = "${F32.to_i32_wrap(screen.width).to_str()} x ${F32.to_i32_wrap(screen.height).to_str()}"
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 72 }, text: size_text, size: 20, color: theme.accent })
 			# Asked for here rather than remembered: the scale belongs to the
 			# surface being drawn to, and reading it mid-frame is free.
@@ -291,9 +293,9 @@ draw_preview! = |frame, bounds, selection, ui, screen, model| {
 		}
 		Controls => {
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 76 }, text: "Move", size: 18, color: theme.muted })
-			draw_key!(frame, ui.font, bounds.x + 28, bounds.y + 112, "WASD")
+			draw_key!(frame, { font: ui.font, x: bounds.x + 28, y: bounds.y + 112, label: "WASD" })
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 182 }, text: "Command", size: 18, color: theme.muted })
-			draw_key!(frame, ui.font, bounds.x + 28, bounds.y + 218, "SPACE")
+			draw_key!(frame, { font: ui.font, x: bounds.x + 28, y: bounds.y + 218, label: "SPACE" })
 		}
 	}
 }
@@ -344,7 +346,7 @@ Msg : []
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	devices = if (model.demo) demo_input(input.devices, input.time.cycle_count) else input.devices
+	devices = if (model.mode == RecordingDemo) demo_input(input.devices, input.time.cycle_count) else input.devices
 
 	# Layout follows the window, pointing follows the mouse, and the preview
 	# animates on the clock -- three separate observations off one input.
@@ -354,7 +356,15 @@ update! = |model, input, _io| {
 	hover_audio = view.audio_bounds.contains(mouse)
 	hover_controls = view.controls_bounds.contains(mouse)
 	# Headless runs have no native cursor.
-	Mouse.set_cursor!(if (hover_display or hover_audio or hover_controls) PointingHand else Arrow) ?? {}
+	match Mouse.set_cursor!(
+		if hover_display or hover_audio or hover_controls {
+			PointingHand
+		} else {
+			Arrow
+		},
+	) {
+		Ok({}) | Err(NotSupported) => {}
+	}
 
 	from_keyboard = model.selection.from_keyboard(devices)
 	selection = if devices.mouse.is_button_pressed(Left) and hover_display {
@@ -371,7 +381,7 @@ update! = |model, input, _io| {
 	# on the answer rather than every cycle.
 	display = if (devices.is_key_pressed(KeyM)) next_monitor!(model) else { monitors: model.monitors, choice: model.monitor_choice }
 
-	if model.demo {
+	if model.mode == RecordingDemo {
 		input.capture.exit_when_finished()?
 	}
 	Ok({ ..model, selection, mouse, simulation_nanos: input.time.simulation_nanos, monitors: display.monitors, monitor_choice: display.choice })
@@ -395,13 +405,13 @@ render! = |model, frame| {
 	# A hairline under the header, drawn to the live width so it follows a resize.
 	frame.rectangle!({ x: view.margin, y: 96, width: screen.width - view.margin * 2, height: 1, style: Draw.filled(theme.edge) })
 	frame.rounded_rectangle!({ x: view.nav.x, y: view.nav.y, width: view.nav.width, height: view.nav.height, radius: 14, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
-	draw_menu_item!(frame, view.display_bounds, ui.display, model.selection == Display, hover_display)
-	draw_menu_item!(frame, view.audio_bounds, ui.audio, model.selection == AudioSettings, hover_audio)
-	draw_menu_item!(frame, view.controls_bounds, ui.controls, model.selection == Controls, hover_controls)
+	draw_menu_item!(frame, { bounds: view.display_bounds, label: ui.display, selected: model.selection == Display, hovered: hover_display })
+	draw_menu_item!(frame, { bounds: view.audio_bounds, label: ui.audio, selected: model.selection == AudioSettings, hovered: hover_audio })
+	draw_menu_item!(frame, { bounds: view.controls_bounds, label: ui.controls, selected: model.selection == Controls, hovered: hover_controls })
 	frame.with_scissor!(
 		view.preview,
 		|clipped_frame| {
-			draw_preview!(clipped_frame, view.preview, model.selection, ui, screen, model)
+			draw_preview!(clipped_frame, { bounds: view.preview, screen, model })
 			Ok({})
 		},
 	)?

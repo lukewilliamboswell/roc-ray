@@ -38,7 +38,7 @@ Model : {
 
 ## The latest screenshot result. `NoCapture` remains until the task returns a
 ## message, because saving may finish several cycles later.
-Outcome := [NoCapture, Saved, SaveFailed, Refused].{
+Outcome := [NoCapture, Saved, SaveFailed(Capture.ScreenshotError), Refused(Capture.ScreenshotError), UnexpectedSave].{
 	is_eq : _
 }
 
@@ -114,32 +114,37 @@ apply_messages = |outcome, messages| List.fold(messages, outcome, apply_message)
 apply_message : Outcome, Msg -> Outcome
 apply_message = |_outcome, message|
 	match message {
-		EscapingScreenshotFinished(Err(PathInvalid)) | EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused
-		EscapingScreenshotFinished(_) => SaveFailed
+		EscapingScreenshotFinished(Err(PathInvalid)) => Refused(PathInvalid)
+		EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused(PathEscapesOutputDir)
+		EscapingScreenshotFinished(Err(error)) => SaveFailed(error)
+		EscapingScreenshotFinished(Ok(_)) => UnexpectedSave
 		SavedScreenshotFinished(Ok(_)) => Saved
-		SavedScreenshotFinished(Err(_)) => SaveFailed
+		SavedScreenshotFinished(Err(error)) => SaveFailed(error)
 	}
 
 ## The refusal is its own outcome: the path was rejected before
 ## anything was written, which is not the same as a write that failed.
 ## A rejected relative path is reported by its own task.
-expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathInvalid))) == Refused
+expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathInvalid))) == Refused(PathInvalid)
 
 ## An ordinary write failure is shown separately.
-expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed
+expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed(WriteFailed)
+
+## An unexpected escape success stays distinct from an actual write failure.
+expect apply_message(NoCapture, EscapingScreenshotFinished(Ok({}))) == UnexpectedSave
 
 ## The normal screenshot task can complete successfully.
 expect apply_message(NoCapture, SavedScreenshotFinished(Ok({}))) == Saved
 
 ## The normal screenshot task reports write failures.
-expect apply_message(NoCapture, SavedScreenshotFinished(Err(WriteFailed))) == SaveFailed
+expect apply_message(NoCapture, SavedScreenshotFinished(Err(WriteFailed))) == SaveFailed(WriteFailed)
 
 ## Nothing delivered leaves the outcome alone: the card keeps saying "waiting"
 ## until a task answers.
 expect apply_messages(NoCapture, []) == NoCapture
 
 ## Both tasks can finish on one cycle; they are folded in the order they did.
-expect apply_messages(NoCapture, [SavedScreenshotFinished(Ok({})), EscapingScreenshotFinished(Err(PathEscapesOutputDir))]) == Refused
+expect apply_messages(NoCapture, [SavedScreenshotFinished(Ok({})), EscapingScreenshotFinished(Err(PathEscapesOutputDir))]) == Refused(PathEscapesOutputDir)
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
@@ -178,8 +183,8 @@ outcome_text = |model|
 	match model.outcome {
 		NoCapture => model.idle
 		Saved => model.saved
-		SaveFailed => model.save_failed
-		Refused => model.refused
+		SaveFailed(_) | UnexpectedSave => model.save_failed
+		Refused(_) => model.refused
 	}
 
 outcome_label : Outcome -> Str
@@ -187,8 +192,8 @@ outcome_label = |outcome|
 	match outcome {
 		NoCapture => "WAITING FOR A TASK"
 		Saved => "Capture.screenshot!"
-		SaveFailed => "Capture.screenshot!"
-		Refused => "OUTPUT DIRECTORY"
+		SaveFailed(_) | UnexpectedSave => "Capture.screenshot!"
+		Refused(_) => "OUTPUT DIRECTORY"
 	}
 
 outcome_color : Outcome -> Color.Rgba
@@ -196,12 +201,12 @@ outcome_color = |outcome|
 	match outcome {
 		NoCapture => muted
 		Saved => Color.from_hex_rgb(0x7fd6a2)
-		SaveFailed => Color.from_hex_rgb(0xef7d7d)
-		Refused => Color.from_hex_rgb(0xf2c777)
+		SaveFailed(_) | UnexpectedSave => Color.from_hex_rgb(0xef7d7d)
+		Refused(_) => Color.from_hex_rgb(0xf2c777)
 	}
 
 ## Success and refusal use distinct status colors.
-expect outcome_color(Saved) != outcome_color(Refused)
+expect outcome_color(Saved) != outcome_color(Refused(PathInvalid))
 
 bg_top = Color.from_hex_rgb(0x0b0e17)
 

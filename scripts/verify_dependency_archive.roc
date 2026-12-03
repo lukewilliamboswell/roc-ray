@@ -16,6 +16,11 @@ import src/Run
 
 ArchiveSource : [LocalArchive(Path), ReleaseCache(Path)]
 
+Verification : [
+	Released({ lock : Path, identity : Str, source : ArchiveSource }),
+	MacosInterfaceCandidate({ archive : Path, digest : Str, size : Str }),
+]
+
 ## Verify a local dependency archive against its reviewed lock. With --output,
 ## publish the exact verified contents at a new directory. The materialize
 ## task can fetch the reviewed archive on a cache miss.
@@ -26,23 +31,34 @@ main! = |arguments| {
 		_ => arguments
 	}
 	match args {
+		[mode, digest, size, archive, .. as options] if mode == "--macos-interface-candidate" => {
+			output = match options {
+				[] => Err(NoOutput)
+				[flag, path] if flag == "--output" => Ok(Path.from_os_str(path))
+				_ => return usage!()
+			}
+			run!(MacosInterfaceCandidate({ archive: Path.from_os_str(archive), digest: digest.display(), size: size.display() }), output)
+		}
+		[mode, ..] if mode == "--macos-interface-candidate" => usage!()
 		[lock, artifact, archive] =>
-			run!({ lock, artifact, source: LocalArchive(Path.from_os_str(archive)) }, Err(NoOutput))
-		[lock, artifact, archive, flag, output] if flag == OsStr.from_str("--output") =>
-			run!({ lock, artifact, source: LocalArchive(Path.from_os_str(archive)) }, Ok(Path.from_os_str(output)))
-		[mode, lock, artifact, cache, output] if mode == OsStr.from_str("--materialize") =>
-			run!({ lock, artifact, source: ReleaseCache(Path.from_os_str(cache)) }, Ok(Path.from_os_str(output)))
-		_ => Run.fail!({
-			message: "usage: scripts/verify_dependency_archive.roc LOCK ARTIFACT ARCHIVE [--output DIRECTORY]\n       scripts/verify_dependency_archive.roc --materialize LOCK ARTIFACT CACHE DIRECTORY",
-			code: 2,
-		})
+			run!(Released({ lock: Path.from_os_str(lock), identity: artifact.display(), source: LocalArchive(Path.from_os_str(archive)) }), Err(NoOutput))
+		[lock, artifact, archive, flag, output] if flag == "--output" =>
+			run!(Released({ lock: Path.from_os_str(lock), identity: artifact.display(), source: LocalArchive(Path.from_os_str(archive)) }), Ok(Path.from_os_str(output)))
+		[mode, lock, artifact, cache, output] if mode == "--materialize" =>
+			run!(Released({ lock: Path.from_os_str(lock), identity: artifact.display(), source: ReleaseCache(Path.from_os_str(cache)) }), Ok(Path.from_os_str(output)))
+		_ => usage!()
 	}
 }
 
-run! : { lock : OsStr, artifact : OsStr, source : ArchiveSource }, Try(Path, [NoOutput]) => Try({}, [Exit(I32)])
-run! = |{ lock, artifact, source }, output| {
-	result = verify_and_extract!(Path.from_os_str(lock), artifact.display(), source, output)
-	match result {
+usage! : () => Try({}, [Exit(I32)])
+usage! = || Run.fail!({
+	message: "usage: scripts/verify_dependency_archive.roc LOCK ARTIFACT ARCHIVE [--output DIRECTORY]\n       scripts/verify_dependency_archive.roc --materialize LOCK ARTIFACT CACHE DIRECTORY\n       scripts/verify_dependency_archive.roc --macos-interface-candidate SHA256 SIZE ARCHIVE [--output DIRECTORY]",
+	code: 2,
+})
+
+run! : Verification, Try(Path, [NoOutput]) => Try({}, [Exit(I32)])
+run! = |verification, output| {
+	match verify_and_extract!(verification, output) {
 		Ok(message) => {
 			match Run.say!(message) {
 				Ok({}) => Ok({})
@@ -53,8 +69,8 @@ run! = |{ lock, artifact, source }, output| {
 	}
 }
 
-verify_and_extract! : Path, Str, ArchiveSource, Try(Path, [NoOutput]) => Try(Str, Str)
-verify_and_extract! = |lock, identity, source, output| {
+verify_and_extract! : Verification, Try(Path, [NoOutput]) => Try(Str, Str)
+verify_and_extract! = |verification, output| {
 	destination = match output {
 		Ok(path) => {
 			absolute = path.absolute!() ? describe_path_error
@@ -63,7 +79,17 @@ verify_and_extract! = |lock, identity, source, output| {
 		}
 		Err(NoOutput) => Err(NoOutput)
 	}
-	verified = verify!(lock, identity, source)?
+	verified = match verification {
+		Released({ lock, identity, source }) => verify!(lock, identity, source)?
+		MacosInterfaceCandidate({ archive, digest, size }) => {
+			locked = candidate_identity(digest, size)?
+			if archive.type!() != Ok(IsFile) {
+				return Err("expected a regular macOS interface candidate archive")
+			}
+			bytes = DependencyCache.read_verified!(archive, locked)?
+			DependencyArchive.verify_contents!(bytes, locked)?
+		}
+	}
 	match destination {
 		Ok(path) => {
 			extract!(verified, path)?
@@ -71,6 +97,21 @@ verify_and_extract! = |lock, identity, source, output| {
 		}
 		Err(NoOutput) => Ok("Verified dependency archive.")
 	}
+}
+
+# CI supplies this identity from the producer job's outputs. This candidate
+# has no release URL, immutable lock, or published provenance yet.
+candidate_identity : Str, Str -> Try(DependencyManifest.Locked, Str)
+candidate_identity = |digest, size_text| {
+	if !DependencyManifest.valid_sha256(digest) {
+		return Err("invalid macOS interface candidate digest")
+	}
+	invalid_size = "invalid macOS interface candidate size"
+	size = U64.from_str(size_text) ? |_| invalid_size
+	if size == 0 or size > DependencyManifest.max_archive_bytes {
+		return Err(invalid_size)
+	}
+	Ok({ name: "macos-interfaces", target: "macos-sysroot", sha256: digest, size })
 }
 
 verify! : Path, Str, ArchiveSource => Try(DependencyArchive.Checked, Str)
@@ -138,3 +179,25 @@ describe_path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str(
 cleanup_error : Str, [PathErr(IOErr, Path)] -> Str
 cleanup_error = |message, PathErr(cause, path)|
 	"${message} Could not remove dependency staging directory ${path.display()}: ${cause.to_str()}"
+
+## A producer identity fixes the archive name and target before file admission.
+expect {
+	digest = Str.repeat("a", 64)
+	candidate_identity(digest, "10240") == Ok({ name: "macos-interfaces", target: "macos-sysroot", sha256: digest, size: 10240 })
+}
+
+## Invalid producer digests and unbounded, empty or malformed sizes are refused.
+expect {
+	digest = Str.repeat("a", 64)
+	{
+		bad_digest: candidate_identity("abc", "10240"),
+		large: candidate_identity(digest, "67108865"),
+		empty: candidate_identity(digest, "0"),
+		malformed: candidate_identity(digest, "bytes"),
+	} == {
+		bad_digest: Err("invalid macOS interface candidate digest"),
+		large: Err("invalid macOS interface candidate size"),
+		empty: Err("invalid macOS interface candidate size"),
+		malformed: Err("invalid macOS interface candidate size"),
+	}
+}

@@ -208,6 +208,12 @@ root! = || {
 	program = Env.program_name!() ? |_| "could not locate the linker-input composer"
 	file = Path.from_os_str(program).canonicalize!() ? path_error
 	scripts = file.parent() ? |_| "could not locate the scripts directory"
+	directory = scripts.filename() ? |_| "could not locate the scripts directory"
+	# Roc can run a generated executable with the source filename on Linux.
+	# Blueprint runs this task from the checkout root.
+	if directory.display() != "scripts" {
+		return Env.cwd!().map_err(|_| "could not locate the checkout")
+	}
 	scripts.parent().map_err(|_| "could not locate the checkout")
 }
 

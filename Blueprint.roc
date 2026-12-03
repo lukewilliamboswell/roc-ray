@@ -75,7 +75,7 @@ config = [
 						},
 				),
 			]),
-			Tools(["nix#python3", "nix#zstd", "nix#curl", "nix#binutils"]),
+			Tools(["nix#python3", "nix#zstd", "nix#curl", "nix#binutils", "nix#sqlite"]),
 		],
 	),
 	# The shared documentation renderer from roc-automation. Blueprint.lock

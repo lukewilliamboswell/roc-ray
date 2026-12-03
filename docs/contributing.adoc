@@ -34,7 +34,7 @@ installed, and the Roc nightly as `roc` on `PATH`, run:
 
 [source,bash]
 ----
-blueprint shell              # Zig, Python, zstd and roc-stable on PATH
+blueprint shell              # Zig, Python, zstd, sqlite3 and roc-stable on PATH
 blueprint run glue           # the committed host ABI matches `roc glue`
 blueprint run check          # no compiler pins, the Roc scripts, zig build lint
 blueprint run test           # zig build test

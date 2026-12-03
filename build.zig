@@ -446,6 +446,14 @@ pub fn build(b: *std.Build) void {
         observatory_analysis_tests.setCwd(b.path("."));
         test_step.dependOn(&observatory_analysis_tests.step);
 
+        const observatory_benchmark_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/benchmark_observatory.roc",
+        });
+        observatory_benchmark_tests.setCwd(b.path("."));
+        test_step.dependOn(&observatory_benchmark_tests.step);
+
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{
             "python3",

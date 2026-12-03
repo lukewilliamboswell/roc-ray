@@ -49,8 +49,10 @@ separate lock, `dependencies.lock.json`. See `dependencies/macos-interfaces/`.
 
 ## Consuming (everyone)
 
-`zig build` runs `scripts/link_inputs.py install` for the default package and
-then builds the host from the checkout. `blueprint run bundle-platform-roc`
+`zig build` installs the locked default-profile inputs and builds the host
+from the checkout. On Unix the install step runs
+`roc-stable scripts/install_link_inputs.roc install-checkout`.
+`blueprint run bundle-platform-roc`
 installs the locked profiles into a fresh staging directory. The Wayland
 package uses its own profile.
 

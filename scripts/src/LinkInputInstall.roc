@@ -10,6 +10,7 @@ import cli.Env
 import cli.File
 import cli.IOErr
 import cli.Path
+import cli.System
 import DependencyCache
 import LinkInputArchive
 import LinkInputFetch
@@ -33,6 +34,22 @@ LinkInputInstall := [].{
 		staging = Env.create_temp_dir_with_prefix!(".roc-ray-link-inputs-") ? describe_temp_error
 		result = install_staged!(options, source, lock, staging)
 		cleanup!(staging, result)
+	}
+
+	## Use a configured cache or the standard per-user linker-input cache.
+	cache! : () => Try(Path, Str)
+	cache! = || {
+		match Env.var!("ROC_RAY_LINK_INPUT_CACHE") {
+			Ok(configured) if !configured.display().is_empty() => return Ok(Path.from_os_str(configured))
+			Err(EnvErr(cause)) => return Err(cause.to_str())
+			_ => {}
+		}
+		home_key = match System.target!().os() {
+			Windows(_) => "USERPROFILE"
+			_ => "HOME"
+		}
+		home = Env.var!(home_key) ? |_| "could not locate the linker-input cache. Set ROC_RAY_LINK_INPUT_CACHE"
+		Ok(Path.from_os_str(home).join(".cache/roc-ray/link-inputs"))
 	}
 
 	## Match the reviewed lock to the checkout before obtaining locked assets.

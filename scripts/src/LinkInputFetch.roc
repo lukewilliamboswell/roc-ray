@@ -28,14 +28,24 @@ fetch! : Path, LinkInputManifest.Lock, Str, Str, DependencyCache.Length => Try(P
 fetch! = |cache, lock, asset, sha256, length| {
 	filename = "${sha256}-${asset}"
 	path = cache.join(filename)
-	cached = path.exists!() == Ok(True)
+	cached = match path.type!() {
+		Ok(IsFile) | Ok(IsSymLink) => True
+		_ => False
+	}
 	url = "https://github.com/${lock.source.repository}/releases/download/${lock.release}/${asset}"
 	transfer = { url, timeout_ms: 60000 }
 	result = DependencyCache.fetch_named!(cache, { filename, sha256, length }, transfer)
 	match result {
 		Ok(verified) => Ok(verified.path)
 		Err("dependency archive differs from locked digest or size") if cached =>
-			Err("cached ${asset} failed verification; remove ${path.display()} and rerun to download it")
+		# Clear a bad cache entry for the next invocation. This run still
+		# fails without using its bytes or attempting a fallback download.
+			match path.delete!() {
+				Ok({}) | Err(PathErr(NotFound, _)) =>
+					Err("cached ${asset} failed verification and was removed; rerun to download it")
+				Err(PathErr(cause, _)) =>
+					Err("cached ${asset} failed verification and could not be removed: ${cause.to_str()}")
+			}
 		Err("dependency archive differs from locked digest or size") => Err("${asset} differs from its locked size or SHA-256")
 		Err(message) => Err(message)
 	}

@@ -258,25 +258,11 @@ installer! = |build| {
 	}
 	candidate = variable!("ROC_RAY_LINK_INPUT_CANDIDATE")?
 	source = if candidate.display().is_empty() {
-		Locked({ lock: build.root.join("link-inputs.lock.json"), cache: linker_cache!()? })
+		Locked({ lock: build.root.join("link-inputs.lock.json"), cache: LinkInputInstall.cache!()? })
 	} else {
 		Candidate(Path.from_os_str(candidate))
 	}
 	LinkInputInstall.install!({ root: build.root, destination: build.stage, profiles, targets_only: False }, source)
-}
-
-linker_cache! : () => Try(Path, Str)
-linker_cache! = || {
-	configured = variable!("ROC_RAY_LINK_INPUT_CACHE")?
-	if !configured.display().is_empty() {
-		return Ok(Path.from_os_str(configured))
-	}
-	home_key = match System.target!().os() {
-		Windows(_) => "USERPROFILE"
-		_ => "HOME"
-	}
-	home_directory = Env.var!(home_key) ? |_| "could not locate the linker-input cache. Set ROC_RAY_LINK_INPUT_CACHE"
-	Ok(Path.from_os_str(home_directory).join(".cache/roc-ray/link-inputs"))
 }
 
 publish! : Path, Path, Path => Try({}, Str)

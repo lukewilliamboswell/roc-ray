@@ -77,14 +77,10 @@ pub fn build(b: *std.Build) void {
     // the lock on every run, downloads only on a cache miss, and fails -- it
     // never rebuilds -- when an input is missing, stale, or not the locked
     // bytes. See dependencies/link-inputs/README.md.
-    const install_link_inputs = b.addSystemCommand(&.{
-        "python3",
-        "scripts/link_inputs.py",
-        "install",
-        "--destination",
-        "platform",
-        "--targets-only",
-    });
+    const install_link_inputs = b.addSystemCommand(if (builtin.os.tag == .windows)
+        &.{ "python3", "scripts/link_inputs.py", "install", "--destination", "platform", "--targets-only" }
+    else
+        &.{ "roc-stable", "scripts/install_link_inputs.roc", "install-checkout" });
     install_link_inputs.setCwd(b.path("."));
     install_link_inputs.has_side_effects = true;
     const link_inputs_step = b.step("link-inputs-install", "Install the locked linker inputs into platform/targets");

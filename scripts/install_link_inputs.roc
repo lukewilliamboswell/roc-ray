@@ -19,6 +19,12 @@ main! = |arguments| {
 		_ => arguments
 	}
 	match args {
+		[mode] if mode == OsStr.from_str("install-checkout") => {
+			match LinkInputInstall.cache!() {
+				Ok(cache) => run!(".", "platform", ["--targets-only"], Locked({ lock: Path.utf8("link-inputs.lock.json"), cache }))
+				Err(message) => Run.fail!({ message, code: 1 })
+			}
+		}
 		[mode, root, lock, cache, destination, .. as extras] if mode == OsStr.from_str("install") => {
 			source = Locked({ lock: Path.from_os_str(lock), cache: Path.from_os_str(cache) })
 			run!(root, destination, extras, source)
@@ -33,7 +39,7 @@ main! = |arguments| {
 			}
 		}
 		_ => Run.fail!({
-			message: "usage: scripts/install_link_inputs.roc install ROOT LOCK CACHE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc install-candidate ROOT CANDIDATE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc verify-attestations ROOT LOCK CACHE",
+			message: "usage: scripts/install_link_inputs.roc install-checkout\n       scripts/install_link_inputs.roc install ROOT LOCK CACHE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc install-candidate ROOT CANDIDATE DESTINATION [--targets-only] [--profile PROFILE ...]\n       scripts/install_link_inputs.roc verify-attestations ROOT LOCK CACHE",
 			code: 2,
 		})
 	}

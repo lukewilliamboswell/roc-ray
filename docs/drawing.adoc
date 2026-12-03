@@ -334,12 +334,20 @@ Cameras are pure values. `camera.world_to_screen(p)` and
 `camera.screen_to_world(p)` convert points, so `update!` can use the same
 camera to find what the mouse is over.
 
+[#drawing-offscreen-targets]
 === Offscreen targets and shaders
 
-A _render texture_ is a texture you draw into instead of the window: draw a
-scene into it once, then draw the result, scaled or through a shader, as part
-of the frame. `Draw.RenderTexture.load!({ width, height })` creates one, and
-`Shader.from_source!` compiles a shader from GLSL source text; both are
+A _render texture_ is a texture you use as a drawing target. Draw a scene
+into it once, then draw the result, scaled or through a shader, as part of
+the frame.
+
+A render texture has one sample per pixel. Setting
+`antialiasing: PreferMsaa4x` asks the driver to smooth geometry drawn
+directly to the window. A scene drawn offscreen keeps its rendered edges
+when presented on the window.
+
+`Draw.RenderTexture.load!({ width, height })` creates a render texture and
+`Shader.from_source!` compiles a shader from GLSL source text. Both are
 legal in `init!`, `update!`, and tasks. `Shader.from_store!` loads a
 shader from an asset store and waits, so it belongs in `init!` or a task.
 A shader _uniform_ is a value the app passes to the shader, such as a time or
@@ -349,11 +357,6 @@ matching type; platform-managed uniforms need not be listed. Construction
 validates those names and types once. A graphical target reports
 `UniformReflectionUnavailable` rather than accepting an unvalidated schema if
 its OpenGL uniform-reflection functions are unavailable.
-
-A render texture has one sample per pixel. Setting
-`antialiasing: PreferMsaa4x` asks the driver to smooth geometry drawn
-directly to the window. A scene drawn offscreen keeps its rendered edges
-when presented on the window.
 
 `shader.with_uniforms(record)` is pure and accepts only the shader's original
 closed record shape and field types. `frame.with_shader!` uploads that complete

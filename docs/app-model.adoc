@@ -168,7 +168,7 @@ values stop startup with a typed error before the app creates its model.
 |`min_size: AtLeast({ width, height })` |A minimum size for a resizable window
 |`resizing: Resizable`, `display: Fullscreen` |Window behaviour
 |`visibility: Hidden` |Whether the window is shown; a hidden window still renders, which is useful for recording to a file
-|`antialiasing: PreferMsaa4x` |Whether to ask for 4x multisample anti-aliasing, which smooths the edges of shapes and lines drawn to the window (off by default; see xref:drawing.adoc#drawing[Drawing])
+|`antialiasing: PreferMsaa4x` |Asks for four-sample anti-aliasing on shapes and lines drawn to the window. Off by default. See xref:drawing.adoc#drawing-offscreen-targets[Offscreen targets and shaders].
 |`frame_pacing` |How often cycles run: `VSync`, `Capped(fps)`, or `Uncapped`; see xref:input.adoc#input-frame-pacing[Frame pacing]
 |`exit_key` |The key that ends the app at once: `ExitKey(key)`, or `NoExitKey` for none (see xref:app-model.adoc#app-model-closing[Closing the window])
 |`close_request` |What closing the window does: `Exit` ends the app (the default); `Deliver` reports the request to `update!` instead (see xref:app-model.adoc#app-model-closing[Closing the window])

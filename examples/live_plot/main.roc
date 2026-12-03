@@ -517,6 +517,7 @@ live_plot_config = |args| {
 		min_size: AtLeast({ width: 980, height: 640 }),
 		resizing: Resizable,
 		frame_pacing: VSync,
+		antialiasing: PreferMsaa4x,
 		# The plot walks and reads the directory it was launched from.
 		permissions: [WorkingDirectory(ReadOnly)],
 	}

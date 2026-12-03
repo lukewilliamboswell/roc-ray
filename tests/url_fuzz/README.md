@@ -2,8 +2,8 @@
 
 This target checks that URLs accepted by the working tree’s `Url.parse`
 and `Url.resolve` serialize to ASCII and round-trip through `Url.parse`.
-It generates bounded byte lists and runs the URL operations on valid UTF-8.
-The target performs no HTTP requests or DNS lookups.
+It generates bounded byte lists and runs the pure URL operations on valid
+UTF-8 offline.
 
 Run from the repository root with Roc 0.1.0 or
 `nightly-2026-11-30-67e986d` on Apple Silicon macOS. The first build resolves

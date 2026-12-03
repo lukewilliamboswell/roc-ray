@@ -309,10 +309,10 @@ Generated inputs stay in memory. The TMX target uses `parseString`, which has
 no file reader, and the confined-path target checks lexical validation.
 Existing unit tests cover symlink resolution separately.
 
-The public Roc URL parser has named `expect` cases in `platform/Url.roc`.
-`roc build --fuzz` emits LLVM coverage instrumentation and requires a
-libFuzzer runtime and input driver at link time. The native command above
-covers the Zig targets.
+The public Roc URL parser also has a separate offline round-trip target.
+It stages the working tree's `platform/Url.roc` and links with the matching
+libFuzzer runtime in the published roc-star host. See
+https://github.com/lukewilliamboswell/roc-ray/blob/main/tests/url_fuzz/README.md[the URL fuzz instructions].
 
 == Performance work
 

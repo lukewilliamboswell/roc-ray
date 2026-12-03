@@ -10,6 +10,7 @@ import cli.OsStr
 import cli.Path
 import cli.System
 import src/BundleArtifact
+import src/PlatformSource
 import src/RocOptions
 import src/Run
 
@@ -59,13 +60,13 @@ check_all! : Settings => Try(List(Str), Str)
 check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 	examples = root.join("examples")
 	staged = scratch.join("examples")
-	examples.copy_dir!(staged) ? describe_copy
 	os = System.target!().os()
 	windows = match os {
 		Windows(_) => Bool.True
 		_ => Bool.False
 	}
 	host = if (windows) Windows else Other
+	copy_tree!(examples, staged, host)?
 	var $unchanged = Bool.False
 	for name in names {
 		source = staged.join(name).join("main.roc")
@@ -83,7 +84,7 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 		}
 	}
 	if $unchanged {
-		link_platform!(root.join("platform"), scratch.join("platform"))?
+		link_platform!(root.join("platform"), scratch.join("platform"), host)?
 	}
 	executable = if (windows) "main.exe" else "main"
 	var $failures = []
@@ -116,12 +117,21 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 	Ok($failures)
 }
 
-link_platform! : Path, Path => Try({}, Str)
-link_platform! = |source, destination| {
+copy_tree! : Path, Path, RocOptions.Host => Try({}, Str)
+copy_tree! = |source, destination, host| match host {
+	Windows => PlatformSource.copy_tree!(source, destination).map_err(PlatformSource.describe)
+	_ => source.copy_dir!(destination).map_err(describe_copy)
+}
+
+link_platform! : Path, Path, RocOptions.Host => Try({}, Str)
+link_platform! = |source, destination, host| {
 	if source.is_dir!() ? describe_path {
-		match source.symlink!(destination, Directory) {
-			Ok({}) => Ok({})
-			Err(_) => source.copy_dir!(destination).map_err(describe_copy)
+		match host {
+			Windows => copy_tree!(source, destination, host)
+			_ => match source.symlink!(destination, Directory) {
+				Ok({}) => Ok({})
+				Err(_) => copy_tree!(source, destination, host)
+			}
 		}
 	} else {
 		Ok({})

@@ -212,7 +212,7 @@ create! = |build| {
 		}
 		staged_interfaces = ArchivePath.join(stage, "targets/macos-sysroot")
 		match host {
-			Windows => PlatformSource.copy_targets!(interfaces, staged_interfaces) ? PlatformSource.describe
+			Windows => PlatformSource.copy_tree!(interfaces, staged_interfaces) ? PlatformSource.describe
 			Unix => interfaces.copy_dir!(staged_interfaces) ? copy_error
 		}
 	}
@@ -326,7 +326,7 @@ publish! = |archive, final, output, host| {
 publish_archive! : Path, Path, Path, Host => Try({}, Str)
 publish_archive! = |archive, staged, final, host| {
 	match host {
-		Windows => PlatformSource.copy_targets!(archive, staged) ? PlatformSource.describe
+		Windows => PlatformSource.copy_tree!(archive, staged) ? PlatformSource.describe
 		Unix => {
 			child = Cmd.new("mv").args(["-f", archive.to_os_str(), staged.to_os_str()]).stdout(Inherit).stderr(Inherit).run!() ? describe_command_error
 			require_success(child.status, "archive move")?

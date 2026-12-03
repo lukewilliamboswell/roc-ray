@@ -52,9 +52,9 @@ PlatformSource := [].{
 	copy_shared_modules! : { source : Path, destination : Path } => Try({}, Error)
 	copy_shared_modules! = |paths| copy_modules!(paths, PlatformRoot, OmitEntrypoints)
 
-	## Stream native target files into a fresh physical tree, following links.
-	copy_targets! : Path, Path => Try({}, Error)
-	copy_targets! = |source, destination| {
+	## Stream files into a fresh physical tree, following links.
+	copy_tree! : Path, Path => Try({}, Error)
+	copy_tree! = |source, destination| {
 		parent = destination.parent() ? |_| InvalidFilename(destination)
 		directory = parent.canonicalize!() ? path_error
 		name = filename(destination)?
@@ -193,7 +193,7 @@ stage_target! = |source, destination, kind, mode| match mode {
 	CopyTargets => {
 		# Windows can report that it created a link that the compiler cannot
 		# traverse. Stage an ordinary tree and stream the original file bytes.
-		PlatformSource.copy_targets!(source, destination)
+		PlatformSource.copy_tree!(source, destination)
 	}
 }
 

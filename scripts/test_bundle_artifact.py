@@ -117,12 +117,12 @@ def run_roc_worker(
                 url = f"http://127.0.0.1:{bound_port}/{bundle.name}"
                 print(f"Bundle URL: {url}", flush=True)
                 check_bundle_url(url)
-                command = [
-                    "roc-stable", str(driver), "--", "staged", str(root), scratch,
+                result = local_bundles.run_staged_roc_script(
+                    driver, "staged", str(root), scratch,
                     roc, url, os.environ.get("ROC_BUILD_OPT", "dev"),
                     *(example.parent.name for example in examples),
-                ]
-                result = local_bundles.run_staged_worker(command)
+                    cwd=driver.parent.parent,
+                )
                 return result.returncode if result.returncode >= 0 else 128 - result.returncode
             finally:
                 httpd.shutdown()

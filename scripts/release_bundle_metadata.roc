@@ -13,12 +13,14 @@ import src/ReleaseFile
 import src/ReleaseLookup
 import src/Run
 
-Command : [Manifest({ output : Path, default_bundle : Path, wayland_bundle : Path }), Locate({ output : Path, github_output : Str, provided : Str, repository : Str })]
+ManifestKind : [RunnerMatrix, ReleaseProfiles]
 
-## Produce the profile matrix or resolve the prior default for the bump check.
+Command : [Manifest(ManifestKind, { output : Path, default_bundle : Path, wayland_bundle : Path }), Locate({ output : Path, github_output : Str, provided : Str, repository : Str })]
+
+## Write inputs for runner validation and profile assembly or resolve the prior default.
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	usage = "usage: scripts/release_bundle_metadata.roc write-manifest --default-bundle FILE --wayland-bundle FILE --output JSON\n       scripts/release_bundle_metadata.roc resolve-previous --output-file FILE [--github-output FILE] [--repo OWNER/REPO] [--provided-url URL]"
+	usage = "usage: scripts/release_bundle_metadata.roc write-manifest|write-release-profiles --default-bundle FILE --wayland-bundle FILE --output JSON\n       scripts/release_bundle_metadata.roc resolve-previous --output-file FILE [--github-output FILE] [--repo OWNER/REPO] [--provided-url URL]"
 	match parse(args.map(OsStr.display)) {
 		Err(Help) => Run.say!(usage).map_err(|_| Exit(1))
 		Err(Invalid(message)) => Run.fail!({ message: "${usage}\nerror: ${message}", code: 2 })
@@ -33,12 +35,13 @@ main! = |args| {
 parse : List(Str) -> Try(Command, ReleaseDocs.OptionError)
 parse = |args|
 	match args {
-		["write-manifest", .. as flags] => {
+		[verb, .. as flags] if verb == "write-manifest" or verb == "write-release-profiles" => {
 			values = ReleaseDocs.options(flags, ["--default-bundle", "--wayland-bundle", "--output"])?
 			default_bundle = to_path(ReleaseDocs.required(values, "--default-bundle")?)
 			wayland_bundle = to_path(ReleaseDocs.required(values, "--wayland-bundle")?)
 			output = to_path(ReleaseDocs.required(values, "--output")?)
-			Ok(Manifest({ default_bundle, wayland_bundle, output }))
+			kind = if (verb == "write-manifest") RunnerMatrix else ReleaseProfiles
+			Ok(Manifest(kind, { default_bundle, wayland_bundle, output }))
 		}
 		["resolve-previous", .. as flags] => {
 			values = ReleaseDocs.options(flags, ["--provided-url", "--repo", "--output-file", "--github-output"])?
@@ -46,7 +49,7 @@ parse = |args|
 			Ok(Locate({ output, provided: values.get("--provided-url") ?? "", repository: values.get("--repo") ?? "", github_output: values.get("--github-output") ?? "" }))
 		}
 		["--help", ..] | ["-h", ..] => Err(Help)
-		_ => Err(Invalid("expected write-manifest or resolve-previous"))
+		_ => Err(Invalid("expected write-manifest, write-release-profiles or resolve-previous"))
 	}
 
 to_path : Str -> Path
@@ -55,16 +58,19 @@ to_path = |text| Path.utf8(ReleaseDocs.display_path(text))
 execute! : Command => Try({}, Str)
 execute! = |command|
 	match command {
-		Manifest({ default_bundle, wayland_bundle, output }) => {
+		Manifest(kind, { default_bundle, wayland_bundle, output }) => {
 			validate_bundle!(default_bundle, "default bundle")?
 			validate_bundle!(wayland_bundle, "Wayland bundle")?
 			if default_bundle == wayland_bundle {
 				return Err("default and Wayland bundle paths must be different")
 			}
-			content = Json.to_str([
-				{ name: "default", path: default_bundle.display(), test_os: ["ubuntu-latest", "macos-15-intel", "macos-latest", "windows-latest"] },
-				{ name: "wayland", path: wayland_bundle.display(), test_os: ["ubuntu-latest"] },
-			])
+			content = match kind {
+				RunnerMatrix => Json.to_str([
+					{ name: "default", path: default_bundle.display(), test_os: ["ubuntu-latest", "macos-15-intel", "macos-latest", "windows-latest"] },
+					{ name: "wayland", path: wayland_bundle.display(), test_os: ["ubuntu-latest"] },
+				])
+				ReleaseProfiles => release_profiles(default_bundle.display(), wayland_bundle.display())
+			}
 			json = Run.capture_input!({ program: "jq", args: ["-aS", "--indent", "2", "."] }, content.to_utf8()) ? Run.describe
 			ReleaseFile.write!(output, json)
 		}
@@ -78,6 +84,15 @@ execute! = |command|
 			}
 		}
 	}
+
+release_profiles : Str, Str -> Str
+release_profiles = |default, wayland| Json.to_str({
+	schema_version: 1.U64,
+	profiles: [
+		{ source: "platform/main.roc", archive: default, prefix: "default" },
+		{ source: "platform/main-wayland.roc", archive: wayland, prefix: "wayland" },
+	],
+})
 
 validate_bundle! : Path, Str => Try({}, Str)
 validate_bundle! = |path, label| {
@@ -140,3 +155,16 @@ explain = |error|
 
 ## Manifest generation needs both bundle paths before reading either file.
 expect parse(["write-manifest", "--default-bundle", "default-a.tar.zst", "--output", "out.json"]) == Err(Invalid("--wayland-bundle is required"))
+
+## Assembly uses the default root first and keeps the Wayland root and archive separate.
+expect {
+	profiles : { schema_version : U64, profiles : List({ source : Str, archive : Str, prefix : Str }) }
+	profiles = Json.parse(release_profiles("default-a.tar.zst", "wayland-b.tar.zst"))?
+	profiles == {
+		schema_version: 1,
+		profiles: [
+			{ source: "platform/main.roc", archive: "default-a.tar.zst", prefix: "default" },
+			{ source: "platform/main-wayland.roc", archive: "wayland-b.tar.zst", prefix: "wayland" },
+		],
+	}
+}

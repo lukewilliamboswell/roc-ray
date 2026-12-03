@@ -2169,7 +2169,8 @@ def main() -> int:
         help=(
             "Copy each built example executable back beside its main.roc. Off by "
             "default so the working tree is untouched; tools that need the "
-            "binaries in place (scripts/profile-example-allocations.py) ask for it"
+            "binaries in place, such as the profile-example-allocations Blueprint task, "
+            "ask for it"
         ),
     )
     parser.add_argument(

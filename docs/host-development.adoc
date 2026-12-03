@@ -325,7 +325,8 @@ blueprint run profile-roc-build -- examples/cave_climb/main.roc 20
 
 Set `ROC=/path/to/roc` to compare compiler builds.
 
-Measure steady-state Roc allocation traffic and hosted calls in examples:
+Measure steady-state Roc allocation traffic and hosted calls on Linux with
+GDB built with Python support and with `nm` available:
 
 [source,bash]
 ----
@@ -333,6 +334,8 @@ blueprint run profile-example-allocations -- --build
 blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ----
 
+Pass `--build` to build the examples and place the executables beside their
+source files. Later runs can reuse those executables.
 The allocation profiler subtracts one-frame startup behavior from a longer run.
 It sees Roc allocation ABI calls, not internal allocations made by raylib or
 Zig. Use the native lifecycle and allocation tests when optimizing inside a

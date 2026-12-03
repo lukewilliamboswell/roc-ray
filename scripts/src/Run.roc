@@ -28,11 +28,16 @@ Run := [].{
 
 	## Capture the successful program's standard output as UTF-8.
 	capture! : Command => Try(Str, Error)
-	capture! = |command| {
+	capture! = |command| capture_streams!(command).map_ok(|output| output.stdout)
+
+	## Capture both streams when a reader can write a warning on exit zero.
+	capture_streams! : Command => Try({ stdout : Str, stderr : List(U8) }, Error)
+	capture_streams! = |command| {
 		output = execute!(command, Captured)?
 		code = status(command, output)?
 		require_success({ command, code, stderr: output.stderr_bytes })?
-		decode_stdout(command.program, output.stdout_bytes)
+		stdout = decode_stdout(command.program, output.stdout_bytes)?
+		Ok({ stdout, stderr: output.stderr_bytes })
 	}
 
 	## Keep child output on the terminal and preserve its exit code.

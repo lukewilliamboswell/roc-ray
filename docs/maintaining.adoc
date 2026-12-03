@@ -88,7 +88,8 @@ runtime CPU detection), the generated headers are per architecture:
 `config/x86_64/` for the three x86-64 targets, `config/arm64/` for arm64mac.
 `vendor/libvpx/config/regenerate.sh` redoes all of it in one command and
 `config/README.md` explains what it produces. That script is the one thing to
-run when upgrading. `scripts/check_libvpx_archives.py` guards the invariants.
+run when upgrading. After building the four target archives, run
+`blueprint run check-libvpx-archives` with LLVM nm available on `PATH`.
 * `vendor/sqlite/`: the SQLite amalgamation (public domain), behind `Sqlite`.
 One source file and no configure step, so upgrading is a two-file copy;
 `vendor/sqlite/README.md` pins the version and SHA-256 and explains the

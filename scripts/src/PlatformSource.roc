@@ -26,7 +26,7 @@ PlatformSource := [].{
 		absolute_root = root.absolute!() ? path_error
 		source_dir = absolute_root.join("platform")
 		destination.create_all!() ? path_error
-		copy_modules!({ source: source_dir, destination }, PlatformRoot)?
+		copy_modules!({ source: source_dir, destination }, PlatformRoot, KeepEntrypoints)?
 		input_dir = source_dir.join("targets")
 		staged = destination.join("targets")
 		match interfaces {
@@ -40,6 +40,10 @@ PlatformSource := [].{
 			Override(candidate) => stage_targets!({ input_dir, staged, candidate })
 		}
 	}
+
+	## A release archive installs exactly one profile as main.roc.
+	copy_shared_modules! : { source : Path, destination : Path } => Try({}, Error)
+	copy_shared_modules! = |paths| copy_modules!(paths, PlatformRoot, OmitEntrypoints)
 
 	describe : Error -> Str
 	describe = |error|
@@ -65,19 +69,21 @@ entry_for_modules = |{ name, kind, level }|
 		_ => Skip
 	}
 
-copy_modules! : { source : Path, destination : Path }, TreeLevel => Try({}, PlatformSource.Error)
-copy_modules! = |{ source, destination }, level| {
+copy_modules! : { source : Path, destination : Path }, TreeLevel, [KeepEntrypoints, OmitEntrypoints] => Try({}, PlatformSource.Error)
+copy_modules! = |{ source, destination }, level, entries| {
 	children = source.list!() ? path_error
 	for child in children {
 		name = filename(child)?
-		kind = child.type!() ? path_error
-		match entry_for_modules({ name, kind, level }) {
-			Skip => {}
-			WalkDirectory => copy_modules!({ source: child, destination: destination.join(name) }, Subdirectory)?
-			CopyModule => {
-				destination.create_all!() ? path_error
-				body = child.read_bytes!() ? path_error
-				destination.join(name).write_bytes!(body) ? path_error
+		if !(entries == OmitEntrypoints and level == PlatformRoot and ["main.roc", "main-wayland.roc"].contains(name)) {
+			kind = child.type!() ? path_error
+			match entry_for_modules({ name, kind, level }) {
+				Skip => {}
+				WalkDirectory => copy_modules!({ source: child, destination: destination.join(name) }, Subdirectory, entries)?
+				CopyModule => {
+					destination.create_all!() ? path_error
+					body = child.read_bytes!() ? path_error
+					destination.join(name).write_bytes!(body) ? path_error
+				}
 			}
 		}
 	}

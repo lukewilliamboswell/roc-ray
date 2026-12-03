@@ -38,8 +38,8 @@ Methodology : {
 	timing_is_report_only : Bool,
 }
 
-## Benchmark the same deterministic headless app and five recording modes as
-## the Python harness. The reports describe timings without pass thresholds.
+## Benchmark the deterministic headless app in five recording modes. The
+## reports describe timings without pass thresholds.
 ##
 ##     blueprint run benchmark-observatory -- --json-out zig-out/observatory-benchmark.json
 ##

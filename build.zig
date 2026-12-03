@@ -196,19 +196,14 @@ pub fn build(b: *std.Build) void {
     observatory_analysis_tests.setCwd(b.path("."));
     test_step.dependOn(&observatory_analysis_tests.step);
 
-    const observatory_benchmark_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_benchmark_observatory.py",
-    });
-    observatory_benchmark_tests.setCwd(b.path("."));
-    test_step.dependOn(&observatory_benchmark_tests.step);
-
     // Timing is deliberately an opt-in report, never a universal CI gate.
     // The build dependency supplies a ReleaseFast native host; the script
-    // builds its deterministic Roc fixture once and randomizes the four modes.
+    // builds its deterministic Roc fixture once and randomizes the five modes.
     const observatory_benchmark = b.addSystemCommand(&.{
-        "python3",
-        "scripts/benchmark_observatory.py",
+        "blueprint",
+        "run",
+        "benchmark-observatory",
+        "--",
         "--skip-platform-build",
         "--json-out",
         "zig-out/observatory-benchmark.json",

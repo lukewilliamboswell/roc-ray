@@ -398,7 +398,9 @@ exercises non-blocking saturation rather than relying on slow storage by chance.
 order is shuffled within each repetition with a recorded seed. It writes the
 raw samples, machine description, methodology, medians, and ratios to
 `zig-out/observatory-benchmark.json` and a compact table to
-`zig-out/observatory-benchmark.md`.
+`zig-out/observatory-benchmark.md`. The `machine.roc_stable` field identifies
+the tooling compiler that produced the report. For a prebuilt workload or
+custom sampling options, use `blueprint run benchmark-observatory -- --help`.
 
 These timings are report-only: operating-system scheduling, storage, CPU power
 state, and virtualization make a universal percentage threshold misleading.

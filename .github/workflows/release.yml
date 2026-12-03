@@ -433,14 +433,21 @@ jobs:
           release-version: ${{ matrix.compiler == 'numbered' && env.ROC_RELEASE_VERSION || '' }}
           zig: "false"
 
+      # The numbered compiler setup installs only roc. The Blueprint tasks
+      # provide their separately locked roc-stable for the check workers.
+      - name: Set up Blueprint for the numbered Linux checks
+        if: runner.os == 'Linux' && matrix.compiler == 'numbered'
+        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+
       - name: Download release bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-bundles
           path: .release/test-bundles
 
-      # The platform bundle gate also covers Wayland, which the examples ZIP
-      # intentionally does not name. Use the same runner-side checks on Windows.
+      # Test both profile bundles here. The examples ZIP covers Default.
+      # Windows and macOS keep their existing runner until workflow parity
+      # has been verified on those targets.
       - name: Test release bundle
         env:
           BUNDLE_FILE: ${{ matrix.bundle.artifact_file }}
@@ -450,10 +457,14 @@ jobs:
           BUNDLE_PATH="$PWD/.release/test-bundles/$BUNDLE_FILE"
           export BUNDLE_PATH
           test -f "$BUNDLE_PATH"
+          args=("$BUNDLE_PATH")
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            python3 scripts/test_bundle_artifact.py --port 8765 "$BUNDLE_PATH"
+            args=(--port 8765 "${args[@]}")
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            blueprint run test-bundle-artifact-roc -- "${args[@]}"
           else
-            python3 scripts/test_bundle_artifact.py "$BUNDLE_PATH"
+            python3 scripts/test_bundle_artifact.py "${args[@]}"
           fi
 
       - name: Download the examples archive
@@ -471,9 +482,13 @@ jobs:
           BUNDLE_FILE: ${{ matrix.bundle.artifact_file }}
           RELEASE_VERSION: ${{ needs.build.outputs.release_version }}
         run: |
-          python3 scripts/test_examples_archive.py \
-            --archive ".release/examples/roc-ray-examples-$RELEASE_VERSION.zip" \
-            --bundle ".release/test-bundles/$BUNDLE_FILE"
+          args=(--archive ".release/examples/roc-ray-examples-$RELEASE_VERSION.zip"
+                --bundle ".release/test-bundles/$BUNDLE_FILE")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            blueprint run test-examples-archive-roc -- "${args[@]}"
+          else
+            python3 scripts/test_examples_archive.py "${args[@]}"
+          fi
 
   required:
     name: Release required

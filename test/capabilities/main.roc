@@ -122,7 +122,7 @@ scoped! = |io| {
 	bundle = io.files().beside_executable!() ? |_| Failed("the bundle beside the executable did not open")
 	own =
 		io.stdout().line!("OWN_STDOUT_WRITTEN") == Ok({})
-			and !denied(io.sqlite().open_memory!())
+			and !denied(io.sqlite().open_memory!({}))
 			and !denied(Assets.open!(bundle, IgnoreManifest))
 			and !denied(io.capture().start!(Capture.default))
 			and !denied(io.capture().stop!())

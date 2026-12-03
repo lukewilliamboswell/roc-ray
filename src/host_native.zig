@@ -12718,7 +12718,7 @@ fn drainRetiredResourcesUpTo(limit: usize) void {
     // closes outright instead of becoming a zombie that lingers a frame.
     budget -= sqlite_effect.stmt_heap.drainRetired(budget);
     // One connection per drain. Closing may checkpoint a WAL file, which is
-    // real disk work, and this runs on the frame thread; `Sqlite.Db.close!` is
+    // real disk work, and this runs on the frame thread; `Sqlite.Database.close!` is
     // how an app pays a large one on a task instead.
     budget -= sqlite_effect.db_heap.drainRetired(@min(budget, 1));
     budget -= store_heap.drainRetired(budget);

@@ -9,6 +9,7 @@ import cli.Path
 import cli.Stderr
 import cli.System
 import src/Run
+import src/ScriptLocation
 
 usage = Str.join_with(
 	[
@@ -96,15 +97,8 @@ settings! = |profile_request| Ok({
 
 script_root! : () => Try(Path, Failure)
 script_root! = || {
-	name = Env.program_name!().map_err(|_| ScriptRootUnavailable)?
-	if name.display().ends_with(".roc") {
-		source = Path.canonicalize!(Path.from_os_str(name)).map_err(|_| ScriptRootUnavailable)?
-		directory = source.parent().map_err(|_| ScriptRootUnavailable)?
-		directory.parent().map_err(|_| ScriptRootUnavailable)
-	} else {
-		# A built executable can run directly from the checkout.
-		Env.cwd!().map_err(|_| ScriptRootUnavailable)
-	}
+	scripts_dir = ScriptLocation.directory!("profile_roc_build.roc").map_err(|_| ScriptRootUnavailable)?
+	scripts_dir.parent().map_err(|_| ScriptRootUnavailable)
 }
 
 find_executable! : { program : Str, tool : [Perf, Roc] } => Try({}, Failure)

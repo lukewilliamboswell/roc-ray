@@ -323,7 +323,8 @@ Profile a Roc compiler build on Linux with `perf` and Coreutils `timeout`:
 blueprint run profile-roc-build -- examples/cave_climb/main.roc 20
 ----
 
-Set `ROC=/path/to/roc` to compare compiler builds.
+To compare compiler builds, run `scripts/profile_roc_build.roc` directly
+from the checkout with `ROC=/path/to/roc`.
 
 Measure steady-state Roc allocation traffic and hosted calls on Linux with
 GDB built with Python support and with `nm` available:

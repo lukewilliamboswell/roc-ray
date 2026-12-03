@@ -118,6 +118,9 @@ pub fn Tasks(comptime Hooks: type) type {
         trace: bool = false,
         /// Count of tasks abandoned (cancelled and dropped) at shutdown.
         abandoned: u64 = 0,
+        shutting_down: bool = false,
+        /// The join in `cancel` still runs this task's cancelled path.
+        cancelling_task_id: ?u64 = null,
         /// Nanoseconds the last pump took, for the per-frame overhead number.
         last_pump_ns: u64 = 0,
         /// Totals over the run, reported at shutdown when tracing.
@@ -188,6 +191,11 @@ pub fn Tasks(comptime Hooks: type) type {
             });
         }
 
+        fn observeCancellation(self: *Self, task_id: u64, stage: CancellationStage) void {
+            self.abandoned += 1;
+            self.observe(task_id, .{ .cancelled = stage });
+        }
+
         /// The runtime a waiting effect performs its IO through, or null when
         /// no app is running (unit tests, or a runtime that would not start).
         pub fn currentRuntime() ?*zio.Runtime {
@@ -223,6 +231,11 @@ pub fn Tasks(comptime Hooks: type) type {
             self.next_id += 1;
             self.observe(id, .spawned);
             if (self.trace) std.log.info("[TASK {d}] spawned on cycle {d}", .{ id, self.cycle });
+            if (self.shutting_down) {
+                self.observeCancellation(id, .queued);
+                abi.decrefErasedCallable(run, roc_host);
+                return;
+            }
 
             // Past the cap the closure waits its turn rather than being
             // refused. `drainQueued` starts it as soon as a slot frees.
@@ -291,6 +304,10 @@ pub fn Tasks(comptime Hooks: type) type {
             Hooks.leaveTaskPhase(id);
             self.executing_task_id = 0;
             self.progress += 1;
+            if (self.cancelling_task_id == id) {
+                Hooks.dropResult(result);
+                return;
+            }
             if (self.trace) std.log.info("[TASK {d}] finished on cycle {d}", .{ id, self.cycle });
             self.finished.append(self.allocator, .{ .id = id, .result = result }) catch {
                 std.log.err("roc-ray: out of memory storing task {d}'s result; dropping it", .{id});
@@ -461,10 +478,11 @@ pub fn Tasks(comptime Hooks: type) type {
         /// Cancel every live task, run each to completion on the cancelled
         /// path, drop any undelivered results, then tear the runtime down.
         pub fn deinit(self: *Self) void {
+            self.shutting_down = true;
             // Queued closures never started, so nothing owns them but this
             // list. Drop them before the runtime goes away.
             for (self.queued.items) |item| {
-                self.observe(item.id, .{ .cancelled = .queued });
+                self.observeCancellation(item.id, .queued);
                 Hooks.dropResult(item.run);
             }
             const cancelled_queued = self.queued.items.len;
@@ -476,18 +494,25 @@ pub fn Tasks(comptime Hooks: type) type {
             }
             if (self.rt) |rt| {
                 for (self.live.items) |*item| {
+                    // A join handle can still be present after its task
+                    // finished. Its staged result is cancelled below.
+                    if (item.handle.hasResult()) {
+                        item.handle.join();
+                        continue;
+                    }
                     if (self.trace) std.log.info("[TASK {d}] cancelling at shutdown", .{item.id});
                     // Announce cancellation while the coroutine's host-side
                     // identity and diagnostic zones are still intact. The
                     // observer synchronously records any aborted zones before
                     // the stack is torn down.
-                    self.observe(item.id, .{ .cancelled = .live });
+                    self.observeCancellation(item.id, .live);
+                    self.cancelling_task_id = item.id;
                     item.handle.cancel();
-                    self.abandoned += 1;
+                    self.cancelling_task_id = null;
                 }
                 self.live.clearRetainingCapacity();
                 for (self.finished.items) |item| {
-                    self.observe(item.id, .{ .cancelled = .finished });
+                    self.observeCancellation(item.id, .finished);
                     Hooks.dropResult(item.result);
                 }
                 self.finished.clearRetainingCapacity();
@@ -517,7 +542,7 @@ pub fn Tasks(comptime Hooks: type) type {
 const ObserverTestCapture = struct {
     now: u64 = 100,
     len: usize = 0,
-    events: [16]ObserverEvent = undefined,
+    events: [8 * max_live_tasks + 16]ObserverEvent = undefined,
     queue_len: usize = 0,
     queue_events: [8]QueueObservation = undefined,
 
@@ -546,6 +571,73 @@ const ObserverTestCapture = struct {
 
 const ObserverTestHooks = struct {
     fn dropResult(_: anytype) void {}
+};
+
+const ShutdownTestRegistry = Tasks(ShutdownTestHooks);
+
+const ShutdownTestClosure = struct {
+    park: bool = false,
+    spawn_on_cancel: ?*@This() = null,
+    started: bool = false,
+    cancelled_sleep: bool = false,
+    closure_drops: usize = 0,
+    result_drops: usize = 0,
+
+    fn fromCapture(capture: ?[*]u8) *@This() {
+        const slot: **@This() = @ptrCast(@alignCast(capture.?));
+        return slot.*;
+    }
+
+    fn allocate(self: *@This(), host: *abi.RocHost, on_drop: abi.RocErasedCallableOnDrop) abi.RocErasedCallable {
+        const boxed = abi.rocErasedCallableAllocate(host, &unusedCallable, on_drop, @sizeOf(*@This()));
+        const slot: **@This() = @ptrCast(@alignCast(abi.rocErasedCallableCapturePtr(boxed).?));
+        slot.* = self;
+        return boxed;
+    }
+
+    fn unusedCallable(_: *abi.RocHost, _: ?[*]u8, _: ?[*]const u8, _: ?[*]u8, _: ?[*]u8, _: *?*const anyopaque) callconv(.c) void {
+        unreachable;
+    }
+
+    fn dropClosure(capture: ?[*]u8, _: *abi.RocHost) callconv(.c) void {
+        fromCapture(capture).closure_drops += 1;
+    }
+
+    fn dropResult(capture: ?[*]u8, _: *abi.RocHost) callconv(.c) void {
+        fromCapture(capture).result_drops += 1;
+    }
+};
+
+const ShutdownTestHooks = struct {
+    var test_host: ?*abi.RocHost = null;
+
+    fn enterTaskPhase(_: u64) void {}
+    fn leaveTaskPhase(_: u64) void {}
+
+    fn runTask(run: abi.RocErasedCallable) TaskResult {
+        const task = ShutdownTestClosure.fromCapture(abi.rocErasedCallableCapturePtr(run));
+        abi.decrefErasedCallable(run, host());
+        task.started = true;
+        if (task.park) {
+            const park = ShutdownTestRegistry.observePark("sleep", 60_000);
+            zio.sleep(.fromMilliseconds(60_000)) catch |err| switch (err) {
+                error.Canceled => task.cancelled_sleep = true,
+            };
+            ShutdownTestRegistry.observeResume(park, "sleep");
+            if (task.cancelled_sleep) if (task.spawn_on_cancel) |child| {
+                ShutdownTestRegistry.spawnCurrent(host(), child.allocate(host(), &ShutdownTestClosure.dropClosure));
+            };
+        }
+        return task.allocate(host(), &ShutdownTestClosure.dropResult);
+    }
+
+    fn dropResult(result: TaskResult) void {
+        abi.decrefErasedCallable(result, host());
+    }
+
+    fn host() *abi.RocHost {
+        return test_host.?;
+    }
 };
 
 test "task observer preserves lifecycle ordering cardinality timestamps and scalar counters" {
@@ -585,20 +677,71 @@ test "task observer preserves lifecycle ordering cardinality timestamps and scal
 }
 
 test "task observer distinguishes every cancellation stage exactly once" {
-    const Registry = Tasks(ObserverTestHooks);
-    var registry = Registry{ .allocator = std.testing.allocator };
-    defer registry.deinit();
-
     var capture = ObserverTestCapture{};
-    registry.setObserver(capture.observer());
-    registry.observe(1, .{ .cancelled = .queued });
-    registry.observe(2, .{ .cancelled = .live });
-    registry.observe(3, .{ .cancelled = .finished });
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
 
-    try std.testing.expectEqual(@as(usize, 3), capture.len);
-    try std.testing.expectEqual(CancellationStage.queued, capture.events[0].kind.cancelled);
-    try std.testing.expectEqual(CancellationStage.live, capture.events[1].kind.cancelled);
-    try std.testing.expectEqual(CancellationStage.finished, capture.events[2].kind.cancelled);
+    var registry = try ShutdownTestRegistry.init(std.testing.allocator, false);
+    registry.setObserver(capture.observer());
+    registry.activate();
+
+    var staged = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, staged.allocate(&host, &ShutdownTestClosure.dropClosure));
+    registry.pump(1, .yield);
+
+    var late = ShutdownTestClosure{};
+    var live: [max_live_tasks]ShutdownTestClosure = @splat(.{ .park = true });
+    live[0].spawn_on_cancel = &late;
+    for (&live) |*task| {
+        ShutdownTestRegistry.spawnCurrent(&host, task.allocate(&host, &ShutdownTestClosure.dropClosure));
+    }
+    var queued = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, queued.allocate(&host, &ShutdownTestClosure.dropClosure));
+    registry.pump(2, .yield);
+    const live_count = registry.liveCount();
+    const queued_count = registry.queuedCount();
+    const staged_count = registry.finished.items.len;
+    var parked_count: usize = 0;
+    for (capture.events[0..capture.len]) |event| {
+        if (event.kind == .parked) parked_count += 1;
+    }
+    registry.deinit();
+
+    try std.testing.expectEqual(max_live_tasks, live_count);
+    try std.testing.expectEqual(max_live_tasks, parked_count);
+    try std.testing.expectEqual(1, queued_count);
+    try std.testing.expectEqual(1, staged_count);
+
+    var cancellations: [max_live_tasks + 3]?CancellationStage = @splat(null);
+    for (capture.events[0..capture.len]) |event| {
+        const index: usize = @intCast(event.task_id - 1);
+        switch (event.kind) {
+            .cancelled => |stage| {
+                try std.testing.expectEqual(null, cancellations[index]);
+                cancellations[index] = stage;
+            },
+            .finished => try std.testing.expectEqual(0, index),
+            .delivered => return error.UnexpectedTaskDelivery,
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(.finished, cancellations[0]);
+    try std.testing.expectEqual(1, staged.closure_drops);
+    try std.testing.expectEqual(1, staged.result_drops);
+    for (live, cancellations[1 .. 1 + max_live_tasks]) |task, stage| {
+        try std.testing.expectEqual(.live, stage);
+        try std.testing.expect(task.started and task.cancelled_sleep);
+        try std.testing.expectEqual(1, task.closure_drops);
+        try std.testing.expectEqual(1, task.result_drops);
+    }
+    for ([_]ShutdownTestClosure{ queued, late }, cancellations[max_live_tasks + 1 ..]) |task, stage| {
+        try std.testing.expectEqual(.queued, stage);
+        try std.testing.expect(!task.started);
+        try std.testing.expectEqual(1, task.closure_drops);
+        try std.testing.expectEqual(0, task.result_drops);
+    }
 }
 
 test "disabled task observation does not call a clock or retain observer state" {

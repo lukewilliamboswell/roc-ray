@@ -896,9 +896,8 @@ test "task observer adapter preserves identity timing kinds waits and bounded co
 
 /// `Task.spawn!`: hand an erased `() => Msg` closure to the task runtime.
 ///
-/// The closure is owned by this call. It starts on its own coroutine at the
-/// next pump, which the frame loop runs right after `update!` returns, so a
-/// task spawned this cycle parks on its first wait before the frame is drawn.
+/// The registry owns the closure. It may run it immediately, start it on a
+/// later pump, or release it at admission when shutdown has begun.
 fn hostedTaskSpawn(run: abi.RocErasedCallable) callconv(.c) void {
     enforcePhase("Task.spawn!", during_spawn);
     const effect = EffectScope.begin("Task.spawn!", 0);

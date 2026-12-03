@@ -35,6 +35,8 @@ Task := [].{
 	## return type to the app's `Msg`; it is not otherwise read.
 	##
 	## A task closure may capture the input, so a task can spawn more tasks.
+	## If it spawns during shutdown, the host cancels the new task before it
+	## starts and releases its closure immediately.
 	##
 	## The task may start before `spawn!` returns or after `update!`; it reaches
 	## its first wait or finishes before that cycle's `render!`. Do not assume

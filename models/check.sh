@@ -22,7 +22,8 @@ for model do
     if [ "$action" = check ]; then
         node_modules/.bin/quint typecheck "$model"
         node_modules/.bin/quint test "$model"
-        node_modules/.bin/quint run "$model" --invariant=allInvariants --max-steps=20 --max-samples=2000 --verbosity=1
+        node_modules/.bin/quint run "$model" --invariant=allInvariants --observation=coverageWitness \
+            --max-steps=20 --max-samples=2000 --verbosity=1
     else
         node_modules/.bin/quint verify "$model" --backend=tlc --invariant=allInvariants
     fi

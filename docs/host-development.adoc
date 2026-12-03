@@ -224,7 +224,7 @@ A recording in `App.Config` is a description. Start it explicitly with
 
 Use the models in `models/` to check host invariants over sequences of
 transitions. Each `.qnt` file has a matching module name, deterministic witness
-tests, and an `allInvariants` predicate. The
+tests, an `allInvariants` predicate, and a reachable `coverageWitness`. The
 xref:architecture.adoc#architecture[architecture] defines the contract.
 
 [source,sh]
@@ -234,7 +234,8 @@ blueprint run models-verify
 ----
 
 The first command type-checks the models, runs witness tests, and checks the
-invariants over sampled executions. `blueprint run check` runs it as part of
+invariants over sampled executions until one reaches the coverage witness. It
+fails if the simulation runs out of samples first. `blueprint run check` runs it as part of
 the ordinary repository checks. The second command enumerates reachable
 states with TLC and has its own CI job. Both commands use the Node distribution
 and JDK 21 selected in `Blueprint.lock`, and install Quint from the npm lockfile.
@@ -243,12 +244,14 @@ Quint downloads its Rust evaluator and the Apalache distribution used by TLC
 into `~/.quint` on first use. Those downloads are an exception to the locked
 toolchain and are outside Blueprint's digest checks.
 
-The task lifecycle model uses two live slots and four task IDs to exercise
-queueing, start order, message delivery, and shutdown. The native scheduler
-accepts further explicit application spawns. The model abstracts callback
-phases, parked stacks, worker cleanup, and Roc value ownership. Its invariants
-check safety over the modeled transitions. Eventual delivery depends on
-continued host cycles and completion of waiting effects.
+The task lifecycle model uses two coroutine slots and four task IDs. Its
+coverage witness reaches two running or parked tasks with two more in the
+pending queue. It checks spawn phases, eager and deferred starts, worker
+completion, admission reservations, message delivery, and cancellation by
+stage. The IDs track ownership without carrying Roc values or worker payloads.
+The native scheduler accepts further explicit application spawns. The model
+checks safety over those transitions. Eventual delivery depends on continued
+host cycles and completion of waiting effects.
 
 Use a trace from the model to choose a sequence for a native test or headless probe.
 `ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe

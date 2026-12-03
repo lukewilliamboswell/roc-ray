@@ -20,7 +20,7 @@ def main(args: list[str]) -> int:
         with local_bundles.terminating_signals():
             with tempfile.TemporaryDirectory(prefix="rr-example-plan-") as scratch:
                 plan = Path(scratch) / "plan"
-                result = subprocess.run([*worker, "--prepare", str(plan), *args], check=False)
+                result = subprocess.run([*worker, "--prepare", str(root), str(plan), *args], check=False)
                 if result.returncode != 0 or not plan.is_file():
                     return result.returncode
                 mode, consumed, encoding, path = plan.read_bytes().split(b"\n", 3)

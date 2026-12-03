@@ -36,8 +36,8 @@ main! = |args| {
 run! : List(OsStr) => Try(I32, Error)
 run! = |args| {
 	match strip_separator(args) {
-		[marker, plan_file, .. as user_args] if marker == "--prepare" =>
-			prepare!(Path.from_os_str(plan_file), user_args)
+		[marker, root, plan_file, .. as user_args] if marker == "--prepare" =>
+			prepare!(Path.from_os_str(root), Path.from_os_str(plan_file), user_args)
 		[marker, compiler, source_file, staged_file, .. as app_args] if marker == "--staged" => {
 			source = Path.from_os_str(source_file)
 			staged = Path.from_os_str(staged_file)
@@ -56,8 +56,8 @@ run! = |args| {
 	}
 }
 
-prepare! : Path, List(OsStr) => Try(I32, Error)
-prepare! = |plan_file, args| {
+prepare! : Path, Path, List(OsStr) => Try(I32, Error)
+prepare! = |root, plan_file, args| {
 	invocation = parse_options(args, { skip_build: Bool.False, mode: "source" }, [])?
 	match invocation {
 		Help => {
@@ -65,10 +65,6 @@ prepare! = |plan_file, args| {
 			Ok(0)
 		}
 		Example({ options, entry, args: app_args }) => {
-			program = Env.program_name!() ? |_| Operational("could not locate scripts/run-example.roc")
-			script = Path.from_os_str(program).canonicalize!() ? path_error
-			scripts = script.parent() ? |_| Operational("could not locate scripts directory")
-			root = scripts.parent() ? |_| Operational("could not locate repository root")
 			source = select_example!(root, Path.from_os_str(entry))?
 			if !options.skip_build {
 				macos_interfaces = env_or!("ROC_RAY_MACOS_INTERFACES_DIR", "")?

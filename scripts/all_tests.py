@@ -654,8 +654,8 @@ def run_msaa_capture_probe(
         {"args": [f"--host-stats-output={capture}"]},
         {"frames": 601, "exit_code": 0, "timeout_seconds": 60},
         verbose,
-        # The hosted Windows runner has no playback device. This app does not use audio.
-        allow_missing_audio=IS_WINDOWS,
+        # Hosted runners can lack a playback device. This app does not use audio.
+        allow_missing_audio=True,
     )
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]

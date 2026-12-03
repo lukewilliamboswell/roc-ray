@@ -1,3 +1,5 @@
+import ApiDocsHtml
+
 ## Check private names in the HTML emitted by `roc docs`.
 ##
 ## This is the visibility portion of `scripts/build_docs.py`. The caller
@@ -10,7 +12,7 @@
 ApiDocsVisibility := [].{
 	check : { app_page : Str, platform_pages : List(Str) } -> List(Str)
 	check = |{ app_page, platform_pages }| {
-		app_blocks = entry_bodies(app_page).concat(module_bodies(app_page, []))
+		app_blocks = ApiDocsHtml.entries(app_page).map(|entry| entry.body).concat(ApiDocsHtml.module_docs(app_page))
 		platform_html = Str.join_with(platform_pages, "")
 		boundary = internal_types
 			.keep_if(|term| app_blocks.any(|body| body.contains(term)))
@@ -48,68 +50,6 @@ private_entries = [
 	"Mouse.cursor_mode_code",
 	"Sqlite.Row.integer",
 ]
-
-entry_opener = "<article class=\"entry"
-
-module_opener = "<div class=\"module-doc\">"
-
-# A receiver article is nested inside its nominal. An entry's text runs to
-# the next matching entry opener, even when the enclosing article has not
-# closed. A malformed opener inside an entry remains part of its body.
-entry_bodies : Str -> List(Str)
-entry_bodies = |source| {
-	var $current = Outside
-	var $bodies = []
-	for suffix in source.split_on(entry_opener).drop_first(1) {
-		match entry_body(suffix) {
-			Ok(body) => {
-				match $current {
-					Outside => {}
-					Inside(previous) => {
-						$bodies = $bodies.append(previous)
-					}
-				}
-				$current = Inside(body)
-			}
-			Err(InvalidEntry) =>
-				match $current {
-					Outside => {}
-					Inside(previous) => {
-						$current = Inside("${previous}${entry_opener}${suffix}")
-					}
-				}
-		}
-	}
-	match $current {
-		Outside => $bodies
-		Inside(body) => $bodies.append(body)
-	}
-}
-
-entry_body : Str -> Try(Str, [InvalidEntry])
-entry_body = |suffix| {
-	class = Str.split_first(suffix, "\"") ? |_| InvalidEntry
-	if !class.after.starts_with(" id=\"") {
-		return Err(InvalidEntry)
-	}
-	id = Str.split_first(class.after.drop_prefix(" id=\""), "\"") ? |_| InvalidEntry
-	if id.before.is_empty() or !id.after.starts_with(">") {
-		Err(InvalidEntry)
-	} else {
-		Ok(id.after.drop_prefix(">"))
-	}
-}
-
-module_bodies : Str, List(Str) -> List(Str)
-module_bodies = |source, bodies|
-	match Str.split_first(source, module_opener) {
-		Err(_) => bodies
-		Ok(opened) =>
-			match Str.split_first(opened.after, "</div>") {
-				Err(_) => bodies
-				Ok(closed) => module_bodies(closed.after, bodies.append(closed.before))
-			}
-	}
 
 ## App chrome and valid entry IDs lie outside the entry bodies.
 expect ApiDocsVisibility.check({

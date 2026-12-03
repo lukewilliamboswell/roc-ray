@@ -155,6 +155,7 @@ config = [
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
+	Task("probe-headless-observatory", [Use("observatory"), Run(["scripts/probe_headless_observatory.roc"])]),
 	Task("inspect-msaa-capture", [Use("observatory"), Run(["scripts/inspect_msaa_capture.roc"])]),
 	Task("check-msaa-capture-roc", [Use("windowed-probe"), Run(["python3", "scripts/check_msaa_capture.py", "--roc-verifier"])]),
 	Task("benchmark-observatory", [Use("observatory-bench"), Run(["scripts/benchmark_observatory.roc"])]),

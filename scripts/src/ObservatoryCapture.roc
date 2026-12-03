@@ -57,6 +57,14 @@ ObservatoryCapture := [].{
 	query! : Capture, Str, Parser(row) => Try(List(row), Error)
 	query! = |capture, sql, parse| read!(capture.path, sql, parse)
 
+	## Read a recorder's committed prefix while its writer may still be active.
+	## SQLite locking remains enabled, including during WAL recovery.
+	query_live! : Path, Str, Parser(row) => Try(List(row), Error)
+	query_live! = |input, sql, parse| {
+		path = input.absolute!() ? |PathErr(cause, _)| Failed("cannot open capture read-only: ${cause.to_str()}")
+		read!(path, sql, parse)
+	}
+
 	## Query a stopped recorder that the caller owns, including captures whose
 	## final checkpoint removed both WAL sidecars. A read-only SQLite shell
 	## can require fresh sidecars even when the checkpointed main file holds

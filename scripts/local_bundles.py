@@ -216,29 +216,6 @@ def _bundle_env(output_dir: Path) -> dict[str, str]:
     return env
 
 
-def find_bash() -> str | None:
-    """Locate bash, including the Git Bash that Windows runners ship.
-
-    `bundle.sh` is the only thing here that needs a shell, and on Windows it is
-    reachable through Git's bash even when PATH lookup misses it.
-    """
-    found = shutil.which("bash")
-    if found:
-        return found
-    if not IS_WINDOWS:
-        return None
-    for candidate in (
-        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Git" / "bin" / "bash.exe",
-        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
-        / "Git"
-        / "bin"
-        / "bash.exe",
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def bundle_platform(
     root: Path,
     output_dir: Path,
@@ -246,12 +223,8 @@ def bundle_platform(
     roc: str = "roc",
     *,
     worker: Path | None = None,
-    use_roc: bool = False,
 ) -> str:
     """Bundle the platform into `output_dir` and return its archive filename."""
-    if IS_WINDOWS and worker is None and not use_roc:
-        return _bundle_with_shell(root, output_dir, package, roc)
-
     from bundle_platform import run_bundle
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -264,40 +237,9 @@ def bundle_platform(
         result = run_bundle(root, command, cwd=root, env=_bundle_env(output_dir), capture_output=True)
     except OSError as err:
         raise LocalBundleError(f"could not run the Roc bundler: {err}") from err
-    return _created_bundle(result, "Roc bundler")
-
-
-def _bundle_with_shell(root: Path, output_dir: Path, package: str, roc: str) -> str:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    env = {**_bundle_env(output_dir), "ROC": roc}
-    bash = find_bash()
-    if bash is None:
-        raise LocalBundleError("bash was not found, and scripts/bundle.sh needs it")
-    try:
-        result = subprocess.run(
-            [
-                bash,
-                str(root / "scripts" / "bundle.sh"),
-                "--platform",
-                package,
-                "--output-dir",
-                str(output_dir),
-            ],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-    except OSError as err:
-        raise LocalBundleError(f"could not run scripts/bundle.sh: {err}") from err
-
-    return _created_bundle(result, "scripts/bundle.sh")
-
-
-def _created_bundle(result: subprocess.CompletedProcess, program: str) -> str:
     if result.returncode != 0:
         raise LocalBundleError(
-            f"{program} failed:\n"
+            "Roc bundler failed:\n"
             + (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
         )
 

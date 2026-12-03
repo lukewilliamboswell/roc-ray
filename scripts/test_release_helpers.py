@@ -509,29 +509,37 @@ class BundleLaunchTests(unittest.TestCase):
                 if bundle_stage is not None:
                     self.assertFalse(bundle_stage.exists())
 
-    def test_windows_explicit_source_uses_relative_path_and_default_keeps_shell(self) -> None:
+    def test_windows_default_and_precompiled_bundlers_keep_checkout_working_directory(self) -> None:
         import bundle_platform
         import local_bundles
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             output = root / "output"
-            created = subprocess.CompletedProcess([], 0, "Created: default-fixture.tar.zst\n", "")
-            with (
-                unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
-                unittest.mock.patch.object(bundle_platform, "run_bundle", return_value=created) as run,
-                unittest.mock.patch.object(local_bundles, "_bundle_with_shell", return_value="shell-bundle") as shell,
+            prebuilt = root / "prebuilt worker.exe"
+            source = ["roc-stable", str(Path("scripts") / "bundle.roc")]
+            compiler = r"D:\roc tools\roc.exe"
+            for profile, program, worker in (
+                ("default", source, None), ("wayland", source, None), ("default", [str(prebuilt)], prebuilt),
             ):
-                self.assertEqual("default-fixture.tar.zst", local_bundles.bundle_platform(root, output, use_roc=True))
-                self.assertEqual(
-                    ["roc-stable", str(Path("scripts") / "bundle.roc"), "--root", str(root),
-                     "--platform", "default", "--output-dir", str(output), "--roc", "roc"],
-                    run.call_args.args[1],
-                )
-                self.assertEqual(root, run.call_args.kwargs["cwd"])
-                self.assertEqual("shell-bundle", local_bundles.bundle_platform(root, output))
-                shell.assert_called_once_with(root, output, "default", "roc")
-                run.assert_called_once()
+                filename = f"{profile}-fixture.tar.zst"
+                created = subprocess.CompletedProcess([], 0, f"Created: D:\\fixture output\\{filename}\n", "")
+                with (
+                    self.subTest(profile=profile, worker=worker),
+                    unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
+                    unittest.mock.patch.object(bundle_platform, "run_bundle", return_value=created) as run,
+                ):
+                    self.assertEqual(filename, local_bundles.bundle_platform(root, output, profile, compiler, worker=worker))
+                    self.assertEqual(
+                        (root, [*program, "--root", str(root), "--platform", profile,
+                                "--output-dir", str(output), "--roc", compiler]),
+                        run.call_args.args,
+                    )
+                    self.assertEqual(root, run.call_args.kwargs["cwd"])
+                    self.assertTrue(run.call_args.kwargs["capture_output"])
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual([str(output)] * 3, [env[key] for key in ("TEMP", "TMP", "TMPDIR")])
+                    run.assert_called_once()
 
 
 class BundleArtifactWorkerTests(unittest.TestCase):

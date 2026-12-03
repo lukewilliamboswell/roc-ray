@@ -238,17 +238,20 @@ jobs:
         shell: bash
         run: blueprint run check-examples-as-written
 
-      # all_tests.py bundles the complete platform and serves
-      # it on a loopback port, and builds copies of the examples that point at
-      # the served URLs. It used to take three steps here to bundle, serve on a
-      # fixed port 8000, and rewrite the checked-in example headers in place.
-      # --platform-mode=bundle makes bundling mandatory, so a host that cannot
-      # bundle fails loudly instead of quietly falling back to building the
-      # examples against the platform sources.
+      # Serve the complete platform over loopback and check staged copies of
+      # the examples. Bundle mode requires the package to build successfully.
+      # The Roc worker has native parity coverage on Apple Silicon. Keep
+      # running the existing driver on Linux and Intel macOS.
       - name: Run Roc check/fmt/test
         # Skip on Windows - roc executable PATH issues and MSVC requirements
         if: runner.os != 'Windows'
-        run: scripts/all_tests.py --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+        run: |
+          args=(--skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle)
+          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+            blueprint run test-driver-roc -- "${args[@]}"
+          else
+            scripts/all_tests.py "${args[@]}"
+          fi
 
       # Headless mode exists so every platform can build and run its examples
       # without a display, so run it on every platform. Linking is also what
@@ -260,19 +263,36 @@ jobs:
       # six-hour job limit.
       - name: Build and run examples headlessly
         timeout-minutes: 20
-        run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
+        run: |
+          args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
+          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+            blueprint run test-driver-roc -- "${args[@]}"
+          else
+            scripts/all_tests.py "${args[@]}"
+          fi
 
       # The first-game tutorial's apps are the manual's longest code; every
       # step must check, pass its tests, build, and run as printed.
       - name: Check the tutorial's apps
         timeout-minutes: 10
-        run: python3 scripts/check_tutorial.py
+        run: |
+          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+            blueprint run check-tutorial
+          else
+            python3 scripts/check_tutorial.py
+          fi
 
       # Exercise the contributor helper and Roc's default dev run path.
       - name: Link and run a default-mode native example
         if: runner.os == 'macOS' || runner.os == 'Windows'
         timeout-minutes: 10
-        run: scripts/run-example.py --skip-platform-build examples/hello_world -- --host-headless-frames=3
+        run: |
+          args=(--skip-platform-build examples/hello_world -- --host-headless-frames=3)
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            blueprint run run-example -- "${args[@]}"
+          else
+            scripts/run-example.py "${args[@]}"
+          fi
 
       # This exercises LLVM's optimized Windows ABI/linker path, independently
       # of the dev backend used by the routine example suite.

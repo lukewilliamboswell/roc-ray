@@ -10,6 +10,21 @@ import ApiDocsHtml
 ##
 ##     roc-stable test scripts/src/ApiDocsVisibility.roc
 ApiDocsVisibility := [].{
+
+	## The compiler requires these definitions, but they are private to RocRay.
+	private_entries : List(Str)
+	private_entries = [
+		"Assets.Store.for_host",
+		"Draw.Frame.from_host",
+		"Draw.Font.from_host!",
+		"Draw.Font.for_host",
+		"Draw.RenderTexture.for_host",
+		"Keys.exit_key_code",
+		"Mouse.cursor_code",
+		"Mouse.cursor_mode_code",
+		"Sqlite.Row.integer",
+	]
+
 	check : { app_page : Str, platform_pages : List(Str) } -> List(Str)
 	check = |{ app_page, platform_pages }| {
 		app_blocks = ApiDocsHtml.entries(app_page).map(|entry| entry.body).concat(ApiDocsHtml.module_docs(app_page))
@@ -36,19 +51,6 @@ internal_types = [
 	# The current checker reports this name twice. Preserve its diagnostic
 	# sequence during the port.
 	"AppTransport",
-]
-
-private_entries : List(Str)
-private_entries = [
-	"Assets.Store.for_host",
-	"Draw.Frame.from_host",
-	"Draw.Font.from_host!",
-	"Draw.Font.for_host",
-	"Draw.RenderTexture.for_host",
-	"Keys.exit_key_code",
-	"Mouse.cursor_code",
-	"Mouse.cursor_mode_code",
-	"Sqlite.Row.integer",
 ]
 
 ## App chrome and valid entry IDs lie outside the entry bodies.

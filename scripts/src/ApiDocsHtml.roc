@@ -21,6 +21,28 @@ ApiDocsHtml := [].{
 	trim : Str -> Str
 	trim = |text| trim_end(trim_start(text))
 
+	trim_end : Str -> Str
+	trim_end = |text|
+		match whitespace_text.find_first(|space| text.ends_with(space)) {
+			Ok(space) => trim_end(text.drop_suffix(space))
+			Err(_) => text
+		}
+
+	## Read the exact compiler entry opener after its fixed class prefix.
+	entry_after_opener : Str -> Try(Entry, [InvalidEntry])
+	entry_after_opener = |suffix| {
+		class = Str.split_first(suffix, "\"") ? |_| InvalidEntry
+		if !class.after.starts_with(" id=\"") {
+			return Err(InvalidEntry)
+		}
+		id = Str.split_first(class.after.drop_prefix(" id=\""), "\"") ? |_| InvalidEntry
+		if id.before.is_empty() or !id.after.starts_with(">") {
+			Err(InvalidEntry)
+		} else {
+			Ok({ id: id.before, body: id.after.drop_prefix(">") })
+		}
+	}
+
 	trim_start : Str -> Str
 	trim_start = |text|
 		match whitespace_text.find_first(|space| text.starts_with(space)) {
@@ -60,7 +82,7 @@ parse_entries = |source| {
 	var $current = Outside
 	var $bodies = []
 	for suffix in source.split_on(entry_opener).drop_first(1) {
-		match entry_body(suffix) {
+		match ApiDocsHtml.entry_after_opener(suffix) {
 			Ok(body) => {
 				match $current {
 					Outside => {}
@@ -85,20 +107,6 @@ parse_entries = |source| {
 	}
 }
 
-entry_body : Str -> Try(ApiDocsHtml.Entry, [InvalidEntry])
-entry_body = |suffix| {
-	class = Str.split_first(suffix, "\"") ? |_| InvalidEntry
-	if !class.after.starts_with(" id=\"") {
-		return Err(InvalidEntry)
-	}
-	id = Str.split_first(class.after.drop_prefix(" id=\""), "\"") ? |_| InvalidEntry
-	if id.before.is_empty() or !id.after.starts_with(">") {
-		Err(InvalidEntry)
-	} else {
-		Ok({ id: id.before, body: id.after.drop_prefix(">") })
-	}
-}
-
 section_bodies : Str, { opener : Str, closer : Str }, List(Str) -> List(Str)
 section_bodies = |source, section, bodies|
 	match Str.split_first(source, section.opener) {
@@ -108,13 +116,6 @@ section_bodies = |source, section, bodies|
 				Err(_) => bodies
 				Ok(closed) => section_bodies(closed.after, section, bodies.append(closed.before))
 			}
-	}
-
-trim_end : Str -> Str
-trim_end = |text|
-	match whitespace_text.find_first(|space| text.ends_with(space)) {
-		Ok(space) => trim_end(text.drop_suffix(space))
-		Err(_) => text
 	}
 
 whitespace_text : List(Str)

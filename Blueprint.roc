@@ -138,6 +138,7 @@ config = [
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
 	Task("assemble-pages", [Use("scripts"), Run(["scripts/assemble_pages.roc"])]),
 	Task("package-docs", [Use("release-docs"), Run(["scripts/package_docs.roc"])]),
+	Task("build-api-docs", [Use("scripts"), Run(["scripts/build_api_docs.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),

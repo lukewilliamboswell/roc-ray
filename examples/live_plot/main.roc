@@ -1500,7 +1500,7 @@ lane_of = |y|
 ## fitting all of it would make every lane a pixel high. The vertical axis is
 ## scrolled instead.
 fit_zoom : Math.Vec2 -> F32
-fit_zoom = |screen| Math.clamp(plot_area(screen).width / world_width, min_zoom, max_zoom)
+fit_zoom = |screen| Math.clamp(plot_area(screen).width / world_width, { min: min_zoom, max: max_zoom })
 
 ## How many world units of plot the area shows at this zoom.
 visible_height : Math.Rect, F32 -> F32
@@ -1520,7 +1520,7 @@ clamp_scroll : F32, List(Lane), Math.Rect, F32 -> F32
 clamp_scroll = |y, lanes, area, zoom| {
 	visible = visible_height(area, zoom)
 	half = visible / 2
-	Math.clamp(y, half, F32.max(world_height(lanes) + visible * tail_room - half, half))
+	Math.clamp(y, { min: half, max: F32.max(world_height(lanes) + visible * tail_room - half, half) })
 }
 
 ## Where the view sits when it is following the newest lane.
@@ -1535,7 +1535,7 @@ follow_scroll = |lanes, area, zoom| clamp_scroll(world_height(lanes) - visible_h
 ## refuse, so this is a plain expression and `update!` stays total.
 camera_at : Math.Rect, F32, F32 -> Camera.Camera2D
 camera_at = |area, zoom, scroll|
-	Camera.new({ target: { x: world_width / 2, y: scroll }, offset: Math.center(area), rotation: 0, zoom: zoom })
+	Camera.new({ target: { x: world_width / 2, y: scroll }, offset: area.center(), rotation: 0, zoom: zoom })
 
 ## Zoom about the pointer, so the point under it stays under it.
 ##
@@ -1551,8 +1551,8 @@ zoom_at = |camera, pointer, wheel|
 		before = camera.screen_to_world(pointer)
 		# Clamping the *factor* rather than only the result keeps a violent
 		# wheel spin from flipping its sign and mirroring the plot.
-		factor = Math.clamp(1 + wheel * 0.14, 0.5, 2)
-		zoomed = camera.with_zoom(Math.clamp(camera.zoom() * factor, min_zoom, max_zoom))
+		factor = Math.clamp(1 + wheel * 0.14, { min: 0.5, max: 2 })
+		zoomed = camera.with_zoom(Math.clamp(camera.zoom() * factor, { min: min_zoom, max: max_zoom }))
 		after = zoomed.screen_to_world(pointer)
 		zoomed.with_target(zoomed.target().add(before.sub(after)))
 	}
@@ -1622,7 +1622,7 @@ entrance_seconds = 1.1.F32
 ## Cubic ease-out: fast at the start, settling rather than stopping.
 ease_out : F32 -> F32
 ease_out = |t| {
-	inverted = 1 - Math.clamp(t, 0, 1)
+	inverted = 1 - Math.clamp(t, { min: 0, max: 1 })
 	1 - inverted * inverted * inverted
 }
 
@@ -1858,7 +1858,7 @@ look = |model, input| {
 	dragging = devices.mouse.is_button_down(Left)
 	refit = devices.is_key_pressed(KeyR)
 
-	delta = Math.clamp(input.time.elapsed_seconds, 0, 0.05)
+	delta = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.05 })
 	advanced = model.sweep + delta
 	opened = F32.min(model.entrance + delta / entrance_seconds, 1)
 
@@ -1874,7 +1874,7 @@ look = |model, input| {
 
 	# Re-centring on every cycle is what makes a resize keep the same world
 	# point in the middle of the plot rather than sliding it.
-	base = model.camera.with_offset(Math.center(area))
+	base = model.camera.with_offset(area.center())
 	zoomed = if zooming {
 		zoom_at(base, Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }, wheel)
 	} else {
@@ -1890,7 +1890,7 @@ look = |model, input| {
 		if model.entrance < 1 {
 			# The opening move. The camera is the fitted one seen slightly too
 			# close, easing back, and pinned to the top of the strip.
-			camera_at(area, fitted * Math.lerp(0.87, 1, ease_out(opened)), clamp_scroll(0, model.lanes, area, fitted))
+			camera_at(area, fitted * Math.lerp({ from: 0.87, to: 1, amount: ease_out(opened) }), clamp_scroll(0, model.lanes, area, fitted))
 		} else if following {
 			camera_at(area, panned.zoom(), follow_scroll(model.lanes, area, panned.zoom()))
 		} else {
@@ -1915,7 +1915,7 @@ look = |model, input| {
 		},
 		entrance: opened,
 		fps: if delta > 0 {
-			Math.lerp(model.fps, 1 / delta, 0.06)
+			Math.lerp({ from: model.fps, to: 1 / delta, amount: 0.06 })
 		} else {
 			model.fps
 		},
@@ -2623,7 +2623,7 @@ draw_row! = |frame, model, row| {
 		centred = row.top + height * 0.5 - 15
 		label_y =
 			if height > row.area.height {
-				Math.clamp(centred, row.area.y + 6, row.area.y + row.area.height - 34)
+				Math.clamp(centred, { min: row.area.y + 6, max: row.area.y + row.area.height - 34 })
 			} else {
 				centred
 			}
@@ -2697,7 +2697,7 @@ draw_row! = |frame, model, row| {
 ## this says it exactly, in forty pixels, for the whole run.
 draw_violin! : Draw.Frame, Lane, F32, F32 => {}
 draw_violin! = |frame, lane, top, bottom| {
-	height = Math.clamp(bottom - top - 6, 16, 40)
+	height = Math.clamp(bottom - top - 6, { min: 16, max: 40 })
 	middle = (top + bottom) / 2
 	origin = middle - height / 2
 	centre = hud_left - 48
@@ -2765,13 +2765,13 @@ text_right! = |frame, font, pos, content, size, spacing, color|
 ## The entrance fades the furniture up rather than sliding it, so nothing in the
 ## figure ever moves except the data.
 fade_to : Color.Rgba, F32 -> Color.Rgba
-fade_to = |color, fade| Color.with_alpha(color, alpha_of(Math.clamp(fade, 0, 1) * 255))
+fade_to = |color, fade| Color.with_alpha(color, alpha_of(Math.clamp(fade, { min: 0, max: 1 }) * 255))
 
 ## `Color` takes alpha as a byte and everything that computes one here computes
 ## a fraction, so this is the one conversion between them.
 alpha_of : F32 -> U8
 alpha_of = |value|
-	match F32.floor_to_u64_try(Math.clamp(value, 0, 255)) {
+	match F32.floor_to_u64_try(Math.clamp(value, { min: 0, max: 255 })) {
 		Ok(scaled) =>
 			match U64.to_u8_try(scaled) {
 				Ok(byte) => byte

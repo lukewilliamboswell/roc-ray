@@ -70,7 +70,7 @@ Two things changed.
 
 The paddle's movement is now a function of its own, `move_paddle`. It is pure:
 it takes the old position, the direction, and the time, and returns the new
-position. `Math.clamp(value, low, high)` limits a number to a range, so the
+position. `Math.clamp(value, { min: low, max: high })` limits a number to a range, so the
 paddle's left edge stays between `0` and `screen_width - paddle_width`.
 
 The elapsed time is clamped too, to at most `max_dt`, a twentieth of a second.
@@ -116,7 +116,7 @@ covers earlier drawing, so draw from back to front.
 include::tutorial/step4.roc[tag=body,indent=0]
 ----
 
-The ball now bounces off the paddle. `Math.circle_rect` reports whether a
+The ball now bounces off the paddle. The circle’s `overlaps_rect` method reports whether the
 circle and a rectangle overlap. When the ball touches the paddle while moving
 down, `move_ball` sends it back up, a little faster each time (`speed_up`).
 

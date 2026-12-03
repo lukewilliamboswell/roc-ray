@@ -341,7 +341,7 @@ Tilemap :: {
 
 	## Return an object's center translated by the tilemap origin.
 	object_world_center : Tilemap, TilemapRawObject -> Math.Vec2
-	object_world_center = |map, object| Math.add(map.origin, Tilemap.object_center(object))
+	object_world_center = |map, object| map.origin.add(Tilemap.object_center(object))
 
 	## Return an object's bounds translated by the tilemap origin.
 	object_world_rect : Tilemap, TilemapRawObject -> Math.Rect
@@ -430,8 +430,8 @@ Tilemap :: {
 		map_bottom = map.origin.y + U64.to_f32(map.raw.height) * map.raw.tile_height
 		left = F32.max(bounds.x, map.origin.x)
 		top = F32.max(bounds.y, map.origin.y)
-		right = F32.min(Math.right(bounds), map_right)
-		bottom = F32.min(Math.bottom(bounds), map_bottom)
+		right = F32.min(bounds.right(), map_right)
+		bottom = F32.min(bounds.bottom(), map_bottom)
 
 		if map.raw.width == 0 or map.raw.height == 0 or map.raw.tile_width <= 0 or map.raw.tile_height <= 0 or right <= left or bottom <= top {
 			Err(OutOfBounds)
@@ -966,7 +966,7 @@ circle_touches_solid_col = |map, layer, circle, range, row, col| {
 			Ok(gid) => Tilemap.clean_gid(gid) != 0
 			Err(_) => Bool.False
 		}
-		if gid_is_solid and Math.circle_rect(circle, Tilemap.world_rect_for_cell(map, cell)) {
+		if gid_is_solid and circle.overlaps_rect(Tilemap.world_rect_for_cell(map, cell)) {
 			Bool.True
 		} else {
 			circle_touches_solid_col(map, layer, circle, range, row, col + 1)

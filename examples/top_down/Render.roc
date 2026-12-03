@@ -150,7 +150,7 @@ draw_obstacles! = |frame, level, tiles, viewport| {
 	for obstacle in level.obstacles {
 		rect = obstacle.rect
 		visual_bounds = Math.rect(rect.x - 48, rect.y - 48, rect.width + 96, rect.height + 96)
-		if Math.overlaps(visual_bounds, viewport) {
+		if visual_bounds.overlaps(viewport) {
 			draw_obstacle!(frame, tiles, obstacle)
 		}
 	}
@@ -160,7 +160,7 @@ draw_obstacles! = |frame, level, tiles, viewport| {
 draw_props! : Draw.Frame, Level, Draw.Texture, Math.Rect => {}
 draw_props! = |frame, level, tiles, viewport| {
 	for decoration in level.decorations {
-		if Math.circle_rect({ center: decoration.pos, radius: 48 * decoration.scale }, viewport) {
+		if Math.Circle.{ center: decoration.pos, radius: 48 * decoration.scale }.overlaps_rect(viewport) {
 			draw_tile_centered!(frame, tiles, decoration.tile, decoration.pos, decoration.scale, decoration.rotation)
 		}
 	}
@@ -181,7 +181,7 @@ draw_spark! = |frame, tiles, spark, phase| {
 draw_sparks! : Draw.Frame, Draw.Texture, List(Spark), F32, Math.Rect => {}
 draw_sparks! = |frame, tiles, sparks, phase, viewport| {
 	for spark in sparks {
-		if Math.circle_rect({ center: spark.pos, radius: Spark.radius * 2.2 }, viewport) {
+		if Math.Circle.{ center: spark.pos, radius: Spark.radius * 2.2 }.overlaps_rect(viewport) {
 			draw_spark!(frame, tiles, spark, phase)
 		}
 	}
@@ -216,7 +216,7 @@ draw_hazards! : Draw.Frame, Level, Draw.Texture, F32, Math.Rect => {}
 draw_hazards! = |frame, level, characters, phase, viewport| {
 	for hazard in level.hazards {
 		pos = hazard.pos(phase)
-		if Math.circle_rect({ center: pos, radius: F32.max(hazard.radius + 3, 34) }, viewport) {
+		if Math.Circle.{ center: pos, radius: F32.max(hazard.radius + 3, 34) }.overlaps_rect(viewport) {
 			draw_hazard!(frame, characters, hazard, phase)
 		}
 	}
@@ -243,7 +243,7 @@ draw_burst! = |frame, world| {
 		progress = 1 - world.burst_timer / Game.burst_duration
 		for index in 0.U64..<6 {
 			dir = burst_dir(index)
-			pos = Math.add(world.burst_pos, Math.scale(dir, 18 + progress * 58))
+			pos = world.burst_pos.add(dir.scale(18 + progress * 58))
 			size = 6 + ping_pong(wrap_unit(world.phase * 5 + U64.to_f32(index) * 0.11)) * 3
 			frame.circle!({ center: pos, radius: size, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0xf9c74f), if (world.burst_timer > 0.18) 135 else 70)) })
 		}
@@ -263,7 +263,7 @@ draw_player! = |frame, characters, player| {
 
 	frame.circle!({ center: { x: player.pos.x + 5, y: player.pos.y + 7 }, radius: Player.radius + 6, style: Draw.filled(Color.with_alpha(Color.black, 85)) })
 	if player.dash_active() {
-		trail_center = Math.add(player.pos, Math.scale(player.facing_dir(), -38))
+		trail_center = player.pos.add(player.facing_dir().scale(-38))
 		frame.circle_gradient!({ center: trail_center, radius: 44, color_inner: Color.with_alpha(Color.from_hex_rgb(0x43aa8b), 55), color_outer: Color.with_alpha(Color.from_hex_rgb(0x43aa8b), 0) })
 		frame.circle_gradient!({ center: player.pos, radius: 54, color_inner: Color.with_alpha(Color.from_hex_rgb(0x43aa8b), 70), color_outer: Color.with_alpha(Color.from_hex_rgb(0x43aa8b), 0) })
 	} else {
@@ -277,7 +277,7 @@ draw_player! = |frame, characters, player| {
 draw_bar! : Draw.Frame, F32, F32, F32, F32, F32, Color.Rgba => {}
 draw_bar! = |frame, x, y, width, height, amount, color| {
 	frame.rounded_rectangle!({ x, y, width, height, radius: 5, segments: 6, style: Draw.filled(Color.with_alpha(Color.black, 130)) })
-	frame.rounded_rectangle!({ x, y, width: width * Math.clamp(amount, 0, 1), height, radius: 5, segments: 6, style: Draw.filled(color) })
+	frame.rounded_rectangle!({ x, y, width: width * Math.clamp(amount, { min: 0, max: 1 }), height, radius: 5, segments: 6, style: Draw.filled(color) })
 }
 
 ## Draws score, lives, dash charge, damage flash, and end state.

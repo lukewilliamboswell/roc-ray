@@ -36,14 +36,14 @@ Paddle := { x : F32 }.{
 				Still => 0
 			}
 
-		{ x: Math.clamp(paddle.x + amount * speed * dt, 0, 800 - width) }
+		{ x: Math.clamp(paddle.x + amount * speed * dt, { min: 0, max: 800 - width }) }
 	}
 
 	## Rebounds a descending ball from this paddle using its contact offset.
 	bounce : Paddle, Ball -> Ball
 	bounce = |paddle, ball| {
 		paddle_rect = paddle.rect()
-		paddle_offset = Math.clamp((ball.pos.x - Math.center(paddle_rect).x) / (paddle_rect.width * 0.5), -1, 1)
+		paddle_offset = Math.clamp((ball.pos.x - paddle_rect.center().x) / (paddle_rect.width * 0.5), { min: -1, max: 1 })
 		Ball.{
 			pos: { x: ball.pos.x, y: paddle_rect.y - Ball.radius - bounce_gap },
 			velocity: { x: paddle_offset * bounce_speed, y: F32.abs(ball.velocity.y) * -1 },

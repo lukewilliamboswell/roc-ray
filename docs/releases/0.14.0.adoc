@@ -171,4 +171,19 @@ Escape to quit.
 |`sound.is_playing!()` or `music.is_playing!()` |`read_playback_state!()` |Match `Playing`, `Stopped`, or `Unavailable`.
 |`music.length!()` and `music.time_played!()` |`music.read_length!()` and `music.read_position!()` |Name the two time queries.
 |String variables passed to the audio store loaders |Pass a `Files.RelativePath`. |Validate dynamic path text before loading audio.
+|`Math.clamp(value, low, high)` |`Math.clamp(value, { min: low, max: high })` |Name the inclusive bounds.
+|`Math.lerp(a, b, amount)` |`Math.lerp({ from: a, to: b, amount })` |Name the two endpoints and the fraction.
+|`Math.add(a, b)`, `Math.left(rect)`, and other free value queries |Use receiver methods such as `a.add(b)` and `rect.left()`. |Each method lives on the value it uses.
+|`Math.circle_contains`, `Math.circle_overlaps`, `Math.circle_rect` |Use `circle.contains_point`, `circle.overlaps_circle`, or `circle.overlaps_rect`. |Choose the method for the other shape.
+|`vec.lerp_vec2`, `Math.lerp_vec2`, and `Physics.clamp_y` |Use the scalar operation on the intended components. |Specify the components the operation affects.
+|A raw `Physics` coefficient record or a `*_coeffs` accessor |Use constructors and operations on opaque geometry. |The constructors preserve each value's geometric representation.
+|`Physics.plane(normal, offset)` returning a plane |Handle `Err(ZeroNormal)` or use the plane from `Ok`. |A zero normal cannot define a plane.
+|`Physics.plane_from_point_normal(point, normal)` |`point.plane_with_normal(normal)` |Construct a plane through the point and handle a zero normal.
+|`Physics.add_vec`, `Physics.sub_vec`, and other free vector operations |Use methods such as `vector.add(other)` and `vector.sub(other)`. |Use the same method names on the value.
+|`vector.vector_xy_components()` and `Physics.vector_xy_components(vector)` |`vector.xy()` |Read the drawing components.
+|`plane.project_point_plane(point)` |`plane.project(point)` |Project onto the receiver plane.
+|`Physics.line_from_points(a, b)` or `a.line_from_points(b)` |`a.line(b)` |Construct the line through the two points.
+|`Physics.translation(vector)`, `motor.apply_motor_point(point)`, `motor.translation_vector()` |`vector.translation()`, `motor.apply(point)`, `motor.offset()` |Use the operation on its receiver.
+|`body.integrate_body(dt)` and free body operations |Use `body.integrate(dt)` and `body.apply_acceleration(acceleration, dt)`. |Integrate from the body's current state.
+|`center.circle(radius)` |`Math.circle(center, radius)` |Construct a circle directly.
 |===

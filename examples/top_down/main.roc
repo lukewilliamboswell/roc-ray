@@ -158,7 +158,7 @@ demo_controls = |frame| {
 
 ## Converts a world x-coordinate into stereo pan across the level bounds.
 pan_for_world_x : Level, F32 -> F32
-pan_for_world_x = |level, x| Math.clamp((x - Math.left(level.bounds)) / level.bounds.width * 2 - 1, -1, 1)
+pan_for_world_x = |level, x| Math.clamp((x - level.bounds.left()) / level.bounds.width * 2 - 1, { min: -1, max: 1 })
 
 ## Performs the audio or music effect requested by one pure gameplay event.
 play_event! : GameAssets, Level, Game.World, Game.World, Game.Event => {}
@@ -200,7 +200,7 @@ update! = |model, input, _io| {
 	controls = if (model.demo) demo_controls(model.demo_frame) else read_controls(input.devices)
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot carry the player through a wall.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 	(world, events) = Game.update(model.level, model.world, controls, dt)
 	for event in events {
 		play_event!(model.assets, model.level, model.world, world, event)

@@ -72,8 +72,8 @@ move_player = |player, devices, dt| {
 
 	speed = 360
 	{
-		x: Math.clamp(player.x + axis(left, right) * speed * dt, world_left + 40, world_right - 40),
-		y: Math.clamp(player.y + axis(up, down) * speed * dt, world_top + 40, world_bottom - 40),
+		x: Math.clamp(player.x + axis(left, right) * speed * dt, { min: world_left + 40, max: world_right - 40 }),
+		y: Math.clamp(player.y + axis(up, down) * speed * dt, { min: world_top + 40, max: world_bottom - 40 }),
 	}
 }
 
@@ -84,10 +84,10 @@ update! = |model, input, _io| {
 	devices = input.devices
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot throw the player across the world.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 
 	player = move_player(model.player, devices, dt)
-	zoom = Math.clamp(model.zoom + devices.mouse.wheel_delta().y * 0.1, 0.5, 2.5)
+	zoom = Math.clamp(model.zoom + devices.mouse.wheel_delta().y * 0.1, { min: 0.5, max: 2.5 })
 	rotation_dir = axis(devices.is_key_down(KeyQ), devices.is_key_down(KeyE))
 	rotation = if (devices.is_key_pressed(KeyR)) 0 else model.rotation + rotation_dir * 90 * dt
 

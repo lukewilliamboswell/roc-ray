@@ -35,7 +35,7 @@ draw_glow! = |frame, world|
 	frame.with_blend_mode!(
 		Draw.additive_blend,
 		|glow_frame| {
-			glow_frame.circle_gradient!({ center: Math.center(world.paddle.rect()), radius: 90, color_inner: Color.with_alpha(paddle_neon, 95), color_outer: Color.with_alpha(paddle_neon, 0) })
+			glow_frame.circle_gradient!({ center: world.paddle.rect().center(), radius: 90, color_inner: Color.with_alpha(paddle_neon, 95), color_outer: Color.with_alpha(paddle_neon, 0) })
 			glow_frame.circle_gradient!({ center: world.ball.pos, radius: 46, color_inner: Color.with_alpha(ball_neon, 95), color_outer: Color.with_alpha(ball_neon, 0) })
 			Ok({})
 		},

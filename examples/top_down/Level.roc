@@ -39,11 +39,11 @@ Level := {
 
 		## Returns the obstacle center used to place its decoration.
 		center : Obstacle -> Math.Vec2
-		center = |obstacle| Math.center(obstacle.rect)
+		center = |obstacle| obstacle.rect.center()
 
 		## Reports whether a circle touches the solid obstacle.
 		hit_by : Obstacle, Math.Circle -> Bool
-		hit_by = |obstacle, circle| Math.circle_rect(circle, obstacle.rect)
+		hit_by = |obstacle, circle| circle.overlaps_rect(obstacle.rect)
 	}
 
 	## Loads the authored Tiled map and binds its visible layers to the tile texture.

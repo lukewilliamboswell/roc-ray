@@ -48,14 +48,14 @@ direction = |devices| {
 ## whole second or more; moving by all of it at once would make the box jump.
 ## Clamping keeps every step small.
 clamp_dt : F32 -> F32
-clamp_dt = |seconds| Math.clamp(seconds, 0, 0.25)
+clamp_dt = |seconds| Math.clamp(seconds, { min: 0, max: 0.25 })
 
 ## The rule of the game: move by direction x speed x time, then keep the whole
 ## box inside the window.
 step_box : Math.Vec2, Math.Vec2, F32, { width : F32, height : F32 } -> Math.Vec2
 step_box = |box, dir, dt, window| {
-	x: Math.clamp(box.x + dir.x * speed * dt, 0, window.width - box_size),
-	y: Math.clamp(box.y + dir.y * speed * dt, 0, window.height - box_size),
+	x: Math.clamp(box.x + dir.x * speed * dt, { min: 0, max: window.width - box_size }),
+	y: Math.clamp(box.y + dir.y * speed * dt, { min: 0, max: window.height - box_size }),
 }
 
 Msg : []

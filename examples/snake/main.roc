@@ -79,7 +79,7 @@ update! = |model, input, _io| {
 	controls = read_controls(input.devices)
 	# Seconds since the previous host cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot move the snake many cells in one jump.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 	(world, events) = Game.update(model.world, controls, dt)
 	for event in events {
 		play_event!(model.assets, event)

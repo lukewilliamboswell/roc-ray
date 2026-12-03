@@ -185,7 +185,7 @@ xref:first-game.adoc#first-game[Your first game] uses a twentieth of a second, a
 
 [source,roc]
 ----
-dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 ----
 
 Physics and collision work best with a _fixed step_: the game always advances
@@ -216,7 +216,7 @@ run_steps = |world, banked| {
 }
 
 # In update!:
-dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 (world, accumulator) = run_steps(model.world, model.accumulator + dt)
 Ok({ ..model, world: world, accumulator: accumulator })
 ----

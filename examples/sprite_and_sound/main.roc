@@ -86,7 +86,7 @@ update! = |model, input, _io| {
 		# so it happens here in `update!`, not in the pure `step_hop`.
 		model.boing.play!()
 	}
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 	Ok({ ..model, hop: step_hop(model.hop, space_pressed, dt) })
 }
 

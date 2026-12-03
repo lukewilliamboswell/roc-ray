@@ -82,8 +82,8 @@ restart_if_requested = |level, world, controls| if (controls.restart_pressed) (G
 ## Keeps a proposed player center inside the authored world bounds.
 clamp_to_world : Level, Math.Vec2 -> Math.Vec2
 clamp_to_world = |level, pos| {
-	x: Math.clamp(pos.x, Math.left(level.bounds) + Player.radius, Math.right(level.bounds) - Player.radius),
-	y: Math.clamp(pos.y, Math.top(level.bounds) + Player.radius, Math.bottom(level.bounds) - Player.radius),
+	x: Math.clamp(pos.x, { min: level.bounds.left() + Player.radius, max: level.bounds.right() - Player.radius }),
+	y: Math.clamp(pos.y, { min: level.bounds.top() + Player.radius, max: level.bounds.bottom() - Player.radius }),
 }
 
 ## Reports whether a player circle touches an object or solid tile.
@@ -104,8 +104,8 @@ any_obstacle_hit = |level, circle| {
 ## Moves the player at a chosen speed unless the destination is blocked.
 move_player_speed : Level, Math.Vec2, Math.Vec2, F32, F32 -> Math.Vec2
 move_player_speed = |level, player, raw_dir, dt, speed| {
-	dir = Math.normalize(raw_dir)
-	candidate = clamp_to_world(level, Math.add(player, Math.scale(dir, speed * dt)))
+	dir = raw_dir.normalize()
+	candidate = clamp_to_world(level, player.add(dir.scale(speed * dt)))
 	if (any_obstacle_hit(level, Math.circle(candidate, Player.radius))) player else candidate
 }
 
@@ -196,7 +196,7 @@ damage_if_needed = |level, world| {
 ## Wins the run when the player touches the open exit.
 escape_if_needed : Level, Game.World -> EscapeResult
 escape_if_needed = |level, world| {
-	if world.gate.is_open() and Math.circle_overlaps(world.player.circle(), Math.circle(level.exit_center, level.exit_radius)) {
+	if world.gate.is_open() and world.player.circle().overlaps_circle(Math.circle(level.exit_center, level.exit_radius)) {
 		{
 			world: {
 				..world,
@@ -253,7 +253,7 @@ advance_world = |level, world, controls, dt| {
 		..world,
 		player,
 		phase,
-		shake: Math.clamp(world.shake - dt * 36, 0, 99),
+		shake: Math.clamp(world.shake - dt * 36, { min: 0, max: 99 }),
 		flash: tick_timer(world.flash, dt * 1.8),
 		burst_timer: tick_timer(world.burst_timer, dt),
 		gate_flash: tick_timer(world.gate_flash, dt * 1.15),

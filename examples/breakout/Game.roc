@@ -107,7 +107,7 @@ update_playing = |world, controls, dt| {
 			},
 		}
 
-		hit_paddle = wall_ball.velocity.y > 0 and Math.circle_rect(wall_ball.circle(), paddle_rect)
+		hit_paddle = wall_ball.velocity.y > 0 and wall_ball.circle().overlaps_rect(paddle_rect)
 		paddle_ball = if (hit_paddle) paddle.bounce(wall_ball) else wall_ball
 
 		hit_result = Bricks.find_hit(world.bricks, paddle_ball.circle())

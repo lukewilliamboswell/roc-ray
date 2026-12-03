@@ -92,7 +92,7 @@ Camera := [].{
 		## Total: limits that produce a zero or non-finite zoom fall back to
 		## `fallback_zoom`, exactly as `with_zoom` does.
 		clamp_zoom : Camera2D, { min : F32, max : F32 } -> Camera2D
-		clamp_zoom = |camera, limits| camera.with_zoom(Math.clamp(camera.zoom, limits.min, limits.max))
+		clamp_zoom = |camera, limits| camera.with_zoom(Math.clamp(camera.zoom, { min: limits.min, max: limits.max }))
 
 		## Convert a world-space point to logical screen coordinates.
 		## Rotation uses degrees, matching raylib and `Draw.with_camera!`.

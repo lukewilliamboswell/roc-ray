@@ -40,7 +40,7 @@ Hazard := {
 
 	## Reports whether another circle touches this moving hazard.
 	hit_by : Hazard, Math.Circle, F32 -> Bool
-	hit_by = |hazard, other, phase| Math.circle_overlaps(other, hazard_circle(hazard, phase))
+	hit_by = |hazard, other, phase| other.overlaps_circle(hazard_circle(hazard, phase))
 }
 
 ## Returns the private circular collision body for a moving hazard.

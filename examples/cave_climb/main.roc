@@ -322,7 +322,7 @@ input_axis = |input| {
 }
 
 physics_distance : Physics.Point, Physics.Point -> F32
-physics_distance = |a, b| Physics.distance(a, b)
+physics_distance = |a, b| a.distance(b)
 
 tick_timer : F32, F32 -> F32
 tick_timer = |timer, dt| if (timer <= dt) 0 else timer - dt
@@ -358,7 +358,7 @@ solid_probe = |level, point| level.tilemap.solid_at_world(Cave.Space.world_to_ma
 
 player_hits_solid : Level, Physics.Point, F32 -> Bool
 player_hits_solid = |level, pos, bottom_inset| {
-	coords = Physics.coords(pos)
+	coords = pos.coords()
 	left = coords.x - half_player_w + 4
 	right = coords.x + half_player_w - 4
 	top = coords.y + half_player_h - 4
@@ -378,13 +378,13 @@ MoveYResult : {
 
 move_x : Level, Physics.Point, F32 -> Physics.Point
 move_x = |level, pos, dx| {
-	candidate = Physics.add(pos, Physics.vector(dx, 0, 0))
+	candidate = pos.add(Physics.vector(dx, 0, 0))
 	if (player_hits_solid(level, candidate, 2)) pos else candidate
 }
 
 move_y : Level, Physics.Point, F32, F32 -> MoveYResult
 move_y = |level, pos, dy, velocity_y| {
-	candidate = Physics.add(pos, Physics.vector(0, dy, 0))
+	candidate = pos.add(Physics.vector(0, dy, 0))
 	if player_hits_solid(level, candidate, 0) {
 		{ pos, velocity_y: 0, grounded: velocity_y < 0 }
 	} else {
@@ -394,16 +394,16 @@ move_y = |level, pos, dy, velocity_y| {
 
 direction_to : Physics.Point, Physics.Point, F32 -> Physics.Vector
 direction_to = |origin, target, fallback_facing| {
-	offset = Physics.sub(target, origin)
-	if Physics.length(offset) == 0 {
-		Physics.normalize(Physics.vector(fallback_facing, 0.18, 0))
+	offset = target.sub(origin)
+	if offset.length() == 0 {
+		Physics.vector(fallback_facing, 0.18, 0).normalize()
 	} else {
-		Physics.normalize(offset)
+		offset.normalize()
 	}
 }
 
 point_along : Physics.Point, Physics.Vector, F32 -> Physics.Point
-point_along = |origin, direction, distance| Physics.add(origin, Physics.scale(direction, distance))
+point_along = |origin, direction, distance| origin.add(direction.scale(distance))
 
 solid_hit_along : Level, Physics.Point, Physics.Vector, F32, F32 -> Try(Physics.Point, [NoHit])
 solid_hit_along = |level, origin, direction, max_distance, step| solid_hit_at(level, origin, direction, max_distance, step, step)
@@ -497,9 +497,9 @@ laser_trace_from = |level, enemies, player, origin, direction, phase, remaining,
 			HitMirror(hit) => {
 				next_segments = List.append(segments, { start: origin, end: hit.point })
 				remaining_after_hit = remaining - physics_distance(origin, hit.point)
-				reflected = Physics.normalize(Physics.reflect(direction, hit.normal))
+				reflected = direction.reflect(hit.normal).normalize()
 
-				if bounces >= laser_bounce_limit or remaining_after_hit <= laser_reflect_nudge or Physics.length(reflected) == 0 {
+				if bounces >= laser_bounce_limit or remaining_after_hit <= laser_reflect_nudge or reflected.length() == 0 {
 					{ segments: next_segments, killed, hit_player }
 				} else {
 					next_origin = point_along(hit.point, reflected, laser_reflect_nudge)
@@ -545,26 +545,26 @@ launch_hook = |player, aim| {
 	direction = direction_to(player.pos, aim, player.facing)
 	HookFlying({
 		pos: player.pos,
-		velocity: Physics.add_vec(player.velocity, Physics.scale(direction, hook_launch_speed)),
+		velocity: player.velocity.add(direction.scale(hook_launch_speed)),
 		age: 0,
 	})
 }
 
 solid_hit_between : Level, Physics.Point, Physics.Point -> Try(Physics.Point, [NoHit])
 solid_hit_between = |level, from, to| {
-	offset = Physics.sub(to, from)
-	distance = Physics.length(offset)
+	offset = to.sub(from)
+	distance = offset.length()
 	if distance == 0 {
 		if (solid_probe(level, to)) Ok(to) else Err(NoHit)
 	} else {
-		solid_hit_along(level, from, Physics.scale(offset, 1 / distance), distance, hook_collision_step)
+		solid_hit_along(level, from, offset.scale(1 / distance), distance, hook_collision_step)
 	}
 }
 
 advance_hook_projectile : Level, Player, HookProjectile, F32 -> HookState
 advance_hook_projectile = |level, player, hook, dt| {
-	accelerated = Physics.apply_acceleration(Physics.body(hook.pos, hook.velocity), Physics.vector(0, gravity, 0), dt)
-	next_pos = Physics.add(hook.pos, Physics.scale(accelerated.velocity, dt))
+	accelerated = Physics.body(hook.pos, hook.velocity).apply_acceleration(Physics.vector(0, gravity, 0), dt)
+	next_pos = hook.pos.add(accelerated.velocity.scale(dt))
 	next_age = hook.age + dt
 	too_far = physics_distance(player.pos, next_pos) > hook_max_range
 	expired = next_age > hook_max_age
@@ -596,16 +596,16 @@ hook_acceleration : HookState, Player -> Physics.Vector
 hook_acceleration = |hook, player| {
 	match hook {
 		HookLatched(latch) => {
-			offset = Physics.sub(latch.anchor, player.pos)
-			distance = Physics.length(offset)
+			offset = latch.anchor.sub(player.pos)
+			distance = offset.length()
 			stretch = distance - latch.rest_length
 			if distance == 0 or stretch <= 0 {
 				Physics.zero
 			} else {
-				direction = Physics.scale(offset, 1 / distance)
-				velocity_along = Physics.dot(player.velocity, direction)
-				pull = Math.clamp(stretch * hook_spring_strength - velocity_along * hook_damping, 0, hook_max_acceleration)
-				Physics.scale(direction, pull)
+				direction = offset.scale(1 / distance)
+				velocity_along = player.velocity.dot(direction)
+				pull = Math.clamp(stretch * hook_spring_strength - velocity_along * hook_damping, { min: 0, max: hook_max_acceleration })
+				direction.scale(pull)
 			}
 		}
 		_ => Physics.zero
@@ -617,11 +617,11 @@ steered_x_velocity = |velocity_x, move_axis, grounded, dt| {
 	if move_axis != 0 {
 		target = move_axis * move_speed
 		rate = if (grounded) ground_control else air_control
-		Math.lerp(velocity_x, target, Math.clamp01(rate * dt))
+		Math.lerp({ from: velocity_x, to: target, amount: Math.clamp01(rate * dt) })
 	} else if grounded {
-		Math.lerp(velocity_x, 0, Math.clamp01(ground_friction * dt))
+		Math.lerp({ from: velocity_x, to: 0, amount: Math.clamp01(ground_friction * dt) })
 	} else {
-		Math.lerp(velocity_x, 0, Math.clamp01(air_drag * dt))
+		Math.lerp({ from: velocity_x, to: 0, amount: Math.clamp01(air_drag * dt) })
 	}
 }
 
@@ -702,11 +702,11 @@ damage_player = |world, respawn| {
 advance_player : Level, Player, F32, Bool, Physics.Vector, F32 -> Player
 advance_player = |level, player, move_axis, jump_pressed, extra_acceleration, dt| {
 	jumping = jump_pressed and player.grounded
-	current_velocity = Physics.components(player.velocity)
-	extra = Physics.components(extra_acceleration)
-	accelerated = Physics.apply_acceleration(Physics.body(player.pos, player.velocity), Physics.vector(extra.x, gravity + extra.y, extra.z), dt)
-	accelerated_velocity = Physics.components(accelerated.velocity)
-	velocity_y = if (jumping) jump_velocity else Math.clamp(accelerated_velocity.y, max_fall_speed, jump_velocity)
+	current_velocity = player.velocity.components()
+	extra = extra_acceleration.components()
+	accelerated = Physics.body(player.pos, player.velocity).apply_acceleration(Physics.vector(extra.x, gravity + extra.y, extra.z), dt)
+	accelerated_velocity = accelerated.velocity.components()
+	velocity_y = if (jumping) jump_velocity else Math.clamp(accelerated_velocity.y, { min: max_fall_speed, max: jump_velocity })
 	velocity_x = steered_x_velocity(accelerated_velocity.x, move_axis, player.grounded, dt)
 	after_x = move_x(level, player.pos, velocity_x * dt)
 	after_y = move_y(level, after_x, velocity_y * dt, velocity_y)
@@ -753,7 +753,7 @@ advance_world = |level, world, move_axis, jump_pressed, input, dt| {
 
 	if goal_reached(level, base) {
 		{ ..base, state: Won, laser: Cave.LaserState.inactive, hook: HookIdle }
-	} else if player.invuln <= 0 and (laser_trace.hit_player or touches_hazard(level.hazards, player.pos) or (Cave.Space.world_to_map(player.pos)).y > Math.bottom(level.bounds) + 96) {
+	} else if player.invuln <= 0 and (laser_trace.hit_player or touches_hazard(level.hazards, player.pos) or (Cave.Space.world_to_map(player.pos)).y > level.bounds.bottom() + 96) {
 		damage_player(base, checkpoint)
 	} else {
 		base
@@ -767,7 +767,7 @@ update! = |model, input, _io| {
 	devices = input.devices
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot carry the player through a platform.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 
 	restart = devices.is_key_pressed(KeySpace)
 	tools = tool_input(devices, camera_for(model.level, model.world.player.pos))
@@ -818,8 +818,8 @@ camera_for = |level, target| {
 	half_w = screen_w * 0.5 / zoom
 	half_h = screen_h * 0.5 / zoom
 	clamped = {
-		x: Math.clamp(map_target.x, half_w, Math.right(level.bounds) - half_w),
-		y: Math.clamp(map_target.y, half_h, Math.bottom(level.bounds) - half_h),
+		x: Math.clamp(map_target.x, { min: half_w, max: level.bounds.right() - half_w }),
+		y: Math.clamp(map_target.y, { min: half_h, max: level.bounds.bottom() - half_h }),
 	}
 	Camera.follow(clamped, { screen: { x: screen_w, y: screen_h }, zoom })
 }
@@ -892,7 +892,7 @@ draw_gems! = |frame, tiles, gems, phase, viewport| {
 			pos = Cave.Space.world_to_map(gem.pos)
 			pulse = 0.86 + ping_pong(wrap_unit(phase + U64.to_f32(gem.id) * 0.07)) * 0.12
 			radius = 42 * pulse
-			if Math.circle_rect({ center: pos, radius }, viewport) {
+			if Math.Circle.{ center: pos, radius }.overlaps_rect(viewport) {
 				frame.circle_gradient!({ center: pos, radius, color_inner: Color.with_alpha(Color.from_hex_rgb(0x55c7ff), 80), color_outer: Color.with_alpha(Color.from_hex_rgb(0x55c7ff), 0) })
 				draw_tile_sprite!(frame, tiles, gem_source, pos, 0.72 * pulse, phase * 60)
 			}
@@ -905,7 +905,7 @@ draw_hazard_marks! = |frame, tiles, hazards, phase, viewport| {
 	for hazard in hazards {
 		pos = Cave.Space.world_to_map(hazard.pos)
 		radius = hazard.radius * 1.8
-		if Math.circle_rect({ center: pos, radius }, viewport) {
+		if Math.Circle.{ center: pos, radius }.overlaps_rect(viewport) {
 			frame.circle_gradient!({ center: pos, radius, color_inner: Color.with_alpha(Color.from_hex_rgb(0xf94144), 60), color_outer: Color.with_alpha(Color.from_hex_rgb(0xf94144), 0) })
 			draw_tile_sprite!(frame, tiles, saw_source, pos, 0.78, phase * 260)
 		}
@@ -943,7 +943,7 @@ draw_mirrors! = |frame, mirrors, phase, viewport| {
 		glass = Color.from_hex_rgb(0xbaf2ff)
 		edge = Color.from_hex_rgb(0x3a506b)
 		bounds = Math.rect(F32.min(start.x, end.x) - 8, F32.min(start.y, end.y) - 8, F32.abs(end.x - start.x) + 16, F32.abs(end.y - start.y) + 16)
-		if Math.overlaps(bounds, viewport) {
+		if bounds.overlaps(viewport) {
 			frame.line!({ start, end, stroke: Draw.stroke(Color.with_alpha(edge, 235), 15) })
 			frame.line!({ start, end, stroke: Draw.stroke(Color.with_alpha(glass, 245), 8) })
 			frame.line!({ start, end, stroke: Draw.stroke(Color.white, 2) })
@@ -967,7 +967,7 @@ draw_enemies! = |frame, texture, enemies, phase, viewport| {
 			pos = Cave.Space.world_to_map(enemy.pos)
 			pulse = 0.9 + ping_pong(wrap_unit(phase + U64.to_f32(enemy.id) * 0.09)) * 0.08
 			radius = F32.max(enemy.radius + 3, 34 * pulse)
-			if Math.circle_rect({ center: pos, radius }, viewport) {
+			if Math.Circle.{ center: pos, radius }.overlaps_rect(viewport) {
 				frame.circle!({ center: pos, radius: enemy.radius + 3, style: Draw.outlined(Color.with_alpha(Color.from_hex_rgb(0xffba08), 150), 2) })
 				draw_tile_sprite!(frame, texture, enemy_source(enemy, phase), pos, 0.72 * pulse, 0)
 			}
@@ -1022,7 +1022,7 @@ draw_hook! = |frame, player, hook| {
 
 player_source : Player -> Math.Rect
 player_source = |player| {
-	velocity = Physics.components(player.velocity)
+	velocity = player.velocity.components()
 	if !(player.grounded) {
 		player_jump_source
 	} else if F32.abs(velocity.x) > 8 {
@@ -1077,7 +1077,7 @@ expect {
 	camera = Camera.follow({ x: 100, y: 200 }, { screen: { x: screen_w, y: screen_h }, zoom: 2 })
 	screen_to_map(camera, { x: screen_w * 0.5, y: screen_h * 0.5 }) == { x: 100, y: 200 }
 }
-expect Physics.components(direction_to(Physics.point_xy(0, 0), Physics.point_xy(3, 4), 1)) == { x: 0.6, y: 0.8, z: 0 }
+expect direction_to(Physics.point_xy(0, 0), Physics.point_xy(3, 4), 1).components() == { x: 0.6, y: 0.8, z: 0 }
 expect steered_x_velocity(0, 1, Bool.True, 1) == move_speed
 expect steered_x_velocity(20, 0, Bool.True, 1) == 0
 expect {

@@ -90,8 +90,8 @@ draw_glow! = |frame, world, elapsed|
 		Draw.additive_blend,
 		|glow_frame| {
 			food_pulse = pulse(elapsed)
-			glow_frame.circle_gradient!({ center: Math.center(Board.cell_rect(world.food)), radius: Board.cell_size * (1.0 + 0.5 * food_pulse), color_inner: Color.with_alpha(food_neon, F32.to_u8_wrap(70 + 60 * food_pulse)), color_outer: Color.with_alpha(food_neon, 0) })
-			glow_frame.circle_gradient!({ center: Math.center(Board.cell_rect(world.snake.head())), radius: Board.cell_size * 1.5, color_inner: Color.with_alpha(snake_head, 90), color_outer: Color.with_alpha(snake_head, 0) })
+			glow_frame.circle_gradient!({ center: Board.cell_rect(world.food).center(), radius: Board.cell_size * (1.0 + 0.5 * food_pulse), color_inner: Color.with_alpha(food_neon, F32.to_u8_wrap(70 + 60 * food_pulse)), color_outer: Color.with_alpha(food_neon, 0) })
+			glow_frame.circle_gradient!({ center: Board.cell_rect(world.snake.head()).center(), radius: Board.cell_size * 1.5, color_inner: Color.with_alpha(snake_head, 90), color_outer: Color.with_alpha(snake_head, 0) })
 			Ok({})
 		},
 	)
@@ -99,7 +99,7 @@ draw_glow! = |frame, world, elapsed|
 ## Draws the pulsing apple body and its small highlight.
 draw_food_body! : Draw.Frame, Board.Cell, F32 => {}
 draw_food_body! = |frame, food, elapsed| {
-	center = Math.center(Board.cell_rect(food))
+	center = Board.cell_rect(food).center()
 	radius = Board.cell_size * (0.3 + 0.04 * pulse(elapsed))
 	frame.circle!({ center, radius, style: Draw.filled(food_neon) })
 	frame.circle!({ center: { x: center.x - radius * 0.3, y: center.y - radius * 0.35 }, radius: radius * 0.32, style: Draw.filled(Color.with_alpha(Color.white, 190)) })

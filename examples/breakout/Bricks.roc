@@ -86,6 +86,6 @@ band_bottom = 236.F32
 find_hit_from : List(Bricks.Brick), Math.Circle, U64 -> Try(Bricks.Brick, [NotFound])
 find_hit_from = |bricks, ball, index|
 	match List.get(bricks, index) {
-		Ok(brick) => if (Math.circle_rect(ball, brick.rect)) Ok(brick) else find_hit_from(bricks, ball, index + 1)
+		Ok(brick) => if (ball.overlaps_rect(brick.rect)) Ok(brick) else find_hit_from(bricks, ball, index + 1)
 		Err(_) => Err(NotFound)
 	}

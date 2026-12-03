@@ -14,7 +14,7 @@ Cave := [].{
 
 		world_to_map : Physics.Point -> Math.Vec2
 		world_to_map = |point| {
-			coords = Physics.coords(point)
+			coords = point.coords()
 			{ x: coords.x, y: 0 - coords.y }
 		}
 	}
@@ -24,13 +24,13 @@ Cave := [].{
 	LaserSegment := { start : Physics.Point, end : Physics.Point }.{
 		distance_to : LaserSegment, Physics.Point -> F32
 		distance_to = |segment, point| {
-			along = Physics.sub(segment.end, segment.start)
-			length_squared = Physics.length_squared(along)
+			along = segment.end.sub(segment.start)
+			length_squared = along.length_squared()
 			if length_squared == 0 {
-				Physics.distance(point, segment.start)
+				point.distance(segment.start)
 			} else {
-				amount = Math.clamp(Physics.dot(Physics.sub(point, segment.start), along) / length_squared, 0, 1)
-				Physics.distance(point, Physics.add(segment.start, Physics.scale(along, amount)))
+				amount = Math.clamp(point.sub(segment.start).dot(along) / length_squared, { min: 0, max: 1 })
+				point.distance(segment.start.add(along.scale(amount)))
 			}
 		}
 	}
@@ -68,14 +68,14 @@ Cave := [].{
 
 		normal : Mirror, F32 -> Physics.Vector
 		normal = |mirror, phase| {
-			components = Physics.components(mirror.axis(phase))
-			Physics.normalize(Physics.vector(0 - components.y, components.x, 0))
+			components = mirror.axis(phase).components()
+			Physics.vector(0 - components.y, components.x, 0).normalize()
 		}
 
 		segment : Mirror, F32 -> LaserSegment
 		segment = |mirror, phase| {
-			offset = Physics.scale(mirror.axis(phase), mirror.length * 0.5)
-			{ start: Physics.add(mirror.pos, Physics.scale(offset, -1)), end: Physics.add(mirror.pos, offset) }
+			offset = mirror.axis(phase).scale(mirror.length * 0.5)
+			{ start: mirror.pos.add(offset.scale(-1)), end: mirror.pos.add(offset) }
 		}
 	}
 
@@ -92,17 +92,17 @@ Cave := [].{
 
 	Gem := { id : U64, pos : Physics.Point, taken : Bool }.{
 		is_available_at : Gem, Physics.Point, F32 -> Bool
-		is_available_at = |gem, point, radius| !(gem.taken) and Physics.distance(gem.pos, point) <= radius
+		is_available_at = |gem, point, radius| !(gem.taken) and gem.pos.distance(point) <= radius
 	}
 
 	Danger := { pos : Physics.Point, radius : F32 }.{
 		touches : Danger, Physics.Point, F32 -> Bool
-		touches = |danger, point, point_radius| Physics.distance(danger.pos, point) <= danger.radius + point_radius
+		touches = |danger, point, point_radius| danger.pos.distance(point) <= danger.radius + point_radius
 	}
 
 	Enemy := { id : U64, pos : Physics.Point, radius : F32, alive : Bool }.{
 		is_hit_at : Enemy, Physics.Point -> Bool
-		is_hit_at = |enemy, point| enemy.alive and Physics.distance(enemy.pos, point) <= enemy.radius
+		is_hit_at = |enemy, point| enemy.alive and enemy.pos.distance(point) <= enemy.radius
 	}
 
 	Level : {
@@ -186,10 +186,10 @@ sin_turn = |turn| {
 }
 
 unit_from_turn : F32 -> Physics.Vector
-unit_from_turn = |turn| Physics.normalize(Physics.vector(sin_turn(turn + 0.25), sin_turn(turn), 0))
+unit_from_turn = |turn| Physics.vector(sin_turn(turn + 0.25), sin_turn(turn), 0).normalize()
 
 expect wrap_turn(1.25) == 0.25
-expect Physics.components(unit_from_turn(0)) == { x: 1, y: 0, z: 0 }
+expect unit_from_turn(0).components() == { x: 1, y: 0, z: 0 }
 expect {
 	segment : Cave.LaserSegment
 	segment = { start: Physics.point_xy(0, 0), end: Physics.point_xy(10, 0) }

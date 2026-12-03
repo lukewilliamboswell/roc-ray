@@ -16,7 +16,7 @@ Ball := {
 	on : Math.Rect -> Ball
 	on = |paddle| {
 		pos: {
-			x: Math.center(paddle).x,
+			x: paddle.center().x,
 			y: paddle.y - radius - ready_gap,
 		},
 		velocity: launch_velocity,
@@ -24,7 +24,7 @@ Ball := {
 
 	## Advances the ball along its current velocity for `dt` seconds.
 	move : Ball, F32 -> Ball
-	move = |ball, dt| { ..ball, pos: Math.add(ball.pos, Math.scale(ball.velocity, dt)) }
+	move = |ball, dt| { ..ball, pos: ball.pos.add(ball.velocity.scale(dt)) }
 
 	## Builds the circle used to test this ball against paddles and bricks.
 	circle : Ball -> Math.Circle

@@ -96,7 +96,7 @@ read_controls = |devices| {
 ## Converts demo ball tracking into the same semantic controls as a player.
 demo_controls : Game.World -> Controls
 demo_controls = |world| {
-	paddle_center = Math.center(world.paddle.rect()).x
+	paddle_center = world.paddle.rect().center().x
 	delta = world.ball.pos.x - paddle_center
 	{
 		move: if (delta < -8) Left else if (delta > 8) Right else Still,
@@ -137,7 +137,7 @@ update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	# Seconds since the previous cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot carry the ball through a brick.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 	controls = if (model.demo) demo_controls(model.world) else read_controls(input.devices)
 	(world, events) = Game.update(model.world, controls, dt)
 

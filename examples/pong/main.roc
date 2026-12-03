@@ -201,7 +201,7 @@ update! = |model, input, _io| {
 	# Seconds since the previous cycle: the basis for all motion. It is clamped
 	# because a stall (dragging the window, a breakpoint) can report a whole
 	# second or more, and one giant step would carry the ball through a paddle.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 
 	(world, events) = if is_over(model.world) {
 		step_game_over(model.world, controls, dt)
@@ -299,8 +299,8 @@ draw_glow! = |frame, world| {
 		color_outer: Color.with_alpha(color, 0),
 	})
 
-	halo!(Math.center(left_paddle(world.left.paddle_y)), left_neon, 68)
-	halo!(Math.center(right_paddle(world.right.paddle_y)), right_neon, 68)
+	halo!(left_paddle(world.left.paddle_y).center(), left_neon, 68)
+	halo!(right_paddle(world.right.paddle_y).center(), right_neon, 68)
 	halo!(world.ball.pos, ball_neon, 46)
 }
 
@@ -385,7 +385,7 @@ new_match = |world| {
 push_trail : List(Math.Vec2), Math.Vec2 -> List(Math.Vec2)
 push_trail = |trail, pos|
 	match List.first(trail) {
-		Ok(head) if Math.distance_squared(head, pos) < trail_spacing * trail_spacing => trail
+		Ok(head) if head.distance_squared(pos) < trail_spacing * trail_spacing => trail
 		_ => List.take_first(List.prepend(trail, pos), trail_length)
 	}
 
@@ -408,12 +408,12 @@ decay_flash = |flash, dt| { ..flash, intensity: F32.max(flash.intensity - dt * f
 step_playing : World, Controls, F32 -> (World, List(GameEvent))
 step_playing = |world, controls, dt| {
 	# --- Left paddle: semantic player movement ---
-	left_y = Math.clamp(world.left.paddle_y + controls.move * paddle_speed * dt, 0, screen_h - paddle_h)
+	left_y = Math.clamp(world.left.paddle_y + controls.move * paddle_speed * dt, { min: 0, max: screen_h - paddle_h })
 
 	# --- Right paddle: simple AI tracks the ball's vertical position ---
 	right_center = world.right.paddle_y + paddle_h * 0.5
 	right_dir = if (world.ball.pos.y < right_center - 4) (ai_speed * -1) else if (world.ball.pos.y > right_center + 4) ai_speed else 0
-	right_y = Math.clamp(world.right.paddle_y + right_dir * dt, 0, screen_h - paddle_h)
+	right_y = Math.clamp(world.right.paddle_y + right_dir * dt, { min: 0, max: screen_h - paddle_h })
 
 	# --- Move ball ---
 	nx0 = world.ball.pos.x + world.ball.velocity.x * dt
@@ -431,13 +431,13 @@ step_playing = |world, controls, dt| {
 	ball_shape = ball_circle(nx0, ny)
 
 	# Paddle collisions (reflect horizontally; set vy from where the ball struck)
-	hit_left = world.ball.velocity.x < 0 and nx0 >= Math.left(left_rect) and Math.circle_rect(ball_shape, left_rect)
-	hit_right = world.ball.velocity.x > 0 and nx0 <= Math.right(right_rect) and Math.circle_rect(ball_shape, right_rect)
+	hit_left = world.ball.velocity.x < 0 and nx0 >= left_rect.left() and ball_shape.overlaps_rect(left_rect)
+	hit_right = world.ball.velocity.x > 0 and nx0 <= right_rect.right() and ball_shape.overlaps_rect(right_rect)
 
-	left_paddle_center = Math.center(left_rect).y
-	right_paddle_center = Math.center(right_rect).y
+	left_paddle_center = left_rect.center().y
+	right_paddle_center = right_rect.center().y
 
-	nx = if (hit_left) (Math.right(left_rect) + ball_r) else if (hit_right) (Math.left(right_rect) - ball_r) else nx0
+	nx = if (hit_left) (left_rect.right() + ball_r) else if (hit_right) (right_rect.left() - ball_r) else nx0
 	vx = if (hit_left) (world.ball.velocity.x * -1) else if (hit_right) (world.ball.velocity.x * -1) else world.ball.velocity.x
 	vy = if (hit_left) ((ny - left_paddle_center) * bounce_factor) else if (hit_right) ((ny - right_paddle_center) * bounce_factor) else vy_wall
 

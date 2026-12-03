@@ -37,7 +37,8 @@ on:
       - scripts/test_link_inputs.py
       - .github/workflows/link-inputs.yml
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: link-inputs-${{ github.ref }}
@@ -65,8 +66,6 @@ jobs:
     name: Build every profile twice
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,8 +103,6 @@ jobs:
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,8 +124,6 @@ jobs:
         os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    permissions:
-      contents: read
     env:
       ROC_BUILD_OPT: dev
     defaults:

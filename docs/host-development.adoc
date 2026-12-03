@@ -26,26 +26,24 @@ event record is the worked example: the host fills
 platform headers, `Devices.none`, and the ABI regeneration
 below.
 
-Every hosted effect has a phase set in `src/host_native.zig`
-(`enforcePhase(name, during_update)` and similar calls) that says which app
-callbacks may call it: `during_load` and `during_update` for anything that
-changes host state (`init!`, `update!`, tasks), `during_render` for drawing,
-`during_wait` for effects that park a task, `during_spawn` for `Task.spawn!`,
-`constant_time_anywhere` for a query with nothing to allocate and no I/O to do.
-A call from the wrong phase stops the app with a message naming the effect, the
-phase, and the fix, so choose the set deliberately and keep the public wrapper's
-doc comment in step with it.
+Every hosted effect selects its rule from `src/effect_phase.zig`. A rule
+names the effect and gives it a policy. The `.load` and `.update` policies
+permit host state changes during `init!`, `update!`, and tasks. Drawing
+uses `.render`, waiting effects use `.wait`, and `Task.spawn!` uses
+`.spawn`. Queries with no allocation or I/O use `.constant_time`. A
+call from the wrong phase stops the app with a message naming the effect,
+the phase, and the fix. Keep the public wrapper's doc comment in step with
+its rule.
 
-`during_load` is for allocating or generating a resource from bytes the app
+`.load` is for allocating or generating a resource from bytes the app
 already holds, such as `Assets.decode_texture!`,
 `Shader.compile!`, and `Audio.generate_sound!`. A loader that opens a
-directory or reads a file is `during_wait`, however small the file: touching
-the filesystem from `update!` is exactly what invariant 4 in xref:architecture.adoc#architecture[Architecture]
-forbids. Where the resource can be built without
-touching the filesystem, give the effect a `*_from_bytes!` sibling in
-`during_load` so an app can still finish in `update!` a load a task started.
+directory or reads a file uses `.wait` under invariant 4 in
+xref:architecture.adoc#architecture[Architecture]. If a resource can be built
+from bytes, a `*_from_bytes!` sibling with the `.load` policy lets the app
+finish in `update!` a load that a task started.
 
-An effect in `during_wait` does its I/O through `waitingIo()` rather than
+An effect using `.wait` does its I/O through `waitingIo()` rather than
 `mainThreadIo()`, and wraps the call in a `WaitScope` so the phase is restored
 when it resumes. On a task that parks the coroutine and the frame loop keeps
 running; in `init!` it parks the frame loop's own task and pumps the event loop

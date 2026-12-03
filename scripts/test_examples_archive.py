@@ -107,7 +107,10 @@ def main() -> int:
         try:
             local_url = f"http://127.0.0.1:{port}/{bundle.name}"
             check_bundle_url(local_url)
-            env = dict(os.environ, ROC_CACHE_DIR=str(work / "roc-cache"))
+            cache = str(work / "roc-cache")
+            # Roc stores downloaded packages under XDG_CACHE_HOME separately
+            # from the compiler artifacts selected by ROC_CACHE_DIR.
+            env = dict(os.environ, ROC_CACHE_DIR=cache, XDG_CACHE_HOME=cache)
             failures = run_suite(args.roc, root, spec, release_url, local_url, work / "bin", env)
         finally:
             httpd.shutdown()

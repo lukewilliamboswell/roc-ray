@@ -228,8 +228,11 @@ run_case! = |cache, cwd, command, expected| {
 run_command! : { program : OsStr, args : List(Str), cwd : Path, cache : OsStr, stdin : List(U8), timeout : U64 } => Try(CommandResult, Str)
 run_command! = |{ program, args, cwd, cache, stdin, timeout }| {
 	command = { program: program.display(), args }
+	# Roc resolves downloaded packages through XDG_CACHE_HOME. ROC_CACHE_DIR
+	# isolates the compiler artifacts separately.
 	child = Cmd.new(program).args(args.map(OsStr.from_str)).cwd(cwd)
-		.env("ROC_CACHE_DIR", cache).stdin(Bytes(stdin)).timeout(Duration.seconds(timeout)).output_limit(NoLimit)
+		.env("ROC_CACHE_DIR", cache).env("XDG_CACHE_HOME", cache)
+		.stdin(Bytes(stdin)).timeout(Duration.seconds(timeout)).output_limit(NoLimit)
 	match child.run!() {
 		Ok(output) => Ok(Finished(output))
 		Err(CmdErr(Cmd.Err.TimedOut(_))) => Ok(TimedOut)

@@ -188,7 +188,7 @@ class PackageExamplesTests(unittest.TestCase):
         import test_examples_archive as runner
 
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             examples = self.make_repo(root)
             launcher = examples / "pong" / "fixture.py"
             launcher.write_text(
@@ -196,7 +196,9 @@ class PackageExamplesTests(unittest.TestCase):
                 "raise SystemExit(subprocess.call([sys.executable, *sys.argv[1:], 'fixture']))\n",
                 encoding="utf-8",
             )
-            git(root, "add", "examples")
+            git(root, "rm", "-r", "examples/snake")
+            shutil.rmtree(examples / "snake")
+            git(root, "add", str(launcher.relative_to(root)))
             spec_path = root / "tests" / "spec.json"
             recorded = json.loads(spec_path.read_text())
             app = recorded["apps"][0]
@@ -205,42 +207,73 @@ class PackageExamplesTests(unittest.TestCase):
             app["cases"][0].update(
                 args=["case"], stdin="input", stdout="89504e472062616c6c input case fixture\n",
             )
+            recorded["apps"] = [app]
             spec_path.write_text(json.dumps(recorded), encoding="utf-8")
             output = root / f"{ARCHIVE}.zip"
-            self.assertEqual(0, self.package(root, output).returncode)
-            suite = runner.extract(output, root / "extracted")
-            spec = json.loads((suite / "spec.json").read_text())
+            packaged = self.package(root, output)
+            self.assertEqual(0, packaged.returncode, packaged.stdout + packaged.stderr)
+
             # Execute a real asset reader. Only compiler work is simulated;
             # neither the case's working directory nor file access is mocked.
-            spec["apps"] = spec["apps"][:1]
-            real_run = runner.run
-            compiler_directories = []
+            asset_reader = (
+                "from pathlib import Path\n"
+                "import sys\n"
+                "sys.stdout.reconfigure(newline='\\n')\n"
+                "print(Path('assets/ball.png').read_bytes().hex(), sys.stdin.read(), *sys.argv[1:])\n"
+            )
+            compiler = (
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "verb = Path(__file__).name\n"
+                "args = sys.argv[1:]\n"
+                "receipt = [str(Path.cwd()), os.environ['ROC_CACHE_DIR'], os.environ.get('XDG_CACHE_HOME'), args]\n"
+                "Path(verb + '.json').write_text(json.dumps(receipt), encoding='utf-8')\n"
+                "if verb == 'build':\n"
+                "    output = next(arg.removeprefix('--output=') for arg in args if arg.startswith('--output='))\n"
+                f"    Path(output).write_text({asset_reader!r}, encoding='utf-8')\n"
+            )
+            replacement = "http://127.0.0.1/bundle.tar.zst"
+            bundle = NEXT_URL.rsplit("/", 1)[1]
+            for driver in ("roc", "legacy"):
+                with self.subTest(driver=driver):
+                    suite = runner.extract(output, root / driver)
+                    bin_dir = root / f"{driver}-bin"
+                    cache = root / f"{driver}-cache"
+                    for verb in ("check", "build"):
+                        (suite / verb).write_text(compiler, encoding="utf-8")
 
-            def compile_or_run(argv, cwd, env, stdin, timeout):
-                if argv[0] == "fixture-roc":
-                    compiler_directories.append(cwd)
-                    if argv[1] == "build":
-                        self.assertIn("--specialize=yes", argv)
-                    else:
-                        self.assertNotIn("--specialize=yes", argv)
-                    if argv[1] == "build":
-                        executable = Path(next(arg.removeprefix("--output=") for arg in argv if arg.startswith("--output=")))
-                        executable.write_text(
-                            "from pathlib import Path\n"
-                            "import sys\n"
-                            "print(Path('assets/ball.png').read_bytes().hex(), sys.stdin.read(), *sys.argv[1:])\n"
+                    if driver == "roc":
+                        result = run_roc(
+                            "test_examples_archive.roc", "--", "staged", str(suite), bundle,
+                            replacement, str(bin_dir), str(cache), sys.executable,
                         )
-                    return subprocess.CompletedProcess(argv, 0, b"", b"")
-                return real_run(argv, cwd, env, stdin, timeout)
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertIn("headless: ok", result.stdout)
+                        self.assertIn("The 0.10.0 examples archive passes as published.", result.stdout)
+                        self.assertEqual([], list(bin_dir.iterdir()))
+                    else:
+                        spec = json.loads((suite / "spec.json").read_text(encoding="utf-8"))
+                        failures = runner.run_suite(
+                            sys.executable, suite, spec, NEXT_URL, replacement,
+                            bin_dir, dict(os.environ, ROC_CACHE_DIR=str(cache), XDG_CACHE_HOME=str(cache)),
+                        )
+                        self.assertEqual([], failures)
 
-            with unittest.mock.patch.object(runner, "run", side_effect=compile_or_run):
-                failures = runner.run_suite(
-                    "fixture-roc", suite, spec, NEXT_URL, "http://127.0.0.1/bundle.tar.zst",
-                    root / "bin", dict(os.environ),
-                )
-            self.assertEqual([], failures)
-            self.assertEqual([suite, suite], compiler_directories)
-            self.assertFalse((suite / "assets/ball.png").exists())
+                    executable = bin_dir / ("pong.exe" if runner.IS_WINDOWS else "pong")
+                    source = "examples/pong/main.roc"
+                    replace_args = ["--replace-dep", NEXT_URL, replacement]
+                    self.assertEqual(
+                        [str(suite), str(cache), str(cache), [source, *replace_args]],
+                        json.loads((suite / "check.json").read_text(encoding="utf-8")),
+                    )
+                    self.assertEqual(
+                        [
+                            str(suite), str(cache), str(cache),
+                            [source, "--specialize=yes", "--opt=dev", f"--output={executable}", *replace_args],
+                        ],
+                        json.loads((suite / "build.json").read_text(encoding="utf-8")),
+                    )
+                    self.assertFalse((suite / "assets/ball.png").exists())
 
     def test_windows_archive_worker_uses_checkout_and_caller_compiler_path(self) -> None:
         import local_bundles

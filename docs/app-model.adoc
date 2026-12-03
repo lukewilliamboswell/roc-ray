@@ -54,7 +54,7 @@ init! = App.init(
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
     mouse = input.devices.mouse
-    clicks = if mouse.button_pressed(Left) model.clicks + 1 else model.clicks
+    clicks = if mouse.is_button_pressed(Left) model.clicks + 1 else model.clicks
     Ok({ ..model, pointer: mouse.position(), clicks: clicks })
 }
 
@@ -219,7 +219,7 @@ is fixed when the app starts:
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
     mouse = input.devices.mouse
-    clicks = if mouse.button_pressed(Left) model.clicks + 1 else model.clicks
+    clicks = if mouse.is_button_pressed(Left) model.clicks + 1 else model.clicks
     Ok({ ..model, pointer: mouse.position(), clicks: clicks })
 }
 ----

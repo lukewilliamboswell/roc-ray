@@ -6,7 +6,7 @@
 ##
 ## ```roc
 ## update! = |model, input, io| {
-##     if input.devices.key_pressed(KeyEnter) {
+##     if input.devices.is_key_pressed(KeyEnter) {
 ##         Task.spawn!(
 ##             input,
 ##             || {

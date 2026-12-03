@@ -80,7 +80,7 @@ Msg : []
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	devices = input.devices
-	space_pressed = devices.key_pressed(KeySpace)
+	space_pressed = devices.is_key_pressed(KeySpace)
 	if space_pressed {
 		# Playing a sound is an effect: it changes the world outside the app,
 		# so it happens here in `update!`, not in the pure `step_hop`.

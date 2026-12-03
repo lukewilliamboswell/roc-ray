@@ -155,12 +155,12 @@ update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, io| {
 	devices = input.devices
 
-	ctrl_held = devices.key_down(KeyLeftControl) or devices.key_down(KeyRightControl)
+	ctrl_held = devices.is_key_down(KeyLeftControl) or devices.is_key_down(KeyRightControl)
 	typed_this_frame = if (ctrl_held) "" else ascii_typed(devices.text_input)
 	buffered = Str.concat(model.typed, typed_this_frame)
 
 	# One chain, so two shortcuts pressed together still resolve in this order.
-	clipboard = if ctrl_held and devices.key_pressed(KeyC) {
+	clipboard = if ctrl_held and devices.is_key_pressed(KeyC) {
 		status = match io.clipboard().set_text!(buffered) {
 			Ok({}) => "copied to clipboard"
 			Err(PermissionDenied) => "clipboard access was not granted"
@@ -168,19 +168,19 @@ update! = |model, input, io| {
 			Err(Unavailable) => "clipboard write is unavailable"
 		}
 		{ typed: buffered, clipboard_status: status }
-	} else if ctrl_held and devices.key_pressed(KeyV) {
+	} else if ctrl_held and devices.is_key_pressed(KeyV) {
 		# The read returns its answer, so the pasted text lands on this frame.
 		apply_paste({ typed: buffered, clipboard_status: model.clipboard_status }, io.clipboard().read_text!())
-	} else if ctrl_held and devices.key_pressed(KeyX) {
+	} else if ctrl_held and devices.is_key_pressed(KeyX) {
 		{ typed: "", clipboard_status: "cleared" }
-	} else if ctrl_held and devices.key_pressed(KeyE) {
+	} else if ctrl_held and devices.is_key_pressed(KeyE) {
 		# The same setting the startup config takes, applied mid-run.
 		status = match Keys.set_exit_key!(ExitKey(KeyEscape)) {
 			Ok({}) => "Esc now exits again"
 			Err(InvalidExitKey(code)) => "exit key ${U64.to_str(code)} is invalid"
 		}
 		{ typed: buffered, clipboard_status: status }
-	} else if ctrl_held and devices.key_pressed(KeyM) {
+	} else if ctrl_held and devices.is_key_pressed(KeyM) {
 		status = match Window.suggest_min_size!({ width: AtLeast(640), height: AtLeast(480) }) {
 			Ok({}) => "window minimum suggested as 640x480"
 			Err(InvalidMinimumSize(_)) => "window minimum is invalid"
@@ -192,19 +192,19 @@ update! = |model, input, io| {
 	}
 
 	# Headless runs have no native cursor.
-	if devices.key_pressed(KeyH) {
+	if devices.is_key_pressed(KeyH) {
 		Mouse.set_cursor_mode!(Hidden) ?? {}
 	}
-	if devices.key_pressed(KeyJ) {
+	if devices.is_key_pressed(KeyJ) {
 		Mouse.set_cursor_mode!(Visible) ?? {}
 	}
-	if devices.key_pressed(KeyK) {
+	if devices.is_key_pressed(KeyK) {
 		Mouse.set_cursor_mode!(Locked) ?? {}
 	}
-	if devices.key_pressed(KeyL) {
+	if devices.is_key_pressed(KeyL) {
 		Mouse.set_cursor_mode!(Visible) ?? {}
 	}
-	Mouse.set_cursor!(if (devices.mouse.button_down(Left)) Crosshair else Arrow) ?? {}
+	Mouse.set_cursor!(if (devices.mouse.is_button_down(Left)) Crosshair else Arrow) ?? {}
 
 	# The eyedropper. One point of the frame the player is looking at, read
 	# here rather than in `render!`, where reading the pixels this frame has
@@ -226,7 +226,7 @@ update! = |model, input, io| {
 			line
 		}
 
-	if devices.key_pressed(KeyQ) {
+	if devices.is_key_pressed(KeyQ) {
 		Err(Exit(0))
 	} else {
 		Ok({ font: model.font, chips: model.chips, typed: clipboard.typed, clipboard_status: clipboard.clipboard_status, devices: devices, picked: picked, events_line: events_line })
@@ -388,26 +388,26 @@ render! = |model, frame| {
 	font = model.font
 	chips = model.chips
 
-	w_down = devices.key_down(KeyW)
-	a_down = devices.key_down(KeyA)
-	s_down = devices.key_down(KeyS)
-	d_down = devices.key_down(KeyD)
-	up_down = devices.key_down(KeyUp)
-	left_down = devices.key_down(KeyLeft)
-	down_down = devices.key_down(KeyDown)
-	right_down = devices.key_down(KeyRight)
-	one_down = devices.key_down(Key1)
-	shift_down = devices.key_down(KeyLeftShift) or devices.key_down(KeyRightShift)
-	ctrl_down = devices.key_down(KeyLeftControl) or devices.key_down(KeyRightControl)
-	escape_pressed = devices.key_pressed(KeyEscape)
-	space_released = devices.key_released(KeySpace)
-	mouse_left_pressed = devices.mouse.button_pressed(Left)
-	mouse_left_released = devices.mouse.button_released(Left)
+	w_down = devices.is_key_down(KeyW)
+	a_down = devices.is_key_down(KeyA)
+	s_down = devices.is_key_down(KeyS)
+	d_down = devices.is_key_down(KeyD)
+	up_down = devices.is_key_down(KeyUp)
+	left_down = devices.is_key_down(KeyLeft)
+	down_down = devices.is_key_down(KeyDown)
+	right_down = devices.is_key_down(KeyRight)
+	one_down = devices.is_key_down(Key1)
+	shift_down = devices.is_key_down(KeyLeftShift) or devices.is_key_down(KeyRightShift)
+	ctrl_down = devices.is_key_down(KeyLeftControl) or devices.is_key_down(KeyRightControl)
+	escape_pressed = devices.is_key_pressed(KeyEscape)
+	space_released = devices.is_key_released(KeySpace)
+	mouse_left_pressed = devices.mouse.is_button_pressed(Left)
+	mouse_left_released = devices.mouse.is_button_released(Left)
 	mouse_position = devices.mouse.position()
 	mouse_delta = devices.mouse.delta()
 	wheel_delta = devices.mouse.wheel_delta()
 	gamepad_input = match devices.gamepad(One) {
-		Connected(pad) => { connected: Bool.True, left_stick: pad.left_stick(), action_pressed: pad.button_pressed(FaceDown) }
+		Connected(pad) => { connected: Bool.True, left_stick: pad.left_stick(), action_pressed: pad.is_button_pressed(FaceDown) }
 		Disconnected => { connected: Bool.False, left_stick: { x: 0, y: 0 }, action_pressed: Bool.False }
 	}
 	gamepad_connected = gamepad_input.connected

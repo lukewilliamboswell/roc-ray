@@ -38,15 +38,15 @@ Selection := [Display, AudioSettings, Controls].{
 
 	from_keyboard : Selection, Devices.Snapshot -> Selection
 	from_keyboard = |selection, input|
-		if input.key_pressed(KeyUp) {
+		if input.is_key_pressed(KeyUp) {
 			selection.previous()
-		} else if input.key_pressed(KeyDown) {
+		} else if input.is_key_pressed(KeyDown) {
 			selection.next()
-		} else if input.key_pressed(Key1) {
+		} else if input.is_key_pressed(Key1) {
 			Display
-		} else if input.key_pressed(Key2) {
+		} else if input.is_key_pressed(Key2) {
 			AudioSettings
-		} else if input.key_pressed(Key3) {
+		} else if input.is_key_pressed(Key3) {
 			Controls
 		} else {
 			selection
@@ -366,11 +366,11 @@ update! = |model, input, _io| {
 	Mouse.set_cursor!(if (hover_display or hover_audio or hover_controls) PointingHand else Arrow) ?? {}
 
 	from_keyboard = model.selection.from_keyboard(devices)
-	selection = if devices.mouse.button_pressed(Left) and hover_display {
+	selection = if devices.mouse.is_button_pressed(Left) and hover_display {
 		Display
-	} else if devices.mouse.button_pressed(Left) and hover_audio {
+	} else if devices.mouse.is_button_pressed(Left) and hover_audio {
 		AudioSettings
-	} else if devices.mouse.button_pressed(Left) and hover_controls {
+	} else if devices.mouse.is_button_pressed(Left) and hover_controls {
 		Controls
 	} else {
 		from_keyboard
@@ -378,7 +378,7 @@ update! = |model, input, _io| {
 
 	# Enumerating displays allocates, so it happens on the keypress that acts
 	# on the answer rather than every cycle.
-	display = if (devices.key_pressed(KeyM)) next_monitor!(model) else { monitors: model.monitors, choice: model.monitor_choice }
+	display = if (devices.is_key_pressed(KeyM)) next_monitor!(model) else { monitors: model.monitors, choice: model.monitor_choice }
 
 	if model.demo {
 		demo_finished(input.capture)?
@@ -476,6 +476,6 @@ expect {
 
 ## The demo presses its keys on exactly the cycles it names, and leaves every
 ## other cycle's input alone.
-expect demo_input(Devices.none, 38).key_pressed(KeyDown)
-expect demo_input(Devices.none, 118).key_pressed(KeyUp)
-expect !(demo_input(Devices.none, 39).key_pressed(KeyDown))
+expect demo_input(Devices.none, 38).is_key_pressed(KeyDown)
+expect demo_input(Devices.none, 118).is_key_pressed(KeyUp)
+expect !(demo_input(Devices.none, 39).is_key_pressed(KeyDown))

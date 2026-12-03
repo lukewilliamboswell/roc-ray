@@ -126,14 +126,14 @@ axis = |negative, positive| if (negative) -1 else if (positive) 1 else 0
 ## Translates keyboard bindings into semantic Spark Run controls.
 read_controls : Devices.Snapshot -> Controls
 read_controls = |input| {
-	left = input.key_down(KeyLeft) or input.key_down(KeyA)
-	right = input.key_down(KeyRight) or input.key_down(KeyD)
-	up = input.key_down(KeyUp) or input.key_down(KeyW)
-	down = input.key_down(KeyDown) or input.key_down(KeyS)
+	left = input.is_key_down(KeyLeft) or input.is_key_down(KeyA)
+	right = input.is_key_down(KeyRight) or input.is_key_down(KeyD)
+	up = input.is_key_down(KeyUp) or input.is_key_down(KeyW)
+	down = input.is_key_down(KeyDown) or input.is_key_down(KeyS)
 	{
 		move: { x: axis(left, right), y: axis(up, down) },
-		dash_pressed: input.key_pressed(KeySpace),
-		restart_pressed: input.key_pressed(KeySpace),
+		dash_pressed: input.is_key_pressed(KeySpace),
+		restart_pressed: input.is_key_pressed(KeySpace),
 	}
 }
 

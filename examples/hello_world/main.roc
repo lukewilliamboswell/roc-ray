@@ -69,7 +69,7 @@ update! = |model, input, _io| {
 	Ok({
 		..model,
 		pointer: devices.mouse.position(),
-		accent_on: devices.mouse.button_down(Left),
+		accent_on: devices.mouse.is_button_down(Left),
 		elapsed: model.elapsed + input.time.elapsed_seconds,
 	})
 }

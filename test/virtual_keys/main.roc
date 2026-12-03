@@ -9,8 +9,8 @@ import rr.Keys
 ## A headless run only asserts an exit code, so an app whose scripted keys never
 ## arrive still passes the suite. This probe asserts on the values themselves.
 ## It installs a source on one cycle and checks what the next cycle was handed:
-## exactly one `key_pressed` for a newly held key, a plain `key_down` while it
-## stays held, `key_released` when the script lets go, and queued codepoints
+## exactly one `is_key_pressed` for a newly held key, a plain `is_key_down` while it
+## stays held, `is_key_released` when the script lets go, and queued codepoints
 ## delivered on one cycle and gone from the next.
 ##
 ## The one-cycle lag is the property, not an accident. The host samples input at
@@ -98,7 +98,7 @@ check = |cycle, input, text|
 	if cycle == 0 {
 		# Nothing is scripted yet and a headless run has no hardware, so the
 		# keyboard has to be silent rather than holding something left over.
-		if input.key_down(KeySpace) {
+		if input.is_key_down(KeySpace) {
 			Err("cycle 0: space was down before anything was scripted")
 		} else if !List.is_empty(text) {
 			Err("cycle 0: text arrived before anything was typed")
@@ -106,11 +106,11 @@ check = |cycle, input, text|
 			Ok({})
 		}
 	} else if cycle == 1 {
-		if !input.key_pressed(KeySpace) {
+		if !input.is_key_pressed(KeySpace) {
 			Err("cycle 1: a newly held key produced no pressed edge")
-		} else if !input.key_down(KeySpace) {
+		} else if !input.is_key_down(KeySpace) {
 			Err("cycle 1: a held key was not down")
-		} else if input.key_released(KeySpace) {
+		} else if input.is_key_released(KeySpace) {
 			Err("cycle 1: a held key reported a release")
 		} else if text != typed_codepoints {
 			Err("cycle 1: typed text did not arrive as its codepoints")
@@ -118,22 +118,22 @@ check = |cycle, input, text|
 			Ok({})
 		}
 	} else if cycle == 2 {
-		if input.key_pressed(KeySpace) {
+		if input.is_key_pressed(KeySpace) {
 			Err("cycle 2: a key held since the previous cycle pressed twice")
-		} else if !input.key_down(KeySpace) {
+		} else if !input.is_key_down(KeySpace) {
 			Err("cycle 2: a key still in the source stopped being down")
-		} else if !input.key_pressed(KeyLeftShift) {
+		} else if !input.is_key_pressed(KeyLeftShift) {
 			Err("cycle 2: a key added to the source produced no pressed edge")
 		} else if !List.is_empty(text) {
 			Err("cycle 2: text was delivered twice")
 		} else {
 			Ok({})
 		}
-	} else if !input.key_released(KeySpace) {
+	} else if !input.is_key_released(KeySpace) {
 		Err("cycle 3: handing back to hardware produced no release edge")
-	} else if !input.key_released(KeyLeftShift) {
+	} else if !input.is_key_released(KeyLeftShift) {
 		Err("cycle 3: the second key produced no release edge")
-	} else if input.key_down(KeySpace) {
+	} else if input.is_key_down(KeySpace) {
 		Err("cycle 3: a released key was still down")
 	} else {
 		Ok({})

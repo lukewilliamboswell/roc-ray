@@ -65,10 +65,10 @@ axis = |negative, positive| if (negative) -1 else if (positive) 1 else 0
 ## only these values keeps the movement rules easy to test separately.
 move_player : Math.Vec2, Devices.Snapshot, F32 -> Math.Vec2
 move_player = |player, devices, dt| {
-	left = devices.key_down(KeyLeft) or devices.key_down(KeyA)
-	right = devices.key_down(KeyRight) or devices.key_down(KeyD)
-	up = devices.key_down(KeyUp) or devices.key_down(KeyW)
-	down = devices.key_down(KeyDown) or devices.key_down(KeyS)
+	left = devices.is_key_down(KeyLeft) or devices.is_key_down(KeyA)
+	right = devices.is_key_down(KeyRight) or devices.is_key_down(KeyD)
+	up = devices.is_key_down(KeyUp) or devices.is_key_down(KeyW)
+	down = devices.is_key_down(KeyDown) or devices.is_key_down(KeyS)
 
 	speed = 360
 	{
@@ -88,8 +88,8 @@ update! = |model, input, _io| {
 
 	player = move_player(model.player, devices, dt)
 	zoom = Math.clamp(model.zoom + devices.mouse.wheel * 0.1, 0.5, 2.5)
-	rotation_dir = axis(devices.key_down(KeyQ), devices.key_down(KeyE))
-	rotation = if (devices.key_pressed(KeyR)) 0 else model.rotation + rotation_dir * 90 * dt
+	rotation_dir = axis(devices.is_key_down(KeyQ), devices.is_key_down(KeyE))
+	rotation = if (devices.is_key_pressed(KeyR)) 0 else model.rotation + rotation_dir * 90 * dt
 
 	Ok({ ..model, player, zoom, rotation, mouse: Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y } })
 }

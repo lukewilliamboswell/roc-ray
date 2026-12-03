@@ -45,22 +45,22 @@ update! = |model, input, _io| {
 		Mouse.set_source!(Mouse.virtual_at({ x: 100, y: 80 }))
 		Ok(model)
 	} else if cycle == 1 {
-		right_state = RocDoomSim.tic(model.initial, { ..RocDoomSim.neutral, side: RocDoomControls.side(Bool.False, devices.key_down(KeyD)) }, [])
+		right_state = RocDoomSim.tic(model.initial, { ..RocDoomSim.neutral, side: RocDoomControls.side(Bool.False, devices.is_key_down(KeyD)) }, [])
 		right_delta = RocDoomSim.sub(right_state.pos, model.initial.pos)
-		right_ok = devices.key_pressed(KeyD)
-			and devices.key_down(KeyD)
+		right_ok = devices.is_key_pressed(KeyD)
+			and devices.is_key_down(KeyD)
 			and RocDoomSim.dot(right_delta, RocDoomControls.visual_right(model.initial.angle)) > 0
 		Keys.set_source!(Keys.holding([KeyA]))
 		Mouse.set_source!(Mouse.virtual_at({ x: 120, y: 80 }))
 		Ok({ ..model, right_ok })
 	} else if cycle == 2 {
-		left_state = RocDoomSim.tic(model.initial, { ..RocDoomSim.neutral, side: RocDoomControls.side(devices.key_down(KeyA), Bool.False) }, [])
+		left_state = RocDoomSim.tic(model.initial, { ..RocDoomSim.neutral, side: RocDoomControls.side(devices.is_key_down(KeyA), Bool.False) }, [])
 		left_delta = RocDoomSim.sub(left_state.pos, model.initial.pos)
 		mouse_delta = devices.mouse.delta().x
 		turned = model.initial.angle.add(RocDoomControls.turn(mouse_delta)).forward()
-		left_ok = devices.key_released(KeyD)
-			and devices.key_pressed(KeyA)
-			and devices.key_down(KeyA)
+		left_ok = devices.is_key_released(KeyD)
+			and devices.is_key_pressed(KeyA)
+			and devices.is_key_down(KeyA)
 			and RocDoomSim.dot(left_delta, RocDoomControls.visual_right(model.initial.angle)) < 0
 		turn_ok = mouse_delta > 0 and RocDoomSim.dot(turned, RocDoomControls.visual_right(model.initial.angle)) > 0
 		if (model.initial_ok and model.right_ok and left_ok and turn_ok) Err(Exit(0)) else Err(Exit(3))

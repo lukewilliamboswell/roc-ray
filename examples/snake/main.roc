@@ -46,18 +46,18 @@ init! = App.init(
 read_controls : Devices.Snapshot -> Controls
 read_controls = |devices| {
 	requested_direction =
-		if devices.key_pressed(KeyUp) or devices.key_pressed(KeyW) {
+		if devices.is_key_pressed(KeyUp) or devices.is_key_pressed(KeyW) {
 			Turn(Up)
-		} else if devices.key_pressed(KeyDown) or devices.key_pressed(KeyS) {
+		} else if devices.is_key_pressed(KeyDown) or devices.is_key_pressed(KeyS) {
 			Turn(Down)
-		} else if devices.key_pressed(KeyLeft) or devices.key_pressed(KeyA) {
+		} else if devices.is_key_pressed(KeyLeft) or devices.is_key_pressed(KeyA) {
 			Turn(Left)
-		} else if devices.key_pressed(KeyRight) or devices.key_pressed(KeyD) {
+		} else if devices.is_key_pressed(KeyRight) or devices.is_key_pressed(KeyD) {
 			Turn(Right)
 		} else {
 			KeepDirection
 		}
-	{ requested_direction, restart_pressed: devices.key_pressed(KeySpace) }
+	{ requested_direction, restart_pressed: devices.is_key_pressed(KeySpace) }
 }
 
 ## Interprets one pure Snake event as its corresponding sound effect.

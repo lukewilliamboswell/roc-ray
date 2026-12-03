@@ -137,7 +137,7 @@ update! = |model, input, io| {
 
 	# Cycle 0 starts the first fetch; R starts another one. Both are the same
 	# call, and both return immediately -- the task runs after `update!` does.
-	refetch = input.time.cycle_count == 0 or input.devices.key_pressed(KeyR)
+	refetch = input.time.cycle_count == 0 or input.devices.is_key_pressed(KeyR)
 	fetch = if (refetch) model.fetch + 1 else model.fetch
 
 	# Folded against the id being waited for, so whatever an abandoned fetch

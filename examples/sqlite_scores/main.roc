@@ -294,13 +294,13 @@ update! = |model, input, _io| {
 		return Ok(folded)
 	}
 
-	if devices.key_pressed(KeySpace) {
+	if devices.is_key_pressed(KeySpace) {
 		run = next_run(folded.rng)
 		db = folded.db
 		insert = folded.insert
 		Task.spawn!(input, || record_run!(db, insert, run.name, run.score))
 		Ok({ ..folded, rng: run.state, status: Working, pending: Bool.True })
-	} else if devices.key_pressed(KeyR) {
+	} else if devices.is_key_pressed(KeyR) {
 		db = folded.db
 		Task.spawn!(input, || reset_board!(db))
 		Ok({ ..folded, status: Working, pending: Bool.True })

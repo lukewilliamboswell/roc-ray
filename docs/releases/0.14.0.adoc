@@ -77,4 +77,9 @@ Escape to quit.
 |`timeout_ms: 0` to disable the timer |`timeout: NoDeadline` |Zero milliseconds expires before connecting.
 |`get!` and `get_with!` |`get_json!` and `get_json_with!` |Name the body decoding operation.
 |`InvalidUrl` from the text and JSON getters |Handle `Url.parse` when constructing a dynamic `Url` |The getters send validated URLs directly.
+|`key_down`, `key_pressed`, `key_released`, and their `Keys` statics |`input.devices.is_key_down(key)`, `is_key_pressed(key)`, and `is_key_released(key)` |Read keyboard state from the device snapshot.
+|`button_down`, `button_pressed`, and `button_released` |`is_button_down(button)`, `is_button_pressed(button)`, and `is_button_released(button)` |Read button state from the mouse snapshot or a connected gamepad view.
+|`key_up` and `button_up` |`!input.devices.is_key_down(key)` and `!mouse.is_button_down(button)` |Gamepad views also support negating `is_button_down(button)`.
+|`Mouse.position(mouse)`, `Mouse.delta(mouse)`, and `Mouse.wheel_delta(mouse)` |`mouse.position()`, `mouse.delta()`, and `mouse.wheel_delta()` |Use the methods on the mouse snapshot.
+|`Gamepad.lookup(snapshot, id)` and static button, axis, and stick queries |`input.devices.gamepad(id)` and methods on the returned `Connected(pad)` view |Handle `Disconnected` before using the sampled gamepad state.
 |===

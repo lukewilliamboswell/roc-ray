@@ -15,7 +15,7 @@ should quit the game:
 [source,roc]
 ----
 decide : Model, App.Input(Msg) -> [Quit, Continue]
-decide = |_model, input| if input.devices.key_pressed(KeyQ) Quit else Continue
+decide = |_model, input| if input.devices.is_key_pressed(KeyQ) Quit else Continue
 
 expect {
     model = { blip: Audio.Sound.stub, quitting: Bool.False }

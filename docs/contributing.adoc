@@ -300,7 +300,7 @@ Prefer operations on values an app already has:
 [source,roc]
 ----
 frame.circle!(config)
-input.devices.key_pressed(KeySpace)
+input.devices.is_key_pressed(KeySpace)
 camera.screen_to_world(point)
 Assets.update_texture!(texture, pixels)
 shader.with_uniforms({ time: elapsed })

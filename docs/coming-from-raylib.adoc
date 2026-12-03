@@ -51,14 +51,14 @@ the command line, or directories it declares (see xref:files-and-assets.adoc#fil
 |===
 |raylib |RocRay |Where
 
-|`IsKeyPressed(KEY_SPACE)` |`input.devices.key_pressed(KeySpace)` |`update!`
-|`IsKeyDown(KEY_W)` |`input.devices.key_down(KeyW)` |`update!`
-|`IsKeyReleased(KEY_W)` |`input.devices.key_released(KeyW)` |`update!`
+|`IsKeyPressed(KEY_SPACE)` |`input.devices.is_key_pressed(KeySpace)` |`update!`
+|`IsKeyDown(KEY_W)` |`input.devices.is_key_down(KeyW)` |`update!`
+|`IsKeyReleased(KEY_W)` |`input.devices.is_key_released(KeyW)` |`update!`
 |`GetCharPressed()` |`input.devices.text_input`, a list of codepoints |`update!`
 |`GetMousePosition()` |`input.devices.mouse.position()` |`update!`
-|`+IsMouseButtonPressed(...)+` |`input.devices.mouse.button_pressed(Left)` |`update!`
+|`+IsMouseButtonPressed(...)+` |`input.devices.mouse.is_button_pressed(Left)` |`update!`
 |`GetMouseWheelMove()` |`input.devices.mouse.wheel_delta()` |`update!`
-|`+IsGamepadButtonPressed(0, ...)+` |`input.devices.gamepad(One)`, then `pad.button_pressed(FaceDown)` on `Connected(pad)` |`update!`
+|`+IsGamepadButtonPressed(0, ...)+` |`input.devices.gamepad(One)`, then `pad.is_button_pressed(FaceDown)` on `Connected(pad)` |`update!`
 |`+GetGamepadAxisMovement(0, ...)+` |`pad.axis(LeftX)` or `pad.left_stick()` |`update!`
 |`HideCursor()`, `DisableCursor()` |`Mouse.set_cursor_mode!(Hidden)`, `Mouse.set_cursor_mode!(Locked)` |`init!`, `update!`
 |===

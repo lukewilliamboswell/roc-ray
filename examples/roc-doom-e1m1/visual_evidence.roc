@@ -157,9 +157,9 @@ update! = |model, input, io| {
 	model0 = { ..model, evidence: { ..model.evidence, saved } }
 	if model0.evidence.active {
 		update_evidence!(model0, input, io.capture(), io.stdout())
-	} else if input.devices.key_pressed(KeyEscape) {
+	} else if input.devices.is_key_pressed(KeyEscape) {
 		Err(Exit(0))
-	} else if input.devices.key_pressed(KeyR) {
+	} else if input.devices.is_key_pressed(KeyR) {
 		start = RocDoomMap.e1m1.player_start() ?? crash "validated E1M1 player start missing"
 		position = { x: I64.to_f32(start.position.x), y: I64.to_f32(start.position.y) }
 		angle = RocDoomSim.Angle.from_turns(I64.to_f32(start.angle) / 360)
@@ -174,22 +174,22 @@ update! = |model, input, io| {
 		Ok({ ..model, world, decorations, level, blockers, dynamic_batches, masked_dynamic_batches, sprites, flashes: RocDoomView.initial })
 	} else {
 		forward = signed_command(
-			input.devices.key_down(KeyW) or input.devices.key_down(KeyUp),
-			input.devices.key_down(KeyS) or input.devices.key_down(KeyDown),
+			input.devices.is_key_down(KeyW) or input.devices.is_key_down(KeyUp),
+			input.devices.is_key_down(KeyS) or input.devices.is_key_down(KeyDown),
 			50,
 		)
 		side = RocDoomControls.side(
-			input.devices.key_down(KeyA) or input.devices.key_down(KeyLeft),
-			input.devices.key_down(KeyD) or input.devices.key_down(KeyRight),
+			input.devices.is_key_down(KeyA) or input.devices.is_key_down(KeyLeft),
+			input.devices.is_key_down(KeyD) or input.devices.is_key_down(KeyRight),
 		)
 		turn = RocDoomControls.turn(input.devices.mouse.delta().x)
-		fire = input.devices.mouse.button_down(Left) or input.devices.key_down(KeySpace)
-		weapon_slot = if (input.devices.key_pressed(Key2)) SelectSlot(2) else if (input.devices.key_pressed(Key3)) SelectSlot(3) else if (input.devices.key_pressed(Key4)) SelectSlot(4) else if (input.devices.key_pressed(Key5)) SelectSlot(5) else if (input.devices.key_pressed(Key6)) SelectSlot(6) else if (input.devices.key_pressed(Key8)) SelectSlot(8) else KeepWeapon
+		fire = input.devices.mouse.is_button_down(Left) or input.devices.is_key_down(KeySpace)
+		weapon_slot = if (input.devices.is_key_pressed(Key2)) SelectSlot(2) else if (input.devices.is_key_pressed(Key3)) SelectSlot(3) else if (input.devices.is_key_pressed(Key4)) SelectSlot(4) else if (input.devices.is_key_pressed(Key5)) SelectSlot(5) else if (input.devices.is_key_pressed(Key6)) SelectSlot(6) else if (input.devices.is_key_pressed(Key8)) SelectSlot(8) else KeepWeapon
 		previous_pos = model.world.doom.player.sim.state.pos
 		extra_blockers = decoration_segments(model.decorations)
 		advanced = RocDoomRuntime.advance_in_map(model.world, input.time.elapsed_seconds, { forward, side, turn, fire, weapon_slot }, extra_blockers, RocDoomMap.e1m1, model.level)
 		crossed = RocDoomRuntime.cross_specials(RocDoomMap.e1m1, advanced.level, previous_pos, advanced.world.doom.player.sim.state.pos)
-		use_result = if input.devices.key_pressed(KeyE) {
+		use_result = if input.devices.is_key_pressed(KeyE) {
 			RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys)
 		} else NotUsable
 		level0 = match use_result {
@@ -208,7 +208,7 @@ update! = |model, input, io| {
 		sprites = if (advanced.tics > 0) sprite_geometry(world, model.decorations, level, world.doom.player.sim.state.pos) else model.sprites
 		blockers = List.concat(RocDoomRuntime.blockers_for_player(RocDoomMap.e1m1, level, world.doom.player.sim.state.pos), extra_blockers)
 		flashes = RocDoomView.advance(model.flashes, advanced.tics, { damaged: world.doom.player.health < model.world.doom.player.health, picked_up: taken_count(world.doom.pickups) > taken_count(model.world.doom.pickups) })
-		for cue in transition_cues(model.world, world, use_result, advanced.fired, input.devices.key_pressed(KeyE)) {
+		for cue in transition_cues(model.world, world, use_result, advanced.fired, input.devices.is_key_pressed(KeyE)) {
 			play_cue!(model.sounds, cue)
 		}
 		Ok({ ..model, world, level, blockers, dynamic_batches, masked_dynamic_batches, sprites, flashes })
@@ -251,7 +251,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.stage == 2 {
 		next = advance_from_input(model, input)
 		delta = RocDoomSim.sub(next.world.doom.player.sim.state.pos, model.evidence.start_pos)
-		if (!(input.devices.key_pressed(KeyA) and input.devices.key_down(KeyA) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) < 0)) return Err(Exit(3))
+		if (!(input.devices.is_key_pressed(KeyA) and input.devices.is_key_down(KeyA) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) < 0)) return Err(Exit(3))
 		captured = capture_state!(capture, stdout, next, input, "strafe-left")
 		Ok({ ..captured, evidence: { ..captured.evidence, stage: 3 } })
 	} else if model.evidence.stage == 3 {
@@ -261,7 +261,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.stage == 4 {
 		next = advance_from_input(model, input)
 		delta = RocDoomSim.sub(next.world.doom.player.sim.state.pos, model.evidence.start_pos)
-		if (!(input.devices.key_released(KeyA) and input.devices.key_pressed(KeyD) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) > 0)) return Err(Exit(3))
+		if (!(input.devices.is_key_released(KeyA) and input.devices.is_key_pressed(KeyD) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) > 0)) return Err(Exit(3))
 		captured = capture_state!(capture, stdout, next, input, "strafe-right")
 		Ok({ ..captured, evidence: { ..captured.evidence, stage: 5 } })
 	} else if model.evidence.stage == 5 {
@@ -381,14 +381,14 @@ update_evidence! = |model, input, capture, stdout| {
 }
 
 advance_from_input = |model, input| {
-	forward = signed_command(Keys.key_down(input.devices, KeyW) or Keys.key_down(input.devices, KeyUp), Keys.key_down(input.devices, KeyS) or Keys.key_down(input.devices, KeyDown), 50)
-	side = RocDoomControls.side(Keys.key_down(input.devices, KeyA) or Keys.key_down(input.devices, KeyLeft), Keys.key_down(input.devices, KeyD) or Keys.key_down(input.devices, KeyRight))
-	command = { ..RocDoomSim.neutral, forward, side, turn: RocDoomControls.turn(input.devices.mouse.delta().x), fire: input.devices.mouse.button_down(Left) or Keys.key_down(input.devices, KeySpace), weapon_slot: evidence_weapon_slot(input.devices) }
+	forward = signed_command(input.devices.is_key_down(KeyW) or input.devices.is_key_down(KeyUp), input.devices.is_key_down(KeyS) or input.devices.is_key_down(KeyDown), 50)
+	side = RocDoomControls.side(input.devices.is_key_down(KeyA) or input.devices.is_key_down(KeyLeft), input.devices.is_key_down(KeyD) or input.devices.is_key_down(KeyRight))
+	command = { ..RocDoomSim.neutral, forward, side, turn: RocDoomControls.turn(input.devices.mouse.delta().x), fire: input.devices.mouse.is_button_down(Left) or input.devices.is_key_down(KeySpace), weapon_slot: evidence_weapon_slot(input.devices) }
 	previous_pos = model.world.doom.player.sim.state.pos
 	extra_blockers = decoration_segments(model.decorations)
 	advanced = RocDoomRuntime.advance_in_map(model.world, RocDoomSim.tic_seconds * 1.0001, command, extra_blockers, RocDoomMap.e1m1, model.level)
 	crossed = RocDoomRuntime.cross_specials(RocDoomMap.e1m1, advanced.level, previous_pos, advanced.world.doom.player.sim.state.pos)
-	use_result = if (Keys.key_pressed(input.devices, KeyE)) RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys) else NotUsable
+	use_result = if (input.devices.is_key_pressed(KeyE)) RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys) else NotUsable
 	level0 = match use_result {
 		Activated(value) => value
 		_ => crossed.level
@@ -404,7 +404,7 @@ advance_from_input = |model, input| {
 }
 
 evidence_weapon_slot = |devices|
-	if (Keys.key_pressed(devices, Key2)) SelectSlot(2) else if (Keys.key_pressed(devices, Key3)) SelectSlot(3) else if (Keys.key_pressed(devices, Key4)) SelectSlot(4) else if (Keys.key_pressed(devices, Key5)) SelectSlot(5) else if (Keys.key_pressed(devices, Key6)) SelectSlot(6) else if (Keys.key_pressed(devices, Key8)) SelectSlot(8) else KeepWeapon
+	if (devices.is_key_pressed(Key2)) SelectSlot(2) else if (devices.is_key_pressed(Key3)) SelectSlot(3) else if (devices.is_key_pressed(Key4)) SelectSlot(4) else if (devices.is_key_pressed(Key5)) SelectSlot(5) else if (devices.is_key_pressed(Key6)) SelectSlot(6) else if (devices.is_key_pressed(Key8)) SelectSlot(8) else KeepWeapon
 
 reset_world = |_model| {
 	start = RocDoomMap.e1m1.player_start() ?? crash "validated E1M1 player start missing"

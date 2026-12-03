@@ -76,7 +76,7 @@ type_every = 6.U64
 
 ## Frame the script holds backspace on, deleting the trailing `!`.
 ##
-## One frame, so the field's `key_pressed` handling deletes exactly one
+## One frame, so the field's `is_key_pressed` handling deletes exactly one
 ## character however long the recording runs at.
 backspace_frame = 215.U64
 
@@ -189,11 +189,11 @@ update! = |model, input, _io| {
 	# Ordinary edge-triggered click handling. The virtual pointer
 	# produces real pressed-this-frame bits, so this needs no special
 	# casing.
-	pressed = devices.mouse.button_pressed(Left)
+	pressed = devices.mouse.is_button_pressed(Left)
 	clicks = if (pressed and over_increment and model.clicks < max_clicks) model.clicks + 1 else model.clicks
 	toggled = if (pressed and over_toggle) !(model.toggled) else model.toggled
 
-	held = devices.mouse.button_down(Left)
+	held = devices.mouse.is_button_down(Left)
 	slider =
 		if held and inside_slider(mouse) {
 			clamp_unit((mouse.x - slider_track.x) / slider_track.width)
@@ -211,7 +211,7 @@ update! = |model, input, _io| {
 		model.typed,
 		focused,
 		List.len(devices.text_input),
-		devices.key_pressed(KeyBackspace),
+		devices.is_key_pressed(KeyBackspace),
 	)
 
 	# The scripted devices are installed here, before anything is drawn, and a

@@ -124,19 +124,19 @@ init! = App.init(
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, io| {
 	write_geometry_debug!(model, input, io.stdout(), debug_geometry)
-	if input.devices.key_pressed(KeyEscape) {
+	if input.devices.is_key_pressed(KeyEscape) {
 		Err(Exit(0))
 	} else if model.title {
 		# The title card never advances the simulation, and it dismisses itself
 		# after `title_seconds` as well as on input. A scripted or headless run
 		# therefore cannot be held on it indefinitely or desynchronised by it.
 		dismissed =
-			input.devices.key_pressed(KeySpace)
-				or input.devices.key_pressed(KeyEnter)
-				or input.devices.mouse.button_pressed(Left)
+			input.devices.is_key_pressed(KeySpace)
+				or input.devices.is_key_pressed(KeyEnter)
+				or input.devices.mouse.is_button_pressed(Left)
 				or input.time.elapsed_seconds > title_seconds
 		Ok({ ..model, title: !(dismissed) })
-	} else if input.devices.key_pressed(KeyR) {
+	} else if input.devices.is_key_pressed(KeyR) {
 		start = RocDoomMap.e1m1.player_start() ?? crash "validated E1M1 player start missing"
 		position = { x: I64.to_f32(start.position.x), y: I64.to_f32(start.position.y) }
 		angle = RocDoomSim.Angle.from_turns(I64.to_f32(start.angle) / 360)
@@ -151,15 +151,15 @@ update! = |model, input, io| {
 		Ok({ ..model, world, decorations, level, blockers, dynamic_batches, masked_dynamic_batches, sprites, flashes: RocDoomView.initial, pending: RocDoomControls.pending_none })
 	} else {
 		forward = signed_command(
-			input.devices.key_down(KeyW) or input.devices.key_down(KeyUp),
-			input.devices.key_down(KeyS) or input.devices.key_down(KeyDown),
+			input.devices.is_key_down(KeyW) or input.devices.is_key_down(KeyUp),
+			input.devices.is_key_down(KeyS) or input.devices.is_key_down(KeyDown),
 			50,
 		)
 		side = RocDoomControls.side(
-			input.devices.key_down(KeyA) or input.devices.key_down(KeyLeft),
-			input.devices.key_down(KeyD) or input.devices.key_down(KeyRight),
+			input.devices.is_key_down(KeyA) or input.devices.is_key_down(KeyLeft),
+			input.devices.is_key_down(KeyD) or input.devices.is_key_down(KeyRight),
 		)
-		fire = input.devices.mouse.button_down(Left) or input.devices.key_down(KeySpace)
+		fire = input.devices.mouse.is_button_down(Left) or input.devices.is_key_down(KeySpace)
 		# Mouse motion and key edges are per-cycle quantities, so they are
 		# latched until a tic consumes them rather than handed to every
 		# catch-up tic. See RocDoomControls.Pending.
@@ -168,7 +168,7 @@ update! = |model, input, io| {
 			{
 				turn: RocDoomControls.turn(input.devices.mouse.delta().x),
 				fire,
-				use: input.devices.key_pressed(KeyE),
+				use: input.devices.is_key_pressed(KeyE),
 				weapon_slot: weapon_slot_from(input.devices),
 			},
 		)
@@ -208,7 +208,7 @@ update! = |model, input, io| {
 	}
 }
 
-write_geometry_debug! = |model, input, stdout, enabled| if enabled and input.devices.key_pressed(KeyF3) {
+write_geometry_debug! = |model, input, stdout, enabled| if enabled and input.devices.is_key_pressed(KeyF3) {
 	state = model.world.doom.player.sim.state
 	match RocDoomDebug.trace(RocDoomMap.e1m1, model.level, state.pos, state.angle) {
 		Ok(hit) => for line in hit.lines {
@@ -567,7 +567,7 @@ render_geometry = |batch| {
 	{ vertices, indices: batch.indices }
 }
 
-weapon_slot_from = |devices| if (devices.key_pressed(Key2)) SelectSlot(2) else if (devices.key_pressed(Key3)) SelectSlot(3) else if (devices.key_pressed(Key4)) SelectSlot(4) else if (devices.key_pressed(Key5)) SelectSlot(5) else if (devices.key_pressed(Key6)) SelectSlot(6) else if (devices.key_pressed(Key8)) SelectSlot(8) else KeepWeapon
+weapon_slot_from = |devices| if (devices.is_key_pressed(Key2)) SelectSlot(2) else if (devices.is_key_pressed(Key3)) SelectSlot(3) else if (devices.is_key_pressed(Key4)) SelectSlot(4) else if (devices.is_key_pressed(Key5)) SelectSlot(5) else if (devices.is_key_pressed(Key6)) SelectSlot(6) else if (devices.is_key_pressed(Key8)) SelectSlot(8) else KeepWeapon
 
 signed_command : Bool, Bool, I16 -> I16
 signed_command = |positive, negative, magnitude|

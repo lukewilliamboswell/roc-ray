@@ -164,7 +164,7 @@ init! = App.init_for_args(
 
 palette_from_input : U64, Devices.Snapshot -> U64
 palette_from_input = |current, input|
-	if (input.key_pressed(Key1)) 0 else if (input.key_pressed(Key2)) 1 else if (input.key_pressed(Key3)) 2 else if (input.key_pressed(Key4)) 3 else current
+	if (input.is_key_pressed(Key1)) 0 else if (input.is_key_pressed(Key2)) 1 else if (input.is_key_pressed(Key3)) 2 else if (input.is_key_pressed(Key4)) 3 else current
 
 ## Paints a deterministic ribbon through the editor's normal device-input
 ## path, changing colour as it crosses each quarter of the grid.
@@ -229,7 +229,7 @@ update_editor = |model, input| {
 	palette = palette_from_input(model.palette, input)
 	base = { ..model, palette }
 
-	if input.key_pressed(KeyC) {
+	if input.is_key_pressed(KeyC) {
 		{
 			model: { ..base, pixels: initial_pixels, last_cell: Idle },
 			edits: [
@@ -237,7 +237,7 @@ update_editor = |model, input| {
 				paint(base.paint_sound, 0.7),
 			],
 		}
-	} else if input.mouse.button_down(Left) {
+	} else if input.mouse.is_button_down(Left) {
 		match cell_at(Math.Vec2.{ x: input.mouse.x, y: input.mouse.y }) {
 			Err(_) => { model: { ..base, last_cell: Idle }, edits: [] }
 			Ok(index) =>

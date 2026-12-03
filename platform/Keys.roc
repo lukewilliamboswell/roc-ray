@@ -1,7 +1,7 @@
 ## Keyboard state and the key constants that name it.
 ##
 ## Read a key through the snapshot `App.Input` contains --
-## `input.devices.key_pressed(KeySpace)` -- rather than through the packed
+## `input.devices.is_key_pressed(KeySpace)` -- rather than through the packed
 ## bytes. `set_source!` and `set_text!` are the other half: they let a run
 ## drive its own keyboard, which is what a scripted demo or a headless test
 ## needs.
@@ -126,6 +126,9 @@ Keys := [].{
 
 		## Compare two of these values.
 		is_eq : _
+
+		## Hash the key for use in a set or as a dictionary key.
+		to_hash : _
 	}
 
 	## Which key, if any, ends the app. `NoExitKey` disables the behaviour.
@@ -389,26 +392,15 @@ Keys := [].{
 			Raw(code) => code
 		}
 
-	## Check whether a key is held at the cycle boundary using `input.devices`.
-	key_down : { keys : List(U8), ..state }, Key -> Bool
-	key_down = |host, key| key_state(host.keys, key, 1)
+	## Each named key round-trips through its native key code.
+	expect List.all(every_key, |key| from_code(key_code(key)) == Ok(key))
 
-	## Check whether a key is up at the cycle boundary using `input.devices`.
-	key_up : { keys : List(U8), ..state }, Key -> Bool
-	key_up = |host, key| !(key_down(host, key))
-
-	## Check if a key was pressed at least once since the previous input. An
-	## interval event: a key tapped between two cycles is pressed and released
-	## in the next input and held in neither. Coalesced per key; the ordered
-	## record with every press is `Devices.Snapshot.events`. Read it from
-	## `input.devices`.
-	key_pressed : { keys : List(U8), ..state }, Key -> Bool
-	key_pressed = |host, key| key_state(host.keys, key, 2)
-
-	## Check whether a key was released at least once since the previous input
-	## using `input.devices`.
-	key_released : { keys : List(U8), ..state }, Key -> Bool
-	key_released = |host, key| key_state(host.keys, key, 4)
+	## A raw key can be used as a dictionary key.
+	expect {
+		key : Key
+		key = Raw(7)
+		Dict.single(key, "raw key").get(key) == Ok("raw key")
+	}
 
 	## A has the expected native key code.
 	expect key_code(KeyA) == 65
@@ -436,24 +428,6 @@ Keys := [].{
 
 	## A code beyond the table is refused.
 	expect from_code(key_count) == Err(InvalidKeyCode)
-
-	## The decoder reads all three packed state bits.
-	expect {
-		sample = { keys: [7] }
-		key = Raw(0)
-
-		actual =
-			\\held: ${Str.inspect(key_down(sample, key))}
-			\\pressed: ${Str.inspect(key_pressed(sample, key))}
-			\\released: ${Str.inspect(key_released(sample, key))}
-
-		expected =
-			\\held: True
-			\\pressed: True
-			\\released: True
-
-		actual == expected
-	}
 
 	## Set which key ends the app.
 	##
@@ -513,11 +487,9 @@ Keys := [].{
 
 	## Hand keyboard state to a scripted source, or back to the hardware keyboard.
 	##
-	## What the app reads is unchanged: `input.devices` still holds packed key
-	## state and `Keys.key_pressed` still reports edges, so widget code cannot
-	## tell a scripted key from a struck one. That is the point -- a recorded
-	## demo or a headless test exercises the real input path rather than a
-	## parallel fake one.
+	## Scripted and hardware keys both reach `input.devices`. Its
+	## `is_key_pressed` method reads edges from either source, so recorded
+	## demos and headless tests exercise the same input path.
 	##
 	## The source installed on one cycle is what the host samples for the next,
 	## the same way `Mouse.set_source!` places the pointer.
@@ -580,15 +552,121 @@ Keys := [].{
 	set_text! = |text| Host.capture_set_virtual_text!(text)
 }
 
+every_key : List(Keys.Key)
+every_key = [
+	KeyAndroidBack,
+	KeyAndroidMenu,
+	KeyVolumeUp,
+	KeyVolumeDown,
+	KeyApostrophe,
+	KeyComma,
+	KeyMinus,
+	KeyPeriod,
+	KeySlash,
+	Key0,
+	Key1,
+	Key2,
+	Key3,
+	Key4,
+	Key5,
+	Key6,
+	Key7,
+	Key8,
+	Key9,
+	KeySemicolon,
+	KeyEqual,
+	KeyA,
+	KeyB,
+	KeyC,
+	KeyD,
+	KeyE,
+	KeyF,
+	KeyG,
+	KeyH,
+	KeyI,
+	KeyJ,
+	KeyK,
+	KeyL,
+	KeyM,
+	KeyN,
+	KeyO,
+	KeyP,
+	KeyQ,
+	KeyR,
+	KeyS,
+	KeyT,
+	KeyU,
+	KeyV,
+	KeyW,
+	KeyX,
+	KeyY,
+	KeyZ,
+	KeyLeftBracket,
+	KeyBackslash,
+	KeyRightBracket,
+	KeyGrave,
+	KeySpace,
+	KeyEscape,
+	KeyEnter,
+	KeyTab,
+	KeyBackspace,
+	KeyInsert,
+	KeyDelete,
+	KeyRight,
+	KeyLeft,
+	KeyDown,
+	KeyUp,
+	KeyPageUp,
+	KeyPageDown,
+	KeyHome,
+	KeyEnd,
+	KeyCapsLock,
+	KeyScrollLock,
+	KeyNumLock,
+	KeyPrintScreen,
+	KeyPause,
+	KeyF1,
+	KeyF2,
+	KeyF3,
+	KeyF4,
+	KeyF5,
+	KeyF6,
+	KeyF7,
+	KeyF8,
+	KeyF9,
+	KeyF10,
+	KeyF11,
+	KeyF12,
+	KeyKp0,
+	KeyKp1,
+	KeyKp2,
+	KeyKp3,
+	KeyKp4,
+	KeyKp5,
+	KeyKp6,
+	KeyKp7,
+	KeyKp8,
+	KeyKp9,
+	KeyKpDecimal,
+	KeyKpDivide,
+	KeyKpMultiply,
+	KeyKpSubtract,
+	KeyKpAdd,
+	KeyKpEnter,
+	KeyKpEqual,
+	KeyLeftShift,
+	KeyLeftControl,
+	KeyLeftAlt,
+	KeyLeftSuper,
+	KeyRightShift,
+	KeyRightControl,
+	KeyRightAlt,
+	KeyRightSuper,
+	KeyKbMenu,
+]
+
 key_count : U64
 key_count = 349
-
-key_state : List(U8), Keys.Key, U8 -> Bool
-key_state = |states, key, mask|
-	match List.get(states, Keys.key_code(key)) {
-		Ok(state) => U8.bitwise_and(state, mask) != 0
-		Err(_) => False
-	}
 
 ## Decode UTF-8 bytes to the codepoints they encode.
 ##

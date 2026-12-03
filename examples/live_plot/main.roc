@@ -1841,9 +1841,9 @@ look = |model, input| {
 	area = plot_area(screen)
 
 	wheel = devices.mouse.wheel_delta().y
-	zooming = devices.key_down(KeyLeftShift) or devices.key_down(KeyRightShift)
-	dragging = devices.mouse.button_down(Left)
-	refit = devices.key_pressed(KeyR)
+	zooming = devices.is_key_down(KeyLeftShift) or devices.is_key_down(KeyRightShift)
+	dragging = devices.mouse.is_button_down(Left)
+	refit = devices.is_key_pressed(KeyR)
 
 	delta = Math.clamp(input.time.elapsed_seconds, 0, 0.05)
 	advanced = model.sweep + delta
@@ -1884,7 +1884,7 @@ look = |model, input| {
 			panned.with_target({ x: panned.target().x, y: clamp_scroll(panned.target().y, model.lanes, area, panned.zoom()) })
 		}
 
-	mode = if devices.key_pressed(KeyN) {
+	mode = if devices.is_key_pressed(KeyN) {
 		other_mode(model.x_mode)
 	} else {
 		model.x_mode

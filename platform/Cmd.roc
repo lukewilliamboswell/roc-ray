@@ -246,7 +246,7 @@ Cmd := {
 		##
 		## ```roc
 		## update! = |model, input, io| {
-		##     if input.devices.key_pressed(KeyE) {
+		##     if input.devices.is_key_pressed(KeyE) {
 		##         Task.spawn!(
 		##             input,
 		##             || match io.commands().run!(Cmd.new("git").with_args(["rev-parse", "HEAD"])) {

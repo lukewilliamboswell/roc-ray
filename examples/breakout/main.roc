@@ -84,11 +84,11 @@ init! = App.init_for_args(
 ## Translates keyboard bindings into Breakout movement and button intentions.
 read_controls : Devices.Snapshot -> Controls
 read_controls = |devices| {
-	left = devices.key_down(KeyLeft) or devices.key_down(KeyA)
-	right = devices.key_down(KeyRight) or devices.key_down(KeyD)
+	left = devices.is_key_down(KeyLeft) or devices.is_key_down(KeyA)
+	right = devices.is_key_down(KeyRight) or devices.is_key_down(KeyD)
 	{
 		move: if (left) Left else if (right) Right else Still,
-		action_pressed: devices.key_pressed(KeySpace),
+		action_pressed: devices.is_key_pressed(KeySpace),
 	}
 }
 

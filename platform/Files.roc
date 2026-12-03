@@ -13,7 +13,7 @@
 ## )
 ##
 ## update! = |model, input, _io| {
-##     if input.devices.key_pressed(KeyS) {
+##     if input.devices.is_key_pressed(KeyS) {
 ##         saves = model.saves
 ##         Task.spawn!(input, || Saved(saves.write_text!("slot1.json", encode(model))))
 ##     }

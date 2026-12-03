@@ -40,8 +40,8 @@ axis = |negative, positive|
 ## downwards.
 direction : Devices.Snapshot -> Math.Vec2
 direction = |devices| {
-	x: axis(devices.key_down(KeyLeft), devices.key_down(KeyRight)),
-	y: axis(devices.key_down(KeyUp), devices.key_down(KeyDown)),
+	x: axis(devices.is_key_down(KeyLeft), devices.is_key_down(KeyRight)),
+	y: axis(devices.is_key_down(KeyUp), devices.is_key_down(KeyDown)),
 }
 
 ## The time step to move by. A stall, such as dragging the window, can report a

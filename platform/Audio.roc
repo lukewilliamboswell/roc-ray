@@ -12,7 +12,7 @@
 ## ```
 ##
 ## ```roc
-## if input.devices.key_pressed(KeySpace) {
+## if input.devices.is_key_pressed(KeySpace) {
 ##     model.blip.playback().with_volume(0.4).play!()
 ## }
 ## ```

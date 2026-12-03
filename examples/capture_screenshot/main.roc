@@ -82,12 +82,12 @@ update! = |model, input, io| {
 	# is folded from messages rather than guessed from how many cycles passed.
 	outcome = apply_messages(model.outcome, input.messages)
 
-	if devices.key_pressed(KeyE) {
+	if devices.is_key_pressed(KeyE) {
 		# `..` cannot reach outside the output directory, so this comes back as
 		# PathEscapesOutputDir rather than writing beside the example source.
 		Task.spawn!(input, || EscapingScreenshotFinished(io.capture().screenshot!("../escaped.png")))
 	}
-	if devices.key_pressed(KeyS) {
+	if devices.is_key_pressed(KeyS) {
 		# Read out of the model before spawning: the closure captures the name,
 		# and a task cannot reach into the model for it.
 		shot_path = model.shot_path

@@ -130,8 +130,8 @@ hint_color = Color.from_hex_rgb(0x6d7aa8)
 
 read_controls : Devices.Snapshot -> Controls
 read_controls = |devices| {
-	move: if (devices.key_down(KeyW)) -1 else if (devices.key_down(KeyS)) 1 else 0,
-	new_match_pressed: devices.key_pressed(KeySpace),
+	move: if (devices.is_key_down(KeyW)) -1 else if (devices.is_key_down(KeyS)) 1 else 0,
+	new_match_pressed: devices.is_key_pressed(KeySpace),
 }
 
 # --- App wiring ---

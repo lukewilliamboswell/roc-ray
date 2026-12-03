@@ -1,8 +1,6 @@
 ## Mouse helpers for `input.devices.mouse`.
 ##
-## Pass `input.devices.mouse` directly to these helpers; there is nothing to
-## construct, and the methods read the same either way:
-## `input.devices.mouse.position()`.
+## Read through snapshot methods such as `input.devices.mouse.position()`.
 ##
 import Host
 
@@ -19,34 +17,34 @@ MouseSnapshot := {
 	x : F32,
 	y : F32,
 }.{
-	button_down : MouseSnapshot, Mouse.Button -> Bool
-	button_down = |mouse, button| Mouse.button_down(mouse, button)
 
-	## Whether a button is currently up.
-	button_up : MouseSnapshot, Mouse.Button -> Bool
-	button_up = |mouse, button| Mouse.button_up(mouse, button)
+	## Whether a button is held at the cycle boundary.
+	is_button_down : MouseSnapshot, Mouse.Button -> Bool
+	is_button_down = |mouse, button| button_state(mouse.buttons, button, 1)
 
 	## Whether a button was pressed at least once since the previous input.
 	## A click that began and ended between two cycles still counts.
-	button_pressed : MouseSnapshot, Mouse.Button -> Bool
-	button_pressed = |mouse, button| Mouse.button_pressed(mouse, button)
+	## The ordered record of every click and its position is in
+	## `Devices.Snapshot.events`.
+	is_button_pressed : MouseSnapshot, Mouse.Button -> Bool
+	is_button_pressed = |mouse, button| button_state(mouse.buttons, button, 2)
 
 	## Whether a button was released at least once since the previous input.
-	button_released : MouseSnapshot, Mouse.Button -> Bool
-	button_released = |mouse, button| Mouse.button_released(mouse, button)
+	is_button_released : MouseSnapshot, Mouse.Button -> Bool
+	is_button_released = |mouse, button| button_state(mouse.buttons, button, 4)
 
 	## Current cursor position in logical drawing coordinates.
 	position : MouseSnapshot -> { x : F32, y : F32 }
-	position = |mouse| Mouse.position(mouse)
+	position = |mouse| { x: mouse.x, y: mouse.y }
 
 	## Cursor movement since the previous input.
 	delta : MouseSnapshot -> { x : F32, y : F32 }
-	delta = |mouse| Mouse.delta(mouse)
+	delta = |mouse| { x: mouse.delta_x, y: mouse.delta_y }
 
 	## Horizontal and vertical wheel movement since the previous input,
 	## every notch in the interval summed.
 	wheel_delta : MouseSnapshot -> { x : F32, y : F32 }
-	wheel_delta = |mouse| Mouse.wheel_delta(mouse)
+	wheel_delta = |mouse| { x: mouse.wheel_x, y: mouse.wheel_y }
 }
 
 Mouse := [].{
@@ -75,25 +73,15 @@ Mouse := [].{
 		is_eq : _
 	}
 
-	## Current cursor position in logical drawing coordinates.
-	position : { x : F32, y : F32, ..state } -> { x : F32, y : F32 }
-	position = |mouse| { x: mouse.x, y: mouse.y }
-
-	## Cursor movement since the previous input, sampled once by the host.
-	delta : { delta_x : F32, delta_y : F32, ..state } -> { x : F32, y : F32 }
-	delta = |mouse| { x: mouse.delta_x, y: mouse.delta_y }
-
-	## Horizontal and vertical wheel movement since the previous input, every
-	## notch in the interval summed.
-	wheel_delta : { wheel_x : F32, wheel_y : F32, ..state } -> { x : F32, y : F32 }
-	wheel_delta = |mouse| { x: mouse.wheel_x, y: mouse.wheel_y }
-
 	## Standard mouse buttons sampled by the platform.
 	Button := [Left, Right, Middle, Side, Extra, Forward, Back].{
 
 		## Compare two of these values, so a `Devices.Event` can be compared
 		## and a click can be matched against a remembered button.
 		is_eq : _
+
+		## Hash the button for use in a set or as a dictionary key.
+		to_hash : _
 	}
 
 	## Pointer input comes from `Hardware` or from a `Virtual` sample of
@@ -110,34 +98,18 @@ Mouse := [].{
 	virtual_click_at : { x : F32, y : F32 } -> Source
 	virtual_click_at = |pos| Virtual({ x: pos.x, y: pos.y, left: Bool.True, middle: Bool.False, right: Bool.False, wheel: 0 })
 
-	## Check if a mouse button is currently held down.
-	button_down : { buttons : List(U8), ..state }, Button -> Bool
-	button_down = |mouse, button| button_state(mouse.buttons, button, 1)
-
-	## Check if a mouse button is currently up.
-	button_up : { buttons : List(U8), ..state }, Button -> Bool
-	button_up = |mouse, button| !(button_down(mouse, button))
-
-	## Check if a mouse button was pressed at least once since the previous
-	## input. A click that began and ended between two cycles still counts.
-	## Coalesced per button; the ordered record with every click and its
-	## position is `Devices.Snapshot.events`.
-	button_pressed : { buttons : List(U8), ..state }, Button -> Bool
-	button_pressed = |mouse, button| button_state(mouse.buttons, button, 2)
-
-	## Check if a mouse button was released at least once since the previous
-	## input.
-	button_released : { buttons : List(U8), ..state }, Button -> Bool
-	button_released = |mouse, button| button_state(mouse.buttons, button, 4)
+	## A mouse button can be used as a dictionary key.
+	expect {
+		button : Button
+		button = Left
+		Dict.single(button, "primary").get(button) == Ok("primary")
+	}
 
 	## The left button has the expected native code.
 	expect button_code(Left) == 0
 
 	## The back button has the expected native code.
 	expect button_code(Back) == 6
-
-	## The pointing hand has the expected native cursor code.
-	expect cursor_code(PointingHand) == 4
 
 	## The decoder reads all three packed button bits.
 	expect {
@@ -165,7 +137,7 @@ Mouse := [].{
 			\\position: ${Str.inspect(mouse.position())}
 			\\movement: ${Str.inspect(mouse.delta())}
 			\\wheel: ${Str.inspect(mouse.wheel_delta())}
-			\\pressed: ${Str.inspect(mouse.button_pressed(Left))}
+			\\pressed: ${Str.inspect(mouse.is_button_pressed(Left))}
 
 		expected =
 			\\position: { x: 10, y: 20 }
@@ -213,14 +185,24 @@ Mouse := [].{
 			NotAllowed => 10
 		}
 
-	## The default cursor has native code zero.
-	expect Mouse.cursor_code(Default) == 0
-
-	## The pointing hand maps to its native cursor code.
-	expect Mouse.cursor_code(PointingHand) == 4
-
-	## The prohibited cursor maps to its native cursor code.
-	expect Mouse.cursor_code(NotAllowed) == 10
+	## Every cursor maps to its native code in order.
+	expect {
+		cursors : List(Cursor)
+		cursors = [
+			Default,
+			Arrow,
+			IBeam,
+			Crosshair,
+			PointingHand,
+			ResizeEastWest,
+			ResizeNorthSouth,
+			ResizeNorthwestSoutheast,
+			ResizeNortheastSouthwest,
+			ResizeAll,
+			NotAllowed,
+		]
+		List.map(cursors, cursor_code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+	}
 
 	## Flatten a cursor mode to the code the host applies. Apps take the tag
 	## itself; the platform uses this for `Mouse.set_cursor_mode!`.

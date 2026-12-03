@@ -316,8 +316,8 @@ axis = |negative, positive| if (negative) -1 else if (positive) 1 else 0
 
 input_axis : Devices.Snapshot -> F32
 input_axis = |input| {
-	left = input.key_down(KeyLeft) or input.key_down(KeyA)
-	right = input.key_down(KeyRight) or input.key_down(KeyD)
+	left = input.is_key_down(KeyLeft) or input.is_key_down(KeyA)
+	right = input.is_key_down(KeyRight) or input.is_key_down(KeyD)
 	axis(left, right)
 }
 
@@ -341,9 +341,9 @@ tool_input = |input, camera| {
 	aim = Cave.Space.map_to_world(screen_to_map(camera, { x: input.mouse.x, y: input.mouse.y }))
 	{
 		aim,
-		laser_down: input.mouse.button_down(Left),
-		hook_down: input.mouse.button_down(Right),
-		hook_pressed: input.mouse.button_pressed(Right),
+		laser_down: input.mouse.is_button_down(Left),
+		hook_down: input.mouse.is_button_down(Right),
+		hook_pressed: input.mouse.is_button_pressed(Right),
 	}
 }
 
@@ -769,7 +769,7 @@ update! = |model, input, _io| {
 	# window, a breakpoint) cannot carry the player through a platform.
 	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
 
-	restart = devices.key_pressed(KeySpace)
+	restart = devices.is_key_pressed(KeySpace)
 	tools = tool_input(devices, camera_for(model.level, model.world.player.pos))
 	update_zone = Trace.begin!("advance cave world")
 	next_world = match model.world.state {
@@ -777,7 +777,7 @@ update! = |model, input, _io| {
 			model.level,
 			model.world,
 			input_axis(devices),
-			devices.key_pressed(KeySpace) or devices.key_pressed(KeyUp) or devices.key_pressed(KeyW),
+			devices.is_key_pressed(KeySpace) or devices.is_key_pressed(KeyUp) or devices.is_key_pressed(KeyW),
 			tools,
 			dt,
 		)

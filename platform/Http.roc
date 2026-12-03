@@ -24,7 +24,7 @@
 ##
 ## ```roc
 ## update! = |model, input, io| {
-##     if input.devices.key_pressed(KeyR) {
+##     if input.devices.is_key_pressed(KeyR) {
 ##         http = io.http()
 ##         Task.spawn!(
 ##             input,

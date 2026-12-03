@@ -21,7 +21,7 @@ Msg : [NextLevelReady]
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
     next = List.fold(input.messages, model, apply_message)
-    if next.state == Playing and input.devices.key_pressed(KeyEnter) {
+    if next.state == Playing and input.devices.is_key_pressed(KeyEnter) {
         # The level is cleared: show "Well done!" for two seconds, then move on.
         Task.spawn!(
             input,

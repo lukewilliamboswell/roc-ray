@@ -15,7 +15,7 @@
 ## their edges are sampled and a press-and-release between two polls is lost.
 ##
 ## The interval events come in two views. The packed bits behind
-## `key_pressed`, `mouse.button_pressed` and friends are the *coalesced* view:
+## `is_key_pressed`, `mouse.is_button_pressed` and friends are the *coalesced* view:
 ## at least one press, at least one release, per key or button. `events` is
 ## the *record*: every event in delivery order, with count, order across
 ## sources and the pointer position of every click preserved up to a stated
@@ -39,7 +39,7 @@ Devices := [].{
 	## Everything the host sampled from the input devices for one cycle.
 	##
 	## Reach for the methods rather than indexing the packed lists directly:
-	## `input.key_pressed(KeyW)`, `input.mouse.position()`,
+	## `input.is_key_pressed(KeyW)`, `input.mouse.position()`,
 	## `input.gamepad(One)`.
 	Snapshot := {
 		## Packed per-key state, one byte per raylib key code. Each byte stores
@@ -49,7 +49,7 @@ Devices := [].{
 		## key in one interval coalesce into one bit; the count and the order
 		## are not retained. A key tapped between two cycles is therefore
 		## pressed and released in one input and held in neither. Use the
-		## `key_down`/`key_pressed`/`key_released` methods.
+		## `is_key_down`/`is_key_pressed`/`is_key_released` methods.
 		keys : List(U8),
 
 		## Unicode codepoints typed since the previous input, in the order
@@ -87,8 +87,7 @@ Devices := [].{
 		## Gamepad input sampled once per host-cycle input. The held bits and
 		## axes are state samples; the pressed and released bits are derived by
 		## comparing two samples, so a button pressed and released between two
-		## cycles is not seen. Use the `gamepad` method, or the `Gamepad`
-		## helpers, rather than indexing these flat lists.
+		## cycles is not seen. The `gamepad` method returns a connected view.
 		gamepads : Gamepad.Snapshot,
 
 		## Mouse buttons, position, movement, and wheel for this input. Position
@@ -100,34 +99,25 @@ Devices := [].{
 		mouse : Mouse.Snapshot,
 	}.{
 
-		## Check whether a key is currently held. Receiver form:
-		## `input.key_down(KeyW)`.
-		key_down : Snapshot, Keys.Key -> Bool
-		key_down = |input, key| Keys.key_down(input, key)
+		## Whether a key is held at the cycle boundary.
+		is_key_down : Snapshot, Keys.Key -> Bool
+		is_key_down = |input, key| key_state(input.keys, key, held)
 
-		## Check whether a key is currently up. Receiver form:
-		## `input.key_up(KeyW)`.
-		key_up : Snapshot, Keys.Key -> Bool
-		key_up = |input, key| Keys.key_up(input, key)
+		## Whether a key was pressed at least once since the previous input. A
+		## tap between cycles reports both a press and a release. The ordered
+		## record of every press is in this snapshot's `events`.
+		is_key_pressed : Snapshot, Keys.Key -> Bool
+		is_key_pressed = |input, key| key_state(input.keys, key, pressed)
 
-		## Check whether a key was pressed during this input interval. Receiver form:
-		## `input.key_pressed(KeyW)`. Static `Keys.key_pressed(input, KeyW)`
-		## remains available; combine singular queries with `or` when checking
-		## alternatives.
-		key_pressed : Snapshot, Keys.Key -> Bool
-		key_pressed = |input, key| Keys.key_pressed(input, key)
-
-		## Check whether a key was released during this input interval. Receiver form:
-		## `input.key_released(KeyW)`. Static `Keys.key_released(input, KeyW)`
-		## remains.
-		key_released : Snapshot, Keys.Key -> Bool
-		key_released = |input, key| Keys.key_released(input, key)
+		## Whether a key was released at least once since the previous input.
+		is_key_released : Snapshot, Keys.Key -> Bool
+		is_key_released = |input, key| key_state(input.keys, key, released)
 
 		## Resolve a gamepad slot in this input's sampled snapshot. The returned
 		## pad is snapshot-scoped; query it now rather than retaining it in the
 		## model.
 		gamepad : Snapshot, Gamepad.Id -> [Connected(Gamepad.View), Disconnected]
-		gamepad = |input, id| Gamepad.lookup(input.gamepads, id)
+		gamepad = |input, id| input.gamepads.lookup(id)
 
 		## Say that one key is held, as `Devices.none.with_key_down(KeyW)`.
 		##
@@ -145,7 +135,7 @@ Devices := [].{
 		## `Devices.none.with_key_pressed(KeySpace)`.
 		##
 		## A key pressed this cycle is also held, which is how the host packs it,
-		## so this satisfies `key_down` as well as `key_pressed`.
+		## so this satisfies `is_key_down` as well as `is_key_pressed`.
 		with_key_pressed : Snapshot, Keys.Key -> Snapshot
 		with_key_pressed = |input, key| with_key_state(input, key, U8.bitwise_or(held, pressed))
 
@@ -153,7 +143,7 @@ Devices := [].{
 		## `Devices.none.with_key_released(KeySpace)`.
 		##
 		## A key released this cycle is no longer held, which is how the host
-		## packs it, so this satisfies `key_released` and `key_up`.
+		## packs it, so `is_key_released` is true and `is_key_down` is false.
 		with_key_released : Snapshot, Keys.Key -> Snapshot
 		with_key_released = |input, key| with_key_state(input, key, released)
 
@@ -338,16 +328,13 @@ Devices := [].{
 	}
 
 	## The empty snapshot has no held key.
-	expect !(Devices.empty.key_down(KeyW))
-
-	## An absent key is up in the empty snapshot.
-	expect Devices.empty.key_up(KeyW)
+	expect !(Devices.empty.is_key_down(KeyW))
 
 	## The empty snapshot reports no key press.
-	expect !(Devices.empty.key_pressed(KeyEscape))
+	expect !(Devices.empty.is_key_pressed(KeyEscape))
 
 	## The empty snapshot reports no key release.
-	expect !(Devices.empty.key_released(KeySpace))
+	expect !(Devices.empty.is_key_released(KeySpace))
 
 	## An empty snapshot has no connected gamepad.
 	expect match Devices.empty.gamepad(One) {
@@ -356,13 +343,13 @@ Devices := [].{
 	}
 
 	## The empty mouse has no held left button.
-	expect !(Devices.empty.mouse.button_down(Left))
+	expect !(Devices.empty.mouse.is_button_down(Left))
 
 	## The empty mouse records no left press.
-	expect !(Devices.empty.mouse.button_pressed(Left))
+	expect !(Devices.empty.mouse.is_button_pressed(Left))
 
 	## The empty mouse records no right release.
-	expect !(Devices.empty.mouse.button_released(Right))
+	expect !(Devices.empty.mouse.is_button_released(Right))
 
 	## The empty pointer starts at the origin.
 	expect Devices.empty.mouse.position() == { x: 0, y: 0 }
@@ -463,6 +450,14 @@ set_byte = |bytes, index, value|
 		Err(_) => bytes
 	}
 
+## Read one packed state bit for a key.
+key_state : List(U8), Keys.Key, U8 -> Bool
+key_state = |states, key, mask|
+	match List.get(states, Keys.key_code(key)) {
+		Ok(state) => U8.bitwise_and(state, mask) != 0
+		Err(_) => False
+	}
+
 ## Replace one key's packed state byte.
 with_key_state : Devices.Snapshot, Keys.Key, U8 -> Devices.Snapshot
 with_key_state = |input, key, state| Devices.Snapshot.{
@@ -538,16 +533,13 @@ expect List.len(Devices.none.gamepads.axes) == gamepad_count * gamepad_axis_coun
 expect Keys.key_code(KeyKbMenu) == key_state_len - 1
 
 ## A neutral snapshot returns the same result for every query as `empty` does.
-expect !(Devices.none.key_down(KeyW))
-
-## A neutral key is up.
-expect Devices.none.key_up(KeyW)
+expect !(Devices.none.is_key_down(KeyW))
 
 ## A neutral key records no press.
-expect !(Devices.none.key_pressed(KeyEscape))
+expect !(Devices.none.is_key_pressed(KeyEscape))
 
 ## A neutral key records no release.
-expect !(Devices.none.key_released(KeySpace))
+expect !(Devices.none.is_key_released(KeySpace))
 
 ## The first neutral gamepad slot is disconnected.
 expect match Devices.none.gamepad(One) {
@@ -562,7 +554,7 @@ expect match Devices.none.gamepad(Four) {
 }
 
 ## The neutral left mouse button is up.
-expect !(Devices.none.mouse.button_down(Left))
+expect !(Devices.none.mouse.is_button_down(Left))
 
 ## The neutral pointer starts at the origin.
 expect Devices.none.mouse.position() == { x: 0, y: 0 }
@@ -573,48 +565,64 @@ expect Devices.none.mouse.delta() == { x: 0, y: 0 }
 ## The neutral wheel has no movement.
 expect Devices.none.mouse.wheel_delta() == { x: 0, y: 0 }
 
-## The round trip: what `with_key_pressed` packs is what `key_pressed` decodes.
+## The decoder reads all three packed state bits.
+expect {
+	sample : Devices.Snapshot
+	sample = Devices.Snapshot.{ ..snapshot_fields(Devices.empty), keys: [7] }
+	key = Raw(0)
+
+	actual =
+		\\held: ${Str.inspect(sample.is_key_down(key))}
+		\\pressed: ${Str.inspect(sample.is_key_pressed(key))}
+		\\released: ${Str.inspect(sample.is_key_released(key))}
+
+	expected =
+		\\held: True
+		\\pressed: True
+		\\released: True
+
+	actual == expected
+}
+
+## The round trip: what `with_key_pressed` packs is what `is_key_pressed` decodes.
 ## A pressed key is held too, and it is not released.
-expect Devices.none.with_key_pressed(KeySpace).key_pressed(KeySpace)
+expect Devices.none.with_key_pressed(KeySpace).is_key_pressed(KeySpace)
 
 ## A fixture with a press also sets the held bit.
-expect Devices.none.with_key_pressed(KeySpace).key_down(KeySpace)
+expect Devices.none.with_key_pressed(KeySpace).is_key_down(KeySpace)
 
 ## A fixture with a press leaves the released bit clear.
-expect !(Devices.none.with_key_pressed(KeySpace).key_released(KeySpace))
+expect !(Devices.none.with_key_pressed(KeySpace).is_key_released(KeySpace))
 
 ## A held key is down without being new this cycle.
-expect Devices.none.with_key_down(KeyW).key_down(KeyW)
+expect Devices.none.with_key_down(KeyW).is_key_down(KeyW)
 
 ## A fixture with a held key leaves the pressed bit clear.
-expect !(Devices.none.with_key_down(KeyW).key_pressed(KeyW))
+expect !(Devices.none.with_key_down(KeyW).is_key_pressed(KeyW))
 
 ## A released key is no longer down, which is how the host packs it.
-expect Devices.none.with_key_released(KeySpace).key_released(KeySpace)
+expect Devices.none.with_key_released(KeySpace).is_key_released(KeySpace)
 
 ## A fixture with a release clears the held bit.
-expect !(Devices.none.with_key_released(KeySpace).key_down(KeySpace))
-
-## A fixture with a release reports the key up.
-expect Devices.none.with_key_released(KeySpace).key_up(KeySpace)
+expect !(Devices.none.with_key_released(KeySpace).is_key_down(KeySpace))
 
 ## One key is never reported as another, at either end of the code range.
-expect !(Devices.none.with_key_pressed(KeySpace).key_pressed(KeyEscape))
+expect !(Devices.none.with_key_pressed(KeySpace).is_key_pressed(KeyEscape))
 
 ## The last named key can be marked pressed.
-expect Devices.none.with_key_pressed(KeyKbMenu).key_pressed(KeyKbMenu)
+expect Devices.none.with_key_pressed(KeyKbMenu).is_key_pressed(KeyKbMenu)
 
 ## A raw key can be marked pressed.
-expect Devices.none.with_key_pressed(Raw(0)).key_pressed(Raw(0))
+expect Devices.none.with_key_pressed(Raw(0)).is_key_pressed(Raw(0))
 
 ## Keys are independent bytes, so the methods compose.
 expect {
 	input = Devices.none.with_key_pressed(KeyEscape).with_key_down(KeyLeftShift).with_key_released(KeyW)
 
 	actual =
-		\\escape pressed: ${Str.inspect(input.key_pressed(KeyEscape))}
-		\\shift held: ${Str.inspect(input.key_down(KeyLeftShift))}
-		\\W released: ${Str.inspect(input.key_released(KeyW))}
+		\\escape pressed: ${Str.inspect(input.is_key_pressed(KeyEscape))}
+		\\shift held: ${Str.inspect(input.is_key_down(KeyLeftShift))}
+		\\W released: ${Str.inspect(input.is_key_released(KeyW))}
 
 	expected =
 		\\escape pressed: True
@@ -625,26 +633,26 @@ expect {
 }
 
 ## Stating one key twice keeps the last statement rather than merging them.
-expect !(Devices.none.with_key_pressed(KeyW).with_key_down(KeyW).key_pressed(KeyW))
+expect !(Devices.none.with_key_pressed(KeyW).with_key_down(KeyW).is_key_pressed(KeyW))
 
 ## The same round trip for every mouse button, which is what proves this
 ## module's code table agrees with the decoder's.
-expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_pressed(button).mouse.button_pressed(button))
+expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_pressed(button).mouse.is_button_pressed(button))
 
 ## Each mouse button can be held in a test snapshot.
-expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_down(button).mouse.button_down(button))
+expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_down(button).mouse.is_button_down(button))
 
 ## Each mouse button can be released in a test snapshot.
-expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_released(button).mouse.button_released(button))
+expect List.all(every_mouse_button, |button| Devices.none.with_mouse_button_released(button).mouse.is_button_released(button))
 
 ## A fixture with a release also clears the held bit for every button.
-expect List.all(every_mouse_button, |button| !(Devices.none.with_mouse_button_released(button).mouse.button_down(button)))
+expect List.all(every_mouse_button, |button| !(Devices.none.with_mouse_button_released(button).mouse.is_button_down(button)))
 
 ## And no button is reported as a different one.
-expect !(Devices.none.with_mouse_button_pressed(Left).mouse.button_pressed(Right))
+expect !(Devices.none.with_mouse_button_pressed(Left).mouse.is_button_pressed(Right))
 
 ## The back and forward buttons have distinct state.
-expect !(Devices.none.with_mouse_button_pressed(Back).mouse.button_pressed(Forward))
+expect !(Devices.none.with_mouse_button_pressed(Back).mouse.is_button_pressed(Forward))
 
 ## The three convenience booleans follow the packed bytes, because the host
 ## derives them from exactly those bits.
@@ -681,7 +689,7 @@ expect Devices.none.with_events_overflow(Bool.True).events_overflow
 expect !(Devices.none.with_events([Wheel({ x: 0, y: 1 })]).events_overflow)
 
 ## Setting packed key state works alongside recorded events.
-expect Devices.none.with_events([KeyPressed(KeyR)]).with_key_pressed(KeyR).key_pressed(KeyR)
+expect Devices.none.with_events([KeyPressed(KeyR)]).with_key_pressed(KeyR).is_key_pressed(KeyR)
 
 ## Text overflow is an ordinary flag on the sample, clear until stated.
 expect !(Devices.none.text_input_overflow)
@@ -705,7 +713,7 @@ expect Devices.none.with_text_input(List.repeat(97, 40)).text_input_overflow
 expect !(Devices.none.with_text_input_overflow(Bool.True).with_text_input_overflow(Bool.False).text_input_overflow)
 
 ## Text overflow preserves packed key state.
-expect Devices.none.with_text_input_overflow(Bool.True).with_key_pressed(KeyR).key_pressed(KeyR)
+expect Devices.none.with_text_input_overflow(Bool.True).with_key_pressed(KeyR).is_key_pressed(KeyR)
 
 ## Pointer, movement, and wheel are ordinary scalars on the sample.
 expect Devices.none.with_mouse_position({ x: 40, y: 12 }).mouse.position() == { x: 40, y: 12 }
@@ -729,8 +737,8 @@ expect {
 
 	actual =
 		\\position: ${Str.inspect(input.mouse.position())}
-		\\left held: ${Str.inspect(input.mouse.button_down(Left))}
-		\\R pressed: ${Str.inspect(input.key_pressed(KeyR))}
+		\\left held: ${Str.inspect(input.mouse.is_button_down(Left))}
+		\\R pressed: ${Str.inspect(input.is_key_pressed(KeyR))}
 
 	expected =
 		\\position: { x: 300, y: 500 }

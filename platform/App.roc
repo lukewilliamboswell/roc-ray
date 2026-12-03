@@ -586,7 +586,7 @@ fresh_counter = { ticks: 0, quitting: Bool.False }
 counter_decide : CounterModel, App.Input(CounterMessage) -> CounterDecision
 counter_decide = |model, input| {
 	ticked = List.fold(input.messages, model, |acc, _message| { ..acc, ticks: acc.ticks + 1 })
-	if input.devices.key_pressed(KeyQ) {
+	if input.devices.is_key_pressed(KeyQ) {
 		Quit
 	} else {
 		Continue(ticked)
@@ -624,10 +624,10 @@ expect neutral_input.time == Time.first_cycle
 expect neutral_input.window == { size: { width: 800, height: 600 }, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False }
 
 ## The neutral input records no Escape press.
-expect !(neutral_input.devices.key_pressed(KeyEscape))
+expect !(neutral_input.devices.is_key_pressed(KeyEscape))
 
 ## The neutral input has no held left mouse button.
-expect !(neutral_input.devices.mouse.button_down(Left))
+expect !(neutral_input.devices.mouse.is_button_down(Left))
 
 ## The neutral input has no gamepad in slot one.
 expect match neutral_input.devices.gamepad(One) {
@@ -637,7 +637,7 @@ expect match neutral_input.devices.gamepad(One) {
 
 ## The neutral input is `Devices.none`, so it is writable: this is the property
 ## that makes "SPACE was pressed this input" expressible at all.
-expect neutral_input.with_devices(Devices.none.with_key_pressed(KeySpace)).devices.key_pressed(KeySpace)
+expect neutral_input.with_devices(Devices.none.with_key_pressed(KeySpace)).devices.is_key_pressed(KeySpace)
 
 ## Each `with_*` replaces one field and leaves the rest of the sample alone.
 expect neutral_input.with_messages([Tick, Tick]).messages == [Tick, Tick]

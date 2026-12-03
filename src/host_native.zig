@@ -12009,7 +12009,7 @@ test "a scripted tap lands inside one cycle as a press and a release" {
 
     // Cycle 3 taps Escape: both edges, never held, and S is released by the
     // level in the same cycle. That is what an app quitting on
-    // `key_pressed(KeyEscape)` sees when the key went down and up between two
+    // `is_key_pressed(KeyEscape)` sees when the key went down and up between two
     // polls.
     applyInputScripts(options, 3);
     try std.testing.expect(virtual_keys_active);
@@ -12838,7 +12838,7 @@ test "a virtual held key is pressed once and then merely down" {
     try std.testing.expectEqual(ffi.INPUT_HELD | ffi.INPUT_PRESSED, raylib.getKeyState()[space]);
 
     // Held across a second frame: still down, but no longer a press. An app
-    // acting on `key_pressed` must act exactly once.
+    // acting on `is_key_pressed` must act exactly once.
     raylib.updateKeyboardStateFrom(&virtual_key_down);
     try std.testing.expectEqual(ffi.INPUT_HELD, raylib.getKeyState()[space]);
 

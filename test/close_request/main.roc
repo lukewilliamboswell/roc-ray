@@ -57,7 +57,7 @@ update! = |model, input, io| {
 	cycle = input.time.cycle_count
 	out = io.stdout()
 	_ = out.line!("cycle ${U64.to_str(cycle)}")
-	if input.devices.key_pressed(KeyS) {
+	if input.devices.is_key_pressed(KeyS) {
 		_ = out.line!("key S")
 	}
 	typed = List.len(input.devices.text_input)

@@ -32,9 +32,9 @@ update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	dt = Math.clamp(input.time.elapsed_seconds, 0, max_dt)
 	direction =
-		if input.devices.key_down(KeyLeft) {
+		if input.devices.is_key_down(KeyLeft) {
 			-1
-		} else if input.devices.key_down(KeyRight) {
+		} else if input.devices.is_key_down(KeyRight) {
 			1
 		} else {
 			0

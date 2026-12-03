@@ -156,12 +156,12 @@ update! = |model, input, io| {
 	cycle = input.time.cycle_count
 	theme =
 		if (resolved.demo) demo_theme(cycle)
-		else if (devices.key_pressed(Key1)) 0
-		else if (devices.key_pressed(Key2)) 1
-		else if (devices.key_pressed(Key3)) 2
+		else if (devices.is_key_pressed(Key1)) 0
+		else if (devices.is_key_pressed(Key2)) 1
+		else if (devices.is_key_pressed(Key3)) 2
 		else resolved.theme
 
-	save = devices.key_pressed(KeyS)
+	save = devices.is_key_pressed(KeyS)
 	sun = if (resolved.demo) demo_sun(cycle) else Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
 	next = {
 		..resolved,

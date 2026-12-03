@@ -109,7 +109,7 @@ xref:tasks.adoc#tasks[Tasks: operations that wait]. A task's return value arrive
 |https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/task_sleep/main.roc[Task Sleep] +
 `task_sleep` |One task, one `Task.sleep!`, and one message back, which is the shape of every other task on this page. It also prints straight from `update!`
 |https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/async_read/main.roc[Async Read] +
-`async_read` |Two file reads and a `metadata!` call running at once, each with its own `Msg` variant, so none of them needs an id
+`async_read` |Two file reads and a `stat!` call running at once, each with its own `Msg` variant, so none of them needs an id
 |https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/capture_screenshot/main.roc[Capture Screenshot] +
 `capture_screenshot` |A screenshot saved in a task, and the output directory refusing a path that climbs out of it
 |https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/http_fetch/main.roc[HTTP Fetch] +
@@ -219,11 +219,11 @@ and published examples runner use the same working directory.
 [cols="2,5,3",options="header"]
 |===
 |Example |Declares |Why
-|`sprite_and_sound` |`Directory("assets", ReadOnly)` |Loads its picture and sound from that directory
-|`post_process` |`Directory("assets", ReadOnly)` |Loads its shader from that directory
-|`top_down` |`Directory("assets", ReadOnly)` |Loads its map, textures, music, and sounds
-|`cave_climb` |`Directory("assets", ReadOnly)` |Loads its map and textures
-|`roc-doom-e1m1` |`Directory("assets", ReadOnly)` |Loads its texture atlases, sounds, and music
+|`sprite_and_sound` |`Directory({ path: "assets", mode: ReadOnly })` |Loads its picture and sound from that directory
+|`post_process` |`Directory({ path: "assets", mode: ReadOnly })` |Loads its shader from that directory
+|`top_down` |`Directory({ path: "assets", mode: ReadOnly })` |Loads its map, textures, music, and sounds
+|`cave_climb` |`Directory({ path: "assets", mode: ReadOnly })` |Loads its map and textures
+|`roc-doom-e1m1` |`Directory({ path: "assets", mode: ReadOnly })` |Loads its texture atlases, sounds, and music
 |`async_read` |`WorkingDirectory(ReadOnly)` |Reads files beneath the directory it runs from
 |`live_plot` |`WorkingDirectory(ReadOnly)` |Lists and reads the whole tree it runs from
 |`input_inspector` |`ClipboardRead`, `ClipboardWrite` |Copies and pastes text

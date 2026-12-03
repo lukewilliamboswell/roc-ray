@@ -83,7 +83,7 @@ init! = App.init(
 		size: { width: 1280, height: 720 },
 		frame_pacing: VSync,
 		cursor_mode: Locked,
-		permissions: [Directory(assets_dir, ReadOnly)],
+		permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
 	},
 	|io| {
 		store = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?

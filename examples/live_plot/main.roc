@@ -709,9 +709,24 @@ walk_root = ""
 start_work! : Files.ReadDir, App.Input(Msg), Work => {}
 start_work! = |files, input, work|
 	match work {
-		ListDir(path) => Task.spawn!(input, || Listed(path, files.list!(path)))
-		ReadFile(path, slot) => Task.spawn!(input, || FileRead(path, slot, files.read_bytes!(path)))
+		ListDir(path) => Task.spawn!(input, || Listed(path, list_discovered!(files, path)))
+		ReadFile(path, slot) => Task.spawn!(input, || FileRead(path, slot, read_discovered!(files, path)))
 	}
+
+## Use the handle itself for the initial walk and validate discovered names.
+list_discovered! : Files.ReadDir, Str => Try(List(Files.Entry), Files.ListError)
+list_discovered! = |files, path| {
+	target = if path == walk_root {
+		ThisDirectory
+	} else {
+		At(Files.RelativePath.from_str(path)?)
+	}
+	files.list!(target)
+}
+
+## Turn a discovered file name into a validated path before reading it.
+read_discovered! : Files.ReadDir, Str => Try(List(U8), Files.ReadBytesError)
+read_discovered! = |files, path| files.read_bytes!(Files.RelativePath.from_str(path)?)
 
 ## Turn one directory's entries into the work they imply.
 ##
@@ -779,6 +794,7 @@ describe_list_error = |reason|
 		Busy => "host busy"
 		Unavailable => "listings unavailable"
 		TooLarge => "too many entries"
+		InvalidName => "a file name is not valid UTF-8"
 	}
 
 describe_read_error : Files.ReadBytesError -> Str
@@ -1651,7 +1667,7 @@ init! = App.init_for_args(
 			Text.Run.{ content: "WHEEL scroll      SHIFT-WHEEL zoom      DRAG pan      R live edge      N true scale      ESC quit", font: small_font, size: 11, spacing: 1.6 }
 				.prepare!()?
 
-		tree = io.files().working_directory_read!() ? |_| WorkingDirectoryUnavailable
+		tree = io.files().open_working_directory_read!() ? |_| WorkingDirectoryUnavailable
 		Ok({
 			demo,
 			tree,

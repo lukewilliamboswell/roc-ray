@@ -48,10 +48,10 @@ Msg : [
 	MetadataFinished(Try(Files.Metadata, Files.MetadataError)),
 ]
 
-small_path : Str
+small_path : Files.RelativePath
 small_path = "examples/async_read/greeting.txt"
 
-large_path : Str
+large_path : Files.RelativePath
 large_path = "examples/async_read/main.roc"
 
 program = { init!, update!, render! }
@@ -65,7 +65,7 @@ init! = App.init(
 		permissions: [WorkingDirectory(ReadOnly)],
 	},
 	|io| {
-		repo = io.files().working_directory_read!() ? |_| WorkingDirectoryUnavailable
+		repo = io.files().open_working_directory_read!() ? |_| WorkingDirectoryUnavailable
 		font = Draw.read_builtin_font!()
 		Ok({
 			repo,
@@ -87,7 +87,7 @@ update! = |model, input, _io| {
 		repo = model.repo
 		Task.spawn!(input, || SmallReadFinished(repo.read_text!(small_path)))
 		Task.spawn!(input, || BytesReadFinished(repo.read_bytes!(large_path)))
-		Task.spawn!(input, || MetadataFinished(repo.metadata!(small_path)))
+		Task.spawn!(input, || MetadataFinished(repo.stat!(At(small_path))))
 	}
 
 	Ok({ ..model, small: resolved.small, large: resolved.large, meta: resolved.meta, elapsed: model.elapsed + input.time.elapsed_seconds })
@@ -184,9 +184,9 @@ render! = |model, frame| {
 	model.subtitle.draw!(frame, { position: { x: 44, y: 76 }, color: muted })
 
 	card_width = size.width - 88
-	draw_row!(frame, { y: 128, width: card_width, accent: accent_read, label: "Files.read_text!", path: small_path, phase: string_phase(model.small), value: describe_string(model.small), elapsed: model.elapsed })
-	draw_row!(frame, { y: 216, width: card_width, accent: accent_bytes, label: "Files.read_bytes!", path: large_path, phase: bytes_phase(model.large), value: describe_bytes(model.large), elapsed: model.elapsed })
-	draw_row!(frame, { y: 304, width: card_width, accent: accent_meta, label: "Files.metadata!", path: small_path, phase: meta_phase(model.meta), value: describe_meta(model.meta), elapsed: model.elapsed })
+	draw_row!(frame, { y: 128, width: card_width, accent: accent_read, label: "Files.read_text!", path: small_path.to_str(), phase: string_phase(model.small), value: describe_string(model.small), elapsed: model.elapsed })
+	draw_row!(frame, { y: 216, width: card_width, accent: accent_bytes, label: "Files.read_bytes!", path: large_path.to_str(), phase: bytes_phase(model.large), value: describe_bytes(model.large), elapsed: model.elapsed })
+	draw_row!(frame, { y: 304, width: card_width, accent: accent_meta, label: "Files.stat!", path: small_path.to_str(), phase: meta_phase(model.meta), value: describe_meta(model.meta), elapsed: model.elapsed })
 
 	model.hint.draw!(frame, { position: { x: 44, y: size.height - 40 }, color: faint })
 	Ok({})

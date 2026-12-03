@@ -13,7 +13,7 @@ init! : App.Init(Model, [])
 init! = App.init(
 	{},
 	|_io| {
-		_ = Files.ReadDir.stub.write_text!("notes.txt", "never written")
+		_ = Files.ReadDir.stub.write_text!({ path: "notes.txt", contents: "never written" })
 		Ok({})
 	},
 )

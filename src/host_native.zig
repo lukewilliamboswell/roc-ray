@@ -177,7 +177,6 @@ const MAX_DIR_LISTING_BYTES: usize = 1024 * 1024;
 /// Entry kinds in an encoded listing. Mirrored in `Files.roc`.
 const DIR_ENTRY_FILE: u8 = 1;
 const DIR_ENTRY_DIR: u8 = 2;
-const DIR_ENTRY_OTHER: u8 = 3;
 
 /// The most the host will copy into a Roc string in one operation.
 ///
@@ -236,12 +235,11 @@ fn writeErrorCode(err: anyerror) u8 {
     };
 }
 
-/// Encode one directory's entries into the byte list the app is handed.
+/// Encode one directory's entries in a host-owned buffer.
 ///
 /// The format is one entry after another, each a kind byte, the name, and a
 /// NUL -- a name cannot contain a NUL on any platform this runs on, so the
-/// terminator is unambiguous and the whole listing is one allocation that
-/// moves into Roc without being copied. The private App transport adapter decodes it.
+/// terminator is unambiguous. The frame thread converts it to typed entries.
 ///
 /// Returns the error code, or zero and the buffer through `out`.
 fn encodeListingIn(base: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator, path: []const u8, out: *?[]u8) u8 {
@@ -249,20 +247,14 @@ fn encodeListingIn(base: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator, p
     defer dir.close(io);
 
     var encoded: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer encoded.deinit(allocator);
+    defer encoded.deinit(allocator);
 
     var entries: usize = 0;
     var walker = dir.iterate();
     while (walker.next(io) catch |err| return listErrorCode(err)) |entry| {
         entries += 1;
-        if (entries > MAX_DIR_ENTRIES) {
-            encoded.deinit(allocator);
+        if (entries > MAX_DIR_ENTRIES or encoded.items.len + entry.name.len + 2 > MAX_DIR_LISTING_BYTES)
             return READ_ERR_TOO_LARGE;
-        }
-        if (encoded.items.len + entry.name.len + 2 > MAX_DIR_LISTING_BYTES) {
-            encoded.deinit(allocator);
-            return READ_ERR_TOO_LARGE;
-        }
         const kind = @backingInt(directory_cursor.entryKind(entry.kind));
         encoded.append(allocator, kind) catch return READ_ERR_FAILED;
         encoded.appendSlice(allocator, entry.name) catch return READ_ERR_FAILED;
@@ -1210,16 +1202,20 @@ fn exportedFilesReadText(root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c
 /// any I/O starts, so a full heap answers `Busy` rather than reading a file and
 /// discarding it.
 /// Name a read code in `read_bytes!`'s vocabulary.
-fn filesReadBytesError(code: u8) abi.HostFiles_read_bytesErr {
+fn filesReadBytesError(code: u8, max_bytes: u64) abi.HostFiles_read_bytesErr {
+    const Err = abi.HostFiles_read_bytesErr;
     return switch (code) {
-        READ_ERR_NOT_FOUND => .not_found,
-        READ_ERR_BUSY => .busy,
-        READ_ERR_UNAVAILABLE => .unavailable,
-        READ_ERR_TOO_LARGE => .too_large,
-        READ_ERR_LIMIT_EXCEEDS_MAX => .limit_exceeds_max,
-        READ_ERR_NOT_PERMITTED => .permission_denied,
-        READ_ERR_PATH_INVALID => .path_invalid,
-        else => .read_failed,
+        READ_ERR_NOT_FOUND => abiUnion(Err, .NotFound),
+        READ_ERR_BUSY => abiUnion(Err, .Busy),
+        READ_ERR_UNAVAILABLE => abiUnion(Err, .Unavailable),
+        READ_ERR_TOO_LARGE => abiUnion(Err, .TooLarge),
+        READ_ERR_LIMIT_EXCEEDS_MAX => abiUnionPayload(Err, .LimitExceedsMax, "limit_exceeds_max", abi.HostFiles_read_bytesErrLimitExceedsMax{
+            .requested = max_bytes,
+            .max = MAX_FILE_READ_BYTES,
+        }),
+        READ_ERR_NOT_PERMITTED => abiUnion(Err, .PermissionDenied),
+        READ_ERR_PATH_INVALID => abiUnion(Err, .PathInvalid),
+        else => abiUnion(Err, .ReadFailed),
     };
 }
 
@@ -1235,7 +1231,7 @@ fn hostedFilesReadBytes(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.
     const result = readByteListWaiting(roc_host, root_arg.asSlice(), path_arg.asSlice(), .{ .read = max_bytes });
     if (result.err != 0) {
         effect.setOutcome(filesOutcome(result.err));
-        return abiTryErr(Result, filesReadBytesError(result.err));
+        return abiTryErr(Result, filesReadBytesError(result.err, max_bytes));
     }
     effect.addOwnershipTransferBytes(result.bytes.items().len);
     return abiTryOk(Result, result.bytes);
@@ -1245,8 +1241,7 @@ fn exportedFilesReadBytes(root_arg: abi.RocStr, path_arg: abi.RocStr, max_bytes:
     return hostedFilesReadBytes(activeHost(), root_arg, path_arg, max_bytes);
 }
 
-/// `Files.ReadDir.list!`: one directory's entries, encoded into the same byte
-/// list a read delivers and decoded by `Files`.
+/// `Files.ReadDir.list!`: one directory's typed entries.
 /// Name a read code in `list!`'s vocabulary.
 ///
 /// A listing is the only one of the three that can be refused for not being a
@@ -1264,6 +1259,67 @@ fn filesListError(code: u8) abi.HostFiles_listErr {
     };
 }
 
+const FilesEntry = abi.HostFiles_listOk;
+const FilesEntryList = abi.RocListWith(FilesEntry, true);
+const FilesEntryKind = @FieldType(FilesEntry, "kind");
+
+fn fileEntryKind(kind: directory_cursor.EntryKind) FilesEntryKind {
+    return switch (kind) {
+        .file => .file,
+        .directory => .dir,
+        .other => .other,
+    };
+}
+
+// The worker and cursor keep their own packed bytes within their existing
+// limits. Only valid typed entries allocated on the frame thread reach Roc.
+const ListingIterator = struct {
+    remaining: []const u8,
+
+    fn next(self: *ListingIterator) error{ InvalidName, MalformedListing }!?struct { kind: FilesEntryKind, name: []const u8 } {
+        if (self.remaining.len == 0) return null;
+        const kind = std.enums.fromInt(directory_cursor.EntryKind, self.remaining[0]) orelse return error.MalformedListing;
+        const rest = self.remaining[1..];
+        const end = std.mem.indexOfScalar(u8, rest, 0) orelse return error.MalformedListing;
+        if (end == 0) return error.MalformedListing;
+        const name = rest[0..end];
+        if (!std.unicode.utf8ValidateSlice(name)) return error.InvalidName;
+        self.remaining = rest[end + 1 ..];
+        return .{ .kind = fileEntryKind(kind), .name = name };
+    }
+};
+
+fn filesEntriesFromBytes(roc_host: *RocHost, packed_bytes: []const u8) !FilesEntryList {
+    var iterator = ListingIterator{ .remaining = packed_bytes };
+    var count: usize = 0;
+    while (try iterator.next() != null) count += 1;
+    if (count == 0) return .empty();
+
+    const entries = FilesEntryList.allocate(count, roc_host);
+    iterator = .{ .remaining = packed_bytes };
+    for (entries.elements_ptr.?[0..count]) |*entry| {
+        const next = (iterator.next() catch unreachable).?;
+        entry.* = .{ .kind = next.kind, .name = abi.RocStr.fromSlice(next.name, roc_host) };
+    }
+    return entries;
+}
+
+test "typed listings preserve kinds and UTF-8 names and refuse malformed entries" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = abi.makeRocHost(&roc_env);
+    const entries = try filesEntriesFromBytes(&roc_host, "\x01file.txt\x00\x02dir-€\x00\x03other-with-a-name-long-enough-to-own-storage\x00");
+    defer entries.deinit(&roc_host);
+    try std.testing.expectEqual(@as(usize, 3), entries.len());
+    try std.testing.expectEqual(.file, entries.items()[0].kind);
+    try std.testing.expectEqualStrings("file.txt", entries.items()[0].name.asSlice());
+    try std.testing.expectEqual(.dir, entries.items()[1].kind);
+    try std.testing.expectEqualStrings("dir-€", entries.items()[1].name.asSlice());
+    try std.testing.expectEqual(.other, entries.items()[2].kind);
+    try std.testing.expectError(error.InvalidName, filesEntriesFromBytes(&roc_host, "\x01\xff\x00"));
+    try std.testing.expectError(error.MalformedListing, filesEntriesFromBytes(&roc_host, "\x09unknown\x00"));
+    try std.testing.expectError(error.MalformedListing, filesEntriesFromBytes(&roc_host, "\x01truncated"));
+}
+
 fn hostedFilesList(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_listResult {
     const Result = abi.HostFiles_listResult;
     enforcePhase("Files.ReadDir.list!", during_wait);
@@ -1276,7 +1332,15 @@ fn hostedFilesList(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocSt
         effect.setOutcome(filesOutcome(result.err));
         return abiTryErr(Result, filesListError(result.err));
     }
-    return abiTryOk(Result, result.bytes);
+    defer result.bytes.decref(roc_host);
+    const entries = filesEntriesFromBytes(roc_host, result.bytes.items()) catch |err| {
+        effect.setOutcome(.runtime_error);
+        return abiTryErr(Result, @as(abi.HostFiles_listErr, switch (err) {
+            error.InvalidName => .invalid_name,
+            error.MalformedListing => .read_failed,
+        }));
+    };
+    return abiTryOk(Result, entries);
 }
 
 fn exportedFilesList(root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_listResult {
@@ -1423,10 +1487,17 @@ fn exportedFilesCursorNext(handle: *u64) callconv(.c) abi.HostFiles_cursor_nextR
     };
     switch (outcome) {
         .entries => |used| {
+            const entries = filesEntriesFromBytes(host, resource.batch[0..used]) catch |err| {
+                effect.setOutcome(.runtime_error);
+                return abiTryErr(Result, @as(Err, switch (err) {
+                    error.InvalidName => .invalid_name,
+                    error.MalformedListing => .read_failed,
+                }));
+            };
             effect.addCopiedBytes(used);
-            return abiTryOk(Result, abi.RocListWith(u8, false).fromSlice(resource.batch[0..used], host));
+            return abiTryOk(Result, abiUnionPayload(abi.HostFiles_cursor_nextOk, .Batch, "batch", entries));
         },
-        .end => return abiTryOk(Result, abi.RocListWith(u8, false).empty()),
+        .end => return abiTryOk(Result, abiUnion(abi.HostFiles_cursor_nextOk, .End)),
         .invalid_name, .read_failed => {
             effect.setOutcome(.runtime_error);
             return abiTryErr(Result, if (outcome == .invalid_name) Err.invalid_name else Err.read_failed);
@@ -1452,25 +1523,20 @@ fn statErrorCode(err: anyerror) u8 {
     };
 }
 
-/// The listing kind byte for what a stat found at the end of a path. A stat
-/// beneath a handle does not follow a link, so a link is `Other`.
-fn statEntryKind(kind: std.Io.File.Kind) u8 {
-    return switch (kind) {
-        .file => DIR_ENTRY_FILE,
-        .directory => DIR_ENTRY_DIR,
-        else => DIR_ENTRY_OTHER,
-    };
+/// A stat beneath a handle describes a link as Other without following it.
+fn statEntryKind(kind: std.Io.File.Kind) FilesEntryKind {
+    return fileEntryKind(directory_cursor.entryKind(kind));
 }
 
 /// A finished stat, before it is named in the app's vocabulary. `found` is
 /// meaningful only when `err` is zero.
 const StatOutcome = struct {
     err: u8,
-    found: abi.HostFiles_metadataOk,
+    found: abi.HostFiles_statOk,
 };
 
 fn statFailure(code: u8) StatOutcome {
-    return .{ .err = code, .found = std.mem.zeroes(abi.HostFiles_metadataOk) };
+    return .{ .err = code, .found = std.mem.zeroes(abi.HostFiles_statOk) };
 }
 
 fn statOutcome(stat: std.Io.File.Stat) StatOutcome {
@@ -1486,8 +1552,8 @@ fn statOutcome(stat: std.Io.File.Stat) StatOutcome {
     };
 }
 
-/// Name a stat code in `metadata!`'s vocabulary.
-fn filesMetadataError(code: u8) abi.HostFiles_metadataErr {
+/// Name a stat code in `stat!`'s vocabulary.
+fn filesMetadataError(code: u8) abi.HostFiles_statErr {
     return switch (code) {
         READ_ERR_NOT_FOUND => .not_found,
         READ_ERR_UNAVAILABLE => .unavailable,
@@ -1498,11 +1564,11 @@ fn filesMetadataError(code: u8) abi.HostFiles_metadataErr {
     };
 }
 
-/// `Files.ReadDir.metadata!`: what one path is, how big it is, and when it changed.
-fn hostedFilesMetadata(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_metadataResult {
-    const Result = abi.HostFiles_metadataResult;
-    enforcePhase("Files.ReadDir.metadata!", during_wait);
-    var effect = EffectScope.begin("Files.ReadDir.metadata!", path_arg.asSlice().len);
+/// `Files.ReadDir.stat!`: what one path is, how big it is, and when it changed.
+fn hostedFilesMetadata(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_statResult {
+    const Result = abi.HostFiles_statResult;
+    enforcePhase("Files.ReadDir.stat!", during_wait);
+    var effect = EffectScope.begin("Files.ReadDir.stat!", path_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
     defer path_arg.decref(roc_host);
@@ -1514,7 +1580,7 @@ fn hostedFilesMetadata(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.R
     return abiTryOk(Result, result.found);
 }
 
-fn exportedFilesMetadata(root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_metadataResult {
+fn exportedFilesMetadata(root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_statResult {
     return hostedFilesMetadata(activeHost(), root_arg, path_arg);
 }
 
@@ -1597,16 +1663,16 @@ fn hostedAppReportError(line: abi.RocStr) callconv(.c) void {
 }
 
 /// Where a directory handle may start, as `Files` asks for it.
-const FilesRoot = @FieldType(abi.HostFiles_open_rootArgs, "arg1");
+const FilesRoot = @FieldType(abi.HostFiles_open_rootArg1, "root");
 
 /// The effect name an open reports under, in the app's vocabulary.
 fn filesRootOperation(root: *const FilesRoot, writable: bool) []const u8 {
     return switch (root.tag) {
-        .AppData => "Files.Access.app_data!",
-        .AppConfig => "Files.Access.app_config!",
-        .AppCache => "Files.Access.app_cache!",
-        .BesideExecutable => "Files.Access.beside_executable!",
-        .WorkingDirectory => if (writable) "Files.Access.working_directory!" else "Files.Access.working_directory_read!",
+        .AppData => "Files.Access.open_app_data!",
+        .AppConfig => "Files.Access.open_app_config!",
+        .AppCache => "Files.Access.open_app_cache!",
+        .BesideExecutable => "Files.Access.open_beside_executable!",
+        .WorkingDirectory => if (writable) "Files.Access.open_working_directory!" else "Files.Access.open_working_directory_read!",
         .Declared => if (writable) "Files.Access.open_dir!" else "Files.Access.open_dir_read!",
     };
 }
@@ -1817,7 +1883,7 @@ const FilesDesignation = @FieldType(abi.HostFiles_designateArgs, "arg1");
 fn designationOperation(source: *const FilesDesignation) []const u8 {
     return switch (source.tag) {
         .Drop => "Files.Access.accept_drop!",
-        .Arg => "Files.Access.from_arg!",
+        .Arg => "Files.Access.accept_arg!",
     };
 }
 
@@ -2658,7 +2724,17 @@ fn readByteListWaiting(roc_host: *RocHost, root: []const u8, path: []const u8, k
                     error.Unavailable => READ_ERR_UNAVAILABLE,
                 });
         },
-        .list => runBeneath("list", listBeneathBlocking, .{ allocator, root, path }),
+        .list => result: {
+            const owned_root = allocator.dupe(u8, root) catch return .failed(READ_ERR_BUSY);
+            defer allocator.free(owned_root);
+            const owned_path = allocator.dupe(u8, path) catch return .failed(READ_ERR_BUSY);
+            defer allocator.free(owned_path);
+            break :result runBeneathWorker("list", listBeneathBlocking, .{ allocator, owned_root, owned_path }) catch |err|
+                return .failed(switch (err) {
+                    error.Busy => READ_ERR_BUSY,
+                    error.Unavailable => READ_ERR_UNAVAILABLE,
+                });
+        },
     };
     const bytes = switch (outcome) {
         .failed => |code| return .failed(code),
@@ -11238,7 +11314,7 @@ comptime {
         @export(&capsExportedFilesList, .{ .name = "roc_files_list" });
         @export(&capsExportedFilesOpenCursor, .{ .name = "roc_files_open_cursor" });
         @export(&exportedFilesCursorNext, .{ .name = "roc_files_cursor_next" });
-        @export(&capsExportedFilesMetadata, .{ .name = "roc_files_metadata" });
+        @export(&capsExportedFilesMetadata, .{ .name = "roc_files_stat" });
         @export(&capsExportedFilesWriteText, .{ .name = "roc_files_write_text" });
         @export(&capsExportedFilesWriteBytes, .{ .name = "roc_files_write_bytes" });
         @export(&hostedTaskSpawn, .{ .name = "roc_task_spawn" });
@@ -15925,9 +16001,9 @@ test "a refused path shape is PathInvalid in every Files union, and a stub root 
     // Each union names the two refusals apart.
     try std.testing.expectEqual(abi.HostFiles_read_textErr.path_invalid, filesReadTextError(READ_ERR_PATH_INVALID));
     try std.testing.expectEqual(abi.HostFiles_read_textErr.permission_denied, filesReadTextError(READ_ERR_NOT_PERMITTED));
-    try std.testing.expectEqual(abi.HostFiles_read_bytesErr.path_invalid, filesReadBytesError(READ_ERR_PATH_INVALID));
+    try std.testing.expectEqual(.PathInvalid, filesReadBytesError(READ_ERR_PATH_INVALID, 0).tag);
     try std.testing.expectEqual(abi.HostFiles_listErr.path_invalid, filesListError(READ_ERR_PATH_INVALID));
-    try std.testing.expectEqual(abi.HostFiles_metadataErr.path_invalid, filesMetadataError(READ_ERR_PATH_INVALID));
+    try std.testing.expectEqual(abi.HostFiles_statErr.path_invalid, filesMetadataError(READ_ERR_PATH_INVALID));
     try expectPathInvalid(filesWriteResult(READ_ERR_PATH_INVALID));
     try expectPermissionDenied(filesWriteResult(READ_ERR_NOT_PERMITTED));
     try std.testing.expectEqual(READ_ERR_PATH_INVALID, beneathErrorCode(error.PathInvalid, readErrorCode));
@@ -15953,7 +16029,7 @@ test "a stat reports what a path is, how big it is, and when it changed" {
 
     const file = statBeneathIn(tmp.dir, std.testing.io, "notes.txt");
     try std.testing.expectEqual(@as(u8, 0), file.err);
-    try std.testing.expectEqual(DIR_ENTRY_FILE, file.found.kind);
+    try std.testing.expectEqual(.file, file.found.kind);
     try std.testing.expectEqual(@as(u64, "twelve bytes".len), file.found.size_bytes);
 
     // The modification time is wall-clock, so it is a plausible instant rather
@@ -15964,7 +16040,7 @@ test "a stat reports what a path is, how big it is, and when it changed" {
 
     const dir = statBeneathIn(tmp.dir, std.testing.io, "assets");
     try std.testing.expectEqual(@as(u8, 0), dir.err);
-    try std.testing.expectEqual(DIR_ENTRY_DIR, dir.found.kind);
+    try std.testing.expectEqual(.dir, dir.found.kind);
 
     // A failed stat answers with the reason and zeroes, so an app cannot read
     // a size or a time out of an answer that has neither.
@@ -16000,10 +16076,10 @@ test "a stat names the refusals apart from the failures" {
 
     // A stat follows links, so what an app is told is the kind of the thing at
     // the end of the path and never `sym_link`.
-    try std.testing.expectEqual(DIR_ENTRY_FILE, statEntryKind(.file));
-    try std.testing.expectEqual(DIR_ENTRY_DIR, statEntryKind(.directory));
-    try std.testing.expectEqual(DIR_ENTRY_OTHER, statEntryKind(.named_pipe));
-    try std.testing.expectEqual(DIR_ENTRY_OTHER, statEntryKind(.sym_link));
+    try std.testing.expectEqual(.file, statEntryKind(.file));
+    try std.testing.expectEqual(.dir, statEntryKind(.directory));
+    try std.testing.expectEqual(.other, statEntryKind(.named_pipe));
+    try std.testing.expectEqual(.other, statEntryKind(.sym_link));
 }
 
 test "startup entropy varies, and is refused once the app is running" {
@@ -16754,7 +16830,9 @@ fn admitPathEffect(operation: []const u8, authority: u64, path: []const u8, writ
 
 /// Capability boundary for files_open_root!: where declarations and the app
 /// id are checked, before anything is resolved.
-fn capsExportedFilesOpenRoot(authority: u64, root: FilesRoot, writable: bool) callconv(.c) abi.HostFiles_open_rootResult {
+fn capsExportedFilesOpenRoot(authority: u64, args: abi.HostFiles_open_rootArg1) callconv(.c) abi.HostFiles_open_rootResult {
+    const root = args.root;
+    const writable = args.mode == .read_write;
     const name = filesRootOperation(&root, writable);
     enforcePhase(name, during_wait);
     const live = authorityIsLive(authority);
@@ -16765,7 +16843,7 @@ fn capsExportedFilesOpenRoot(authority: u64, root: FilesRoot, writable: bool) ca
     if (live and root.tag == .Declared and
         active_policy.admitPath(payloadIn(abi.RocStr, &root).asSlice(), writable) == .path_invalid)
     {
-        return refusePathEffect(abi.HostFiles_open_rootResult, name, .{root});
+        return refusePathEffect(abi.HostFiles_open_rootResult, name, .{args});
     }
     const admitted = live and switch (root.tag) {
         // The app's own bundle, never writable.
@@ -16774,64 +16852,73 @@ fn capsExportedFilesOpenRoot(authority: u64, root: FilesRoot, writable: bool) ca
         .WorkingDirectory => admitDeclared(name, .files, active_policy.admitWorkingDirectory(writable)),
         .Declared => admitDeclared(name, .files, active_policy.admitPath(payloadIn(abi.RocStr, &root).asSlice(), writable)),
     };
-    if (!admitted) return refuseEffect(abi.HostFiles_open_rootResult, name, .{root});
+    if (!admitted) return refuseEffect(abi.HostFiles_open_rootResult, name, .{args});
     return hostedFilesOpenRoot(activeHost(), root, writable);
 }
 
+// A named target transfers its RocStr to the trusted implementation. The
+// native confined walk already accepts an empty path for the root itself.
+fn takeFileTarget(target: abi.AtOrThisDirectory) abi.RocStr {
+    return switch (target.tag) {
+        .At => target.payload_at(),
+        .ThisDirectory => abi.RocStr.empty(),
+    };
+}
+
 /// Capability boundary for files_read_text!; the implementation below it is trusted host code.
-fn capsExportedFilesReadText(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_read_textResult {
+fn capsExportedFilesReadText(authority: u64, args: abi.HostFiles_read_textArg1) callconv(.c) abi.HostFiles_read_textResult {
     const name = "Files.ReadDir.read_text!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_textResult, name, .{ root_arg, path_arg });
-    return exportedFilesReadText(root_arg, path_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_textResult, name, .{args});
+    return exportedFilesReadText(args.root, args.path);
 }
 
 /// Capability boundary for files_read_bytes!; the implementation below it is trusted host code.
-fn capsExportedFilesReadBytes(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr, max_bytes: u64) callconv(.c) abi.HostFiles_read_bytesResult {
+fn capsExportedFilesReadBytes(authority: u64, args: abi.HostFiles_read_bytesArg1) callconv(.c) abi.HostFiles_read_bytesResult {
     const name = "Files.ReadDir.read_bytes!";
     enforcePhase(file_bytes_read_phase_name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_bytesResult, name, .{ root_arg, path_arg });
-    return exportedFilesReadBytes(root_arg, path_arg, max_bytes);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_bytesResult, name, .{args});
+    return exportedFilesReadBytes(args.root, args.path, args.max_bytes);
 }
 
 /// Capability boundary for files_list!; the implementation below it is trusted host code.
-fn capsExportedFilesList(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_listResult {
+fn capsExportedFilesList(authority: u64, args: abi.HostFiles_listArg1) callconv(.c) abi.HostFiles_listResult {
     const name = "Files.ReadDir.list!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_listResult, name, .{ root_arg, path_arg });
-    return exportedFilesList(root_arg, path_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_listResult, name, .{args});
+    return exportedFilesList(args.root, takeFileTarget(args.target));
 }
 
 /// Capability boundary for opening an enumeration through the directory grant.
-fn capsExportedFilesOpenCursor(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_open_cursorResult {
+fn capsExportedFilesOpenCursor(authority: u64, args: abi.HostFiles_open_cursorArg1) callconv(.c) abi.HostFiles_open_cursorResult {
     const name = "Files.ReadDir.open_cursor!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_open_cursorResult, name, .{ root_arg, path_arg });
-    return hostedFilesOpenCursor(activeHost(), root_arg, path_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_open_cursorResult, name, .{args});
+    return hostedFilesOpenCursor(activeHost(), args.root, takeFileTarget(args.target));
 }
 
-/// Capability boundary for files_metadata!; the implementation below it is trusted host code.
-fn capsExportedFilesMetadata(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_metadataResult {
-    const name = "Files.ReadDir.metadata!";
+/// Capability boundary for files_stat!; the implementation below it is trusted host code.
+fn capsExportedFilesMetadata(authority: u64, args: abi.HostFiles_statArg1) callconv(.c) abi.HostFiles_statResult {
+    const name = "Files.ReadDir.stat!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_metadataResult, name, .{ root_arg, path_arg });
-    return exportedFilesMetadata(root_arg, path_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_statResult, name, .{args});
+    return exportedFilesMetadata(args.root, takeFileTarget(args.target));
 }
 
 /// Capability boundary for files_write_text!; the implementation below it is trusted host code.
-fn capsExportedFilesWriteText(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr, contents_arg: abi.RocStr) callconv(.c) abi.HostFiles_write_textResult {
+fn capsExportedFilesWriteText(authority: u64, args: abi.HostFiles_write_textArg1) callconv(.c) abi.HostFiles_write_textResult {
     const name = "Files.Dir.write_text!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_textResult, name, .{ root_arg, path_arg, contents_arg });
-    return exportedFilesWriteText(root_arg, path_arg, contents_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_textResult, name, .{args});
+    return exportedFilesWriteText(args.root, args.path, args.contents);
 }
 
 /// Capability boundary for files_write_bytes!; the implementation below it is trusted host code.
-fn capsExportedFilesWriteBytes(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr, bytes_arg: abi.RocListWith(u8, false)) callconv(.c) abi.HostFiles_write_bytesResult {
+fn capsExportedFilesWriteBytes(authority: u64, args: abi.HostFiles_write_bytesArg1) callconv(.c) abi.HostFiles_write_bytesResult {
     const name = "Files.Dir.write_bytes!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_bytesResult, name, .{ root_arg, path_arg, bytes_arg });
-    return exportedFilesWriteBytes(root_arg, path_arg, bytes_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_bytesResult, name, .{args});
+    return exportedFilesWriteBytes(args.root, args.path, args.contents);
 }
 
 /// Capability boundary for http_send!; the implementation below it is trusted host code.
@@ -17115,13 +17202,13 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     const phase = PhaseScope.enter(.startup);
     defer phase.leave();
     const stub: u64 = 0;
-    try expectPermissionDenied(capsExportedFilesOpenRoot(stub, testFilesRoot(.Declared, long_test_text, &roc_host), true));
-    try expectPermissionDenied(capsExportedFilesReadText(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedFilesReadBytes(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host), MAX_FILE_READ_BYTES));
-    try expectPermissionDenied(capsExportedFilesList(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedFilesMetadata(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedFilesWriteText(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedFilesWriteBytes(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice("denied-long-file-name-never-opened", &roc_host), abi.RocListWith(u8, false).empty()));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(stub, .{ .root = testFilesRoot(.Declared, long_test_text, &roc_host), .mode = .read_write }));
+    try expectPermissionDenied(capsExportedFilesReadText(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .path = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
+    try expectPermissionDenied(capsExportedFilesReadBytes(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .path = abi.RocStr.fromSlice(long_test_text, &roc_host), .max_bytes = MAX_FILE_READ_BYTES }));
+    try expectPermissionDenied(capsExportedFilesList(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .target = abiUnionPayload(abi.AtOrThisDirectory, .At, "at", abi.RocStr.fromSlice(long_test_text, &roc_host)) }));
+    try expectPermissionDenied(capsExportedFilesMetadata(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .target = abiUnionPayload(abi.AtOrThisDirectory, .At, "at", abi.RocStr.fromSlice(long_test_text, &roc_host)) }));
+    try expectPermissionDenied(capsExportedFilesWriteText(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .path = abi.RocStr.fromSlice(long_test_text, &roc_host), .contents = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
+    try expectPermissionDenied(capsExportedFilesWriteBytes(stub, .{ .root = abi.RocStr.fromSlice(long_test_text, &roc_host), .path = abi.RocStr.fromSlice("denied-long-file-name-never-opened", &roc_host), .contents = abi.RocListWith(u8, false).empty() }));
     try expectPermissionDenied(capsHostedHttpSend(stub, deniedTestArgument(http_effect.Request)));
     try expectPermissionDenied(capsExportedCmdRun(stub, deniedTestArgument(abi.HostCmd_runArg1)));
     try expectPermissionDenied(capsExportedStdioWriteLine(stub, .{ .stream = .stdout, .text = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
@@ -17189,16 +17276,16 @@ test "a target outside every declared scope is refused with PermissionDenied and
     const outside = "../outside-the-working-directory-and-long-enough";
 
     // A root outside every declaration is refused before anything is resolved.
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.Declared, "/etc/an-absolute-path-no-declaration-covers", &roc_host), false));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.Declared, "/etc/an-absolute-path-no-declaration-covers", &roc_host), .mode = .read_only }));
     // A `..` path is no declaration's to cover without `FilesAny`: that is
     // the path's shape, so it is `PathInvalid`, not `PermissionDenied`.
-    try expectPathInvalid(capsExportedFilesOpenRoot(live, testFilesRoot(.Declared, outside, &roc_host), false));
-    try expectPathInvalid(capsExportedFilesOpenRoot(live, testFilesRoot(.Declared, "/srv/data/../and-a-long-enough-escape", &roc_host), true));
+    try expectPathInvalid(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.Declared, outside, &roc_host), .mode = .read_only }));
+    try expectPathInvalid(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.Declared, "/srv/data/../and-a-long-enough-escape", &roc_host), .mode = .read_write }));
     // A read-only declaration does not admit a writable handle, even beneath it.
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.WorkingDirectory, "", &roc_host), true));
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.Declared, "inside-but-read-only-and-long-enough", &roc_host), true));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.WorkingDirectory, "", &roc_host), .mode = .read_write }));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.Declared, "inside-but-read-only-and-long-enough", &roc_host), .mode = .read_write }));
     // The bundle beside the executable is never writable.
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.BesideExecutable, "", &roc_host), true));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.BesideExecutable, "", &roc_host), .mode = .read_write }));
     var request = deniedTestArgument(http_effect.Request);
     request.uri = abi.RocStr.fromSlice("https://elsewhere.example.com/not-the-declared-origin", &roc_host);
     try expectPermissionDenied(capsHostedHttpSend(live, request));
@@ -17247,14 +17334,14 @@ test "using a facility the app never declared is a programmer error that names t
         }
     }.check;
 
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.WorkingDirectory, "", &roc_host), false));
-    try expectUndeclared(.{ .facility = .files, .operation = "Files.Access.working_directory_read!" });
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.Declared, long_test_text, &roc_host), true));
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.WorkingDirectory, "", &roc_host), .mode = .read_only }));
+    try expectUndeclared(.{ .facility = .files, .operation = "Files.Access.open_working_directory_read!" });
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.Declared, long_test_text, &roc_host), .mode = .read_write }));
     try expectUndeclared(.{ .facility = .files, .operation = "Files.Access.open_dir!" });
     last_missing_app_id = null;
     defer last_missing_app_id = null;
-    try expectPermissionDenied(capsExportedFilesOpenRoot(live, testFilesRoot(.AppData, "", &roc_host), true));
-    try std.testing.expectEqualStrings("Files.Access.app_data!", last_missing_app_id.?);
+    try expectPermissionDenied(capsExportedFilesOpenRoot(live, .{ .root = testFilesRoot(.AppData, "", &roc_host), .mode = .read_write }));
+    try std.testing.expectEqualStrings("Files.Access.open_app_data!", last_missing_app_id.?);
     var request = deniedTestArgument(http_effect.Request);
     request.uri = abi.RocStr.fromSlice("not a url at all, but http is undeclared anyway", &roc_host);
     try expectPermissionDenied(capsHostedHttpSend(live, request));

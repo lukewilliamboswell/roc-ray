@@ -16,9 +16,9 @@ init! : App.Init(Model, _)
 init! = App.init(
 	{},
 	|io| {
-		bundle = io.files().beside_executable!()?
+		bundle = io.files().open_beside_executable!()?
 		store = Assets.open!(
-			bundle.subdir("assets")?,
+			bundle.subdir("assets"),
 			RequireManifest({
 				asset_set: "test-assets",
 				schema: 1,

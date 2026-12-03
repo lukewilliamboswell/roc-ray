@@ -545,10 +545,40 @@ Host := [].{
 	## with a `..` component.
 	FilesOpenError : [AccessRefused, NotADirectory, NotFound, OpenFailed, PathInvalid, PermissionDenied, Unavailable]
 
+	## Root and access mode for opening a directory handle.
+	FilesOpenRootArgs : { root : FilesRoot, mode : DirectoryMode }
+
+	## Confined location beneath a directory handle.
+	FilesPathArgs : { root : Str, path : Str }
+
+	## One target relative to the handle's root.
+	FilesTarget : [ThisDirectory, At(Str)]
+
+	## Confined directory/file selection and its root.
+	FilesTargetArgs : { root : Str, target : FilesTarget }
+
+	## Confined location and byte limit for a whole-file read.
+	FilesReadBytesArgs : { root : Str, path : Str, max_bytes : U64 }
+
+	## Confined location and text to write.
+	FilesWriteTextArgs : { root : Str, path : Str, contents : Str }
+
+	## Confined location and bytes to write.
+	FilesWriteBytesArgs : { root : Str, path : Str, contents : List(U8) }
+
+	## File kind reported by a directory listing or stat.
+	FilesEntryKind : [File, Dir, Other]
+
+	## One name and its kind from a directory listing.
+	FilesEntry : { kind : FilesEntryKind, name : Str }
+
+	## A nonempty directory batch or stable end of enumeration.
+	FilesCursorBatch : [Batch(List(FilesEntry)), End]
+
 	## Resolve a root to the canonical absolute path a handle carries, creating
 	## it when it is writable and the app's own, or declared writable.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_open_root! : Resource.Authority, FilesRoot, Bool => Try(Str, FilesOpenError)
+	files_open_root! : Resource.Authority, FilesOpenRootArgs => Try(Str, FilesOpenError)
 
 	## A path the user designated: dropped on the window this cycle, or named
 	## as an application argument.
@@ -567,14 +597,14 @@ Host := [].{
 	FilesReadTextError : [PermissionDenied, PathInvalid, Busy, NotFound, NotUtf8, ReadFailed, TooLarge, Unavailable]
 
 	## Failures while reading a file as bytes.
-	FilesReadBytesError : [PermissionDenied, PathInvalid, Busy, NotFound, ReadFailed, TooLarge, Unavailable, LimitExceedsMax]
+	FilesReadBytesError : [PermissionDenied, PathInvalid, Busy, NotFound, ReadFailed, TooLarge, Unavailable, LimitExceedsMax({ requested : U64, max : U64 })]
 
 	## Failures while listing one directory.
-	FilesListError : [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, TooLarge, Unavailable]
+	FilesListError : [PermissionDenied, PathInvalid, Busy, InvalidName, NotADirectory, NotFound, ReadFailed, TooLarge, Unavailable]
 
 	## One `stat`. Modification time uses the normalized `Time.Timestamp` parts.
 	FilesMetadata : {
-		kind : U8,
+		kind : FilesEntryKind,
 		size_bytes : U64,
 		modified_seconds : I64,
 		modified_nanosecond : U32,
@@ -585,27 +615,27 @@ Host := [].{
 
 	## Read bounded, validated UTF-8.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_read_text! : Resource.Authority, Str, Str => Try(Str, FilesReadTextError)
+	files_read_text! : Resource.Authority, FilesPathArgs => Try(Str, FilesReadTextError)
 
 	## Stat one path beneath a root, without following a link.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_metadata! : Resource.Authority, Str, Str => Try(FilesMetadata, FilesMetadataError)
+	files_stat! : Resource.Authority, FilesTargetArgs => Try(FilesMetadata, FilesMetadataError)
 
 	## Read bounded bytes without copying the payload.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_read_bytes! : Resource.Authority, Str, Str, U64 => Try(List(U8), FilesReadBytesError)
+	files_read_bytes! : Resource.Authority, FilesReadBytesArgs => Try(List(U8), FilesReadBytesError)
 
-	## List one directory into the encoded form `Files` decodes.
+	## List one directory.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_list! : Resource.Authority, Str, Str => Try(List(U8), FilesListError)
+	files_list! : Resource.Authority, FilesTargetArgs => Try(List(FilesEntry), FilesListError)
 
 	## Open a non-recursive directory enumeration beneath an existing grant.
 	## Legal in `init!` and tasks.
-	files_open_cursor! : Resource.Authority, Str, Str => Try(Resource.DirectoryCursor, [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, Unavailable])
+	files_open_cursor! : Resource.Authority, FilesTargetArgs => Try(Resource.DirectoryCursor, [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, Unavailable])
 
-	## Read one encoded batch. An empty batch marks the end.
+	## Read one typed batch or report the end.
 	## Legal in `init!` and tasks.
-	files_cursor_next! : Resource.DirectoryCursor => Try(List(U8), [PermissionDenied, Busy, InvalidName, ReadFailed, Unavailable])
+	files_cursor_next! : Resource.DirectoryCursor => Try(FilesCursorBatch, [PermissionDenied, Busy, InvalidName, ReadFailed, Unavailable])
 
 	## Failures while replacing a whole file.
 	##
@@ -615,11 +645,11 @@ Host := [].{
 
 	## Replace a file with UTF-8.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_write_text! : Resource.Authority, Str, Str, Str => Try({}, FilesWriteError)
+	files_write_text! : Resource.Authority, FilesWriteTextArgs => Try({}, FilesWriteError)
 
 	## Replace a file with bytes; the same failures as a text write.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_write_bytes! : Resource.Authority, Str, Str, List(U8) => Try({}, FilesWriteError)
+	files_write_bytes! : Resource.Authority, FilesWriteBytesArgs => Try({}, FilesWriteError)
 
 	## Http interface
 	## One ordered HTTP header.

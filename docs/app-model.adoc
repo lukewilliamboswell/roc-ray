@@ -173,7 +173,7 @@ values stop startup with a typed error before the app creates its model.
 |`exit_key` |The key that ends the app at once: `ExitKey(key)`, or `NoExitKey` for none (see xref:app-model.adoc#app-model-closing[Closing the window])
 |`close_request` |What closing the window does: `Exit` ends the app (the default); `Deliver` reports the request to `update!` instead (see xref:app-model.adoc#app-model-closing[Closing the window])
 |`cursor_mode` |The initial cursor mode
-|`default_font: FontFile({ path, size })` |A font file loaded once at startup for the whole app. Reading it needs a file declaration covering the path, such as `Directory("assets", ReadOnly)`; see xref:permissions.adoc#permissions[Permissions: what your app can access]
+|`default_font: FontFile({ path, size })` |A font file loaded once at startup for the whole app. Reading it needs a file declaration covering the path, such as `Directory({ path: "assets", mode: ReadOnly })`; see xref:permissions.adoc#permissions[Permissions: what your app can access]
 |`output_dir` |Where captures are written; see xref:capture.adoc#capture[Screenshots and recordings]
 |`recording: Record(recording)` |A recording to describe at startup; see xref:capture.adoc#capture[Screenshots and recordings]
 |`app_id: AppId(id)` |The app's name for its private storage; see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases]
@@ -320,7 +320,7 @@ update! = |model, input, _io| {
         # Write the save file on a task, and keep running until it finishes.
         saves = model.saves
         text = encode_save(model)
-        Task.spawn!(input, || Saved(saves.write_text!("save.txt", text)))
+        Task.spawn!(input, || Saved(saves.write_text!({ path: "save.txt", contents: text })))
         Ok({ ..model, saving: Bool.True })
     } else {
         Ok(model)

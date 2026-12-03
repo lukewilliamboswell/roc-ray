@@ -137,7 +137,7 @@ init! = App.init(
 	{
 		title: "RocRay Cave Climb",
 		frame_pacing: Capped(120),
-		permissions: [Directory(asset_root, ReadOnly)],
+		permissions: [Directory({ path: asset_root, mode: ReadOnly })],
 	},
 	|io| {
 		assets = Assets.open!(io.files().open_dir_read!(asset_root)?, IgnoreManifest)?

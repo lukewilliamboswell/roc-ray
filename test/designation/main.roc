@@ -53,13 +53,13 @@ update! = |model, input, io| {
 		}
 	}
 	if input.time.cycle_count == 0 {
-		match files.from_arg!(model.named_arg) {
+		match files.accept_arg!(model.named_arg) {
 			Ok(item) => Task.spawn!(input, || NamedRead(item.read_text!()))
 			Err(PermissionDenied) => {
 				$refusals = Bool.False
 			}
 		}
-		$refusals = $refusals and refused(files.from_arg!("not-one-of-the-arguments.txt")) and refused(files.accept_drop!("/etc/passwd"))
+		$refusals = $refusals and refused(files.accept_arg!("not-one-of-the-arguments.txt")) and refused(files.accept_drop!("/etc/passwd"))
 	}
 	# A drop is only acceptable in the update that received it.
 	if input.time.cycle_count == 4 and $held != "" {

@@ -114,7 +114,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-    { title: "My Game", permissions: [Directory("assets", ReadOnly)] },
+    { title: "My Game", permissions: [Directory({ path: "assets", mode: ReadOnly })] },
     |io| {
         dir = io.files().open_dir_read!("assets")?
         store = Assets.open!(dir, IgnoreManifest)?
@@ -136,7 +136,7 @@ render! = |model, frame| {
 
 Step by step:
 
-. `permissions: [Directory("assets", ReadOnly)]` declares that the app may
+. `permissions: [Directory({ path: "assets", mode: ReadOnly })]` declares that the app may
   read the `assets` directory. A RocRay app cannot access files it has not
   declared; xref:permissions.adoc#permissions[Permissions: what your app can access] explains why.
 . `io.files().open_dir_read!("assets")` opens that directory. The path is
@@ -165,7 +165,7 @@ A built app finds `assets` the same way when you run it from `my-game`.
 
 This is the setup to use while you develop. When you give the game to other
 people, its assets are placed next to the executable instead, and the game opens
-them with `io.files().beside_executable!()`, which needs no declaration.
+them with `io.files().open_beside_executable!()`, which needs no declaration.
 xref:shipping.adoc#shipping[Ship your game] shows one `init!` that does both.
 
 `load_texture!` reads PNG (recommended), JPEG, BMP, GIF (the first frame),
@@ -274,8 +274,7 @@ spacing.
 `Draw.read_builtin_font!()` returns the backend's built-in font.
 `default_font: FontFile({ path, size })` loads one font file for the
 whole app at startup, returned by `io.load_default_font!()` in `init!`; the path
-must be covered by a file declaration, such as `Directory("assets",
-ReadOnly)`. `Draw.decode_font!` builds a font from bytes the app already
+must be covered by a file declaration, such as `Directory({ path: "assets", mode: ReadOnly })`. `Draw.decode_font!` builds a font from bytes the app already
 holds, and `Draw.load_store_font!` loads a TTF or OTF file from an asset
 store.
 

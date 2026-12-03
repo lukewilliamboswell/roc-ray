@@ -24,7 +24,7 @@ relative to that handle:
 init! = App.init(
     { app_id: AppId("dev.example.notes") },
     |io| {
-        saves = io.files().app_data!()?
+        saves = io.files().open_app_data!()?
         Ok({ saves: saves })
     },
 )
@@ -32,7 +32,7 @@ init! = App.init(
 update! = |model, input, _io| {
     if input.devices.is_key_pressed(KeyS) {
         saves = model.saves
-        Task.spawn!(input, || Saved(saves.write_text!("slot1.json", encode(model))))
+        Task.spawn!(input, || Saved(saves.write_text!({ path: "slot1.json", contents: encode(model) })))
     }
     Ok(model)
 }
@@ -50,15 +50,15 @@ can only read. A write through a `ReadDir` does not compile.
 
 == Where a handle comes from
 
-Each of these is a method of `io.files()`, such as `io.files().app_data!()`.
+Each of these is a method of `io.files()`, such as `io.files().open_app_data!()`.
 
 [cols="2,1,3",options="header"]
 |===
 |Method |Returns |Needs
-|`app_data!()`, `app_config!()`, `app_cache!()` |`Dir` |No declaration, but the app must name itself with `app_id: AppId(id)`. These are the app's private directories under the user's home, created on first use.
-|`beside_executable!()` |`ReadDir` |Nothing. This is the directory the executable is in, where a packaged app keeps its own files.
-|`working_directory!()` |`Dir` |`WorkingDirectory(ReadWrite)` or `FilesAny(ReadWrite)`
-|`working_directory_read!()` |`ReadDir` |`WorkingDirectory` or `FilesAny`, in either mode
+|`open_app_data!()`, `open_app_config!()`, `open_app_cache!()` |`Dir` |No declaration, but the app must name itself with `app_id: AppId(id)`. These are the app's private directories under the user's home, created on first use.
+|`open_beside_executable!()` |`ReadDir` |Nothing. This is the directory the executable is in, where a packaged app keeps its own files.
+|`open_working_directory!()` |`Dir` |`WorkingDirectory(ReadWrite)` or `FilesAny(ReadWrite)`
+|`open_working_directory_read!()` |`ReadDir` |`WorkingDirectory` or `FilesAny`, in either mode
 |`open_dir!(path)` |`Dir` |A `ReadWrite` declaration covering `path`: a `Directory` it lies beneath, `WorkingDirectory` if `path` is relative, or `FilesAny`. The directory is created if it is not there.
 |`open_dir_read!(path)` |`ReadDir` |The same, in either mode
 |===
@@ -74,9 +74,9 @@ A relative one names a directory beneath the working directory.
 
 Two pure methods narrow a handle without touching the disk:
 
-* `dir.subdir("levels")` returns a handle to a directory beneath `dir`. It
-  returns `Try(_, [PathInvalid])`, because the name might not be a plain
-  relative path, so write `dir.subdir("levels")?` in `init!` or a task.
+* `dir.subdir("levels")` returns a handle to a directory beneath `dir`.
+  It accepts a `Files.RelativePath`. Use a quoted literal or call
+  `Files.RelativePath.from_str` for a dynamic path.
 * `dir.read_only()` turns a `Dir` into a `ReadDir`.
 
 Pass the narrowest handle a helper needs.
@@ -91,7 +91,7 @@ Every handle has:
   requested byte ceiling.
 * `list!(path)`: the entries of a directory, each a name and a kind (`File`,
   `Dir`, or `Other`);
-* `metadata!(path)`: a path's kind, size in bytes, and modification time.
+* `stat!(path)`: a path's kind, size in bytes, and modification time.
 
 A `Dir` adds `write_text!(path, text)` and `write_bytes!(path, bytes)`.
 
@@ -121,7 +121,7 @@ Each returns a typed error the app can `match` on. For a read:
 
 * `NotFound`: no file at that path;
 * `TooLarge`: a file past the size limit;
-* `LimitExceedsMax` means the requested ceiling is above the native host
+* `LimitExceedsMax({ requested, max })` reports that the requested ceiling is above the native host
   maximum of 64 MiB.
 * `NotUtf8`: a file that is not valid text (`read_text!` only);
 * `PathInvalid` and `PermissionDenied`: see below;
@@ -145,7 +145,7 @@ own directory.
 ----
 start_listing! : Files.ReadDir => Try(_, _)
 start_listing! = |repo| {
-    cursor = repo.open_cursor!("levels")?
+    cursor = repo.open_cursor!(At("levels"))?
     batch = cursor.next!()?
     Ok({ cursor, batch })
 }
@@ -166,19 +166,19 @@ the batch have been delivered.
 
 === Paths beneath a handle
 
-A path given to a handle is plainly relative: no leading `/`, no drive letter,
-no backslash, and no empty, `.`, or `..` component. Symbolic links beneath a
-handle are not followed, and a write never replaces one. A path that breaks
-either rule returns `PathInvalid`, whether or not it would lead outside the
-handle.
+A `Files.RelativePath` has no leading `/`, drive prefix, backslash, NUL,
+or empty, `.`, or `..` component. An invalid dynamic path returns
+`PathInvalid` from `Files.RelativePath.from_str`. Symbolic links beneath
+a handle also return `PathInvalid` when an effect would traverse or write
+through the link.
 
 `PermissionDenied` means the handle gives no access: it is a `stub` made for
 tests.
 
 When the operating system itself refuses, the result depends on the effect. A
-write, `metadata!`, or a directory open returns `AccessRefused`. A read
+write, `stat!`, or a directory open returns `AccessRefused`. A read
 returns `ReadFailed`, because the host cannot tell a refusal apart from other
-read failures; call `metadata!` on the path to find out which it was.
+read failures; call `stat!` on the path to find out which it was.
 
 [#files-designated]
 == Files the user chooses
@@ -202,7 +202,7 @@ match io.files().accept_drop!(drop.path) {
 A dropped path kept past that `update!` is only a string; it can no longer be
 accepted.
 
-A command-line argument is accepted with `io.files().from_arg!(arg)`. It is
+A command-line argument is accepted with `io.files().accept_arg!(arg)`. It is
 accepted only if it is exactly one of the arguments the app was launched with.
 
 There is no file-picker dialog.
@@ -223,7 +223,7 @@ on how the app runs:
 [source,roc]
 ----
 config : App.Config
-config = { permissions: [Directory("assets", ReadOnly)] }
+config = { permissions: [Directory({ path: "assets", mode: ReadOnly })] }
 
 # In init!:
 store = Assets.open!(io.files().open_dir_read!("assets")?, IgnoreManifest)?
@@ -233,8 +233,8 @@ store = Assets.open!(io.files().open_dir_read!("assets")?, IgnoreManifest)?
 +
 [source,roc]
 ----
-exe_dir = io.files().beside_executable!()?
-store = Assets.open!(exe_dir.subdir("assets")?, IgnoreManifest)?
+exe_dir = io.files().open_beside_executable!()?
+store = Assets.open!(exe_dir.subdir("assets"), IgnoreManifest)?
 ----
 
 `roc main.roc` builds the executable in the compiler's cache, so nothing is
@@ -242,7 +242,7 @@ beside it during development. xref:shipping.adoc#shipping[Ship your game] shows 
 source directory while you develop and the directory beside the executable
 once the game is packaged. The repository's examples run from their own app
 directory, so they declare the assets beside their source, such as
-`Directory("assets", ReadOnly)`.
+`Directory({ path: "assets", mode: ReadOnly })`.
 
 Load from a store with:
 
@@ -295,7 +295,7 @@ usually the handle for the app's own data directory:
 
 [source,roc]
 ----
-data = io.files().app_data!()?
+data = io.files().open_app_data!()?
 db = io.sqlite().open!(data, { path: "scores.db" })?
 db.execute_script!(schema)?
 rows = db.query!(top_ten, [])?

@@ -31,7 +31,7 @@ init! = App.init(
 		title: "cmd",
 		# The shell is stat'd to decide which one this machine has.
 		permissions: [
-			Directory("/bin", ReadOnly),
+			Directory({ path: "/bin", mode: ReadOnly }),
 			Command("/bin/sh"),
 			Command("cmd.exe"),
 			Command("roc-ray-definitely-not-a-program"),
@@ -82,7 +82,7 @@ check! = |io| {
 	# having to name the operating system.
 	posix =
 		match io.files().open_dir_read!("/bin") {
-			Ok(bin) => bin.metadata!("sh").is_ok()
+			Ok(bin) => bin.stat!(At("sh")).is_ok()
 			Err(_) => Bool.False
 		}
 

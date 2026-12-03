@@ -138,7 +138,7 @@ xref:drawing.adoc#scoped-drawing[Scoped drawing].
 |`CheckCollisionCircleRec(c, r)` |`Math.circle_rect(c, r)` |Anywhere: it is pure
 |`GetRandomValue(1, 6)` |`Random.step(model.rng, Random.bounded_i32(1, 6))`; see xref:input.adoc#input-randomness[Randomness] |`update!`
 |`TakeScreenshot("shot.png")` |`io.capture().screenshot!("shot.png")`; see xref:capture.adoc#capture[Screenshots and recordings] |A task
-|`+LoadFileText(...)+`, `+SaveFileText(...)+` |`dir.read_text!(path)`, `dir.write_text!(path, text)`; see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases] |`init!` or a task
+|`+LoadFileText(...)+`, `+SaveFileText(...)+` |`dir.read_text!(path)`, `dir.write_text!({ path, contents: text })`; see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases] |`init!` or a task
 |===
 
 Rows marked `update!` are also legal in tasks, and most are legal in `init!`.

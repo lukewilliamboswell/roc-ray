@@ -65,6 +65,10 @@ CASES = (
         ("package module is private", "`rr.Resource`"),
     ),
     (
+        ROOT / "test/compile_fail/relative_path_literal_invalid.roc",
+        ("invalid string", "from_quote", "../outside"),
+    ),
+    (
         ROOT / "test/compile_fail/app_id_literal_invalid.roc",
         ("invalid string", "from_quote", "../invalid"),
     ),

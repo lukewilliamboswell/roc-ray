@@ -12,7 +12,7 @@
 ## them automatically; `Database.close!` provides deliberate early closure.
 ##
 ## A database file is named beneath a `Files` directory handle, so it lives
-## where the app may write -- usually `io.files().app_data!()` -- and nowhere
+## where the app may write -- usually `io.files().open_app_data!()` -- and nowhere
 ## else. `open_memory!` creates a private in-memory database, which needs no
 ## handle. `ATTACH` is disabled on every connection: a database cannot open a
 ## second file.

@@ -31,20 +31,20 @@ config : App.Config
 config = {
     title: "Asteroids",
     app_id: AppId("dev.example.asteroids"),
-    permissions: [Directory("assets", ReadOnly)],
+    permissions: [Directory({ path: "assets", mode: ReadOnly })],
 }
 ----
 
 Each line does one thing:
 
-* `app_id` names the app. With a name, `io.files().app_data!()` gives
+* `app_id` names the app. With a name, `io.files().open_app_data!()` gives
   the app a private directory for its saves, with no declaration. See
   xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases].
-* `Directory("assets", ReadOnly)` lets the app read the `assets` directory
+* `Directory({ path: "assets", mode: ReadOnly })` lets the app read the `assets` directory
   beneath the directory you launch it from. You need this while you develop
   the game and run it from its source directory.
 * Once you package the game with its assets beside the executable,
-  `io.files().beside_executable!()` opens them with no declaration at all.
+  `io.files().open_beside_executable!()` opens them with no declaration at all.
   xref:shipping.adoc#shipping[Ship your game] shows one `init!` that works both ways.
 
 Printing with `io.stdout()`, drawing, sound, and screenshots under the output
@@ -74,7 +74,7 @@ xref:files-and-assets.adoc#files-designated[Files the user chooses] shows how to
 
 One startup setting does need a declaration: a font file named with
 `default_font: FontFile({ path, size })` is read from disk before `init!`, so a
-file declaration must cover its path, such as `Directory("assets", ReadOnly)`
+file declaration must cover its path, such as `Directory({ path: "assets", mode: ReadOnly })`
 for `"assets/ui.ttf"`. The built-in font needs nothing.
 
 == Declare it in the startup config
@@ -152,8 +152,8 @@ Declare each facility as narrowly as possible.
 |===
 |Declaration |Permits
 
-|`Directory(path, mode)` |A directory and everything beneath it, as the app names it to `open_dir!` or `open_dir_read!`. A relative `path` covers relative paths beneath it; an absolute `path` covers absolute paths beneath it. It may not contain `..` or be the filesystem root.
-|`WorkingDirectory(mode)` |The directory the app was launched from: `working_directory!`, `working_directory_read!`, and every relative path given to `open_dir!` or `open_dir_read!`. This is what you need to run an example from a repository checkout.
+|`Directory({ path, mode })` |A directory and everything beneath it, as the app names it to `open_dir!` or `open_dir_read!`. A relative `path` covers relative paths beneath it; an absolute `path` covers absolute paths beneath it. It may not contain `..` or be the filesystem root.
+|`WorkingDirectory(mode)` |The directory the app was launched from: `open_working_directory!`, `open_working_directory_read!`, and every relative path given to `open_dir!` or `open_dir_read!`. This is what you need to run an example from a repository checkout.
 |`FilesAny(mode)` |Any path on the filesystem
 |===
 
@@ -168,7 +168,7 @@ Each facility's unscoped form (`HttpAny`, `UdpAny`, `CommandAny`, `EnvAny`,
 A directory declaration is compared with the path as the app writes it, one
 component at a time; nothing is looked up on disk to decide. So:
 
-* `Directory("assets", ReadOnly)` covers `open_dir_read!("assets")` and
+* `Directory({ path: "assets", mode: ReadOnly })` covers `open_dir_read!("assets")` and
   `open_dir_read!("assets/levels")`, but not `open_dir_read!("assetsx")`.
 * It does not cover `open_dir_read!("/home/me/game/assets")`, even when that
   is the same directory: an absolute path needs an absolute declaration.
@@ -209,10 +209,10 @@ The path's form, or a link along it, is refused::
 
 The operating system refuses::
   A declaration controls only what RocRay allows; the operating system can
-  still refuse. A write, `metadata!`, or a directory open that the system refuses
+  still refuse. A write, `stat!`, or a directory open that the system refuses
   returns `AccessRefused`, and so does binding a UDP port below 1024 without
   privileges. A read the system refuses returns `ReadFailed`, because the
-  host cannot tell that apart from other read failures; call `metadata!` on
+  host cannot tell that apart from other read failures; call `stat!` on
   the path to find out which it was.
 
 The app never declared the facility at all::
@@ -241,7 +241,7 @@ A declaration is malformed::
 A declaration is not what your code uses to access something. It decides what
 the host will give your app, and what the host gives is a _capability_: a
 value such as a `Files.Dir` handle or a `Sqlite.Database` that code cannot make for
-itself. `Directory("assets", ReadOnly)` lets `open_dir_read!("assets")` return
+itself. `Directory({ path: "assets", mode: ReadOnly })` lets `open_dir_read!("assets")` return
 a `Files.ReadDir`. From then on, only code you pass that handle to can read
 those files.
 

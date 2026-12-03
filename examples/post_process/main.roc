@@ -36,11 +36,11 @@ init! = App.init(
 	{
 		title: "RocRay Post Process",
 		size: { width: 800, height: 600 },
-		permissions: [Directory(assets_dir, ReadOnly)],
+		permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
 	},
 	|io| {
 		# This source-tree example opens the asset directory it declared. A
-		# packaged app opens `io.files().beside_executable!()`, which needs no
+		# packaged app opens `io.files().open_beside_executable!()`, which needs no
 		# declaration.
 		assets = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		font = Draw.read_builtin_font!()

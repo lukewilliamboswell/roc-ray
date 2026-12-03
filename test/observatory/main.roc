@@ -17,8 +17,8 @@ init! : App.Init(Model, Msg)
 init! = App.init(
 	{ title: "Observatory probe", permissions: [WorkingDirectory(ReadWrite)] },
 	|io| {
-		_init_sentinel = match io.files().working_directory!() {
-			Ok(dir) => dir.write_text!("observatory-init-ran", "init")
+		_init_sentinel = match io.files().open_working_directory!() {
+			Ok(dir) => dir.write_text!({ path: "observatory-init-ran", contents: "init" })
 			Err(_) => Ok({})
 		}
 		Trace.mark!("probe init")

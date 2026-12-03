@@ -46,7 +46,7 @@ rocket/
     └── ...
 ----
 
-`io.files().beside_executable!()` returns that directory, read-only, with no
+`io.files().open_beside_executable!()` returns that directory, read-only, with no
 declaration. It does not depend on where the user launches the game from:
 double-clicking the executable, running it from a terminal in another
 directory, and a desktop shortcut all find the same `assets`.
@@ -54,7 +54,7 @@ directory, and a desktop shortcut all find the same `assets`.
 While you develop, the assets are in your source directory, and `roc main.roc`
 builds the executable in the compiler's cache, so there is nothing beside it.
 There the app opens the source directory by path instead, which needs a
-`Directory("assets", ReadOnly)` declaration, as in xref:drawing.adoc#drawing-first-sprite[Load your first sprite].
+`Directory({ path: "assets", mode: ReadOnly })` declaration, as in xref:drawing.adoc#drawing-first-sprite[Load your first sprite].
 
 === One `init!` for both
 
@@ -87,7 +87,7 @@ config_for = |args| {
     base : App.Config
     base = { title: "Rocket", app_id: AppId("dev.example.rocket") }
     if List.contains(args, dev_flag) {
-        { ..base, permissions: [Directory("assets", ReadOnly)] }
+        { ..base, permissions: [Directory({ path: "assets", mode: ReadOnly })] }
     } else {
         base
     }
@@ -99,8 +99,8 @@ open_assets! = |io| {
     if List.contains(io.read_args!(), dev_flag) {
         io.files().open_dir_read!("assets")
     } else {
-        exe_dir = io.files().beside_executable!()?
-        exe_dir.subdir("assets")
+        exe_dir = io.files().open_beside_executable!()?
+        Ok(exe_dir.subdir("assets"))
     }
 }
 
@@ -110,7 +110,7 @@ init! = App.init_for_args(
     |io| {
         store = Assets.open!(open_assets!(io)?, IgnoreManifest)?
         logo = Assets.load_texture!(store, "logo.png")?
-        saves = io.files().app_data!()?
+        saves = io.files().open_app_data!()?
         Ok({ logo: logo, saves: saves })
     },
 )
@@ -149,7 +149,7 @@ cp -r assets dist/rocket/
 == Saves and the app id
 
 `app_id: AppId("dev.example.rocket")` names the app, and
-`io.files().app_data!()`, `app_config!()`, and `app_cache!()` return
+`io.files().open_app_data!()`, `open_app_config!()`, and `open_app_cache!()` return
 directories under the user's home named after it. They are created the first
 time the app asks for them and survive reinstalling the game:
 

@@ -145,4 +145,14 @@ Escape to quit.
 |`Window.suggest_monitor!(monitor.index)` |`Window.suggest_monitor!(monitor)` |Use a monitor from the current list and handle refusal.
 |`window.focused` and `window.minimized` Bools |`window.focus` and `window.minimization` |Use the sampled focus and minimization tags.
 |Boolean `window.close_requested` |Match `Requested` or `NoRequest`. |The interval event keeps its existing delivery semantics.
+| Relative file paths as `Str` | Use a quoted `Files.RelativePath` or `Files.RelativePath.from_str(text)`. | Validate dynamic paths before submitting file effects.
+| `dir.subdir(path)?` | `dir.subdir(path)` | A validated relative path can narrow a directory without filesystem work.
+| `dir.list!("")`, `dir.open_cursor!("")`, or `dir.metadata!("")` | Pass `ThisDirectory`. Pass `At(path)` for a relative target. | Name the directory represented by the handle.
+| `metadata!` | `stat!` | Describe the selected file or directory.
+| `app_data!`, `app_config!`, `app_cache!`, `beside_executable!`, `working_directory!`, and `working_directory_read!` | Use the corresponding `open_*` effect. | Name the act of opening a directory handle.
+| `from_arg!` | `accept_arg!` | Accept the file or directory designated by a launch argument.
+| `dir.write_text!(path, text)` and `dir.write_bytes!(path, bytes)` | Pass `{ path, contents }`. | Name both request fields.
+| `Directory(path, mode)` | `Directory({ path, mode })` | State the path and its access mode together.
+| `LimitExceedsMax` on file reads | `LimitExceedsMax({ requested, max })` | Read both limits from the refusal.
+| Replacement characters in directory entry names | Handle `InvalidName` from `list!`. | A listing refuses non-UTF-8 names.
 |===

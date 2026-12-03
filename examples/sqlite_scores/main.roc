@@ -5,7 +5,7 @@
 ## returns rows as a later Message.
 ##
 ## It also shows private storage. The config names the app with
-## `app_id`, and `io.files().app_data!()` opens the directory the system
+## `app_id`, and `io.files().open_app_data!()` opens the directory the system
 ## keeps for it -- `~/.local/share/dev.roc-ray.sqlite-scores` on Linux -- with
 ## no permission to declare, because it is the app's own.
 app [Model, program] { rr: platform "../../platform/main.roc" }
@@ -132,7 +132,7 @@ init! = App.init(
 ## Open the store and read the first board. Waits, which `init!` permits.
 open_board! : App.Io => Try({ db : Sqlite.Database, insert : Sqlite.Statement, rows : List(Entry) }, Str)
 open_board! = |io| {
-	data = io.files().app_data!() ? |_| "the app's data directory could not be opened"
+	data = io.files().open_app_data!() ? |_| "the app's data directory could not be opened"
 	db = io.sqlite().open!(data, { path: db_name }) ? |err| describe(err)
 	db.execute_script!(schema) ? |err| describe(err)
 	insert = db.prepare!(insert_run) ? |err| describe(err)

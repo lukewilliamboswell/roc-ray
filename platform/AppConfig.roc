@@ -281,7 +281,7 @@ permission_for_host = |permission|
 		ClipboardRead => ClipboardRead
 		ClipboardWrite => ClipboardWrite
 		WorkingDirectory(mode) => WorkingDirectory(mode)
-		Directory(path, mode) => Directory({ path, mode })
+		Directory(directory) => Directory(directory)
 		FilesAny(mode) => FilesAny(mode)
 	}
 
@@ -303,4 +303,4 @@ expect permission_for_host(HttpOrigin("http://[::1]:8080/example"))
 expect permission_for_host(UdpPeer({ address: "127.0.0.1", port: 9000 })) == UdpPeer({ address: "127.0.0.1", port: 9000 })
 
 ## A directory grant retains its path and access mode.
-expect permission_for_host(Directory("/srv/data", ReadWrite)) == Directory({ path: "/srv/data", mode: ReadWrite })
+expect permission_for_host(Directory({ path: "/srv/data", mode: ReadWrite })) == Directory({ path: "/srv/data", mode: ReadWrite })

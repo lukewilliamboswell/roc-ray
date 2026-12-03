@@ -6,8 +6,8 @@
 ## init! = App.init(
 ##     {},
 ##     |io| {
-##         bundle = io.files().beside_executable!()?
-##         store = Assets.open!(bundle.subdir("assets")?, IgnoreManifest)?
+##         bundle = io.files().open_beside_executable!()?
+##         store = Assets.open!(bundle.subdir("assets"), IgnoreManifest)?
 ##         Ok({ logo: Assets.load_texture!(store, "logo.png")?, store })
 ##     },
 ## )
@@ -123,8 +123,8 @@ Assets := [].{
 	## manifest if the policy requires one.
 	##
 	## ```roc
-	## bundle = io.files().beside_executable!()?
-	## store = Assets.open!(bundle.subdir("assets")?, IgnoreManifest)?
+	## bundle = io.files().open_beside_executable!()?
+	## store = Assets.open!(bundle.subdir("assets"), IgnoreManifest)?
 	## ```
 	##
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks

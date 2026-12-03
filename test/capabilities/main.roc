@@ -60,7 +60,7 @@ config = |args|
 				],
 			}
 
-		"invalid-directory" => { permissions: [Directory("../outside", ReadOnly)] }
+		"invalid-directory" => { permissions: [Directory({ path: "../outside", mode: ReadOnly })] }
 		"escaping-output" => { output_dir: "../outside" }
 		"invalid-size" => { size: { width: 0, height: -5 } }
 		_ => {}
@@ -92,7 +92,7 @@ init! = App.init_for_args(
 		if args.contains("--probe-crash") {
 			crash "CRASH_PAYLOAD_VISIBLE"
 		}
-		if !denied(Files.Dir.stub.write_text!("stub.txt", "must never be written")) {
+		if !denied(Files.Dir.stub.write_text!({ path: "stub.txt", contents: "must never be written" })) {
 			return Err(Failed("a stub handle wrote a file"))
 		}
 		match mode(args) {
@@ -103,9 +103,9 @@ init! = App.init_for_args(
 			"undeclared-env" => undeclared!(denied(io.environment().read!("PATH")))
 			"undeclared-clipboard-read" => undeclared!(denied(io.clipboard().read_text!()))
 			"undeclared-clipboard-write" => undeclared!(denied(io.clipboard().set_text!("must never reach the clipboard")))
-			"undeclared-files" => undeclared!(denied(io.files().working_directory_read!()))
+			"undeclared-files" => undeclared!(denied(io.files().open_working_directory_read!()))
 			"init-error" => Err(Failed("init failed on purpose"))
-			"undeclared-app-id" => undeclared!(denied(io.files().app_data!()))
+			"undeclared-app-id" => undeclared!(denied(io.files().open_app_data!()))
 			other => Err(Failed("unknown probe mode: ${other}"))
 		}
 	},
@@ -119,7 +119,7 @@ undeclared! = |_| Err(Failed("an undeclared effect returned instead of stopping 
 scoped! : App.Io => Try(Model, [Failed(Str)])
 scoped! = |io| {
 	# The app's own resources: no declaration, never refused.
-	bundle = io.files().beside_executable!() ? |_| Failed("the bundle beside the executable did not open")
+	bundle = io.files().open_beside_executable!() ? |_| Failed("the bundle beside the executable did not open")
 	own =
 		io.stdout().line!("OWN_STDOUT_WRITTEN") == Ok({})
 			and !denied(io.sqlite().open_memory!({}))
@@ -129,7 +129,7 @@ scoped! = |io| {
 	if !own {
 		return Err(Failed("an app-scoped effect was refused"))
 	}
-	work = io.files().working_directory!() ? |_| Failed("the declared working directory did not open")
+	work = io.files().open_working_directory!() ? |_| Failed("the declared working directory did not open")
 	# Declared facilities, targets outside their scopes: refused, nothing done.
 	outside =
 		denied(io.http().get_utf8!("http://127.0.0.1:1/"))
@@ -144,8 +144,8 @@ scoped! = |io| {
 	# a parent component, an absolute path given to a handle, and a declared
 	# directory that climbs out with `..`.
 	shapes =
-		invalid(work.read_text!("../outside.txt"))
-			and invalid(work.write_text!("/tmp/roc-ray-caps-must-not-exist.txt", "must never be written"))
+		invalid(Files.RelativePath.from_str("../outside.txt"))
+			and invalid(Files.RelativePath.from_str("/tmp/roc-ray-caps-must-not-exist.txt"))
 			and invalid(io.files().open_dir_read!("../outside"))
 	if !shapes {
 		return Err(Failed("a refused path shape was not PathInvalid"))
@@ -162,7 +162,7 @@ scoped! = |io| {
 
 check! : Files.Dir => Msg
 check! = |files| {
-	result = files.write_text!("task.txt", "task authority")
+	result = files.write_text!({ path: "task.txt", contents: "task authority" })
 	Checked(result == Ok({}) and files.read_text!("task.txt") == Ok("task authority"))
 }
 

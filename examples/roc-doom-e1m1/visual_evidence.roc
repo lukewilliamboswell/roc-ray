@@ -82,7 +82,7 @@ init! = App.init_for_args(
 			visibility: if (!(evidence)) Visible else Hidden,
 			output_dir: "examples/roc-doom-e1m1/evidence",
 			cursor_mode: cursor_mode,
-			permissions: [Directory(assets_dir, ReadOnly)],
+			permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
 		}
 		if evidence {
 			{

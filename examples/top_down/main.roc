@@ -84,7 +84,7 @@ top_down_config = |args| {
 	base = {
 		title: "RocRay Spark Run",
 		frame_pacing: Capped(120),
-		permissions: [Directory(GameAssets.assets_dir, ReadOnly)],
+		permissions: [Directory({ path: GameAssets.assets_dir, mode: ReadOnly })],
 	}
 	if (List.contains(args, record_demo_flag)) {
 		..base,

@@ -51,7 +51,7 @@ init! = App.init(
 	{
 		title: "RocRay Sprite and Sound",
 		size: { width: 800, height: 600 },
-		permissions: [Directory(assets_dir, ReadOnly)],
+		permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
 	},
 	|io| {
 		store = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?

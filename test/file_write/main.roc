@@ -22,7 +22,7 @@ Msg : [Checked(U64)]
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init({ title: "file write", permissions: [Directory("probe_out", ReadWrite)] }, |_io| Ok({ checked: Bool.False }))
+init! = App.init({ title: "file write", permissions: [Directory({ path: "probe_out", mode: ReadWrite })] }, |_io| Ok({ checked: Bool.False }))
 
 ## A correct run scores every bit. Any property that does not hold subtracts
 ## its own bit, so the exit code says which half of the probe went wrong.
@@ -44,8 +44,13 @@ probe_bytes = List.repeat(0xa5, 5000)
 score : Bool, U64 -> U64
 score = |held, bit| if (held) bit else 0
 
+## A successful check contributes its assigned bit.
 expect score(Bool.True, 4) == 4
+
+## A failed check contributes no bit.
 expect score(Bool.False, 4) == 0
+
+## Every required check contributes to the passing score.
 expect 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 == expected_score
 
 ## Read an opened directory in a task. The alias must advance the same
@@ -53,24 +58,38 @@ expect 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 == expected_score
 check_cursor! : Files.Dir => Try(Bool, _)
 check_cursor! = |out| {
 	read_dir = out.read_only()
-	cursor = read_dir.open_cursor!("")?
+	listed = read_dir.list!(ThisDirectory)?
+	stat = read_dir.stat!(ThisDirectory)?
+	cursor = read_dir.open_cursor!(ThisDirectory)?
 	alias = cursor
 	first = alias.next!()?
 	second = cursor.next!()?
 	third = alias.next!()?
-	Ok(
-		match first {
-			End => Bool.False
-			Entries(entries) =>
-				entries.len() == 3
-					and entries.any(|entry| entry.name == "text.txt" and entry.kind == File)
-					and entries.any(|entry| entry.name == "blob.bin" and entry.kind == File)
-					and entries.any(|entry| entry.name == "nested" and entry.kind == Dir)
-					and second == End
-					and third == End
-		},
-	)
+	batch_ok = match first {
+		End => False
+		Entries(entries) => has_probe_entries(entries)
+	}
+	actual = { batch_ok, listed_ok: has_probe_entries(listed), kind: stat.kind, second, third }
+	Ok(actual == { batch_ok: True, listed_ok: True, kind: Dir, second: End, third: End })
 }
+
+has_probe_entries : List(Files.Entry) -> Bool
+has_probe_entries = |entries| {
+	actual = {
+		count: List.len(entries),
+		text: List.any(entries, |entry| entry == { name: "text.txt", kind: File }),
+		blob: List.any(entries, |entry| entry == { name: "blob.bin", kind: File }),
+		nested: List.any(entries, |entry| entry == { name: "nested", kind: Dir }),
+	}
+	actual == { count: 3, text: True, blob: True, nested: True }
+}
+
+## Directory enumeration distinguishes directories from files.
+expect has_probe_entries([
+	{ name: "nested", kind: Dir },
+	{ name: "text.txt", kind: File },
+	{ name: "blob.bin", kind: File },
+])
 
 ## Write, read back, compare. Runs on a task, where every call parks.
 check! : App.Io => Msg
@@ -80,16 +99,16 @@ check! = |io| {
 			Ok(dir) => dir
 			Err(_) => return Checked(0)
 		}
-	wrote_text = out.write_text!("text.txt", probe_text) == Ok({})
+	wrote_text = out.write_text!({ path: "text.txt", contents: probe_text }) == Ok({})
 	read_text_back = out.read_text!("text.txt") == Ok(probe_text)
 
-	wrote_bytes = out.write_bytes!("blob.bin", probe_bytes) == Ok({})
+	wrote_bytes = out.write_bytes!({ path: "blob.bin", contents: probe_bytes }) == Ok({})
 	read_bytes_back = out.read_bytes!("blob.bin") == Ok(probe_bytes)
 
 	# A second write replaces the file rather than appending to it or leaving
 	# the tail of the longer contents in place.
 	replaced =
-		out.write_bytes!("blob.bin", [1, 2, 3]) == Ok({})
+		out.write_bytes!({ path: "blob.bin", contents: [1, 2, 3] }) == Ok({})
 			and out.read_bytes!("blob.bin") == Ok([1, 2, 3])
 
 	# The named ceiling is inclusive, and the omitted field uses the default.
@@ -97,22 +116,22 @@ check! = |io| {
 		out.read_bytes_with!({ path: "blob.bin" }) == Ok([1, 2, 3])
 			and out.read_only().read_bytes_with!({ path: "blob.bin", max_bytes: 3 }) == Ok([1, 2, 3])
 			and out.read_bytes_with!({ path: "blob.bin", max_bytes: 2 }) == Err(TooLarge)
-			and out.read_bytes_with!({ path: "blob.bin", max_bytes: 65 * 1024 * 1024 }) == Err(LimitExceedsMax)
+			and out.read_bytes_with!({ path: "blob.bin", max_bytes: 65 * 1024 * 1024 }) == Err(LimitExceedsMax({ requested: 65 * 1024 * 1024, max: 64 * 1024 * 1024 }))
 
 	# Missing parent directories are created, so a first save does not need a
 	# separate step to make its directory.
 	made_parents =
-		out.write_text!("nested/deep/save.json", "{}") == Ok({})
+		out.write_text!({ path: "nested/deep/save.json", contents: "{}" }) == Ok({})
 			and out.read_text!("nested/deep/save.json") == Ok("{}")
 
 	# A path whose parent is a file cannot be created, and says so with the
 	# named error rather than by pretending to succeed.
-	refused = out.write_text!("text.txt/nope.txt", "x") == Err(NotFound)
+	refused = out.write_text!({ path: "text.txt/nope.txt", contents: "x" }) == Err(NotFound)
 
 	# A path that would leave the handle is refused before anything is
 	# written. Its shape is the problem, not a missing grant, so the answer
 	# is `PathInvalid` rather than `PermissionDenied`.
-	escaped = out.write_text!("../escaped.txt", "x") == Err(PathInvalid)
+	escaped = Files.RelativePath.from_str("../escaped.txt") == Err(PathInvalid)
 	listed = check_cursor!(out) == Ok(Bool.True)
 
 	Checked(

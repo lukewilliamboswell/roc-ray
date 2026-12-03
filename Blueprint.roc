@@ -109,6 +109,7 @@ config = [
 	Environment("ci", [Expect(["python3", "roc"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
 	Environment("release-metadata", [Extend("scripts"), Expect(["jq"])]),
+	Environment("release-package-profiles", [Expect(["release-package", "roc", "git", "gh", "tar", "zip", "sha256sum"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
 	Environment("wayland-check", [Extend("scripts"), Expect(["python3", "zstd"])]),
 	Environment("dependency-tools", [Extend("scripts"), Expect(["sha256sum"])]),
@@ -133,6 +134,7 @@ config = [
 		],
 	),
 	Task("test-roc-values", [Use("tutorial-check"), Run(["python3", "scripts/all_tests.py", "--roc-value-tests-only"])]),
+	Task("run-example", [Use("tutorial-check"), Run(["python3", "scripts/run-example.py"])]),
 	Task("test-roc-compiler-lanes", [Use("dev"), Run(["python3", "scripts/all_tests.py", "--roc-compiler-lanes-only"])]),
 	Task("test-driver-roc", [Use("test-probes"), Run(["python3", "scripts/all_tests.py", "--roc-driver"])]),
 	Task("test-doom-performance", [Use("scripts"), Run(["scripts/test_doom_performance.roc"])]),
@@ -195,5 +197,6 @@ config = [
 	Task("write-bundle-manifest", [Use("release-metadata"), Run(["scripts/release_bundle_metadata.roc", "write-manifest"])]),
 	Task("validate-release-request", [Use("scripts"), Run(["scripts/validate_release_request.roc"])]),
 	Task("write-release-profile-manifest", [Use("release-metadata"), Run(["scripts/release_bundle_metadata.roc", "write-release-profiles"])]),
+	Task("release-package-profiles", [Use("release-package-profiles"), Run(["release-package"])]),
 	Task("resolve-previous-default-url", [Use("scripts"), Run(["scripts/release_bundle_metadata.roc", "resolve-previous"])]),
 ]

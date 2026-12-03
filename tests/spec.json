@@ -1,4 +1,7 @@
 {
+  "schema_version": 1,
+  "release": "working-tree",
+  "dependencies": [],
   "_readme": [
     "Expected output of every example in the released examples archive.",
     "scripts/release_helpers.py package-examples copies these apps into the archive's spec.json,",

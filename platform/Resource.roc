@@ -38,6 +38,8 @@ Resource := [].{
 
 	Music : Handle([MusicResource])
 
+	PcmStream : Handle([PcmStreamResource])
+
 	Db : Handle([SqliteDbResource])
 
 	Stmt : Handle([SqliteStmtResource])

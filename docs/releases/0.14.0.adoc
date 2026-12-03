@@ -2,6 +2,8 @@
 
 Apps can request four-sample anti-aliasing to smooth the edges of shapes and
 lines drawn directly to the window when the graphics driver supports it.
+Apps can also stream generated stereo PCM through a bounded, nonblocking
+audio queue.
 
 == Use this release
 

@@ -18,6 +18,7 @@ pub const rl = @import("raylib_c");
 
 /// Native sound value retained in the host resource heap.
 pub const Sound = rl.Sound;
+pub const AudioStream = rl.AudioStream;
 
 /// Native music stream retained in the host resource heap.
 pub const Music = rl.Music;
@@ -2811,6 +2812,32 @@ pub fn initAudioDevice() void {
 /// Close the audio device after all host resource heaps have been drained.
 pub fn closeAudioDevice() void {
     rl.CloseAudioDevice();
+}
+
+/// Whether the native audio device initialized successfully.
+pub fn isAudioDeviceReady() bool {
+    return rl.IsAudioDeviceReady();
+}
+
+/// Start a signed 16-bit stream that pulls samples from a native callback.
+pub fn openPcmStream(sample_rate: u32, channels: u32, callback: rl.AudioCallback) ?AudioStream {
+    const stream = rl.LoadAudioStream(sample_rate, 16, channels);
+    if (!rl.IsAudioStreamValid(stream)) return null;
+    rl.SetAudioStreamCallback(stream, callback);
+    rl.PlayAudioStream(stream);
+    return stream;
+}
+
+/// Remove the audio callback before the host reclaims its queue.
+pub fn closePcmStream(stream: AudioStream) void {
+    // Unload untracks the buffer under raylib's mixer mutex. After it returns,
+    // the mixer cannot call this stream's callback again.
+    rl.UnloadAudioStream(stream);
+}
+
+/// Allow the mixer to make progress between shutdown drain checks.
+pub fn waitForAudioDrain() void {
+    rl.WaitTime(0.01);
 }
 
 /// Unload a native sound when its host resource slot is released.

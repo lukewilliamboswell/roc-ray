@@ -1,0 +1,49 @@
+app [Model, program] { rr: platform "../../platform/main.roc" }
+
+import rr.App
+import rr.Audio
+
+Model : { stream : Audio.PcmStream }
+
+program = { init!, update!, render! }
+
+block : List(I16)
+block = List.repeat(0, Audio.PcmStream.block_frames * 2)
+
+init! : App.Init(Model, [ProbeFailed])
+init! = App.init({ title: "PCM stream probe" }, start!)
+
+start! : App.Io => Try(Model, [ProbeFailed])
+start! = |_io| {
+	stream = match Audio.open_pcm_stream!({}) {
+		Ok(opened) => opened
+		Err(_) => return Err(ProbeFailed)
+	}
+	match Audio.open_pcm_stream!({}) {
+		Err(ResourceLimit) => {}
+		_ => return Err(ProbeFailed)
+	}
+	if (stream.submit!([0]) != Err(InvalidSampleCount(1))) return Err(ProbeFailed)
+	if (Audio.PcmStream.stub.submit!(block) != Err(PermissionDenied)) return Err(ProbeFailed)
+	for _ in [1, 2, 3, 4] {
+		if (stream.submit!(block) != Ok({})) return Err(ProbeFailed)
+	}
+	Ok({ stream: stream })
+}
+
+update! : Model, App.Input([]), App.Io => Try(Model, [Exit(I64)])
+update! = |model, input, _io| {
+	match (input.time.cycle_count, model.stream.submit!(block)) {
+		(0, Err(QueueFull)) => Ok(model)
+		(1, Ok({})) => {
+			match model.stream.submit!(block) {
+				Err(QueueFull) => Err(Exit(0))
+				_ => Err(Exit(3))
+			}
+		}
+		_ => Err(Exit(3))
+	}
+}
+
+render! : Model, _ => Try({}, [Exit(I64)])
+render! = |_, _| Ok({})

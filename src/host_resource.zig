@@ -41,6 +41,7 @@ pub const Kind = enum(u8) {
     sqlite_db,
     sqlite_stmt,
     directory_cursor,
+    pcm_stream,
 
     comptime {
         // Zero is the reserved "not a token" byte; `decodeToken` rejects it.

@@ -1,6 +1,6 @@
 ## The small integration probes and the host behavior each one demonstrates.
 IntegrationProbe := [].{
-	Probe : [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite]
+	Probe : [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite, PcmStream]
 	Lane : [
 		CapabilityCases,
 		CloseCases,
@@ -12,7 +12,7 @@ IntegrationProbe := [].{
 	Plan : { name : Str, heading : Str, label : Str, lane : Lane }
 
 	probes : List(Probe)
-	probes = [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite]
+	probes = [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite, PcmStream]
 
 	plan : Probe -> Plan
 	plan = |probe|
@@ -27,6 +27,7 @@ IntegrationProbe := [].{
 			Udp => { name: "udp", heading: "UDP socket probe", label: "udp", lane: Datagrams }
 			VirtualKeys => { name: "virtual_keys", heading: "virtual keyboard probe", label: "virtual keys", lane: Privacy({ frames: 8, name: "input", sentinel: "INPUT_PAYLOAD_SECRET_178" }) }
 			Subprocess => { name: "cmd", heading: "subprocess probe", label: "cmd", lane: Privacy({ frames: 400, name: "cmd", sentinel: "roc-ray-cmd-probe" }) }
+			PcmStream => { name: "pcm_stream", heading: "PCM stream probe", label: "PCM stream", lane: Single({ cwd: Stage, frames: 4, extra: [] }) }
 			SQLite => { name: "sqlite", heading: "sqlite probe", label: "sqlite", lane: Privacy({ frames: 200, name: "sqlite", sentinel: "row one\nsecond lineé✓" }) }
 		}
 

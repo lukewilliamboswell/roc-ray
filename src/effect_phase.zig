@@ -34,7 +34,7 @@ pub const PhaseSet = std.EnumSet(Phase);
 
 /// Policies distinguish why an effect is legal even when they share a phase set.
 pub const Policy = enum {
-    /// Startup facts and the configured startup font.
+    /// Startup facts and resources that open only during initialization.
     startup,
     /// Drawing, frame queries, and render-scope changes.
     render,
@@ -69,7 +69,7 @@ pub const Policy = enum {
 
     pub fn suggestion(self: Policy) []const u8 {
         return switch (self) {
-            .startup => " It is an App.Io capability: call it in init! and keep what it returns in your model.",
+            .startup => " Call it in init! and keep what it returns in your model.",
             .update, .load => " It changes host state rather than drawing: call it from init!, update!, or a task, not from render!.",
             .render => " Drawing is only defined inside the frame scope the host opens around render!.",
             .spawn => " Deferred work answers on a later input: start it from update! or from another task.",
@@ -108,6 +108,8 @@ const rules = .{
     .assets_update_texture = rule("Assets.update_texture!", .update),
     .assets_update_texture_region = rule("Assets.update_texture_region!", .update),
     .audio_generate_sound = rule("Audio.generate_sound!", .load),
+    .audio_open_pcm_stream = rule("Audio.open_pcm_stream!", .startup),
+    .audio_submit_pcm = rule("Audio.PcmStream.submit!", .update),
     .audio_load_music = rule("Audio.load_music!", .wait),
     .audio_load_sound = rule("Audio.load_sound!", .wait),
     .audio_music_pause = rule("Audio.Music.pause!", .update),

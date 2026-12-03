@@ -4719,6 +4719,27 @@ fn readU64Token(payload: *const u64) u64 {
     return payload.*;
 }
 
+const pcm_stream = @import("pcm_stream.zig");
+const PcmResource = union(enum) { headless, native: raylib.AudioStream };
+var pcm_queue: pcm_stream.Queue = .{};
+
+fn fillPcmOutput(buffer: ?*anyopaque, frames: c_uint) callconv(.c) void {
+    if (frames == 0) return;
+    const samples: [*]align(1) i16 = @ptrCast(buffer.?);
+    pcm_queue.consume(samples[0 .. @as(usize, frames) * pcm_stream.channels]);
+}
+
+fn destroyPcmStream(resource: *PcmResource) void {
+    switch (resource.*) {
+        .headless => {},
+        .native => |stream| if (!builtin.is_test) raylib.closePcmStream(stream),
+    }
+    pcm_queue = .{};
+}
+
+const PcmHeap = host_resource.HostResourceHeap(u64, PcmResource, 1, .pcm_stream, writeU64Token, readU64Token, destroyPcmStream);
+var pcm_heap: PcmHeap = .{};
+
 const SoundHeap = host_resource.HostResourceHeap(u64, SoundResource, 128, .sound, writeU64Token, readU64Token, destroySound);
 const MusicHeap = host_resource.HostResourceHeap(u64, MusicResource, 16, .music, writeU64Token, readU64Token, destroyMusic);
 const FontHeap = host_resource.HostResourceHeap(u64, FontResource, 32, .font, writeU64Token, readU64Token, destroyFont);
@@ -4860,6 +4881,7 @@ var udp_socket_heap: UdpSocketHeap = .{};
 /// Every typed resource heap the host owns: what a Roc deallocation is offered
 /// to, and what the kind-coverage check below reads.
 const resource_heaps = .{
+    &pcm_heap,
     &sound_heap,
     &music_heap,
     &font_heap,
@@ -10771,6 +10793,65 @@ fn storeMusic(resource: MusicResource) ?*u64 {
     };
 }
 
+fn hostedAudioOpenPcmStream() callconv(.c) abi.HostAudio_open_pcm_streamResult {
+    const Result = abi.HostAudio_open_pcm_streamResult;
+    const Error = abi.HostAudio_open_pcm_streamErr;
+    enforcePhase(.audio_open_pcm_stream);
+    var effect = EffectScope.begin("Audio.open_pcm_stream!", 0);
+    defer effect.end();
+    if (pcm_heap.active() != 0) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Error.resource_limit);
+    }
+    const resource: PcmResource = if (headlessMode()) .headless else native: {
+        if (!raylib.isAudioDeviceReady()) {
+            effect.setOutcome(.runtime_error);
+            return abiTryErr(Result, Error.device_unavailable);
+        }
+        const stream = raylib.openPcmStream(pcm_stream.sample_rate, pcm_stream.channels, fillPcmOutput) orelse {
+            effect.setOutcome(.runtime_error);
+            return abiTryErr(Result, Error.stream_open_failed);
+        };
+        break :native .{ .native = stream };
+    };
+    const handle = pcm_heap.insert(0, resource) orelse {
+        var unused = resource;
+        destroyPcmStream(&unused);
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Error.resource_limit);
+    };
+    return abiTryOk(Result, handle);
+}
+
+fn hostedAudioSubmitPcm(host: *RocHost, args: abi.HostAudio_submit_pcmArgs) abi.HostAudio_submit_pcmResult {
+    const Result = abi.HostAudio_submit_pcmResult;
+    const Error = abi.HostAudio_submit_pcmErr;
+    enforcePhase(.audio_submit_pcm);
+    const samples = args.arg1.items();
+    var effect = EffectScope.begin("Audio.PcmStream.submit!", 0);
+    defer effect.end();
+    defer releaseResourceBox(host, args.arg0);
+    defer args.arg1.decref(host);
+    if (samples.len != pcm_stream.block_samples) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnionPayload(Error, .InvalidSampleCount, "invalid_sample_count", @as(u64, @intCast(samples.len))));
+    }
+    if (pcm_heap.get(args.arg0.*) == null) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnion(Error, .PermissionDenied));
+    }
+    if (!pcm_queue.submit(samples[0..pcm_stream.block_samples])) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnion(Error, .QueueFull));
+    }
+    effect.inbound_copied_bytes = pcm_stream.block_samples * @sizeOf(i16);
+    return abiTryEmptyOk(Result);
+}
+
+fn exportedAudioSubmitPcm(handle: *u64, samples: abi.RocListWith(i16, false)) callconv(.c) abi.HostAudio_submit_pcmResult {
+    return hostedAudioSubmitPcm(activeHost(), .{ .arg0 = handle, .arg1 = samples });
+}
+
 fn hostedAudioGenSound(args: abi.HostAudio_gen_soundArgs) callconv(.c) abi.HostAudio_gen_soundResult {
     const Result = abi.HostAudio_gen_soundResult;
     const Error = abi.HostAudio_gen_soundErr;
@@ -11266,6 +11347,18 @@ fn deinitResources() void {
     texture_heap.deinitAll();
     font_heap.deinitAll();
     startup_font_handle = null;
+    std.debug.assert(pcm_heap.active() == pcm_heap.retiredCount());
+    // Give the queued blocks to the mixer before unloading. A stopped or
+    // disconnected device must not prevent the application from exiting.
+    for (0..25) |_| {
+        if (pcm_queue.isEmpty()) break;
+        if (headlessMode()) {
+            consumeHeadlessPcm();
+        } else {
+            raylib.waitForAudioDrain();
+        }
+    }
+    pcm_heap.deinitAll();
     music_heap.deinitAll();
     sound_heap.deinitAll();
 }
@@ -11300,6 +11393,8 @@ comptime {
         @export(&exportedTextureUpdateRegionRaw, .{ .name = "roc_texture_update_region_raw" });
         @export(&hostedTextureSetFilterRaw, .{ .name = "roc_texture_set_filter_raw" });
         @export(&hostedTextureSetWrapRaw, .{ .name = "roc_texture_set_wrap_raw" });
+        @export(&hostedAudioOpenPcmStream, .{ .name = "roc_audio_open_pcm_stream_raw" });
+        @export(&exportedAudioSubmitPcm, .{ .name = "roc_audio_submit_pcm_raw" });
         @export(&hostedAudioGenSound, .{ .name = "roc_audio_gen_sound_raw" });
         @export(&exportedAudioLoadMusic, .{ .name = "roc_audio_load_music_raw" });
         @export(&exportedAudioLoadSound, .{ .name = "roc_audio_load_sound_raw" });
@@ -12930,6 +13025,7 @@ fn drainRetiredResourcesUpTo(limit: usize) void {
     budget -= render_texture_heap.drainRetired(budget);
     budget -= texture_heap.drainRetired(budget);
     budget -= font_heap.drainRetired(budget);
+    if (pcm_queue.isEmpty()) budget -= pcm_heap.drainRetired(budget);
     budget -= music_heap.drainRetired(budget);
     budget -= sound_heap.drainRetired(budget);
 }
@@ -15577,6 +15673,12 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     return finalExitCode(exit_code);
 }
 
+fn consumeHeadlessPcm() void {
+    if (pcm_queue.isEmpty()) return;
+    var muted: [pcm_stream.block_samples]i16 = undefined;
+    pcm_queue.consume(&muted);
+}
+
 fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOptions) c_int {
     const frames = options.headless_frames;
     beginAppLifetime();
@@ -15771,6 +15873,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
             // Headless render has no presentation boundary. The per-cycle GPU
             // facts above disclose that omission explicitly.
         }
+        consumeHeadlessPcm();
         drainRetiredResources();
         recordObservatoryDrawSummary(false, stats_render_ns);
         recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);

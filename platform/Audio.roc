@@ -1,4 +1,4 @@
-## Short sound effects, streamed music, and procedural tones.
+## Short sound effects, streamed music, procedural tones, and app-generated PCM.
 ##
 ## Load or generate resources in `init!` and keep the opaque values in the
 ## model. Sound and music are distinct types, so they cannot be mixed by
@@ -31,7 +31,7 @@
 ## `Sound` from its properties in `init!`, `update!`, or a task. A duration
 ## outside 1 ms through `max_generated_ms` returns `DurationOutOfRange`.
 ##
-## Every other effect here changes what the mixer is doing and is legal in
+## Playback controls change what the mixer is doing and are legal in
 ## `init!`, `update!`, and tasks, and refused in `render!`. The four queries
 ## that only read a scalar the device already has -- `Sound.read_playback_state!`,
 ## `Music.read_playback_state!`, `Music.read_length!`, and `Music.read_position!` -- are legal
@@ -42,6 +42,55 @@ import Assets
 import Files
 
 Audio := [].{
+
+	## A host-owned stream of interleaved signed 16-bit stereo PCM.
+	PcmStream :: Resource.PcmStream.{
+
+		## Sample frames per second. Each frame contains a left and a right sample.
+		sample_rate : U64
+		sample_rate = 48_000
+
+		## Stereo frames in one submission. A block contains twice as many samples.
+		block_frames : U64
+		block_frames = 512
+
+		## Queue exactly one block in left, right order. `Ok({})` means the
+		## mixer owns a copy. `QueueFull` leaves the queue untouched and the
+		## app can try again. `InvalidSampleCount` carries the supplied length.
+		## A stub returns `PermissionDenied` for a well-formed block.
+		##
+		## The queue holds four blocks. Submitting never waits for the
+		## device. The mixer plays silence when it runs out of samples. Submit
+		## as many blocks per update as your simulation generates and the queue
+		## admits. Legal in `init!`, `update!`, and tasks. Refused in `render!`.
+		submit! : PcmStream, List(I16) => Try({}, PcmSubmitError)
+		submit! = |PcmStream.(stream), samples|
+			match check_pcm_sample_count(List.len(samples)) {
+				Ok({}) => Host.audio_submit_pcm!(stream, samples)
+				Err(problem) => Err(problem)
+			}
+
+		## Resource-free stream for pure tests.
+		stub : PcmStream
+		stub = PcmStream.(Resource.Handle.stub({}))
+	}
+
+	## Runtime outcomes when starting a PCM stream.
+	PcmOpenError : [DeviceUnavailable, ResourceLimit, StreamOpenFailed]
+
+	## Refusals while submitting one PCM block.
+	PcmSubmitError : [InvalidSampleCount(U64), PermissionDenied, QueueFull]
+
+	## Starts the application's PCM stream. Legal only in `init!`. The host
+	## admits one live stream. A headless host consumes one block per cycle
+	## without producing sound. Dropping the last reference retires the
+	## stream; the host gives accepted samples a bounded chance to drain.
+	open_pcm_stream! : {} => Try(PcmStream, PcmOpenError)
+	open_pcm_stream! = |{}|
+		match Host.audio_open_pcm_stream!({}) {
+			Ok(stream) => Ok(PcmStream.(stream))
+			Err(problem) => Err(problem)
+		}
 
 	## Host-owned short sound effect. Use methods such as `sound.play!()`.
 	##
@@ -371,3 +420,13 @@ perform_load_sound! = |store, path| loaded_sound_from_resource(Host.audio_load_s
 
 perform_load_music! : Assets.Store, Files.RelativePath => Try(Audio.Music, [PathInvalid, NotFound, ReadFailed, MusicLoadFailed, ResourceLimit])
 perform_load_music! = |store, path| music_from_resource(Host.audio_load_music!({ store: store.for_host(), path: path.to_str() }))
+
+check_pcm_sample_count : U64 -> Try({}, [InvalidSampleCount(U64)])
+check_pcm_sample_count = |count|
+	if (count == Audio.PcmStream.block_frames * 2) Ok({}) else Err(InvalidSampleCount(count))
+
+## Accepts only a whole block of interleaved samples.
+expect check_pcm_sample_count(1024) == Ok({})
+
+## Reports the supplied length without padding a short block.
+expect check_pcm_sample_count(1023) == Err(InvalidSampleCount(1023))

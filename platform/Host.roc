@@ -413,6 +413,12 @@ Host := [].{
 
 	## Audio interface
 
+	## Open the application PCM stream. Legal only in `init!`.
+	audio_open_pcm_stream! : {} => Try(Resource.PcmStream, [DeviceUnavailable, ResourceLimit, StreamOpenFailed])
+
+	## Queue one complete PCM block. Legal in `init!`, `update!`, and tasks.
+	audio_submit_pcm! : Resource.PcmStream, List(I16) => Try({}, [InvalidSampleCount(U64), PermissionDenied, QueueFull])
+
 	## Failures while generating a sound.
 	AudioGenerateSoundError : [ResourceLimit, SoundGenerationFailed]
 

@@ -1,21 +1,22 @@
 [#audio]
 = Audio
 
-RocRay plays short sound effects, streams music, and can generate tones in
-code. This chapter assumes xref:app-model.adoc#app-model[The app model: init!, update!, and render!]; loading sounds from disk also uses
+RocRay plays short sound effects, streams music, and plays audio that your app
+generates. This chapter assumes xref:app-model.adoc#app-model[The app model: init!, update!, and render!]; loading sounds from disk also uses
 the asset stores described in xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases].
 
 == Sounds and music
 
-There are two kinds of audio resource, and they are distinct types so they
-cannot be mixed up:
+Use the resource that matches your audio source.
 
 * A `Sound` is decoded into memory. Use it for short effects: a jump, a coin,
   a hit.
 * A `Music` track streams from its encoded file a piece at a time. Use it for
   long tracks; the host keeps it playing automatically every cycle.
 
-Like every host resource, both are released automatically when the last
+A `PcmStream` plays samples generated continuously by your app.
+
+Like every host resource, sounds and music are released automatically when the last
 reference goes away. Load or generate them in `init!` and keep them in the
 model.
 
@@ -49,6 +50,31 @@ sustain, release, and volume.
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/pong/main.roc[Pong] and
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/generated_assets/main.roc[Pixel Workshop] make all their sounds
 this way.
+
+== Streaming samples from your app
+
+Open an `Audio.PcmStream` with `Audio.open_pcm_stream!({})` in `init!` and
+keep the handle in the model. One stream can be live at a time. Opening
+can report `DeviceUnavailable`, `ResourceLimit`, or `StreamOpenFailed`.
+
+Call `stream.submit!(samples)` with a `List(I16)` containing 512 stereo
+frames in left, right order (1024 samples) at 48 kHz. Use
+`Audio.PcmStream.block_frames` and `Audio.PcmStream.sample_rate` when
+generating samples. Each block represents about 10.7 ms. At 60 updates
+per second most updates need one or two submissions. Keep partial blocks
+in the app and submit complete blocks as the simulation produces them.
+
+A submission queues a whole block and returns immediately. The queue holds
+up to four blocks. When it is full, `QueueFull` leaves the queue unchanged.
+The app decides whether to retry the block or drop it. An invalid length
+returns `InvalidSampleCount` with the supplied length. The mixer plays
+silence if the queue runs dry. Submission is legal in `init!`, `update!`,
+and tasks.
+
+The last reference retires the stream. The host releases it after handing
+queued samples to the mixer. During shutdown it gives the mixer a bounded
+interval to consume remaining blocks. An unavailable device may prevent
+playback. A headless host consumes one block per host cycle without sound.
 
 == Loading from disk
 

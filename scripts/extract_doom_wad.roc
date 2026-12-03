@@ -19,6 +19,7 @@ import src/DoomWadMap
 import src/DoomWadMapOutput
 import src/DoomWadThings
 import src/Run
+import "src/doom_asset_codec.py" as codec : Str
 
 usage = "usage: extract_doom_wad.roc --archive ZIP [--check] DIRECTORY\n       extract_doom_wad.roc --fetch CACHE [--check] DIRECTORY\nRun from the checkout root with Pillow 10.2.0 available to python3."
 
@@ -127,7 +128,9 @@ write_atlas! = |output, name, atlas| {
 	png = output.join("${name}.png")
 	bytes = DoomWadAtlas.rgba(atlas.image)
 	result = Cmd.new("python3").args([
-		"scripts/doom_wad_png.py",
+		"-c",
+		OsStr.from_str(codec),
+		"rgba",
 		OsStr.from_str(atlas.image.width.to_str()),
 		OsStr.from_str(atlas.image.height.to_str()),
 		png.to_os_str(),

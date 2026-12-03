@@ -11,9 +11,10 @@ import cli.OsStr
 import cli.Path
 import src/ApiDocsRepr
 import src/DependencyCache
+import src/DoomWadJson
 import src/Run
 import src/SourceAtlas
-import "src/source_atlas_codec.py" as codec : Str
+import "src/doom_asset_codec.py" as codec : Str
 
 Options : { archive : Try(Str, [Download]), output : Str, mode : [Build, Check] }
 
@@ -91,16 +92,13 @@ prepare! = |options, scratch| {
 	}
 	assets = declaration.images.concat(declaration.audio).map(|item| item.source)
 	files = receipt.files.keep_if(|item| assets.contains(item.source)).map(|item| (item.source, item.sha256))
-	manifest = {
-		project: "Freedoom",
-		version: SourceAtlas.version,
-		release: SourceAtlas.release,
-		source_url: SourceAtlas.url,
-		archive_sha256: SourceAtlas.sha256,
-		files: Dict.from_list(files),
-	}
-	plan = { width: SourceAtlas.width, height: SourceAtlas.height, placements, manifest }
-	_ = invoke_codec!(["paint", sources.display(), candidate.display()], Json.to_str(plan).to_utf8())?
+	candidate.join("generated").create_all!() ? path_error
+	candidate.join("source").create_all!() ? path_error
+	atlas = candidate.join("generated/atlas.png")
+	plan = { width: SourceAtlas.width, height: SourceAtlas.height, placements }
+	_ = invoke_codec!(["paint", sources.display(), atlas.display()], Json.to_str(plan).to_utf8())?
+	candidate.join("generated/atlas.json").write_utf8!(atlas_json(placements)) ? path_error
+	candidate.join("source/manifest.json").write_utf8!(manifest_json(files)) ? path_error
 	copies = declaration.audio.map(|entry| { source: entry.source, name: "generated/audio/${entry.name}" }).concat(declaration.notices)
 	for item in copies {
 		copy!(sources.join(item.source), candidate.join(item.name))?
@@ -116,6 +114,45 @@ prepare! = |options, scratch| {
 		}
 		Check => compare!(candidate, output, files_to_publish)
 	}
+}
+
+atlas_json : List(SourceAtlas.Placement) -> Str
+atlas_json = |placements| {
+	sprites = placements.map(
+		|item| {
+			entry = DoomWadJson.object([
+				("x", DoomWadJson.number(item.x.to_str())),
+				("y", DoomWadJson.number(item.y.to_str())),
+				("width", DoomWadJson.number(item.width.to_str())),
+				("height", DoomWadJson.number(item.height.to_str())),
+				("source", DoomWadJson.text(item.source)),
+				("source_sha256", DoomWadJson.text(item.source_sha256)),
+			])
+			(item.name, entry)
+		},
+	)
+	DoomWadJson.render(
+		DoomWadJson.object([
+			("width", DoomWadJson.number(SourceAtlas.width.to_str())),
+			("height", DoomWadJson.number(SourceAtlas.height.to_str())),
+			("sprites", DoomWadJson.object(sprites)),
+		]),
+	)
+}
+
+manifest_json : List((Str, Str)) -> Str
+manifest_json = |files| {
+	ordered = files.sort_with(|(left, _), (right, _)| by_name(left, right))
+	DoomWadJson.render(
+		DoomWadJson.object([
+			("project", DoomWadJson.text("Freedoom")),
+			("version", DoomWadJson.text(SourceAtlas.version)),
+			("release", DoomWadJson.text(SourceAtlas.release)),
+			("source_url", DoomWadJson.text(SourceAtlas.url)),
+			("archive_sha256", DoomWadJson.text(SourceAtlas.sha256)),
+			("files", DoomWadJson.object(ordered.map(|(name, digest)| (name, DoomWadJson.text(digest))))),
+		]),
+	)
 }
 
 load! : Try(Str, [Download]), Path => Try(List(U8), Str)
@@ -149,7 +186,7 @@ load! = |option, scratch| {
 
 invoke_codec! : List(Str), List(U8) => Try(Str, Str)
 invoke_codec! = |args, input| {
-	command = { program: "python3", args: ["-c", codec, "10.2.0"].concat(args) }
+	command = { program: "python3", args: ["-c", codec].concat(args) }
 	Run.capture_input!(command, input).map_err(
 		|error| match error {
 			CommandFailed({ stderr, .. }) => Str.from_utf8_lossy(stderr).trim()

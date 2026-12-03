@@ -1,4 +1,4 @@
-"""Decode a verified tar stream and encode a planned atlas with pinned Pillow."""
+"""Read source assets and encode PNGs with the pinned Pillow codec."""
 
 import hashlib
 import io
@@ -40,36 +40,28 @@ def inspect(root, destination, selection):
 
 def paint(sources, output, plan):
     atlas = Image.new("RGBA", (plan["width"], plan["height"]), (0, 0, 0, 0))
-    entries = {}
     for item in plan["placements"]:
         with Image.open(sources / item["source"]) as opened:
             atlas.alpha_composite(opened.convert("RGBA"), (item["x"], item["y"]))
-        entries[item["name"]] = {
-            key: item[key] for key in ("x", "y", "width", "height", "source", "source_sha256")
-        }
-
-    generated = output / "generated"
-    source = output / "source"
-    generated.mkdir(parents=True, exist_ok=True)
-    source.mkdir(parents=True, exist_ok=True)
-    atlas.save(generated / "atlas.png", format="PNG", compress_level=9, optimize=False)
-    write_json(generated / "atlas.json", {"width": plan["width"], "height": plan["height"], "sprites": entries})
-    metadata = plan["manifest"]
-    write_json(
-        source / "manifest.json",
-        {**{key: metadata[key] for key in ("project", "version", "release", "source_url", "archive_sha256")},
-         "files": dict(sorted(metadata["files"].items()))},
-    )
+    atlas.save(output, format="PNG", compress_level=9, optimize=False)
 
 
-def write_json(path, data):
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+def encode_rgba(output, width, height):
+    if width <= 0 or height <= 0:
+        raise ValueError("invalid RGBA sheet dimensions")
+    expected = width * height * 4
+    data = sys.stdin.buffer.read(expected + 1)
+    if len(data) != expected:
+        raise ValueError("invalid RGBA sheet byte count")
+    image = Image.frombytes("RGBA", (width, height), data)
+    with output.open("xb") as stream:
+        image.save(stream, format="PNG", compress_level=9, optimize=False)
 
 
 def main():
-    pinned, phase, *args = sys.argv[1:]
-    if PIL.__version__ != pinned:
-        raise ValueError(f"Pillow {pinned} is required for byte-reproducible output; found {PIL.__version__}")
+    phase, *args = sys.argv[1:]
+    if PIL.__version__ != "10.2.0":
+        raise ValueError(f"Pillow 10.2.0 is required for byte-reproducible output; found {PIL.__version__}")
     if phase == "version":
         return
     if phase == "inspect":
@@ -78,8 +70,11 @@ def main():
     elif phase == "paint":
         sources, output = args
         paint(Path(sources), Path(output), json.load(sys.stdin))
+    elif phase == "rgba":
+        width, height, output = args
+        encode_rgba(Path(output), int(width), int(height))
     else:
-        raise ValueError("unknown source atlas codec phase")
+        raise ValueError("unknown Doom asset codec phase")
 
 
 if __name__ == "__main__":

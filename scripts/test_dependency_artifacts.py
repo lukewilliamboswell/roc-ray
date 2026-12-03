@@ -50,6 +50,27 @@ class DependencyArtifactTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "unsafe"):
                         deps.unpack_verified(packed, {"name": "x", "target": "y"}, root / "out")
 
+    def test_unpack_rejects_omitted_or_extra_inventory_before_extraction(self):
+        data = b"interface"
+        name = "targets/macos-sysroot/usr/lib/libSystem.tbd"
+        extra = "targets/macos-sysroot/usr/lib/libExtra.tbd"
+        record = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        inventories = {"omitted": {}, "extra": {name: record, extra: record}}
+        for case, inventory in inventories.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                output = root / "out"
+                packed = root / "input.tar"
+                entry = {"name": "macos-interfaces", "target": "macos-sysroot"}
+                manifest = {**entry, "schema_version": 1, "files": inventory}
+                archive(packed, manifest, {name: data})
+
+                with self.assertRaisesRegex(ValueError, "dependency file inventory differs from archive"):
+                    deps.unpack_verified(packed, entry, output)
+
+                self.assertFalse(output.exists())
+                self.assertEqual([], list(root.glob(".dependency-*")))
+
     def test_verify_archive_rechecks_cache_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "input.tar"

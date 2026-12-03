@@ -316,23 +316,28 @@ https://github.com/lukewilliamboswell/roc-ray/blob/main/tests/url_fuzz/README.md
 
 == Performance work
 
-Profile a Roc compiler build on Linux:
+Profile a Roc compiler build on Linux with `perf` and Coreutils `timeout`:
 
 [source,bash]
 ----
-scripts/profile-roc-build.sh examples/cave_climb.roc 20
+blueprint run profile-roc-build -- examples/cave_climb/main.roc 20
 ----
 
-Set `ROC=/path/to/roc` to compare compiler builds.
+To compare compiler builds, run `scripts/profile_roc_build.roc` directly
+from the checkout with `ROC=/path/to/roc`.
 
-Measure steady-state Roc allocation traffic and hosted calls in examples:
+Measure steady-state Roc allocation traffic and hosted calls on Linux with
+GDB built with Python support and with `nm` available:
 
 [source,bash]
 ----
-scripts/profile-example-allocations.py --build
-scripts/profile-example-allocations.py cave_climb top_down --frames 1000 --sizes
+blueprint run profile-example-allocations -- --build
+blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ----
 
+Pass `--build` to run the shared example driver and place the executables beside
+their source files. Run it from the development shell so the driver can use
+`sqlite3` for its Observatory checks. Later runs can reuse the executables.
 The allocation profiler subtracts one-frame startup behavior from a longer run.
 It sees Roc allocation ABI calls, not internal allocations made by raylib or
 Zig. Use the native lifecycle and allocation tests when optimizing inside a
@@ -353,14 +358,14 @@ That is how the cost of holding a collection in the model was measured:
 
 [source,bash]
 ----
-scripts/test_model_allocation.py --report
+blueprint run test-http-model-probes -- --only model_inplace --report
 ----
 
 Changing one element of a list in the model is an in-place write: the box the
 model arrived in is consumed, so the list is uniquely referenced at the write
-and a frame costs only the model box. `tests/model_inplace` is the probe and
-`scripts/test_model_allocation.py` runs in `all_tests.py`, holding steady-state
-per-frame allocation under a 16 KiB budget.
+and a frame costs only the model box. The `model_inplace` probe in
+`blueprint run test-driver-roc` holds steady-state per-frame allocation under
+a 16 KiB budget.
 
 [#observatory-methodology]
 == Testing and benchmarking the Observatory recorder
@@ -398,7 +403,9 @@ exercises non-blocking saturation rather than relying on slow storage by chance.
 order is shuffled within each repetition with a recorded seed. It writes the
 raw samples, machine description, methodology, medians, and ratios to
 `zig-out/observatory-benchmark.json` and a compact table to
-`zig-out/observatory-benchmark.md`.
+`zig-out/observatory-benchmark.md`. The `machine.roc_stable` field identifies
+the tooling compiler that produced the report. For a prebuilt workload or
+custom sampling options, use `blueprint run benchmark-observatory -- --help`.
 
 These timings are report-only: operating-system scheduling, storage, CPU power
 state, and virtualization make a universal percentage threshold misleading.

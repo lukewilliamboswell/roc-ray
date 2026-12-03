@@ -30,10 +30,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # Blueprint downloads roc-docs from the roc-automation release named in
-      # Blueprint.roc and checks its bytes against the digest Blueprint.lock
-      # records before handing out the path. The docs environment fetches one
-      # program and needs no Nix.
+      # Blueprint verifies the renderer and the image checker's Roc compiler
+      # against Blueprint.lock. Both tasks run without Nix.
       - name: Set up Blueprint
         uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
 
@@ -43,7 +41,7 @@ jobs:
 
       # Catch a gallery still whose source recording has changed.
       - name: Check the prepared images
-        run: python3 scripts/prepare_docs_images.py
+        run: blueprint run check-docs-images
 
       # This build tracks the branch, not a release, and says so on its title
       # page rather than claiming the last published version. Every renderer

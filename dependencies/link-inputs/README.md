@@ -49,17 +49,19 @@ separate lock, `dependencies.lock.json`. See `dependencies/macos-interfaces/`.
 
 ## Consuming (everyone)
 
-`zig build` runs `scripts/link_inputs.py install` for the default package and
-then builds the host from the checkout. `scripts/bundle.sh` installs the
-locked profiles, the Wayland profile for the Wayland package, into its fresh
-staging directory.
+`zig build` installs the locked default-profile inputs and builds the host
+from the checkout. The install step runs
+`roc-stable scripts/install_link_inputs.roc install-checkout` on each native
+host. `blueprint run bundle-platform-roc` installs the locked profiles into a
+fresh staging directory. The Wayland package uses its own profile.
 
-Archives are cached under `~/.cache/roc-ray/link-inputs`, or under
-`$ROC_RAY_LINK_INPUT_CACHE` when it is set. CI caches that directory with a key
-of `hashFiles('link-inputs.lock.json')`. Release publication also runs
-`scripts/link_inputs.py verify-attestations`, which checks GitHub build
-provenance for the manifest and every archive against the locked source commit
-and producer workflow.
+Archives are cached under `.cache/roc-ray/link-inputs` in the user's home
+directory. Set `ROC_RAY_LINK_INPUT_CACHE` to use a different directory. CI keys
+its cache by the digest of `link-inputs.lock.json`. Before assembling the release
+bundles, CI runs the Blueprint `verify-link-input-attestations` task with the
+checkout, lock, and cache paths. The task checks GitHub build provenance for
+the manifest and every profile archive against the source commit, ref, and
+producer workflow in the lock.
 
 ## Vendored binary provenance
 
@@ -127,20 +129,36 @@ patches are available from the source package.
 
 ## Changing a linker input (maintainers)
 
-Producer inputs are `link_inputs.zig`, `vendor/{raylib,msf_gif,libvpx,sqlite}`,
-the committed x64v1glibc CRT objects and stub sources, `platform/targets/windows-def`,
-`scripts/link_input_release.py`, and `.github/workflows/link-inputs.yml`. Their
-committed git tree is the lock's `input_fingerprint`. Once any of them changes,
-an ordinary build reports the lock as stale until a new release is adopted.
+The legacy lock uses the Python producer's committed Git tree fingerprint.
+Its inputs include the Zig recipes, four vendored input trees, Linux startup
+objects and stubs, Windows definitions, Python composer and producer workflow.
+
+The Roc producer uses the inventory in
+[`producer-sources-v2.txt`](producer-sources-v2.txt), selected by a committed
+`dependencies/link-inputs/fingerprint-v2` marker. The inventory includes the
+marker, profile headers, composer and installer modules, toolchain inputs and
+producer workflow. The digest covers the marker line without its newline,
+one zero byte, and the exact recursive Git tree records of the selected
+paths. Each path must be tracked and resolve to regular Git blobs. The check
+refuses uncommitted edits to the selected sources. Ordinary builds reject a
+stale lock until the newly attested release is adopted.
+
+Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.0 at
+its pinned source commit, checks the source archive's SHA-256, and compiles
+the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
+install `build-essential`, `cmake`, `curl`, `pkg-config`, `libegl1-mesa-dev`,
+`libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`, and
+`wayland-protocols` alongside Zig, Blueprint and Python. Ordinary builds use the locked
+release and need no Wayland build tools.
 
 1. Make the change on a branch of this repository, not a fork, and open a PR.
    Iterate locally with the producer commands:
 
    ```bash
-   zig build link-inputs                      # every profile into zig-out/link-inputs/
+   blueprint run build-link-inputs            # every profile into zig-out/link-inputs/
    zig build libvpx-parity                    # SIMD kernels against their C references
-   python3 scripts/link_input_release.py --output /tmp/candidate
-   python3 scripts/link_inputs.py install --candidate /tmp/candidate --destination platform --targets-only
+   blueprint run compose-link-input-release -- --output /tmp/candidate
+   blueprint run install-link-input-candidate -- . /tmp/candidate platform --targets-only
    ```
 
    The candidate step refuses uncommitted producer inputs.

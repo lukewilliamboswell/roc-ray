@@ -34,7 +34,7 @@ installed, and the Roc nightly as `roc` on `PATH`, run:
 
 [source,bash]
 ----
-blueprint shell              # Zig, Python, zstd and roc-stable on PATH
+blueprint shell              # Zig, Python, zstd, sqlite3 and roc-stable on PATH
 blueprint run glue           # the committed host ABI matches `roc glue`
 blueprint run check          # no compiler pins, the Roc scripts, zig build lint
 blueprint run test           # zig build test
@@ -49,7 +49,8 @@ Elsewhere, or without Nix, install:
 * https://ziglang.org/download/[Zig] 0.17.1
 * The https://github.com/roc-lang/nightlies/releases/latest[latest Roc nightly],
   available as `roc` on `PATH`
-* Python 3 and `zstd` for the full test and bundle checks
+* Python 3, `zstd` and the pinned `roc-stable` compiler for the full test and
+  bundle checks
 * SQLite's `sqlite3` command-line tool for inspecting Observatory captures
 
 `scripts/all_tests.py` resolves `roc` from `PATH`, so the latest nightly has to
@@ -61,7 +62,10 @@ request can turn red when a new nightly lands; update your nightly first when a
 failure has nothing to do with your change. Record the exact compiler identity
 when investigating a difference from CI.
 
-Build the native hosts:
+Build the native hosts with `roc-stable` and `sha256sum` on `PATH` so Zig
+can install the locked macOS interfaces and linker inputs. A build configured
+with `-Dmacos-interfaces-path=PATH` uses the supplied interface tree.
+
 
 [source,bash]
 ----
@@ -107,6 +111,8 @@ example in one step. Arguments after `--` go to the app.
   release ships, instead of the platform sources.
 
 To check the platform's own Roc code, run `roc check platform/main.roc`.
+Run `blueprint run check-examples-as-written` to check every example against
+its checked-in platform reference.
 `scripts/all_tests.py`, described below, checks and runs every example against
 a bundled copy of the platform, as a release ships it.
 
@@ -184,14 +190,17 @@ zig build test
 This covers lints, Zig tests, platform privacy checks, and Roc checks and tests.
 The example driver runs pure value tests from both platform roots,
 `platform/main.roc` and `platform/main-wayland.roc`, and reports each result.
+The Observatory report fixtures use `roc-stable` and the `sqlite3` CLI when
+Roc tests are enabled. The SQL corpus fixtures also run in native-only tests.
+The Roc release-command fixtures also use `bsdtar` and Perl.
 The lower-level driver is also useful while iterating:
 
 [source,bash]
 ----
-scripts/all_tests.py
-scripts/all_tests.py --skip-platform-build
-scripts/all_tests.py --skip-roc-build
-scripts/all_tests.py --only pong,snake
+python3 scripts/all_tests.py --roc-driver
+python3 scripts/all_tests.py --roc-driver --skip-platform-build
+python3 scripts/all_tests.py --roc-driver --skip-roc-build
+python3 scripts/all_tests.py --roc-driver --only pong,snake
 ----
 
 Routine builds use Roc's `dev` backend and compilation cache. The exceptions
@@ -245,10 +254,10 @@ temporary copies of each app at a bundle of the working tree; the checked-in
 files are never rewritten. A release's examples zip differs from `examples/`
 only in the platform URL.
 
-Every development app stage resolves the platform over localhost. `scripts/bundle.sh`
-bundles the platform API and native inputs into a scratch directory,
-`scripts/local_bundles.py` serves that directory over HTTP, and each app is
-copied to a scratch directory with its header pointed at the served bundle.
+For a bundled development check, the test driver packages the platform API
+and native inputs in a scratch directory. `scripts/local_bundles.py` serves
+that directory over localhost. The driver copies each app to scratch and
+points its header at the served bundle.
 Examples are checked and built in the same dependency shape they ship in.
 No tracked file is rewritten, including when a run is interrupted.
 
@@ -410,8 +419,8 @@ structured.
 
 === API documentation
 
-`scripts/build_docs.py` generates the complete API reference from the module
-documentation in `platform/`. Public values, pure methods, and effects are
+`blueprint run build-api-docs` generates the complete API reference from
+the module documentation in `platform/`. Public values, pure methods, and effects are
 documented in one site. Nothing generated is committed: the release workflow
 publishes the current release's reference to Pages under `api/` and attaches a
 copy to the release. `roc docs` attaches a nominal
@@ -429,15 +438,16 @@ Build and validate the reference locally:
 
 [source,bash]
 ----
-scripts/build_docs.py --check              # temp dir, touches nothing
-scripts/build_docs.py --version VERSION    # writes .docs-api/VERSION
+blueprint run build-api-docs -- --check              # preview in a temporary directory
+blueprint run build-api-docs -- --version VERSION    # writes .docs-api/VERSION
 ----
 
-`--check` fails on a module missing a page, a broken relative link, missing
-representative pure methods, an effect whose documentation does not state its
-phases, or prose that would render as something else. The versioned form
-validates the same way. The release workflow runs it on every pull request
-and release, and places the result under `api/` beside the manual.
+Both forms check that module pages and representative methods are present,
+relative links resolve, effect documentation states its phases, prose renders
+as intended, and private adapter entries stay hidden. Add `--roc COMPILER`
+to select the compiler or `--docs-root DIR` to choose where to write versioned
+output. The release workflow builds the validated reference on pull requests
+and releases and places it under `api/` beside the manual.
 
 [#contributing-manual]
 === This manual
@@ -493,14 +503,14 @@ which sets a few rules:
 * Use `[source,roc]` blocks for Roc. Include code from `docs/tutorial/` with
   `+include::tutorial/<file>.roc[tag=<name>,indent=0]+`, where the tagged
   region ends on code rather than a blank line;
-  `scripts/check_tutorial.py` compiles, tests and runs those files.
+  `blueprint run check-tutorial` compiles, tests and runs those files.
 * Raster images must be non-interlaced 8-bit RGB or RGBA PNGs. Write diagrams
   as `[mermaid]` blocks; the renderer produces website SVGs and vector PDF
   figures during the ordinary build. No separate diagram preparation is needed.
-* Run `scripts/prepare_docs_images.py --update` after changing a gallery
-  recording. It makes PNG stills from `docs/gallery/` for the manual,
-  which links to the original recordings. Updating needs Pillow with WebP
-  support; checking the stills in CI needs only Python.
+* Run `blueprint run check-docs-images -- --update` after changing a gallery
+  recording. It uses ImageMagick with WebP support to make PNG stills from
+  `docs/gallery/`. Run `blueprint run check-docs-images` to verify the stills
+  and their recorded digests with `sha256sum` and Perl.
 
 == Pull request checklist
 

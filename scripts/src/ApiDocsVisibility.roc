@@ -1,0 +1,127 @@
+import ApiDocsHtml
+
+## Check private names in the HTML emitted by `roc docs`.
+##
+## The API docs validator supplies the App page and all of the platform's
+## pages, including its index.
+## It returns the existing diagnostics in their reporting order.
+##
+## Run the fixture tests from the repository root.
+##
+##     roc-stable test scripts/src/ApiDocsVisibility.roc
+ApiDocsVisibility := [].{
+
+	## The compiler requires these definitions, but they are private to RocRay.
+	private_entries : List(Str)
+	private_entries = [
+		"Assets.Store.for_host",
+		"Draw.Frame.from_host",
+		"Draw.Font.from_host!",
+		"Draw.Font.for_host",
+		"Draw.RenderTexture.for_host",
+		"Keys.exit_key_code",
+		"Mouse.cursor_code",
+		"Mouse.cursor_mode_code",
+		"Sqlite.Row.integer",
+	]
+
+	check : { app_page : Str, platform_pages : List(Str) } -> List(Str)
+	check = |{ app_page, platform_pages }| {
+		app_blocks = ApiDocsHtml.entries(app_page).map(|entry| entry.body).concat(ApiDocsHtml.module_docs(app_page))
+		platform_html = Str.join_with(platform_pages, "")
+		boundary = internal_types
+			.keep_if(|term| app_blocks.any(|body| body.contains(term)))
+			.map(|term| "App: private boundary term leaked into docs: ${term}")
+		adapters = private_entries
+			.keep_if(|term| platform_html.contains(term))
+			.map(|term| "platform: private adapter entry leaked into docs: ${term}")
+		boundary.concat(adapters)
+	}
+}
+
+internal_types : List(Str)
+internal_types = [
+	"SubmittedRequest",
+	"RawResponse",
+	"PendingResponse",
+	"RawCaptureStatus",
+	"AppHost",
+	"AppTransport",
+	"CommandApply",
+	# The current checker reports this name twice. Preserve its diagnostic
+	# sequence during the port.
+	"AppTransport",
+]
+
+## App chrome and valid entry IDs lie outside the entry bodies.
+expect ApiDocsVisibility.check({
+	app_page: "<nav>AppHost</nav><article class=\"entry nominal\" id=\"App.RawResponse\"><p>Public prose.</p></article>",
+	platform_pages: ["<a href=\"./App/#App.Input\">Input</a>"],
+}) == []
+
+## A module header is checked even when its page has no entries.
+expect ApiDocsVisibility.check({
+	app_page: "<div class=\"module-doc\"><p>RawCaptureStatus</p></div>",
+	platform_pages: [],
+}) == ["App: private boundary term leaked into docs: RawCaptureStatus"]
+
+## A nested receiver's documentation is checked within the parent article.
+expect ApiDocsVisibility.check({
+	app_page: "<article class=\"entry nominal\" id=\"App.Input\"><article class=\"entry method\" id=\"App.Input.read\"><p>RawResponse</p></article></article>",
+	platform_pages: [],
+}) == ["App: private boundary term leaked into docs: RawResponse"]
+
+## A malformed opener inside an entry leaves its text visible to the checker.
+expect ApiDocsVisibility.check({
+	app_page: "<article class=\"entry\" id=\"App.Input\"><article class=\"entry\" data-term=\"CommandApply\">",
+	platform_pages: [],
+}) == ["App: private boundary term leaked into docs: CommandApply"]
+
+## An omitted module close and an empty entry ID do not start doc blocks.
+expect ApiDocsVisibility.check({
+	app_page: "<div class=\"module-doc\">AppHost<article class=\"entry\" id=\"\">CommandApply",
+	platform_pages: [],
+}) == []
+
+## Boundary diagnostics retain policy order and the existing repeated report.
+expect ApiDocsVisibility.check({
+	app_page: "<div class=\"module-doc\">AppTransport CommandApply AppHost PendingResponse RawCaptureStatus RawResponse SubmittedRequest</div>",
+	platform_pages: [],
+}) == [
+	"App: private boundary term leaked into docs: SubmittedRequest",
+	"App: private boundary term leaked into docs: RawResponse",
+	"App: private boundary term leaked into docs: PendingResponse",
+	"App: private boundary term leaked into docs: RawCaptureStatus",
+	"App: private boundary term leaked into docs: AppHost",
+	"App: private boundary term leaked into docs: AppTransport",
+	"App: private boundary term leaked into docs: CommandApply",
+	"App: private boundary term leaked into docs: AppTransport",
+]
+
+## Private entries include sidebar links, and follow boundary diagnostics.
+expect ApiDocsVisibility.check({
+	app_page: "<div class=\"module-doc\">SubmittedRequest</div>",
+	platform_pages: [
+		"<a href=\"Draw/#Draw.Frame.from_host\">Frame.from_host</a>",
+		"<a href=\"Assets/#Assets.Store.for_host\">Store.for_host</a>",
+		"Draw.Font.from_host! Draw.Font.for_host Draw.RenderTexture.for_host Keys.exit_key_code",
+		"Mouse.cursor_code Mouse.cursor_mode_code Sqlite.Row.integer",
+	],
+}) == [
+	"App: private boundary term leaked into docs: SubmittedRequest",
+	"platform: private adapter entry leaked into docs: Assets.Store.for_host",
+	"platform: private adapter entry leaked into docs: Draw.Frame.from_host",
+	"platform: private adapter entry leaked into docs: Draw.Font.from_host!",
+	"platform: private adapter entry leaked into docs: Draw.Font.for_host",
+	"platform: private adapter entry leaked into docs: Draw.RenderTexture.for_host",
+	"platform: private adapter entry leaked into docs: Keys.exit_key_code",
+	"platform: private adapter entry leaked into docs: Mouse.cursor_code",
+	"platform: private adapter entry leaked into docs: Mouse.cursor_mode_code",
+	"platform: private adapter entry leaked into docs: Sqlite.Row.integer",
+]
+
+## The platform scan preserves the current checker's concatenation of pages.
+expect ApiDocsVisibility.check({
+	app_page: "",
+	platform_pages: ["Sqlite.Row.", "integer"],
+}) == ["platform: private adapter entry leaked into docs: Sqlite.Row.integer"]

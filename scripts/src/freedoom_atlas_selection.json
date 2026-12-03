@@ -1,0 +1,500 @@
+{
+  "images": [
+    {
+      "name": "wall_concrete",
+      "source": "patches/aqconc02.png"
+    },
+    {
+      "name": "wall_brown",
+      "source": "patches/brown5.png"
+    },
+    {
+      "name": "wall_metal",
+      "source": "patches/aqmetl29.png"
+    },
+    {
+      "name": "wall_light",
+      "source": "patches/aqlite12.png"
+    },
+    {
+      "name": "door",
+      "source": "patches/aqdoor01.png"
+    },
+    {
+      "name": "wall_computer",
+      "source": "patches/aqcomp01.png"
+    },
+    {
+      "name": "wall_warning",
+      "source": "patches/graywarn.png"
+    },
+    {
+      "name": "door_locked",
+      "source": "patches/aqdoor02.png"
+    },
+    {
+      "name": "switch_off",
+      "source": "patches/sw1s0.png"
+    },
+    {
+      "name": "switch_on",
+      "source": "patches/sw1s1.png"
+    },
+    {
+      "name": "exit_sign",
+      "source": "patches/exit_grn.png"
+    },
+    {
+      "name": "floor",
+      "source": "flats/floor4_8.png"
+    },
+    {
+      "name": "ceiling",
+      "source": "flats/ceil3_5.png"
+    },
+    {
+      "name": "enemy_walk_0",
+      "source": "sprites/possa1.png"
+    },
+    {
+      "name": "enemy_walk_1",
+      "source": "sprites/possb1.png"
+    },
+    {
+      "name": "enemy_attack_0",
+      "source": "sprites/posse1.png"
+    },
+    {
+      "name": "enemy_attack_1",
+      "source": "sprites/possf1.png"
+    },
+    {
+      "name": "enemy_pain",
+      "source": "sprites/possg1.png"
+    },
+    {
+      "name": "enemy_die_0",
+      "source": "sprites/possh0.png"
+    },
+    {
+      "name": "enemy_die_1",
+      "source": "sprites/possi0.png"
+    },
+    {
+      "name": "enemy_die_2",
+      "source": "sprites/possj0.png"
+    },
+    {
+      "name": "enemy_die_3",
+      "source": "sprites/possk0.png"
+    },
+    {
+      "name": "enemy_die_4",
+      "source": "sprites/possl0.png"
+    },
+    {
+      "name": "pistol_0",
+      "source": "sprites/pisga0.png"
+    },
+    {
+      "name": "pistol_1",
+      "source": "sprites/pisgb0.png"
+    },
+    {
+      "name": "pistol_2",
+      "source": "sprites/pisgc0.png"
+    },
+    {
+      "name": "pistol_3",
+      "source": "sprites/pisgd0.png"
+    },
+    {
+      "name": "pistol_4",
+      "source": "sprites/pisge0.png"
+    },
+    {
+      "name": "ammo",
+      "source": "sprites/ammoa0.png"
+    },
+    {
+      "name": "health",
+      "source": "sprites/media0.png"
+    },
+    {
+      "name": "health_small",
+      "source": "sprites/stima0.png"
+    },
+    {
+      "name": "health_bonus_a",
+      "source": "sprites/bon1a0.png"
+    },
+    {
+      "name": "health_bonus_b",
+      "source": "sprites/bon1b0.png"
+    },
+    {
+      "name": "health_bonus_c",
+      "source": "sprites/bon1c0.png"
+    },
+    {
+      "name": "health_bonus_d",
+      "source": "sprites/bon1d0.png"
+    },
+    {
+      "name": "soul_a",
+      "source": "sprites/soula0.png"
+    },
+    {
+      "name": "soul_b",
+      "source": "sprites/soulb0.png"
+    },
+    {
+      "name": "soul_c",
+      "source": "sprites/soulc0.png"
+    },
+    {
+      "name": "soul_d",
+      "source": "sprites/sould0.png"
+    },
+    {
+      "name": "key_blue_a",
+      "source": "sprites/bkeya0.png"
+    },
+    {
+      "name": "key_blue_b",
+      "source": "sprites/bkeyb0.png"
+    },
+    {
+      "name": "key_red_a",
+      "source": "sprites/rkeya0.png"
+    },
+    {
+      "name": "key_red_b",
+      "source": "sprites/rkeyb0.png"
+    },
+    {
+      "name": "key_yellow_a",
+      "source": "sprites/ykeya0.png"
+    },
+    {
+      "name": "key_yellow_b",
+      "source": "sprites/ykeyb0.png"
+    },
+    {
+      "name": "hud_bar",
+      "source": "graphics/stbar.png"
+    },
+    {
+      "name": "hud_digit_0",
+      "source": "graphics/sttnum0.png"
+    },
+    {
+      "name": "hud_digit_1",
+      "source": "graphics/sttnum1.png"
+    },
+    {
+      "name": "hud_digit_2",
+      "source": "graphics/sttnum2.png"
+    },
+    {
+      "name": "hud_digit_3",
+      "source": "graphics/sttnum3.png"
+    },
+    {
+      "name": "hud_digit_4",
+      "source": "graphics/sttnum4.png"
+    },
+    {
+      "name": "hud_digit_5",
+      "source": "graphics/sttnum5.png"
+    },
+    {
+      "name": "hud_digit_6",
+      "source": "graphics/sttnum6.png"
+    },
+    {
+      "name": "hud_digit_7",
+      "source": "graphics/sttnum7.png"
+    },
+    {
+      "name": "hud_digit_8",
+      "source": "graphics/sttnum8.png"
+    },
+    {
+      "name": "hud_digit_9",
+      "source": "graphics/sttnum9.png"
+    },
+    {
+      "name": "enemy_walk_a_1",
+      "source": "sprites/possa1.png"
+    },
+    {
+      "name": "enemy_walk_a_2",
+      "source": "sprites/possa2.png"
+    },
+    {
+      "name": "enemy_walk_a_3",
+      "source": "sprites/possa3.png"
+    },
+    {
+      "name": "enemy_walk_a_4",
+      "source": "sprites/possa4.png"
+    },
+    {
+      "name": "enemy_walk_a_5",
+      "source": "sprites/possa5.png"
+    },
+    {
+      "name": "enemy_walk_a_6",
+      "source": "sprites/possa6.png"
+    },
+    {
+      "name": "enemy_walk_a_7",
+      "source": "sprites/possa7.png"
+    },
+    {
+      "name": "enemy_walk_a_8",
+      "source": "sprites/possa8.png"
+    },
+    {
+      "name": "enemy_walk_b_1",
+      "source": "sprites/possb1.png"
+    },
+    {
+      "name": "enemy_walk_b_2",
+      "source": "sprites/possb2.png"
+    },
+    {
+      "name": "enemy_walk_b_3",
+      "source": "sprites/possb3.png"
+    },
+    {
+      "name": "enemy_walk_b_4",
+      "source": "sprites/possb4.png"
+    },
+    {
+      "name": "enemy_walk_b_5",
+      "source": "sprites/possb5.png"
+    },
+    {
+      "name": "enemy_walk_b_6",
+      "source": "sprites/possb6.png"
+    },
+    {
+      "name": "enemy_walk_b_7",
+      "source": "sprites/possb7.png"
+    },
+    {
+      "name": "enemy_walk_b_8",
+      "source": "sprites/possb8.png"
+    },
+    {
+      "name": "enemy_walk_c_1",
+      "source": "sprites/possc1.png"
+    },
+    {
+      "name": "enemy_walk_c_2",
+      "source": "sprites/possc2.png"
+    },
+    {
+      "name": "enemy_walk_c_3",
+      "source": "sprites/possc3.png"
+    },
+    {
+      "name": "enemy_walk_c_4",
+      "source": "sprites/possc4.png"
+    },
+    {
+      "name": "enemy_walk_c_5",
+      "source": "sprites/possc5.png"
+    },
+    {
+      "name": "enemy_walk_c_6",
+      "source": "sprites/possc6.png"
+    },
+    {
+      "name": "enemy_walk_c_7",
+      "source": "sprites/possc7.png"
+    },
+    {
+      "name": "enemy_walk_c_8",
+      "source": "sprites/possc8.png"
+    },
+    {
+      "name": "enemy_walk_d_1",
+      "source": "sprites/possd1.png"
+    },
+    {
+      "name": "enemy_walk_d_2",
+      "source": "sprites/possd2.png"
+    },
+    {
+      "name": "enemy_walk_d_3",
+      "source": "sprites/possd3.png"
+    },
+    {
+      "name": "enemy_walk_d_4",
+      "source": "sprites/possd4.png"
+    },
+    {
+      "name": "enemy_walk_d_5",
+      "source": "sprites/possd5.png"
+    },
+    {
+      "name": "enemy_walk_d_6",
+      "source": "sprites/possd6.png"
+    },
+    {
+      "name": "enemy_walk_d_7",
+      "source": "sprites/possd7.png"
+    },
+    {
+      "name": "enemy_walk_d_8",
+      "source": "sprites/possd8.png"
+    },
+    {
+      "name": "enemy_attack_e_1",
+      "source": "sprites/posse1.png"
+    },
+    {
+      "name": "enemy_attack_e_2",
+      "source": "sprites/posse2.png"
+    },
+    {
+      "name": "enemy_attack_e_3",
+      "source": "sprites/posse3.png"
+    },
+    {
+      "name": "enemy_attack_e_4",
+      "source": "sprites/posse4.png"
+    },
+    {
+      "name": "enemy_attack_e_5",
+      "source": "sprites/posse5.png"
+    },
+    {
+      "name": "enemy_attack_e_6",
+      "source": "sprites/posse6.png"
+    },
+    {
+      "name": "enemy_attack_e_7",
+      "source": "sprites/posse7.png"
+    },
+    {
+      "name": "enemy_attack_e_8",
+      "source": "sprites/posse8.png"
+    },
+    {
+      "name": "enemy_attack_f_1",
+      "source": "sprites/possf1.png"
+    },
+    {
+      "name": "enemy_attack_f_2",
+      "source": "sprites/possf2.png"
+    },
+    {
+      "name": "enemy_attack_f_3",
+      "source": "sprites/possf3.png"
+    },
+    {
+      "name": "enemy_attack_f_4",
+      "source": "sprites/possf4.png"
+    },
+    {
+      "name": "enemy_attack_f_5",
+      "source": "sprites/possf5.png"
+    },
+    {
+      "name": "enemy_attack_f_6",
+      "source": "sprites/possf6.png"
+    },
+    {
+      "name": "enemy_attack_f_7",
+      "source": "sprites/possf7.png"
+    },
+    {
+      "name": "enemy_attack_f_8",
+      "source": "sprites/possf8.png"
+    },
+    {
+      "name": "enemy_pain_1",
+      "source": "sprites/possg1.png"
+    },
+    {
+      "name": "enemy_pain_2",
+      "source": "sprites/possg2.png"
+    },
+    {
+      "name": "enemy_pain_3",
+      "source": "sprites/possg3.png"
+    },
+    {
+      "name": "enemy_pain_4",
+      "source": "sprites/possg4.png"
+    },
+    {
+      "name": "enemy_pain_5",
+      "source": "sprites/possg5.png"
+    },
+    {
+      "name": "enemy_pain_6",
+      "source": "sprites/possg6.png"
+    },
+    {
+      "name": "enemy_pain_7",
+      "source": "sprites/possg7.png"
+    },
+    {
+      "name": "enemy_pain_8",
+      "source": "sprites/possg8.png"
+    }
+  ],
+  "audio": [
+    {
+      "name": "pistol.wav",
+      "source": "sounds/dspistol.wav"
+    },
+    {
+      "name": "enemy_alert.wav",
+      "source": "sounds/dsposit1.wav"
+    },
+    {
+      "name": "enemy_pain.wav",
+      "source": "sounds/dspopain.wav"
+    },
+    {
+      "name": "enemy_die.wav",
+      "source": "sounds/dspodth1.wav"
+    },
+    {
+      "name": "door_move.wav",
+      "source": "sounds/dsstnmov.wav"
+    },
+    {
+      "name": "switch_on.wav",
+      "source": "sounds/dsswtchn.wav"
+    },
+    {
+      "name": "switch_off.wav",
+      "source": "sounds/dsswtchx.wav"
+    },
+    {
+      "name": "pickup.wav",
+      "source": "sounds/dsitemup.wav"
+    }
+  ],
+  "notices": [
+    {
+      "source": "COPYING.adoc",
+      "name": "license/COPYING.adoc"
+    },
+    {
+      "source": "CREDITS",
+      "name": "attribution/CREDITS"
+    },
+    {
+      "source": "CREDITS-MUSIC",
+      "name": "attribution/CREDITS-MUSIC"
+    }
+  ]
+}

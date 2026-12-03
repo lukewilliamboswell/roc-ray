@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 
 /// Records the compiler a host build was made for, which the Observatory
 /// reports. The platform names no compiler, so a release build passes the
@@ -38,10 +37,10 @@ pub fn build(b: *std.Build) void {
         "roc-compiler",
         "The Roc nightly tag this host is built for, recorded in Observatory metadata",
     ) orelse "unavailable";
-    const prepare_macos_interfaces = if (configured_macos_interfaces_path == null) b.addSystemCommand(&.{
-        "python3",
-        "scripts/prepare_dependencies.py",
-    }) else null;
+    const prepare_macos_interfaces = if (configured_macos_interfaces_path == null)
+        b.addSystemCommand(&.{ "roc-stable", "scripts/prepare_dependencies.roc" })
+    else
+        null;
     if (prepare_macos_interfaces) |prepare| prepare.setCwd(b.path("."));
     const run_roc_tests = b.option(
         bool,
@@ -74,14 +73,7 @@ pub fn build(b: *std.Build) void {
     // the lock on every run, downloads only on a cache miss, and fails -- it
     // never rebuilds -- when an input is missing, stale, or not the locked
     // bytes. See dependencies/link-inputs/README.md.
-    const install_link_inputs = b.addSystemCommand(&.{
-        "python3",
-        "scripts/link_inputs.py",
-        "install",
-        "--destination",
-        "platform",
-        "--targets-only",
-    });
+    const install_link_inputs = b.addSystemCommand(&.{ "roc-stable", "scripts/install_link_inputs.roc", "install-checkout" });
     install_link_inputs.setCwd(b.path("."));
     install_link_inputs.has_side_effects = true;
     const link_inputs_step = b.step("link-inputs-install", "Install the locked linker inputs into platform/targets");
@@ -158,19 +150,12 @@ pub fn build(b: *std.Build) void {
     app_transport_privacy_tests.setCwd(b.path("."));
     test_step.dependOn(&app_transport_privacy_tests.step);
 
-    const asset_manifest_tests = b.addSystemCommand(&.{
+    const compiler_setup_tests = b.addSystemCommand(&.{
         "python3",
-        "scripts/test_asset_manifest.py",
+        "scripts/test_setup_roc_toolchain.py",
     });
-    asset_manifest_tests.setCwd(b.path("."));
-    test_step.dependOn(&asset_manifest_tests.step);
-
-    const release_helper_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_release_helpers.py",
-    });
-    release_helper_tests.setCwd(b.path("."));
-    test_step.dependOn(&release_helper_tests.step);
+    compiler_setup_tests.setCwd(b.path("."));
+    test_step.dependOn(&compiler_setup_tests.step);
 
     const compiler_option_tests = b.addSystemCommand(&.{ "python3", "scripts/test_roc_options.py" });
     compiler_option_tests.setCwd(b.path("."));
@@ -181,34 +166,19 @@ pub fn build(b: *std.Build) void {
         "-m",
         "unittest",
         "scripts/test_dependency_artifacts.py",
-        "scripts/test_macos_archive_audit.py",
-        "scripts/test_macos_interfaces.py",
-        "scripts/test_prepare_dependencies.py",
         "scripts/test_link_inputs.py",
     });
     dependency_input_tests.setCwd(b.path("."));
     test_step.dependOn(&dependency_input_tests.step);
 
-    const observatory_analysis_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_analyze_observatory.py",
-    });
-    observatory_analysis_tests.setCwd(b.path("."));
-    test_step.dependOn(&observatory_analysis_tests.step);
-
-    const observatory_benchmark_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_benchmark_observatory.py",
-    });
-    observatory_benchmark_tests.setCwd(b.path("."));
-    test_step.dependOn(&observatory_benchmark_tests.step);
-
     // Timing is deliberately an opt-in report, never a universal CI gate.
     // The build dependency supplies a ReleaseFast native host; the script
-    // builds its deterministic Roc fixture once and randomizes the four modes.
+    // builds its deterministic Roc fixture once and randomizes the five modes.
     const observatory_benchmark = b.addSystemCommand(&.{
-        "python3",
-        "scripts/benchmark_observatory.py",
+        "blueprint",
+        "run",
+        "benchmark-observatory",
+        "--",
         "--skip-platform-build",
         "--json-out",
         "zig-out/observatory-benchmark.json",
@@ -238,6 +208,15 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&effect_scope_audit_tests.step);
 
     const native_roc_target = detectNativeRocTarget(native_target.result);
+
+    if (native_roc_target != null or run_roc_tests) {
+        const prepare_dependencies_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_prepare_dependencies.py",
+        });
+        prepare_dependencies_tests.setCwd(b.path("."));
+        test_step.dependOn(&prepare_dependencies_tests.step);
+    }
 
     if (native_roc_target) |roc_target| {
         const fault_injection_step = b.step(
@@ -451,10 +430,61 @@ pub fn build(b: *std.Build) void {
     }
 
     if (run_roc_tests) {
-        // Run Roc tests (check, fmt, test, build)
+        const macos_archive_audit_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/src/MacosArchiveAudit.roc",
+        });
+        macos_archive_audit_tests.setCwd(b.path("."));
+        test_step.dependOn(&macos_archive_audit_tests.step);
+
+        const observatory_analysis_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_analyze_observatory.py",
+        });
+        observatory_analysis_tests.setCwd(b.path("."));
+        test_step.dependOn(&observatory_analysis_tests.step);
+
+        const observatory_benchmark_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/benchmark_observatory.roc",
+        });
+        observatory_benchmark_tests.setCwd(b.path("."));
+        test_step.dependOn(&observatory_benchmark_tests.step);
+
+        const release_helper_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_release_helpers.py",
+        });
+        release_helper_tests.setCwd(b.path("."));
+        test_step.dependOn(&release_helper_tests.step);
+
+        const release_lookup_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/src/ReleaseLookup.roc",
+        });
+        release_lookup_tests.setCwd(b.path("."));
+        test_step.dependOn(&release_lookup_tests.step);
+
+        const macos_interface_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-macos-interfaces" });
+        macos_interface_tests.setCwd(b.path("."));
+        test_step.dependOn(&macos_interface_tests.step);
+
+        const link_input_composer_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-link-input-composer" });
+        link_input_composer_tests.setCwd(b.path("."));
+        test_step.dependOn(&link_input_composer_tests.step);
+
+        const asset_manifest_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-asset-manifest" });
+        asset_manifest_tests.setCwd(b.path("."));
+        test_step.dependOn(&asset_manifest_tests.step);
+
+        // Run the shared Roc example and integration suite against the built hosts.
         const roc_tests = b.addSystemCommand(&.{
             "python3",
             "scripts/all_tests.py",
+            "--roc-driver",
             "--skip-platform-build",
         });
         roc_tests.setCwd(b.path(".")); // Run from project root

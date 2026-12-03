@@ -1,7 +1,7 @@
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 # The snippets in the manual's "Roc for RocRay" chapter, gathered into one app
-# so that scripts/check_tutorial.py compiles and tests them.
+# so that `blueprint run check-tutorial` compiles and tests them.
 #
 # Each snippet's end marker sits on the line straight after its last line, and
 # is followed by the `expect` that tests it. The manual's renderer requires a

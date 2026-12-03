@@ -4,15 +4,20 @@ on:
   pull_request:
     paths:
       - dependencies/macos-interfaces/**
-      - scripts/audit_macos_archives.py
-      - scripts/build_macos_interfaces.py
-      - scripts/build_macos_stubs.py
-      - scripts/dependency_archive.py
       - scripts/dependency_artifacts.py
-      - scripts/release_macos_interfaces.py
       - scripts/test_dependency_artifacts.py
-      - scripts/test_macos_archive_audit.py
       - scripts/test_macos_interfaces.py
+      - scripts/audit_macos_archives.roc
+      - scripts/build_macos_interfaces.roc
+      - scripts/release_macos_interfaces.roc
+      - scripts/verify_dependency_archive.roc
+      - scripts/src/ArchivePath.roc
+      - scripts/src/Dependency*.roc
+      - scripts/src/Macos*.roc
+      - scripts/src/ReleaseFile.roc
+      - scripts/src/Run.roc
+      - Blueprint.roc
+      - Blueprint.lock
       - .github/workflows/macos-interface-dependencies.yml
   workflow_dispatch:
     inputs:
@@ -49,6 +54,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      candidate-sha256: ${{ steps.candidate.outputs.sha256 }}
+      candidate-size: ${{ steps.candidate.outputs.size }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -56,17 +64,30 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: 0.17.1
-      - name: Test catalog, archive, audit, and admission contracts
-        run: python3 -m unittest scripts/test_dependency_artifacts.py scripts/test_macos_archive_audit.py scripts/test_macos_interfaces.py
-      - name: Generate the release candidate twice
+      - name: Test dependency archive admission
+        run: python3 -m unittest scripts/test_dependency_artifacts.py
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - name: Test the macOS interface generator and audit
         run: |
-          python3 scripts/build_macos_interfaces.py --output "$RUNNER_TEMP/first"
-          python3 scripts/build_macos_interfaces.py --output "$RUNNER_TEMP/second"
-          cmp "$RUNNER_TEMP/first/macos-interfaces-macos-sysroot.tar" "$RUNNER_TEMP/second/macos-interfaces-macos-sysroot.tar"
+          blueprint run test-macos-interfaces
+          blueprint run test-macos-archive-audit
+      - id: candidate
+        name: Generate the release candidate twice
+        run: |
+          blueprint run build-macos-interfaces -- --output "$RUNNER_TEMP/first"
+          blueprint run build-macos-interfaces -- --output "$RUNNER_TEMP/second"
+          candidate="$RUNNER_TEMP/first/macos-interfaces-macos-sysroot.tar"
+          test -f "$candidate"
+          test ! -L "$candidate"
+          cmp "$candidate" "$RUNNER_TEMP/second/macos-interfaces-macos-sysroot.tar"
+          digest="$(sha256sum < "$candidate")"
+          size="$(wc -c < "$candidate" | tr -d '[:space:]')"
+          printf 'sha256=%s\nsize=%s\n' "${digest%% *}" "$size" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: macos-interfaces-macos-sysroot
-          path: ${{ runner.temp }}/first/*.tar
+          path: ${{ runner.temp }}/first/macos-interfaces-macos-sysroot.tar
+          if-no-files-found: error
           retention-days: 30
 
   validate:
@@ -91,9 +112,14 @@ jobs:
         with:
           nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
       - name: Extract the exact producer candidate
+        env:
+          CANDIDATE_SHA256: ${{ needs.produce.outputs.candidate-sha256 }}
+          CANDIDATE_SIZE: ${{ needs.produce.outputs.candidate-size }}
         run: |
-          python3 -c 'from pathlib import Path; from scripts.dependency_artifacts import unpack_verified; unpack_verified(next(Path("${{ runner.temp }}/candidate").glob("*.tar")), {"name":"macos-interfaces","target":"macos-sysroot"}, Path("${{ runner.temp }}/unpacked"))'
-          printf 'ROC_RAY_MACOS_INTERFACES_DIR=%s\n' "${{ runner.temp }}/unpacked/targets/macos-sysroot" >> "$GITHUB_ENV"
+          blueprint run verify-dependency-archive -- --macos-interface-candidate \
+            "$CANDIDATE_SHA256" "$CANDIDATE_SIZE" "$RUNNER_TEMP/candidate/macos-interfaces-macos-sysroot.tar" \
+            --output "$RUNNER_TEMP/unpacked"
+          printf 'ROC_RAY_MACOS_INTERFACES_DIR=%s\n' "$RUNNER_TEMP/unpacked/targets/macos-sysroot" >> "$GITHUB_ENV"
       - name: Build every native host against the candidate
         run: zig build -Doptimize=ReleaseFast -Dmacos-interfaces-path="$ROC_RAY_MACOS_INTERFACES_DIR" -Droc-tests=false
       - name: Verify native archive symbol closure
@@ -103,7 +129,7 @@ jobs:
             X64) archive_dir=platform/targets/x64mac ;;
             *) echo "unsupported runner architecture: ${{ runner.arch }}" >&2; exit 1 ;;
           esac
-          python3 scripts/audit_macos_archives.py \
+          blueprint run audit-macos-archives -- \
             --llvm-nm "$(xcrun --find llvm-nm)" \
             --verify-closure \
             --output "$RUNNER_TEMP/macos-archive-closure.json" \
@@ -113,7 +139,7 @@ jobs:
             "$archive_dir/libvpx.a" \
             "$archive_dir/libsqlite3.a"
       - name: Final-link and run the RocRay headless suite
-        run: python3 scripts/all_tests.py --skip-platform-build --skip-windowed
+        run: blueprint run test-driver-roc -- --skip-platform-build --skip-windowed --platform-mode=bundle
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'lukewilliamboswell/roc-ray'
@@ -132,11 +158,19 @@ jobs:
         with:
           name: macos-interfaces-macos-sysroot
           path: ${{ runner.temp }}/release
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - name: Verify the tested producer bytes before attestation
+        env:
+          CANDIDATE_SHA256: ${{ needs.produce.outputs.candidate-sha256 }}
+          CANDIDATE_SIZE: ${{ needs.produce.outputs.candidate-size }}
+        run: >-
+          blueprint run verify-dependency-archive -- --macos-interface-candidate
+          "$CANDIDATE_SHA256" "$CANDIDATE_SIZE" "$RUNNER_TEMP/release/macos-interfaces-macos-sysroot.tar"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
-          subject-path: ${{ runner.temp }}/release/*.tar
+          subject-path: ${{ runner.temp }}/release/macos-interfaces-macos-sysroot.tar
       - name: Publish exact tested bytes
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: python3 scripts/release_macos_interfaces.py --directory "$RUNNER_TEMP/release" --tag "$RELEASE_TAG"
+        run: blueprint run release-macos-interfaces -- --publish "$RUNNER_TEMP/release" "$RELEASE_TAG"

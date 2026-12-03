@@ -49,6 +49,7 @@ jobs:
   # all_tests.py checks no built example leaves one for the dynamic linker.
   graphical-smoke:
     name: Graphical smoke tests (${{ matrix.os }})
+    needs: resolve
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -72,6 +73,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The host build uses the pinned script compiler for its installers.
+      - name: Install the script compiler for host builds
+        uses: ./.github/actions/setup-toolchain
+        with:
+          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
+          zig: "false"
 
       - name: Install Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -140,9 +148,9 @@ jobs:
         run: |
           zig build
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a python3 scripts/check_msaa_capture.py
+            xvfb-run -a blueprint run check-msaa-capture-roc
           else
-            python3 scripts/check_msaa_capture.py
+            python3 scripts/check_msaa_capture.py --roc-verifier
           fi
 
       - name: Install Wayland capture dependencies
@@ -161,35 +169,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ROC_RAY_REQUIRE_MULTISAMPLING: "1"
         run: |
-          xvfb-run -a bash -euo pipefail <<'BASH'
-          export XDG_RUNTIME_DIR
-          XDG_RUNTIME_DIR="$(mktemp -d)"
-          export WAYLAND_DISPLAY=roc-ray-msaa
-          weston --backend=x11-backend.so --renderer=pixman --shell=kiosk-shell.so \
-            --no-config --socket="$WAYLAND_DISPLAY" --idle-time=0 \
-            --log="$XDG_RUNTIME_DIR/weston.log" &
-          weston_pid=$!
-          cleanup() {
-            local status=$?
-            kill "$weston_pid" 2>/dev/null || true
-            wait "$weston_pid" 2>/dev/null || true
-            if (( status != 0 )) && [[ -f "$XDG_RUNTIME_DIR/weston.log" ]]; then
-              cat "$XDG_RUNTIME_DIR/weston.log"
-            fi
-            rm -rf "$XDG_RUNTIME_DIR"
-          }
-          trap cleanup EXIT
-          for ((attempt = 0; attempt < 100; attempt++)); do
-            [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
-            kill -0 "$weston_pid" 2>/dev/null || break
-            sleep 0.1
-          done
-          if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
-            echo "Weston did not start a Wayland socket." >&2
-            exit 1
-          fi
-          env -u DISPLAY /usr/bin/python3 scripts/check_msaa_capture.py --platform wayland
-          BASH
+          xvfb-run -a bash -euo pipefail scripts/check_wayland_msaa_capture.sh
 
   build-and-test:
     name: Build and Test (${{ matrix.os }})
@@ -284,17 +264,16 @@ jobs:
         shell: bash
         run: blueprint run check-examples-as-written
 
-      # all_tests.py bundles the complete platform and serves
-      # it on a loopback port, and builds copies of the examples that point at
-      # the served URLs. It used to take three steps here to bundle, serve on a
-      # fixed port 8000, and rewrite the checked-in example headers in place.
-      # --platform-mode=bundle makes bundling mandatory, so a host that cannot
-      # bundle fails loudly instead of quietly falling back to building the
-      # examples against the platform sources.
+      # Serve the complete platform over loopback and check staged copies of
+      # the examples. Bundle mode requires the package to build successfully.
       - name: Run Roc check/fmt/test
         # Skip on Windows - roc executable PATH issues and MSVC requirements
         if: runner.os != 'Windows'
-        run: scripts/all_tests.py --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+        run: blueprint run test-driver-roc -- --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        uses: ./.github/actions/setup-windows-sqlite
 
       # Headless mode exists so every platform can build and run its examples
       # without a display, so run it on every platform. Linking is also what
@@ -306,19 +285,36 @@ jobs:
       # six-hour job limit.
       - name: Build and run examples headlessly
         timeout-minutes: 20
-        run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
+        run: |
+          args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
+          else
+            blueprint run test-driver-roc -- "${args[@]}"
+          fi
 
       # The first-game tutorial's apps are the manual's longest code; every
       # step must check, pass its tests, build, and run as printed.
       - name: Check the tutorial's apps
         timeout-minutes: 10
-        run: python3 scripts/check_tutorial.py
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            roc-stable scripts/check_tutorial.roc
+          else
+            blueprint run check-tutorial
+          fi
 
       # Exercise the contributor helper and Roc's default dev run path.
       - name: Link and run a default-mode native example
         if: runner.os == 'macOS' || runner.os == 'Windows'
         timeout-minutes: 10
-        run: scripts/run-example.py --skip-platform-build examples/hello_world -- --host-headless-frames=3
+        run: |
+          args=(--skip-platform-build examples/hello_world -- --host-headless-frames=3)
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            blueprint run run-example -- "${args[@]}"
+          else
+            scripts/run-example.py "${args[@]}"
+          fi
 
       # This exercises LLVM's optimized Windows ABI/linker path, independently
       # of the dev backend used by the routine example suite.
@@ -327,7 +323,7 @@ jobs:
         timeout-minutes: 10
         env:
           ROC_BUILD_OPT: speed
-        run: scripts/all_tests.py --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
+        run: python3 scripts/all_tests.py --roc-driver --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
 
       # The headless run above never calls raylib, so window, GL, texture,
       # font, audio and capture code would otherwise never execute on any
@@ -407,12 +403,12 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: |
           set -euo pipefail
-          SWEEP=(scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test
-                 --platform-mode=bundle --skip-runtime --windowed)
+          args=(--skip-platform-build --runtime-only --skip-bundle-test
+                --platform-mode=bundle --skip-runtime --windowed)
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a "${SWEEP[@]}"
+            xvfb-run -a blueprint run test-driver-roc -- "${args[@]}"
           else
-            "${SWEEP[@]}"
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
           fi
 
   # The repository checks that run once on one machine (compiler pins,
@@ -447,6 +443,7 @@ jobs:
 
       - run: blueprint run compiler-version
       - run: blueprint run check
+      - run: blueprint run test-asset-manifest
       - name: Check the generated ABI
         env:
           GH_TOKEN: ${{ github.token }}

@@ -91,7 +91,7 @@ init! = App.init_for_args(
 			size: if (evidence) { width: 320, height: 200 } else { width: 1280, height: 720 },
 			frame_pacing: if (evidence) Uncapped else VSync,
 			visibility: if (!(evidence)) Visible else Hidden,
-			output_dir: "examples/roc-doom-e1m1/evidence",
+			output_dir: "evidence",
 			cursor_mode: cursor_mode,
 			permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
 		}

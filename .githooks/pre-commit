@@ -1,17 +1,13 @@
 #!/bin/bash
 # Pre-commit hook for roc-ray
 #
-# Install with:
-#   ln -sf ../../ci/pre-commit .git/hooks/pre-commit
-#
-# Or copy:
-#   cp ci/pre-commit .git/hooks/pre-commit
+# Install with: git config core.hooksPath .githooks
 
 set -e
 
 echo "Running pre-commit checks..."
 
 # Run all tests
-scripts/all_tests.py
+python3 scripts/all_tests.py --roc-driver
 
 echo "Pre-commit checks passed!"

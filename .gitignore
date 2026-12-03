@@ -86,7 +86,7 @@ zig-pkg/
 zig-cache/
 zig-out/
 
-# Digest-locked macOS interfaces materialized by scripts/prepare_dependencies.py.
+# Digest-locked macOS interfaces materialized by scripts/prepare_dependencies.roc.
 /platform/targets/macos-sysroot/
 build
 app

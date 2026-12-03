@@ -81,7 +81,6 @@ TODO replace me with a Roc script when basic-cli is implemented
 """
 
 import argparse
-import io
 import json
 import os
 import platform
@@ -91,13 +90,16 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import tarfile
 import time
+from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import local_bundles  # noqa: E402  (needs the sys.path entry above)
+import check_integration_probes  # noqa: E402
 from roc_options import PLATFORM_ROOTS, compiler_args
 import test_http_client  # noqa: E402  (needs the sys.path entry above)
 
@@ -432,7 +434,11 @@ def _check_windowed_case(
         for warning in failed_warnings
     ):
         problems.append("output contains a raylib WARNING ... failed line")
-    if reject_framebuffer_warnings and any(line.startswith("WARNING: FBO:") for line in output.splitlines()):
+    if reject_framebuffer_warnings and any(
+        line.startswith("WARNING: FBO:")
+        for stream in (result.stdout, result.stderr)
+        for line in (stream or "").splitlines()
+    ):
         problems.append("output contains a raylib framebuffer warning")
     for needle in case.get("contains", []):
         if needle not in output:
@@ -635,6 +641,8 @@ def run_msaa_capture_probe(
     verbose: bool,
     dll_dir: Path | None,
     *,
+    roc_verifier: bool = False,
+    tooling_env: dict[str, str] | None = None,
     reject_framebuffer_warnings: bool = False,
 ) -> list[str]:
     """Check zero frames, a full screenshot, a Half recording, and the sample count."""
@@ -644,6 +652,22 @@ def run_msaa_capture_probe(
     print("\nRunning MSAA capture probe...")
     entry = root / "tests" / "msaa_capture" / "main.roc"
     staged = local_bundles.stage_app(entry, packages, packages.scratch_dir / "msaa_capture")
+    if roc_verifier:
+        source = root / "scripts" / "inspect_msaa_capture.roc"
+        suffix = ".exe" if IS_WINDOWS else ""
+        worker = packages.scratch_dir / f"inspect_msaa_capture{suffix}"
+        if not _build_roc_worker(source, worker, verbose, tooling_env if tooling_env is not None else dict(os.environ)):
+            return ["build Roc MSAA worker"]
+        if dll_dir is not None:
+            _install_runtime_dlls(dll_dir, {staged.parent})
+        opt = ROC_BUILD_ARGS[0].removeprefix("--opt=")
+        trace = "verbose" if verbose else "quiet"
+        command = [str(worker), "run", str(staged), opt, str(COMMAND_TIMEOUT_SECONDS), trace]
+        if reject_framebuffer_warnings:
+            command.append("--reject-framebuffer-warnings")
+        result = local_bundles.run_staged_worker(command)
+        return [f"Roc MSAA probe exited with code {result.returncode}"] if result.returncode else []
+
     if not run_cmd(
         ["roc", "build", *ROC_BUILD_ARGS, staged.name, *LIMITS],
         "build MSAA capture probe",
@@ -668,8 +692,13 @@ def run_msaa_capture_probe(
     if failures:
         return [f"MSAA capture probe: {failure}" for failure in failures]
 
+    return verify_msaa_capture_outputs(staged.parent, capture)
+
+
+def verify_msaa_capture_outputs(directory: Path, capture: Path) -> list[str]:
+    """Check the stopped probe's images and sample-count fact."""
     try:
-        images = staged.parent / "captures"
+        images = directory / "captures"
         if (images / "empty.gif").exists():
             return ["MSAA zero-frame recording created an empty.gif"]
         full_size = _png_dimensions(images / "screenshot.png")
@@ -1704,24 +1733,21 @@ def run_model_allocation_check(
     return [] if ok else ["model allocation check"]
 
 
-def _read_tar_zst(bundle_path: Path) -> tarfile.TarFile:
-    """Read a .tar.zst Roc bundle into a TarFile for content assertions."""
-    zstd = shutil.which("zstd")
-    if zstd is None:
-        raise RuntimeError("zstd executable not found; cannot inspect bundle contents")
-
-    zstd_proc = subprocess.run(
-        [zstd, "-dc", str(bundle_path)],
-        capture_output=True,
-    )
-    if zstd_proc.returncode != 0:
-        stderr = zstd_proc.stderr.decode(errors="replace")
-        raise RuntimeError(f"failed to decompress {bundle_path.name}: {stderr}")
-
-    return tarfile.open(fileobj=io.BytesIO(zstd_proc.stdout), mode="r:")
+def _run_wayland_worker(root: Path, *args: str, worker: Path | None = None) -> bool:
+    prefix = [str(worker)] if worker else ["roc-stable", str(root / "scripts" / "check_wayland_bundle.roc"), "--"]
+    try:
+        return local_bundles.run_staged_worker([*prefix, *args], cwd=root).returncode == 0
+    except OSError as err:
+        print(f"  Wayland bundle worker FAILED: {err}")
+        return False
 
 
-def run_wayland_bundle_test(root: Path, example: Path, verbose: bool) -> list[str]:
+def run_wayland_bundle_test(
+    root: Path, example: Path, verbose: bool, *,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: local_bundles.AppStager | None = None,
+    tooling_env: dict[str, str] | None = None,
+) -> list[str]:
     """Build and inspect the Wayland platform package bundle.
 
     The default package is already exercised by every other stage, which builds
@@ -1729,132 +1755,44 @@ def run_wayland_bundle_test(root: Path, example: Path, verbose: bool) -> list[st
     package: that it carries only the Linux target, drops the X11 stub, and
     still builds an app.
     """
-    failed: list[str] = []
-
-    print("\nRunning Wayland bundle package test...")
-
-    fixture_archive = root / "vendor/raylib/linux-x64/libraylib.a"
-    wayland_archive = root / "vendor/raylib/linux-x64-wayland/libraylib.a"
-    created_archive = False
-    created_archive_dirs: list[Path] = []
-
-    if not wayland_archive.is_file():
-        if not fixture_archive.is_file():
-            print(f"  Missing Linux raylib fixture archive: {fixture_archive}")
-            return ["wayland bundle fixture"]
-
-        parent = wayland_archive.parent
-        while not parent.exists() and parent != root:
-            created_archive_dirs.append(parent)
-            parent = parent.parent
-        wayland_archive.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(fixture_archive, wayland_archive)
-        created_archive = True
+    print("\nRunning Wayland bundle package test...", flush=True)
 
     try:
         with local_bundles.serve_packages(
-            root, package="wayland", mode="bundle", verbose=verbose
+            root, package="wayland", mode="bundle", verbose=verbose, bundle_builder=bundle_builder,
+            app_stager=app_stager,
         ) as packages:
             bundle_path = packages.served_dir / Path(packages.platform_url or "").name
-            print(f"  Bundled Wayland platform: {bundle_path.name}")
+            print(f"  Bundled Wayland platform: {bundle_path.name}", flush=True)
 
-            failed.extend(_inspect_wayland_bundle(bundle_path))
-            if failed:
-                return failed
+            worker = None
+            if tooling_env is not None:
+                worker = packages.scratch_dir / "check_wayland_bundle"
+                source = root / "scripts" / "check_wayland_bundle.roc"
+                if not _build_roc_worker(source, worker, verbose, tooling_env):
+                    return ["build Roc Wayland bundle worker"]
+            if not _run_wayland_worker(root, "inspect", str(bundle_path), worker=worker):
+                return ["wayland bundle inventory"]
 
             name = example_name(example)
             staged = local_bundles.stage_app(
                 example, packages, packages.scratch_dir / "wayland-example"
             )
-            command = "build" if IS_LINUX else "check"
-            build_args = ROC_BUILD_ARGS if command == "build" else []
-            ok = run_cmd(
-                ["roc", command, *build_args, staged.name, *LIMITS],
-                f"wayland bundle {command} {name}",
-                verbose,
-                cwd=staged.parent,
+            ok = _run_wayland_worker(
+                root,
+                "staged",
+                str(staged),
+                name,
+                ROC_BUILD_ARGS[0].removeprefix("--opt="),
+                str(COMMAND_TIMEOUT_SECONDS),
+                "verbose" if verbose else "quiet",
+                worker=worker,
             )
-            label = f"  {command.capitalize()}ing {name} against Wayland bundle URL..."
-            if ok:
-                print(f"{label} ok")
-            else:
-                print(f"{label} FAILED")
-                failed.append(f"wayland bundle {command} {name}")
+            command = "build" if IS_LINUX else "check"
+            return [] if ok else [f"wayland bundle {command} {name}"]
     except local_bundles.LocalBundleError as err:
         print(f"  Wayland bundle FAILED: {err}")
-        failed.append("wayland bundle")
-    finally:
-        if created_archive:
-            wayland_archive.unlink(missing_ok=True)
-        for created_dir in created_archive_dirs:
-            try:
-                created_dir.rmdir()
-            except OSError:
-                pass
-
-    return failed
-
-
-def _inspect_wayland_bundle(bundle_path: Path) -> list[str]:
-    """Assert the Wayland bundle carries the Linux target and nothing else."""
-    failed: list[str] = []
-
-    with _read_tar_zst(bundle_path) as bundle:
-        names = set(bundle.getnames())
-        main_file = bundle.extractfile("main.roc")
-        if main_file is None:
-            print("  Wayland bundle is missing main.roc")
-            failed.append("wayland bundle missing main.roc")
-        else:
-            main_text = main_file.read().decode()
-            forbidden_main_tokens = ["x64mac:", "arm64mac:", "x64win:", "libX11.so"]
-            for token in forbidden_main_tokens:
-                if token in main_text:
-                    print(f"  Wayland main.roc unexpectedly contains {token}")
-                    failed.append(f"wayland main.roc contains {token}")
-
-            expected_target = (
-                'x64v1glibc: { inputs: ["Scrt1.o", "crti.o", "libhost.a", '
-                '"libraylib.a", "libmsf_gif.a", "libvpx.a", "libsqlite3.a", "libm.so", app, '
-                '"libc.so", "crtn.o"] }'
-            )
-            if expected_target not in main_text:
-                print("  Wayland main.roc does not contain the expected Linux-only target")
-                failed.append("wayland main.roc target section")
-
-        expected_files = {
-            "targets/x64v1glibc/Scrt1.o",
-            "targets/x64v1glibc/crti.o",
-            "targets/x64v1glibc/crtn.o",
-            "targets/x64v1glibc/libhost.a",
-            "targets/x64v1glibc/libraylib.a",
-            "targets/x64v1glibc/libmsf_gif.a",
-            "targets/x64v1glibc/libvpx.a",
-            "targets/x64v1glibc/libsqlite3.a",
-            "targets/x64v1glibc/libm.so",
-            "targets/x64v1glibc/libc.so",
-        }
-        for expected_file in expected_files:
-            if expected_file not in names:
-                print(f"  Wayland bundle is missing {expected_file}")
-                failed.append(f"wayland bundle missing {expected_file}")
-
-        forbidden_prefixes = (
-            "targets/x64mac/",
-            "targets/arm64mac/",
-            "targets/x64win/",
-            "targets/macos-sysroot/",
-        )
-        for name in sorted(names):
-            if name == "targets/x64v1glibc/libX11.so":
-                print("  Wayland bundle unexpectedly includes libX11.so")
-                failed.append("wayland bundle includes libX11.so")
-            if name.startswith(forbidden_prefixes):
-                print(f"  Wayland bundle unexpectedly includes {name}")
-                failed.append(f"wayland bundle includes {name}")
-                break
-
-    return failed
+        return ["wayland bundle"]
 
 
 def run_platform_value_tests(root: Path, verbose: bool) -> list[str]:
@@ -1868,6 +1806,164 @@ def run_platform_value_tests(root: Path, verbose: bool) -> list[str]:
             print("FAILED")
             failed.append(f"platform values {source}")
     return failed
+
+
+def _run_roc_lanes(
+    args: argparse.Namespace, root: Path, examples: list[Path], tooling_env: dict[str, str]
+) -> int:
+    """Stage packages for the held Roc compiler and value-test workers."""
+    full = args.roc_driver
+    compiler = full or args.roc_compiler_lanes_only
+    if not compiler and (args.runtime_only or args.skip_roc_test):
+        flag = "--runtime-only" if args.runtime_only else "--skip-roc-test"
+        print(f"Skipping Roc value tests ({flag})")
+        return 0
+
+    trace = "verbose" if args.verbose else "quiet"
+    with tempfile.TemporaryDirectory(prefix="rr-value-tests-") as directory:
+        work = Path(directory)
+        executable = work / ("test_roc_values.exe" if IS_WINDOWS else "test_roc_values")
+        source = root / "scripts" / "test_roc_values.roc"
+        settings = [str(COMMAND_TIMEOUT_SECONDS), trace]
+        compile_settings = [str(work / "version"), *settings]
+
+        def run_worker(*arguments: str) -> bool:
+            return local_bundles.run_staged_worker([str(executable), *arguments]).returncode == 0
+
+        def build_bundle(repository: Path, output: Path, package: str, roc: str) -> str:
+            platform_bundler = work / ("bundle.exe" if IS_WINDOWS else "bundle")
+            if not _build_roc_worker(repository / "scripts" / "bundle.roc", platform_bundler, args.verbose, tooling_env):
+                raise local_bundles.LocalBundleError("could not build the Roc bundler")
+            return local_bundles.bundle_platform(repository, output, package, roc, worker=platform_bundler)
+
+        def stage_app(entry: Path, packages: local_bundles.ServedPackages, destination: Path) -> Path:
+            import stage_app_roc
+
+            stager = work / ("stage_app.exe" if IS_WINDOWS else "stage_app")
+            if not stager.is_file():
+                source = root / "scripts" / "stage_app.roc"
+                if not _build_roc_worker(source, stager, args.verbose, tooling_env):
+                    raise local_bundles.LocalBundleError("could not build the Roc application stager")
+            return stage_app_roc.stage_app(entry, packages, destination, worker=stager)
+
+        def write_manifest(path: Path, entries: dict[Path, Path]) -> None:
+            path.write_text(
+                json.dumps([
+                    {"name": example_name(example), "original": str(example),
+                     "cwd": str(entry.parent), "filename": entry.name}
+                    for example, entry in entries.items()
+                ]),
+                encoding="utf-8",
+            )
+
+        try:
+            # Resolve the worker's locked package before entering the test's
+            # disposable XDG cache. Its child compiler receives the same
+            # scratch-backed storage environment as the legacy test lanes.
+            if not _build_roc_worker(source, executable, args.verbose, tooling_env):
+                return 1
+            ok = True
+            if full:
+                print(f"Found {len(examples)} example(s): {', '.join(example_name(e) for e in examples)}", flush=True)
+            if compiler:
+                if args.skip_platform_build:
+                    print("\nReusing existing host libraries (--skip-platform-build)", flush=True)
+                else:
+                    ok = run_worker("native", str(root), *settings) and ok
+                if full:
+                    print("\nChecking libvpx archives...", flush=True)
+                    verifier = root / "scripts" / "check_libvpx_archives.roc"
+                    verified = local_bundles.run_staged_roc_script(
+                        verifier, "--root", str(root), cwd=root,
+                        env=tooling_env, capture_output=not args.verbose, timeout=COMMAND_TIMEOUT_SECONDS,
+                    )
+                    passed = verified.returncode == 0
+                    if not passed and not args.verbose:
+                        sys.stdout.write(verified.stdout.decode("utf-8", "replace"))
+                        sys.stderr.write(verified.stderr.decode("utf-8", "replace"))
+                    print("  ok" if passed else "  FAILED", flush=True)
+                    ok = passed and ok
+                if not args.runtime_only:
+                    checkout = work / "checkout.json"
+                    write_manifest(checkout, {example: example for example in examples})
+                    ok = run_worker("format", str(root), str(checkout), *settings) and ok
+                    if full and not args.skip_roc_test:
+                        ok = run_worker("platform", str(root), *compile_settings) and ok
+            else:
+                ok = run_worker("platform", str(root), *compile_settings)
+            with local_bundles.serve_packages(
+                root,
+                mode=args.platform_mode,
+                verbose=args.verbose,
+                stable_port=not args.ephemeral_port,
+                source_stager=partial(local_bundles.stage_source_with_roc, env=tooling_env) if full else None,
+                bundle_builder=build_bundle if full else None,
+                app_stager=stage_app if full else None,
+            ) as packages:
+                print(f"\nServing packages from {packages.base_url}")
+                print(f"  platform: {packages.platform_ref}")
+                for note in packages.notes:
+                    print(f"  note:     {note}")
+                apps_dir = packages.scratch_dir / "examples"
+                staged = local_bundles.stage_apps(examples, packages, apps_dir)
+                print(f"  staged {len(staged)} example(s) in {apps_dir}", flush=True)
+                manifest = work / "examples.json"
+                write_manifest(manifest, staged)
+                if compiler:
+                    if not args.runtime_only:
+                        ok = run_worker("check", str(manifest), *compile_settings) and ok
+                        if full:
+                            if args.skip_roc_test:
+                                print("\nSkipping roc test (--skip-roc-test)", flush=True)
+                            else:
+                                ok = run_worker("examples", str(manifest), *compile_settings) and ok
+                    elif full:
+                        print("\nSkipping roc check/test (--runtime-only)", flush=True)
+                    built = []
+                    if not args.skip_roc_build:
+                        if BUNDLE_TEST_SKIP:
+                            selected = {}
+                            for example, entry in staged.items():
+                                name = example_name(example)
+                                if name in BUNDLE_TEST_SKIP:
+                                    print(f"  Building {name}... SKIPPED ({BUNDLE_TEST_SKIP[name]})", flush=True)
+                                else:
+                                    selected[example] = entry
+                            write_manifest(manifest, selected)
+                        built_examples = work / "built.json"
+                        opt = ROC_BUILD_ARGS[0].removeprefix("--opt=")
+                        ok = run_worker("build", str(manifest), *compile_settings, opt, str(built_examples)) and ok
+                        if built_examples.is_file():
+                            built = [
+                                (Path(row["original"]), Path(row["cwd"]) / row["filename"])
+                                for row in json.loads(built_examples.read_text(encoding="utf-8"))
+                            ]
+                            if args.copy_executables and not full:
+                                _copy_built_executables(built)
+                            if IS_LINUX and not args.skip_runtime:
+                                ok = run_worker("elf", str(built_examples), *settings) and ok
+                    elif full:
+                        print("\nSkipping roc build (--skip-roc-build)", flush=True)
+                    if full:
+                        failures = _run_built_stages(args, root, built, packages)
+                        for failure in failures:
+                            print(f"  - {failure}", flush=True)
+                        ok = not failures and ok
+                else:
+                    ok = run_worker("examples", str(manifest), *compile_settings) and ok
+
+            if compiler:
+                ok = not _run_wayland_lane(
+                    args, root, examples, bundle_builder=build_bundle if full else None,
+                    app_stager=stage_app if full else None,
+                ) and ok
+        except (OSError, subprocess.TimeoutExpired, local_bundles.LocalBundleError) as err:
+            print(f"FAILED: {err}", file=sys.stderr)
+            return 1
+    if full:
+        print("\n" + "=" * 50)
+        print("All tests passed!" if ok else "Tests failed (see diagnostics above)")
+    return int(not ok)
 
 
 def main() -> int:
@@ -1971,7 +2067,8 @@ def main() -> int:
         help=(
             "Copy each built example executable back beside its main.roc. Off by "
             "default so the working tree is untouched; tools that need the "
-            "binaries in place (scripts/profile-example-allocations.py) ask for it"
+            "binaries in place, such as the profile-example-allocations Blueprint task, "
+            "ask for it"
         ),
     )
     parser.add_argument(
@@ -1985,6 +2082,27 @@ def main() -> int:
     )
     parser.add_argument(
         "--verbose", "-v", action="store_true", help="Show all command output"
+    )
+    held_lanes = parser.add_mutually_exclusive_group()
+    held_lanes.add_argument(
+        "--roc-value-tests-only",
+        action="store_true",
+        help="Run only the prepared Roc platform value and staged inline tests",
+    )
+    held_lanes.add_argument(
+        "--roc-example-runtime",
+        action="store_true",
+        help="Use the prepared Roc headless/windowed sweep, separate from dedicated graphics probes",
+    )
+    held_lanes.add_argument(
+        "--roc-compiler-lanes-only",
+        action="store_true",
+        help="Run the prepared Roc native handoff, fmt, staged check/build and platform gates",
+    )
+    held_lanes.add_argument(
+        "--roc-driver",
+        action="store_true",
+        help="Run the full suite with the prepared Roc compiler and runtime workers",
     )
     args = parser.parse_args()
     if args.headless_frames < 1:
@@ -2004,15 +2122,41 @@ def main() -> int:
     # SIGTERM/SIGINT become SystemExit so the server and scratch directory are
     # released promptly. Repository safety does not depend on this: no tracked
     # file is ever rewritten, so even SIGKILL leaves the tree clean.
-    # Apps keep private storage under the user's data, config and cache
-    # directories. Point those at scratch space for the run, so a test never
-    # writes into the real home directory; every app launched below inherits
-    # it.
-    with tempfile.TemporaryDirectory(prefix="rr-app-storage-") as storage:
-        for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
-            os.environ[variable] = str(Path(storage) / variable.lower())
-        with local_bundles.terminating_signals():
-            return _run_tests(args, root, examples)
+    held_workers = args.roc_value_tests_only or args.roc_compiler_lanes_only or args.roc_driver
+    tooling_env = dict(os.environ) if held_workers or args.roc_example_runtime else {}
+    args.roc_runtime_tooling_env = tooling_env
+    # Windows app storage uses AppData. Roc still honors XDG_CACHE_HOME there,
+    # so keep the caller's cache and its provisioned compiler packages.
+    storage_scope = nullcontext() if IS_WINDOWS else tempfile.TemporaryDirectory(prefix="rr-app-storage-")
+    with storage_scope as storage, local_bundles.terminating_signals():
+        if storage is not None:
+            for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+                os.environ[variable] = str(Path(storage) / variable.lower())
+        if held_workers:
+            return _run_roc_lanes(args, root, examples, tooling_env)
+        return _run_tests(args, root, examples)
+
+
+def _run_wayland_lane(
+    args: argparse.Namespace, root: Path, examples: list[Path], *,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: local_bundles.AppStager | None = None,
+) -> list[str]:
+    # The default package is covered above; the Wayland package is a separate
+    # artifact with a different target list, so it gets its own check.
+    if args.runtime_only:
+        print("\nSkipping Wayland bundle test (--runtime-only)")
+    elif args.skip_bundle_test:
+        print("\nSkipping Wayland bundle test (--skip-bundle-test)")
+    elif IS_WINDOWS:
+        print("\nSkipping Wayland bundle test (Linux profile is not tested on Windows)")
+    else:
+        return run_wayland_bundle_test(
+            root, examples[0], args.verbose, bundle_builder=bundle_builder,
+            app_stager=app_stager,
+            tooling_env=args.roc_runtime_tooling_env if bundle_builder is not None else None,
+        )
+    return []
 
 
 def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> int:
@@ -2034,19 +2178,21 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
         else:
             print("  ok")
 
-    # The vendored libvpx's dispatch headers are pruned to match its
-    # per-architecture source lists; this catches the two falling out of step.
-    print("\nChecking libvpx archives...")
-    if run_cmd(
-        [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")],
-        "check_libvpx_archives",
-        args.verbose,
-        cwd=root,
-    ):
-        print("  ok")
-    else:
-        print("  FAILED")
-        failed.append("libvpx archive check")
+    if not args.roc_example_runtime:
+        # The vendored libvpx's dispatch headers are pruned to match its
+        # per-architecture source lists; this catches the two falling out of step.
+        print("\nChecking libvpx archives...")
+        verifier = ["roc-stable", str(root / "scripts" / "check_libvpx_archives.roc"), "--", "--root", str(root)]
+        try:
+            verified = run_cmd(verifier, "check_libvpx_archives", args.verbose, cwd=root)
+        except OSError as error:
+            print(f"  Could not start the libvpx archive verifier: {error}", file=sys.stderr)
+            verified = False
+        if verified:
+            print("  ok")
+        else:
+            print("  FAILED")
+            failed.append("libvpx archive check")
 
     # roc fmt is purely syntactic and needs no package resolution, so check the
     # files as committed rather than the rewritten copies.
@@ -2099,16 +2245,7 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
         print(f"\nFAILED to serve the local packages: {err}", file=sys.stderr)
         failed.append("serve local packages")
 
-    # The default package is covered above; the Wayland package is a separate
-    # artifact with a different target list, so it gets its own check.
-    if args.runtime_only:
-        print("\nSkipping Wayland bundle test (--runtime-only)")
-    elif args.skip_bundle_test:
-        print("\nSkipping Wayland bundle test (--skip-bundle-test)")
-    elif IS_WINDOWS:
-        print("\nSkipping Wayland bundle test (requires bash for bundle.sh; not run on Windows)")
-    else:
-        failed.extend(run_wayland_bundle_test(root, examples[0], args.verbose))
+    failed.extend(_run_wayland_lane(args, root, examples))
 
     # Summary
     print("\n" + "=" * 50)
@@ -2120,6 +2257,139 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
     else:
         print("All tests passed!")
         return 0
+
+
+def _run_examples_with_roc(
+    args: argparse.Namespace,
+    root: Path,
+    built: list[tuple[Path, Path]],
+    packages: local_bundles.ServedPackages,
+    mode: str,
+    spec: dict | None = None,
+    dll_dir: Path | None = None,
+) -> list[str]:
+    """Run the held runtime worker while the existing staging context is alive."""
+    work = packages.scratch_dir
+    name = "probe_graphical_observatory" if mode == "graphical" else "test_example_runtime"
+    worker = work / (f"{name}.exe" if IS_WINDOWS else name)
+    if not worker.is_file():
+        source = root / "scripts" / f"{name}.roc"
+        if not _build_roc_worker(source, worker, args.verbose, args.roc_runtime_tooling_env):
+            return [f"build Roc worker {name}"]
+    manifest = {
+        "examples": [
+            {"name": example_name(example), "cwd": str(example.parent),
+             "executable": str(executable_for(staged))}
+            for example, staged in built
+        ],
+        "python": sys.executable,
+        "glob_helper": str(root / "scripts" / "runtime_glob.py"),
+        "verbose": args.verbose,
+        "frames": args.headless_frames,
+        "timeout_seconds": COMMAND_TIMEOUT_SECONDS,
+    }
+    if spec is not None:
+        manifest["windowed"] = spec
+    if dll_dir is not None:
+        manifest["dll_dir"] = str(dll_dir)
+    request = work / f"runtime-{mode}.json"
+    report = work / f"runtime-{mode}-report.json"
+    request.write_text(json.dumps(manifest), encoding="utf-8")
+    worker_mode = "run" if mode == "graphical" else mode
+    if local_bundles.run_staged_worker([str(worker), worker_mode, str(request), str(report)]).returncode != 0:
+        return [f"Roc {mode} runtime worker"]
+    return json.loads(report.read_text(encoding="utf-8"))
+
+
+def _build_roc_worker(source: Path, output: Path, verbose: bool, env: dict[str, str]) -> bool:
+    cwd = None
+    if IS_WINDOWS:
+        cwd = source.parent.parent
+        source = source.relative_to(cwd)
+        output = output.absolute()
+    build = local_bundles.run_staged_worker(
+        ["roc-stable", "build", str(source), f"--output={output}"],
+        cwd=cwd, env=env, capture_output=not verbose, timeout=COMMAND_TIMEOUT_SECONDS,
+    )
+    if build.returncode != 0 and not verbose:
+        sys.stdout.write(build.stdout.decode("utf-8", "replace"))
+        sys.stderr.write(build.stderr.decode("utf-8", "replace"))
+    return build.returncode == 0
+
+
+def _run_roc_integration_probes(
+    args: argparse.Namespace, root: Path, packages: local_bundles.ServedPackages,
+) -> list[str]:
+    import check_http_model_probes
+
+    suffix = ".exe" if IS_WINDOWS else ""
+    tools = root / "scripts"
+    scratch = packages.scratch_dir
+    worker = scratch / f"integration_probes{suffix}"
+    timeout = COMMAND_TIMEOUT_SECONDS
+    trace = "verbose" if args.verbose else "quiet"
+    opt = ROC_BUILD_ARGS[0].removeprefix("--opt=")
+    options = dict(compiler="roc", opt=opt, timeout=str(timeout), trace=trace)
+    failures = []
+    worker_ready = check_integration_probes.compile_worker(
+        tools, worker, verbose=args.verbose, timeout=timeout, env=args.roc_runtime_tooling_env,
+    )
+    if worker_ready:
+        plan = check_integration_probes.plan_probes(root, worker, [])
+        first_names = {"capabilities", "cli_args"}
+        initial = [item for item in plan if item["name"] in first_names]
+        if check_integration_probes.run_probes(root, packages, worker, initial, **options):
+            failures.append("Roc capability and CLI argument integration probes")
+    else:
+        failures.append("build Roc integration probe worker")
+
+    observatory = root / "tests" / "observatory" / "main.roc"
+    if observatory.is_file():
+        source = tools / "probe_headless_observatory.roc"
+        recorder = scratch / f"headless_observatory{suffix}"
+        if _build_roc_worker(source, recorder, args.verbose, args.roc_runtime_tooling_env):
+            complete = local_bundles.stage_app(observatory, packages, scratch / "observatory")
+            abrupt = local_bundles.stage_app(
+                root / "tests" / "observatory_abrupt" / "main.roc", packages, scratch / "observatory-abrupt",
+            )
+            command = [str(recorder), "--staged", str(complete), str(abrupt)]
+            if args.verbose:
+                command.append("--verbose")
+            print("\nRunning Observatory capture probe...", flush=True)
+            if local_bundles.run_staged_worker(command).returncode != 0:
+                failures.append("Roc headless Observatory probe")
+        else:
+            failures.append("build Roc headless Observatory worker")
+
+    if worker_ready:
+        remaining = [item for item in plan if item["name"] not in first_names]
+        if check_integration_probes.run_probes(root, packages, worker, remaining, **options):
+            failures.append("Roc task, device, and hosted effect integration probes")
+
+    source = tools / "test_http_model_probes.roc"
+    worker = scratch / f"http_model_probes{suffix}"
+    if _build_roc_worker(source, worker, args.verbose, args.roc_runtime_tooling_env):
+        settings = argparse.Namespace(
+            root=root, roc="roc", optimize=opt, timeout=timeout, verbose=args.verbose,
+            model_mode="check", frames=120, warmup=10,
+        )
+        failures.extend(check_http_model_probes.run_probes(packages, settings, worker, ["model_inplace", "http_fetch"]))
+    else:
+        failures.append("build Roc HTTP and model allocation worker")
+    return failures
+
+
+def _copy_built_executables(built: list[tuple[Path, Path]]) -> None:
+    if not built:
+        return
+    # Executables are built in the scratch directory; some tools expect them
+    # beside the checked-in main.roc. `examples/*/main` is in .gitignore, so
+    # this still leaves `git status` clean.
+    for example, staged_entry in built:
+        destination = executable_for(example)
+        shutil.copyfile(executable_for(staged_entry), destination)
+        destination.chmod(0o755)
+    print(f"\nCopied {len(built)} executable(s) beside their examples")
 
 
 def _run_example_stages(
@@ -2193,24 +2463,31 @@ def _run_example_stages(
                 print("FAILED")
                 failed.append(f"roc build {name}")
 
-    if args.copy_executables and built:
-        # Executables are built in the scratch directory; some tools expect them
-        # beside the checked-in main.roc. `examples/*/main` is in .gitignore, so
-        # this still leaves `git status` clean.
-        for example, staged_entry in built:
-            destination = executable_for(example)
-            shutil.copyfile(executable_for(staged_entry), destination)
-            destination.chmod(0o755)
-        print(f"\nCopied {len(built)} executable(s) beside their examples")
+    return failed + _run_built_stages(args, root, built, packages)
+
+
+def _run_built_stages(
+    args: argparse.Namespace,
+    root: Path,
+    built: list[tuple[Path, Path]],
+    packages: local_bundles.ServedPackages,
+) -> list[str]:
+    failed: list[str] = []
+    if args.copy_executables:
+        _copy_built_executables(built)
 
     if args.skip_runtime:
         print("\nSkipping headless runtime (--skip-runtime)")
     elif args.skip_roc_build:
         print("\nSkipping headless runtime (--skip-roc-build)")
     else:
-        failed.extend(check_linux_pie(built))
-        failed.extend(check_glibc_baseline(built))
-        failed.extend(run_headless_examples(root, built, args.headless_frames, args.verbose))
+        if not args.roc_driver:
+            failed.extend(check_linux_pie(built))
+            failed.extend(check_glibc_baseline(built))
+        if args.roc_example_runtime or args.roc_driver:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "headless"))
+        else:
+            failed.extend(run_headless_examples(root, built, args.headless_frames, args.verbose))
 
     # The windowed sweep is its own stage rather than part of the headless
     # block: CI runs the headless stage on every runner and then the windowed
@@ -2221,21 +2498,26 @@ def _run_example_stages(
         print("\nSkipping windowed runtime (--skip-roc-build)")
     else:
         dll_dir = Path(args.windowed_dll_dir).resolve() if args.windowed_dll_dir else None
-        failed.extend(
-            run_windowed_examples(
-                root,
-                built,
-                load_test_spec(root),
-                args.verbose,
-                dll_dir,
-            )
-        )
-        failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
-        failed.extend(run_msaa_capture_probe(root, packages, args.verbose, dll_dir))
+        spec = load_test_spec(root)
+        if args.roc_example_runtime or args.roc_driver:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "windowed", spec, dll_dir))
+        else:
+            failed.extend(run_windowed_examples(root, built, spec, args.verbose, dll_dir))
+        if args.roc_driver:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "graphical"))
+        elif not args.roc_example_runtime:
+            failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
+        if not args.roc_example_runtime:
+            failed.extend(run_msaa_capture_probe(
+                root, packages, args.verbose, dll_dir, roc_verifier=args.roc_driver,
+                tooling_env=args.roc_runtime_tooling_env,
+            ))
 
     if args.skip_integration_probes:
         print("\nSkipping repository integration probes (--skip-integration-probes)")
     elif not (args.skip_runtime or args.skip_roc_build):
+        if args.roc_driver:
+            return failed + _run_roc_integration_probes(args, root, packages)
         failed.extend(run_capability_probe(root, packages, args.verbose))
         failed.extend(run_cli_args_integration(root, packages, args.verbose))
         failed.extend(run_observatory_probe(root, packages, args.verbose))

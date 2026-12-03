@@ -16,26 +16,66 @@ is replaced, for each command, by the same bundle served on loopback.
 from __future__ import annotations
 
 import argparse
-import json
+import binascii
 import os
 import platform
 import shutil
 import stat
-import subprocess
+import struct
 import sys
 import tempfile
-import time
+import unicodedata
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_bundle_artifact import check_bundle_url, serve_dir  # noqa: E402
-from roc_options import compiler_args
+from local_bundles import run_staged_roc_script, terminating_signals
 
 IS_WINDOWS = platform.system() == "Windows"
-COMPILE_TIMEOUT = 300
-CASE_TIMEOUT = 10
+WINDOWS_DEVICE_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{device}{number}" for device in ("COM", "LPT") for number in "123456789¹²³"),
+}
+
+
+def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
+    """Keep archive extraction, the localhost server and signal cleanup in Python."""
+    worker = Path(__file__).resolve().with_suffix(".roc")
+    cwd = Path.cwd()
+    if IS_WINDOWS:
+        # Resolve the caller's compiler before changing to the worker checkout.
+        compiler = shutil.which(roc)
+        if compiler is not None or os.path.dirname(roc):
+            roc = os.path.abspath(compiler or roc)
+        cwd = worker.parent.parent
+    try:
+        with terminating_signals(), tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
+            work = Path(temporary)
+            root = extract(archive, work / "suite")
+            admission = run_staged_roc_script(worker, "admit", str(root), bundle.name, cwd=cwd)
+            if admission.returncode != 0:
+                return admission.returncode
+            served = work / "served"
+            served.mkdir()
+            with bundle.open("rb") as source, (served / bundle.name).open("wb") as destination:
+                shutil.copyfileobj(source, destination)
+            httpd, local_port = serve_dir(served, port)
+            try:
+                local_url = f"http://127.0.0.1:{local_port}/{bundle.name}"
+                check_bundle_url(local_url)
+                result = run_staged_roc_script(
+                    worker, "staged", str(root), bundle.name, local_url,
+                    str(work / "bin"), str(work / "roc-cache"), roc, cwd=cwd,
+                )
+                return result.returncode if result.returncode >= 0 else 128 - result.returncode
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+    except (OSError, RuntimeError, zipfile.BadZipFile) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
 
 
 def main() -> int:
@@ -48,122 +88,85 @@ def main() -> int:
 
     archive = Path(args.archive).resolve()
     bundle = Path(args.bundle).resolve()
-    with tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
-        work = Path(temporary)
-        root = extract(archive, work / "suite")
-        spec = json.loads((root / "spec.json").read_text(encoding="utf-8"))
-        [release_url] = spec["dependencies"]
-        if not release_url.endswith("/" + bundle.name):
-            raise SystemExit(f"error: the archive names {release_url}, not the bundle {bundle.name}")
-
-        served = work / "served"
-        served.mkdir()
-        shutil.copy2(bundle, served / bundle.name)
-        httpd, port = serve_dir(served, args.port)
-        try:
-            local_url = f"http://127.0.0.1:{port}/{bundle.name}"
-            check_bundle_url(local_url)
-            env = dict(os.environ, ROC_CACHE_DIR=str(work / "roc-cache"))
-            failures = run_suite(args.roc, root, spec, release_url, local_url, work / "bin", env)
-        finally:
-            httpd.shutdown()
-
-    if failures:
-        print(f"\nFAILED: {len(failures)} of the archive's checks")
-        for failure in failures:
-            print(f"  - {failure}")
-        return 1
-    print(f"\nThe {spec['release']} examples archive passes as published.")
-    return 0
+    return run_roc_worker(archive, bundle, args.roc, args.port)
 
 
 def extract(archive: Path, destination: Path) -> Path:
     """Unpack the archive and return its single root folder."""
     with zipfile.ZipFile(archive) as zipped:
-        roots = {name.split("/", 1)[0] for name in zipped.namelist()}
+        entries = zipped.infolist()
+        roots = {entry.filename.split("/", 1)[0] for entry in entries}
         if roots != {archive.stem}:
             raise SystemExit(f"error: {archive.name} must hold one folder named {archive.stem}, found {sorted(roots)}")
-        # roc-automation's runner admits only regular files and directories,
-        # and reads an entry's type from its Unix mode.
-        for entry in zipped.infolist():
-            kind = stat.S_IFMT(entry.external_attr >> 16)
-            if entry.create_system == 3 and kind != (stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
-                raise SystemExit(f"error: {entry.filename} is not a regular file or directory in {archive.name}")
-        zipped.extractall(destination)
+        admit_members(archive, entries)
+        zipped.extractall(destination, entries)
     return destination / archive.stem
 
 
-def run_suite(roc: str, root: Path, spec: dict, release_url: str, local_url: str,
-              bin_dir: Path, env: dict[str, str]) -> list[str]:
-    bin_dir.mkdir()
-    replace = ["--replace-dep", release_url, local_url]
-    failures: list[str] = []
-    apps = spec["apps"]
-    for position, app in enumerate(apps, start=1):
-        path = app["path"]
-        name = Path(path).parent.name
-        executable = bin_dir / (name + (".exe" if IS_WINDOWS else ""))
-        runtime = [
-            arg.replace("{executable}", str(executable)).replace("{suite}", str(root))
-            for arg in app.get("run", [])
-        ] or [str(executable)]
-        print(f"[{position}/{len(apps)}] {path}")
-        built = True
-        build_args = list(dict.fromkeys([*compiler_args(roc, "build", Path(path)), *app.get("build_args", [])]))
-        for argv in (
-            [roc, "check", path, *compiler_args(roc, "check", Path(path)), *replace],
-            [roc, "build", path, *build_args, "--opt=dev", f"--output={executable}", *replace],
-        ):
-            ran = run(argv, root, env, b"", COMPILE_TIMEOUT)
-            if ran is None or ran.returncode != 0:
-                built = False
-                failures.append(f"{path}: `{' '.join(argv[1:3])}` {describe(ran)}")
-                if ran is not None:
-                    sys.stdout.write(ran.stdout.decode("utf-8", "replace"))
-                    sys.stdout.write(ran.stderr.decode("utf-8", "replace"))
-                break
-        for case in app["cases"]:
-            label = f"{path} [{case['name']}]"
-            if "skip" in case:
-                failures.append(f"{label}: skipped ({case['skip']['reason']})")
-                continue
-            if not built:
-                continue
-            started = time.monotonic()
-            ran = run([*runtime, *case["args"]], (root / path).parent, env, case["stdin"].encode("utf-8"), CASE_TIMEOUT)
-            elapsed = int((time.monotonic() - started) * 1000)
-            problems = compare(case, ran)
-            print(f"  {case['name']}: {'ok' if not problems else 'FAILED'} ({elapsed} ms)")
-            for problem in problems:
-                print(f"    {problem}")
-            if problems:
-                failures.append(f"{label}: {'; '.join(problems)}")
-    return failures
+def admit_members(archive: Path, entries: list[zipfile.ZipInfo]) -> None:
+    """Require one meaning for every explicit member and implicit parent."""
+    seen: set[int] = set()
+    paths: dict[tuple[int, str], tuple[int, str, bool]] = {}
+    for entry in entries:
+        name = entry.filename
+        directory = entry.is_dir()
+        parts = tuple(name.removesuffix("/").split("/"))
+        if not unchanged_member_name(entry) or not all(valid_component(part) for part in parts):
+            raise SystemExit(f"error: noncanonical ZIP path {entry.orig_filename!r} in {archive.name}")
+        if len(parts) == 1 and not directory:
+            raise SystemExit(f"error: ZIP root {name!r} is not a directory in {archive.name}")
+
+        # Match the nightly compatibility runner's Unix type check.
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if entry.create_system == 3 and kind != (stat.S_IFDIR if directory else stat.S_IFREG):
+            raise SystemExit(f"error: {name} is not a regular file or directory in {archive.name}")
+
+        # Identify each parent once, even when it has no explicit entry.
+        parent = 0
+        for depth, part in enumerate(parts, 1):
+            is_member = depth == len(parts)
+            is_directory = not is_member or directory
+            key = (parent, filesystem_key(part))
+            parent, spelling, previous_directory = paths.setdefault(key, (len(paths) + 1, part, is_directory))
+            if is_member and parent in seen:
+                raise SystemExit(f"error: duplicate or aliased ZIP member {name!r} in {archive.name}")
+            if spelling != part or previous_directory != is_directory:
+                raise SystemExit(f"error: conflicting ZIP path {name!r} in {archive.name}")
+        seen.add(parent)
 
 
-def run(argv: list[str], cwd: Path, env: dict[str, str], stdin: bytes,
-        timeout: int) -> subprocess.CompletedProcess[bytes] | None:
-    try:
-        return subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return None
+def unchanged_member_name(entry: zipfile.ZipInfo) -> bool:
+    # ZipInfo can truncate NULs, translate separators, or use a Unicode path.
+    if entry.filename != entry.orig_filename:
+        return False
+    # Older Python versions ignore the Unicode Path extra field (0x7075).
+    # Refuse an alternate spelling even on those versions.
+    extra = entry.extra
+    offset = 0
+    while offset + 4 <= len(extra):
+        kind, size = struct.unpack_from("<HH", extra, offset)
+        start = offset + 4
+        offset = start + size
+        if kind == 0x7075 and size > 5 and extra[start] == 1:
+            checksum = struct.unpack_from("<I", extra, start + 1)[0]
+            encoding = "utf-8" if entry.flag_bits & 0x800 else "cp437"
+            if (checksum == binascii.crc32(entry.orig_filename.encode(encoding))
+                    and extra[start + 5:offset] != entry.filename.encode("utf-8")):
+                return False
+    return True
 
 
-def describe(ran: subprocess.CompletedProcess[bytes] | None) -> str:
-    return "timed out" if ran is None else f"exited with {ran.returncode}"
+def valid_component(part: str) -> bool:
+    if not part or part.endswith((".", " ")):
+        return False
+    if any(character in '\\:<>|"?*' or ord(character) < 32 for character in part):
+        return False
+    return part.partition(".")[0].rstrip(" ").upper() not in WINDOWS_DEVICE_NAMES
 
 
-def compare(case: dict, ran: subprocess.CompletedProcess[bytes] | None) -> list[str]:
-    if ran is None:
-        return [f"timed out after {CASE_TIMEOUT} s"]
-    problems = []
-    if ran.returncode != case["exit_code"]:
-        problems.append(f"exit code {ran.returncode}, expected {case['exit_code']}")
-    for stream in ("stdout", "stderr"):
-        actual = getattr(ran, stream).decode("utf-8", "replace")
-        if actual != case[stream]:
-            problems.append(f"{stream} was {actual!r}, expected {case[stream]!r}")
-    return problems
+def filesystem_key(part: str) -> str:
+    """Compare aliases without changing the stored spelling of any member."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
 
 
 if __name__ == "__main__":

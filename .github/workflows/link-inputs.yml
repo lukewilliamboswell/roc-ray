@@ -202,7 +202,7 @@ jobs:
       - name: Install the exact candidate
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
-            python3 scripts/link_inputs.py install --candidate "$RUNNER_TEMP/candidate" --destination platform --targets-only
+            roc-stable scripts/install_link_inputs.roc -- install-candidate . "$RUNNER_TEMP/candidate" platform --targets-only
           else
             blueprint run install-link-input-candidate -- . "$RUNNER_TEMP/candidate" platform --targets-only
           fi

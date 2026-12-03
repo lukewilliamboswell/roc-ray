@@ -55,7 +55,11 @@ DependencyCache := [].{
 
 	## Read a regular file of exactly the locked length and verify these bytes.
 	read_verified! : Path, DependencyManifest.Locked => Try(List(U8), Str)
-	read_verified! = |path, locked| {
+	read_verified! = |path, locked| read_sized_verified!(path, { size: locked.size, sha256: locked.sha256 })
+
+	## Reuse locked-size verification for another archive format.
+	read_sized_verified! : Path, { size : U64, sha256 : Str } => Try(List(U8), Str)
+	read_sized_verified! = |path, locked| {
 		if path.is_file!() != Ok(True) or path.size_in_bytes!() != Ok(locked.size) {
 			return Err(archive_mismatch)
 		}

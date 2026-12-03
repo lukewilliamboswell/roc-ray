@@ -30,6 +30,10 @@ Run := [].{
 	capture! : Command => Try(Str, Error)
 	capture! = |command| capture_streams!(command).map_ok(|output| output.stdout)
 
+	## Capture an exact successful binary stream without UTF-8 decoding.
+	capture_bytes! : Command => Try(List(U8), Error)
+	capture_bytes! = |command| checked_output!(command, Captured).map_ok(|output| output.stdout_bytes)
+
 	## Capture both streams when a reader can write a warning on exit zero.
 	capture_streams! : Command => Try({ stdout : Str, stderr : List(U8) }, Error)
 	capture_streams! = |command| successful_capture!(command, Captured)
@@ -105,11 +109,17 @@ execute! = |command, mode| {
 
 successful_capture! : Run.Command, OutputMode => Try({ stdout : Str, stderr : List(U8) }, Run.Error)
 successful_capture! = |command, mode| {
+	output = checked_output!(command, mode)?
+	stdout = decode_stdout(command.program, output.stdout_bytes)?
+	Ok({ stdout, stderr: output.stderr_bytes })
+}
+
+checked_output! : Run.Command, OutputMode => Try(Cmd.Output, Run.Error)
+checked_output! = |command, mode| {
 	output = execute!(command, mode)?
 	code = status(command, output)?
 	require_success({ command, code, stderr: output.stderr_bytes })?
-	stdout = decode_stdout(command.program, output.stdout_bytes)?
-	Ok({ stdout, stderr: output.stderr_bytes })
+	Ok(output)
 }
 
 status : Run.Command, Cmd.Output -> Try(I32, Run.Error)

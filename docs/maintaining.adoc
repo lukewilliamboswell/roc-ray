@@ -26,6 +26,14 @@ https://github.com/lukewilliamboswell/roc-ray/blob/main/dependencies/README.md[`
 inputs and the macOS interfaces are separate trust boundaries with separate
 locks.
 
+To verify the current producer fingerprint and a cached release, run this
+from the repository root. List profile names at the end to check a subset.
+
+[source,bash]
+----
+blueprint run verify-link-inputs -- . link-inputs.lock.json ~/.cache/roc-ray/link-inputs
+----
+
 [#maintaining-macos]
 == macOS linker interfaces
 

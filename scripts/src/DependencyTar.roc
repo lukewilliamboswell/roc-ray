@@ -3,11 +3,27 @@
 DependencyTar := [].{
 	Member : { name : Str, bytes : List(U8) }
 	ArchiveError : [UnsafeMember, InvalidHeader, ExtractionLimits]
+	AdmissionError : [UnsafePath(Str), InvalidHeader, ExtractionLimits]
+	MemberLocation : { offset : U64, size : U64 }
+	Inventory : Dict(Str, MemberLocation)
 
 	## Read the regular-member USTAR layout used by the dependency producers.
 	## Hold offsets into the already bounded, authenticated archive bytes.
-	inventory : List(U8) -> Try(Dict(Str, { offset : U64, size : U64 }), ArchiveError)
+	inventory : List(U8) -> Try(Inventory, ArchiveError)
 	inventory = |archive| {
+		inventory_with_limits(archive, { max_members: 2048, max_bytes: 67108864 }).map_err(
+			|error|
+				match error {
+					UnsafePath(_) => UnsafeMember
+					InvalidHeader => InvalidHeader
+					ExtractionLimits => ExtractionLimits
+				},
+		)
+	}
+
+	## Apply the consumer's bounds while identifying unsafe member paths.
+	inventory_with_limits : List(U8), { max_members : U64, max_bytes : U64 } -> Try(Inventory, AdmissionError)
+	inventory_with_limits = |archive, limits| {
 		var $position = 0
 		var $total = 0
 		var $members = Dict.empty()
@@ -22,10 +38,10 @@ DependencyTar := [].{
 			}
 			name = read_name(header)?
 			if $members.contains(name) {
-				return Err(UnsafeMember)
+				return Err(UnsafePath(name))
 			}
 			size = read_octal(header.drop_first(124).take_first(12))?
-			if $members.len() == 2048 or size > 67108864 - $total {
+			if $members.len() == limits.max_members or size > limits.max_bytes - $total {
 				return Err(ExtractionLimits)
 			}
 			offset = $position + 512
@@ -65,15 +81,12 @@ DependencyTar := [].{
 	}
 }
 
-read_name : List(U8) -> Try(Str, DependencyTar.ArchiveError)
+read_name : List(U8) -> Try(Str, DependencyTar.AdmissionError)
 read_name = |header| {
 	format = header.drop_first(257).take_first(8)
-	if format != "ustar\u(0)00".to_utf8() {
-		return Err(UnsafeMember)
-	}
 	kind = header.get(156) ? |_| InvalidHeader
-	if kind != '0' and kind != 0 {
-		return Err(UnsafeMember)
+	if format != "ustar\u(0)00".to_utf8() or (kind != '0' and kind != 0) {
+		return Err(UnsafePath(header_path(header) ?? "<invalid UTF-8>"))
 	}
 	expected = read_octal(header.drop_first(148).take_first(8))?
 	actual = header.take_first(148).concat(List.repeat(' ', 8)).concat(header.drop_first(156))
@@ -81,20 +94,25 @@ read_name = |header| {
 	if actual != expected {
 		return Err(InvalidHeader)
 	}
-	name = header_text(header.take_first(100))?
-	prefix = header_text(header.drop_first(345).take_first(155))?
-	path = if (prefix.is_empty()) name else "${prefix}/${name}"
-	DependencyTar.validate_name(path) ? |_| UnsafeMember
+	path = header_path(header)?
+	DependencyTar.validate_name(path) ? |_| UnsafePath(path)
 	Ok(path)
 }
 
-header_text : List(U8) -> Try(Str, DependencyTar.ArchiveError)
-header_text = |field| {
-	length = List.find_first_index(field, |byte| byte == 0) ?? field.len()
-	Str.from_utf8(field.take_first(length)).map_err(|_| UnsafeMember)
+header_path : List(U8) -> Try(Str, DependencyTar.AdmissionError)
+header_path = |header| {
+	name = header_text(header.take_first(100))?
+	prefix = header_text(header.drop_first(345).take_first(155))?
+	Ok(if (prefix.is_empty()) name else "${prefix}/${name}")
 }
 
-read_octal : List(U8) -> Try(U64, DependencyTar.ArchiveError)
+header_text : List(U8) -> Try(Str, DependencyTar.AdmissionError)
+header_text = |field| {
+	length = List.find_first_index(field, |byte| byte == 0) ?? field.len()
+	Str.from_utf8(field.take_first(length)).map_err(|_| UnsafePath("<invalid UTF-8>"))
+}
+
+read_octal : List(U8) -> Try(U64, DependencyTar.AdmissionError)
 read_octal = |field| {
 	end = List.find_first_index(field, |byte| byte == 0) ?? field.len()
 	if field.drop_first(end).any(|byte| byte != 0 and byte != ' ') {
@@ -256,4 +274,38 @@ expect {
 		Err(UnsafeMember) => True
 		_ => False
 	}
+}
+
+## A consumer can cap the admitted member count and retained payload separately.
+expect {
+	bytes = DependencyTar.pack([{ name: "first", bytes: [1] }, { name: "second", bytes: [2] }])?
+	count = DependencyTar.inventory_with_limits(bytes, { max_members: 1, max_bytes: 10 })
+	total = DependencyTar.inventory_with_limits(bytes, { max_members: 2, max_bytes: 1 })
+	count == Err(ExtractionLimits) and total == Err(ExtractionLimits)
+}
+
+## A declared payload of exactly 256 MiB reaches the truncation check.
+## One byte more fails the limit before any payload is copied or buffered.
+expect {
+	byte_limit = 268435456.U64
+	limits = { max_members: 256, max_bytes: byte_limit }
+	exact = member_header({ name: "libvpx.a", size: byte_limit })?
+	over = member_header({ name: "libvpx.a", size: byte_limit + 1 })?
+	DependencyTar.inventory_with_limits(exact, limits) == Err(InvalidHeader)
+		and DependencyTar.inventory_with_limits(over, limits) == Err(ExtractionLimits)
+}
+
+## The 256th empty member fits and the next one exceeds the member limit.
+expect {
+	limits = { max_members: 256, max_bytes: 268435456 }
+	var $members = []
+	var $index = 0.U64
+	while $index < 257 {
+		$members = $members.append({ name: $index.to_str(), bytes: [] })
+		$index = $index + 1
+	}
+	exact = DependencyTar.pack($members.take_first(256))?
+	over = DependencyTar.pack($members)?
+	DependencyTar.inventory_with_limits(exact, limits).map_ok(|members| members.len()) == Ok(256)
+		and DependencyTar.inventory_with_limits(over, limits) == Err(ExtractionLimits)
 }

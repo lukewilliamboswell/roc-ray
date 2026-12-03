@@ -351,8 +351,16 @@ Capture := [].{
 	## A stop can report an earlier recording failure or an error while
 	## finalizing its file.
 	StopError : [
-		PermissionDenied, NotRecording, AlreadyRecording, BudgetExceeded,
-		PathInvalid, PathEscapesOutputDir, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed,
+		PermissionDenied,
+		NotRecording,
+		AlreadyRecording,
+		BudgetExceeded,
+		PathInvalid,
+		PathEscapesOutputDir,
+		UnsupportedFormat,
+		OutOfMemory,
+		WriteFailed,
+		EncodeFailed,
 	]
 
 	## Opaque capture authority supplied by App.Io. Captures are the app's own

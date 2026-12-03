@@ -122,6 +122,25 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: ./zig-out/bin/graphical-smoke.exe
 
+      - name: Install Roc for the windowed capture probe
+        uses: ./.github/actions/setup-toolchain
+        with:
+          release-version: "0.1.0"
+          zig: "false"
+
+      - name: Check multisampled screenshot and recording
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          ROC_RAY_WINDOWED_DLL_DIR: ${{ runner.os == 'Windows' && 'zig-out/bin' || '' }}
+        run: |
+          zig build
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python3 scripts/check_msaa_capture.py
+          else
+            python3 scripts/check_msaa_capture.py
+          fi
+
   build-and-test:
     name: Build and Test (${{ matrix.os }})
     needs: resolve

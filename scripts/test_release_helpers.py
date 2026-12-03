@@ -355,6 +355,34 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertIn(f'platform "{NEXT_URL}"', pong)
 
 
+class ExamplesArchiveWorkerTests(unittest.TestCase):
+    def test_reports_successful_compiler_without_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "spec.json").write_text(json.dumps({
+                "release": "0.10.0",
+                "dependencies": [NEXT_URL],
+                "apps": [SPEC_CASE("examples/pong/main.roc"), SPEC_CASE("examples/snake/main.roc")],
+            }), encoding="utf-8")
+            (root / "check").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            (root / "build").write_text(
+                "import sys\nprint('compiler stdout')\nprint('compiler stderr', file=sys.stderr)\n",
+                encoding="utf-8",
+            )
+            result = run_roc(
+                "test_examples_archive.roc", "--", "staged", str(root),
+                NEXT_URL.rsplit("/", 1)[1], "http://127.0.0.1:8765/default.tar.zst",
+                str(root / "bin"), str(root / "cache"), sys.executable,
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("FAILED: 2 of the archive's checks", result.stdout)
+            self.assertIn("`build examples/pong/main.roc` did not write", result.stdout)
+            self.assertIn("`build examples/snake/main.roc` did not write", result.stdout)
+            self.assertEqual(2, result.stdout.count("compiler stdout"))
+            self.assertEqual(2, result.stdout.count("compiler stderr"))
+            self.assertEqual([], list((root / "bin").iterdir()))
+
+
 class ReleaseBundleUrlTests(ReleaseCommandTests):
     def test_provided_previous_default_url_is_used_without_lookup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

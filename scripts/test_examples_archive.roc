@@ -103,7 +103,7 @@ run_suite! = |settings| {
 				local_url: settings.local_url,
 			},
 		)
-		compiled = compile!(settings, example.path, commands)?
+		compiled = compile!(settings, example.path, executable, commands)?
 		match compiled {
 			Compiled => {}
 			CompileFailed(message) => {
@@ -151,8 +151,8 @@ expect {
 		== ["\\\\?\\C:\\archive with spaces\\examples\\http_fetch\\smoke.py", "{executable}", "--root={suite}"]
 }
 
-compile! : Settings, Str, ExamplesArchive.Compile => Try(Compilation, Str)
-compile! = |settings, path, commands| {
+compile! : Settings, Str, Path, ExamplesArchive.Compile => Try(Compilation, Str)
+compile! = |settings, path, executable, commands| {
 	for (verb, argv) in [("check", commands.check), ("build", commands.build)] {
 		result = run_command!({
 			program: settings.compiler,
@@ -163,13 +163,17 @@ compile! = |settings, path, commands| {
 			timeout: ExamplesArchive.compile_timeout_seconds,
 		})?
 		match result {
-			Finished({ status: Exited(0), .. }) => {}
+			Finished(output) if output.status == Exited(0) => {
+				if verb == "build" and !(executable.is_file!() ? describe_path) {
+					show_compiler_output!(output)?
+					return Ok(CompileFailed("${path}: `build ${path}` did not write ${executable.display()}"))
+				}
+			}
 			_ => {
 				description = match result {
 					TimedOut => "timed out"
 					Finished(output) => {
-						Stdout.write!(Str.from_utf8_lossy(output.stdout_bytes)) ? describe_stdout
-						Stdout.write!(Str.from_utf8_lossy(output.stderr_bytes)) ? describe_stdout
+						show_compiler_output!(output)?
 						"exited with ${return_code(output.status).to_str()}"
 					}
 				}
@@ -178,6 +182,13 @@ compile! = |settings, path, commands| {
 		}
 	}
 	Ok(Compiled)
+}
+
+show_compiler_output! : Cmd.Output => Try({}, Str)
+show_compiler_output! = |output| {
+	Stdout.write!(Str.from_utf8_lossy(output.stdout_bytes)) ? describe_stdout
+	Stdout.write!(Str.from_utf8_lossy(output.stderr_bytes)) ? describe_stdout
+	Ok({})
 }
 
 run_case! : OsStr, Path, List(Str), ExamplesArchive.Expectations => Try(List(Str), Str)

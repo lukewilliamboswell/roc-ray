@@ -14,6 +14,24 @@ ApiDocsHtml := [].{
 		close = Str.split_first(open.after, "</div>") ? |_| MissingDoc
 		Ok(close.before)
 	}
+
+	## Trim the same Unicode whitespace as the Python checker.
+	trim : Str -> Str
+	trim = |text| trim_end(trim_start(text))
+
+	trim_start : Str -> Str
+	trim_start = |text|
+		match whitespace_text.find_first(|space| text.starts_with(space)) {
+			Ok(space) => trim_start(text.drop_prefix(space))
+			Err(_) => text
+		}
+
+	normalize_spacing : Str -> Str
+	normalize_spacing = |text| {
+		spaced = whitespace_text.fold(text, |acc, space| Str.replace_each(acc, space, " "))
+		Str.join_with(spaced.split_on(" ").keep_if(|word| !word.is_empty()), " ")
+	}
+
 }
 
 entry_opener = "<article class=\"entry"
@@ -75,3 +93,43 @@ section_bodies = |source, section, bodies|
 				Ok(closed) => section_bodies(closed.after, section, bodies.append(closed.before))
 			}
 	}
+
+trim_end : Str -> Str
+trim_end = |text|
+	match whitespace_text.find_first(|space| text.ends_with(space)) {
+		Ok(space) => trim_end(text.drop_suffix(space))
+		Err(_) => text
+	}
+
+whitespace_text : List(Str)
+whitespace_text = [
+	" ",
+	"\u(9)",
+	"\u(A)",
+	"\u(B)",
+	"\u(C)",
+	"\u(D)",
+	"\u(1C)",
+	"\u(1D)",
+	"\u(1E)",
+	"\u(1F)",
+	"\u(85)",
+	"\u(A0)",
+	"\u(1680)",
+	"\u(2000)",
+	"\u(2001)",
+	"\u(2002)",
+	"\u(2003)",
+	"\u(2004)",
+	"\u(2005)",
+	"\u(2006)",
+	"\u(2007)",
+	"\u(2008)",
+	"\u(2009)",
+	"\u(200A)",
+	"\u(2028)",
+	"\u(2029)",
+	"\u(202F)",
+	"\u(205F)",
+	"\u(3000)",
+]

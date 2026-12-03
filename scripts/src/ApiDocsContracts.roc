@@ -1,3 +1,4 @@
+import ApiDocsEntities
 import ApiDocsHtml
 
 ## Check the representative receivers and phase sentences in rendered API docs.
@@ -33,10 +34,11 @@ ApiDocsContracts := [].{
 	## Supply module pages in path order. Entries retain their document order.
 	phase_sentences : List(Page) -> List(Str)
 	phase_sentences = |pages| {
+		decoder = ApiDocsEntities.decoder({})
 		var $problems = []
 		for page in pages {
 			for entry in ApiDocsHtml.entries(page.source) {
-				if entry.id.ends_with("!") and !has_phase_sentence(entry) {
+				if entry.id.ends_with("!") and !has_phase_sentence(decoder, entry) {
 					$problems = $problems.append("${page.module_name}: ${entry.id} has no phase sentence")
 				}
 			}
@@ -67,21 +69,21 @@ accepted_phase_sentences = [
 	"Legal only in a task, where it parks the task; refused in `init!`, `update!`, and `render!`.",
 ]
 
-has_phase_sentence : ApiDocsHtml.Entry -> Bool
-has_phase_sentence = |entry|
+has_phase_sentence : ApiDocsEntities.Decoder, ApiDocsHtml.Entry -> Bool
+has_phase_sentence = |decoder, entry|
 	match ApiDocsHtml.entry_doc(entry) {
 		Err(_) => False
 		Ok(doc) => {
-			text = phase_text(doc)
+			text = phase_text(decoder, doc)
 			accepted_phase_sentences.any(|sentence| text.contains(sentence))
 		}
 	}
 
-phase_text : Str -> Str
-phase_text = |doc| {
+phase_text : ApiDocsEntities.Decoder, Str -> Str
+phase_text = |decoder, doc| {
 	code = restore_backticks(doc, [])
 	text = strip_tags(code, [])
-	normalize_spacing(decode_entities(text))
+	ApiDocsHtml.normalize_spacing(ApiDocsEntities.decode(decoder, text))
 }
 
 # These are the two substitutions the checker performs, in order. Match
@@ -114,192 +116,6 @@ strip_tags = |input, pieces|
 				}
 			}
 	}
-
-# Project HTML entities onto the alphabet the phase sentences use. Named
-# entities that decode to other characters cannot participate in a match.
-# Preserve unrecognized text and never expand a replacement a second time.
-named_entities : List({ name : Str, text : Str })
-named_entities = [
-	{ name: "comma;", text: "," },
-	{ name: "DiacriticalGrave;", text: "`" },
-	{ name: "emsp13;", text: " " },
-	{ name: "emsp14;", text: " " },
-	{ name: "emsp;", text: " " },
-	{ name: "ensp;", text: " " },
-	{ name: "excl;", text: "!" },
-	{ name: "fjlig;", text: "fj" },
-	{ name: "grave;", text: "`" },
-	{ name: "hairsp;", text: " " },
-	{ name: "MediumSpace;", text: " " },
-	{ name: "nbsp;", text: " " },
-	{ name: "nbsp", text: " " },
-	{ name: "NewLine;", text: " " },
-	{ name: "NonBreakingSpace;", text: " " },
-	{ name: "numsp;", text: " " },
-	{ name: "period;", text: "." },
-	{ name: "puncsp;", text: " " },
-	{ name: "semi;", text: ";" },
-	{ name: "Tab;", text: " " },
-	{ name: "ThickSpace;", text: " " },
-	{ name: "thinsp;", text: " " },
-	{ name: "ThinSpace;", text: " " },
-	{ name: "VeryThinSpace;", text: " " },
-]
-
-decode_entities : Str -> Str
-decode_entities = |text|
-	match text.split_on("&") {
-		[plain, .. as suffixes] => Str.join_with(suffixes.map(decode_suffix).prepend(plain), "")
-		[] => ""
-	}
-
-decode_suffix : Str -> Str
-decode_suffix = |suffix| {
-	if suffix.starts_with("#") {
-		return decode_number(suffix)
-	}
-	match named_entities.find_first(|entity| suffix.starts_with(entity.name)) {
-		Ok(entity) => "${entity.text}${suffix.drop_prefix(entity.name)}"
-		Err(_) => "&${suffix}"
-	}
-}
-
-decode_number : Str -> Str
-decode_number = |suffix| {
-	bytes = suffix.drop_prefix("#").to_utf8()
-	digits = match bytes {
-		[120, .. as hex] | [88, .. as hex] => count_digits({ rest: hex, base: 16, value: 0, scanned: False })
-		_ => count_digits({ rest: bytes, base: 10, value: 0, scanned: False })
-	}
-	if digits.scanned {
-		rest = Str.from_utf8_lossy(digits.rest).drop_prefix(";")
-		"${codepoint_for_phase(digits.value)}${rest}"
-	} else {
-		"&${suffix}"
-	}
-}
-
-Digits : { rest : List(U8), base : U64, value : U64, scanned : Bool }
-
-count_digits : Digits -> Digits
-count_digits = |digits|
-	match digits.rest {
-		[byte, .. as remaining] => {
-			digit = digit_value(byte)
-			if digit >= digits.base {
-				return digits
-			}
-			value = U64.min(digits.value * digits.base + digit, 0x110000)
-			count_digits({ ..digits, rest: remaining, value, scanned: True })
-		}
-		[] => digits
-	}
-
-digit_value : U8 -> U64
-digit_value = |byte|
-	if byte >= 48 and byte <= 57 {
-		(byte - 48).to_u64()
-	} else if byte >= 65 and byte <= 70 {
-		(byte - 55).to_u64()
-	} else if byte >= 97 and byte <= 102 {
-		(byte - 87).to_u64()
-	} else {
-		16
-	}
-
-# Preserve ASCII, spaces and the HTML numeric references that disappear.
-# Other code points are represented by a character no phase sentence uses.
-codepoint_for_phase : U64 -> Str
-codepoint_for_phase = |point| {
-	if point > 0x10FFFF or point == 0 {
-		return "~"
-	}
-	if (point >= 1 and point <= 8) or point == 11 or (point >= 14 and point <= 31) or point == 127
-		or (point >= 0xFDD0 and point <= 0xFDEF) or point.bitwise_and(0xFFFF) >= 0xFFFE {
-		return ""
-	}
-	if point < 127 {
-		return Str.from_utf8_lossy([U64.to_u8_wrap(point)])
-	}
-	# HTML remaps the C1 references, including 0x85, before the whitespace
-	# pass. The ASCII branch above already handled the valid C0 spaces.
-	if point >= 0xA0 and whitespace_points.contains(point) {
-		" "
-	} else {
-		"~"
-	}
-}
-
-whitespace_points : List(U64)
-whitespace_points = [
-	9,
-	10,
-	11,
-	12,
-	13,
-	28,
-	29,
-	30,
-	31,
-	32,
-	0x85,
-	0xA0,
-	0x1680,
-	0x2000,
-	0x2001,
-	0x2002,
-	0x2003,
-	0x2004,
-	0x2005,
-	0x2006,
-	0x2007,
-	0x2008,
-	0x2009,
-	0x200A,
-	0x2028,
-	0x2029,
-	0x202F,
-	0x205F,
-	0x3000,
-]
-
-whitespace_text : List(Str)
-whitespace_text = [
-	"\u(9)",
-	"\u(A)",
-	"\u(B)",
-	"\u(C)",
-	"\u(D)",
-	"\u(1C)",
-	"\u(1D)",
-	"\u(1E)",
-	"\u(1F)",
-	"\u(85)",
-	"\u(A0)",
-	"\u(1680)",
-	"\u(2000)",
-	"\u(2001)",
-	"\u(2002)",
-	"\u(2003)",
-	"\u(2004)",
-	"\u(2005)",
-	"\u(2006)",
-	"\u(2007)",
-	"\u(2008)",
-	"\u(2009)",
-	"\u(200A)",
-	"\u(2028)",
-	"\u(2029)",
-	"\u(202F)",
-	"\u(205F)",
-	"\u(3000)",
-]
-
-normalize_spacing : Str -> Str
-normalize_spacing = |text| {
-	spaced = whitespace_text.fold(text, |acc, space| Str.replace_each(acc, space, " "))
-	Str.join_with(spaced.split_on(" ").keep_if(|word| !word.is_empty()), " ")
-}
 
 ## Representative receivers require exact markers on their defining page.
 expect ApiDocsContracts.receivers([
@@ -348,7 +164,10 @@ expect ApiDocsContracts.phase_sentences([
 
 ## Numeric references drop the same prohibited code points and do not
 ## treat a numeric C1 reference as a space.
-expect [phase_text("Leg&#xFFFF;al in&#x85; <code>render!</code> only."), phase_text("Legal\u(85)in")] == [
-	"Legal in~ `render!` only.",
-	"Legal in",
-]
+expect {
+	decoder = ApiDocsEntities.decoder({})
+	[
+		phase_text(decoder, "Leg&#xFFFF;al in&#x85; <code>render!</code> only."),
+		phase_text(decoder, "Legal\u(85)in"),
+	] == ["Legal in… `render!` only.", "Legal in"]
+}

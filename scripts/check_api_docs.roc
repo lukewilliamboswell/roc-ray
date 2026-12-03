@@ -8,11 +8,14 @@ import cli.Path
 import cli.Stderr
 import cli.Stdout
 import src/ApiDocsContracts
+import src/ApiDocsEntities
+import src/ApiDocsTopology
 import src/ApiDocsVisibility
 
 ## Inspect an already-generated, polished API site and print one JSON report.
 ## Each field has a list of the existing Python checker's diagnostic strings.
-## The report contains `receivers`, `phase_sentences` and `visibility`.
+## Run from the repository root. The report contains `modules`, `receivers`,
+## `links`, `phase_sentences` and `visibility`.
 ## Exit status 0 means the report was read successfully. Validation messages
 ## are data for the caller, and input or I/O errors fail the command.
 ##
@@ -35,13 +38,17 @@ main! = |args| {
 	}
 }
 
-Report : { receivers : List(Str), phase_sentences : List(Str), visibility : List(Str) }
+Report : { modules : List(Str), receivers : List(Str), links : List(Str), phase_sentences : List(Str), visibility : List(Str) }
 
 Failure : [Failed(Str)]
 
 report! : Path => Try(Report, Failure)
 report! = |root| {
-	index = read!(root.join("index.html"))?
+	platform_source = read!(Path.utf8("platform/main.roc"))?
+	declared = ApiDocsTopology.exposed_modules(platform_source) ? |_| Failed("could not find an exposes list in platform/main.roc")
+	index_path = root.join("index.html")
+	index_present = file_present!(index_path)?
+	index = if (index_present) read!(index_path)? else ""
 	pages = pages!(root)?
 	for name in ApiDocsContracts.receiver_modules {
 		if !pages.any(|page| page.module_name == name) {
@@ -51,7 +58,9 @@ report! = |root| {
 	app_page = pages.find_first(|page| page.module_name == "App") ? |_| Failed("missing App module")
 	ordered = pages.sort_with(|a, b| by_bytes(a.module_name.to_utf8(), b.module_name.to_utf8()))
 	Ok({
+		modules: ApiDocsTopology.modules({ label: "platform", index_present, declared, present: pages.map(|page| page.module_name) }),
 		receivers: ApiDocsContracts.receivers(pages),
+		links: link_problems!(root, ordered)?,
 		phase_sentences: ApiDocsContracts.phase_sentences(ordered),
 		visibility: ApiDocsVisibility.check({ app_page: app_page.source, platform_pages: pages.map(|page| page.source).prepend(index) }),
 	})
@@ -63,11 +72,7 @@ pages! = |root| {
 	var $pages = []
 	for path in entries {
 		page = path.join("index.html")
-		exists = match Path.canonicalize!(page) {
-			Ok(canonical) => Path.is_file!(canonical) ? |PathErr(cause, _)| Failed("could not inspect ${page.display()}: ${cause.to_str()}")
-			Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) => False
-			Err(PathErr(cause, _)) => return Err(Failed("could not inspect ${page.display()}: ${cause.to_str()}"))
-		}
+		exists = file_present!(page)?
 		if exists {
 			name = path.filename() ? |_| Failed("could not read the directory name of ${path.display()}")
 			source = read!(page)?
@@ -76,6 +81,71 @@ pages! = |root| {
 	}
 	Ok($pages)
 }
+
+link_problems! : Path, List(ApiDocsContracts.Page) => Try(List(Str), Failure)
+link_problems! = |root, pages| {
+	decoder = ApiDocsEntities.decoder({})
+	var $problems = []
+	for page in pages {
+		module_dir = root.join(page.module_name)
+		base = Path.canonicalize!(module_dir) ? |PathErr(cause, _)| Failed("could not resolve ${module_dir.display()}: ${cause.to_str()}")
+		for link in ApiDocsTopology.local_links(decoder, page.source) {
+			target = resolve!(base, { components: link.target.split_on("/"), followed: [] })?
+			if !file_present!(target)? and !file_present!(target.join("index.html"))? {
+				$problems = $problems.append("${page.module_name}: broken link ${link.raw}")
+			}
+		}
+	}
+	Ok($problems)
+}
+
+# Match a non-strict POSIX realpath. A missing component can precede a parent
+# step, and a symlink must be resolved before interpreting the next step.
+resolve! : Path, { components : List(Str), followed : List(Path) } => Try(Path, Failure)
+resolve! = |base, { components, followed }| {
+	var $current = base
+	for component in components {
+		match component {
+			"" | "." => {}
+			".." => {
+				$current = $current.parent() ?? $current
+			}
+			_ => {
+				child = $current.join(component)
+				match Path.type!(child) {
+					Ok(IsSymLink) if !followed.contains(child) => {
+						link = Path.read_link!(child) ? |PathErr(cause, _)| Failed("could not read link ${child.display()}: ${cause.to_str()}")
+						destination = link.display()
+						next_base = if (destination.starts_with("/")) Path.utf8("/") else $current
+						$current = resolve!(next_base, { components: destination.split_on("/"), followed: followed.append(child) })?
+					}
+					Ok(_) | Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) => {
+						$current = child
+					}
+					Err(PathErr(Other(message), _)) if is_symlink_loop(message) => {
+						$current = child
+					}
+					Err(PathErr(cause, _)) => return Err(Failed("could not inspect ${child.display()}: ${cause.to_str()}"))
+				}
+			}
+		}
+	}
+	Ok($current)
+}
+
+file_present! : Path => Try(Bool, Failure)
+file_present! = |path|
+	match Path.canonicalize!(path) {
+		Ok(canonical) => Path.is_file!(canonical).map_err(|PathErr(cause, _)| Failed("could not inspect ${path.display()}: ${cause.to_str()}"))
+		Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) => Ok(False)
+		Err(PathErr(Other(message), _)) if is_symlink_loop(message) => Ok(False)
+		Err(PathErr(cause, _)) => Err(Failed("could not inspect ${path.display()}: ${cause.to_str()}"))
+	}
+
+# basic-cli currently exposes POSIX ELOOP as an Other error. Like pathlib's
+# non-strict resolution, leave the loop unresolved so a later .. can escape it.
+is_symlink_loop : Str -> Bool
+is_symlink_loop = |message| message.starts_with("Too many levels of symbolic links")
 
 read! : Path => Try(Str, Failure)
 read! = |path|

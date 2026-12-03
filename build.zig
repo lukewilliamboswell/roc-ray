@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 
 /// Records the compiler a host build was made for, which the Observatory
 /// reports. The platform names no compiler, so a release build passes the
@@ -39,10 +38,7 @@ pub fn build(b: *std.Build) void {
         "The Roc nightly tag this host is built for, recorded in Observatory metadata",
     ) orelse "unavailable";
     const prepare_macos_interfaces = if (configured_macos_interfaces_path == null)
-        b.addSystemCommand(if (builtin.os.tag == .windows)
-            &.{ "python3", "scripts/prepare_dependencies.py" }
-        else
-            &.{ "roc-stable", "scripts/prepare_dependencies.roc" })
+        b.addSystemCommand(&.{ "roc-stable", "scripts/prepare_dependencies.roc" })
     else
         null;
     if (prepare_macos_interfaces) |prepare| prepare.setCwd(b.path("."));
@@ -77,10 +73,7 @@ pub fn build(b: *std.Build) void {
     // the lock on every run, downloads only on a cache miss, and fails -- it
     // never rebuilds -- when an input is missing, stale, or not the locked
     // bytes. See dependencies/link-inputs/README.md.
-    const install_link_inputs = b.addSystemCommand(if (builtin.os.tag == .windows)
-        &.{ "python3", "scripts/link_inputs.py", "install", "--destination", "platform", "--targets-only" }
-    else
-        &.{ "roc-stable", "scripts/install_link_inputs.roc", "install-checkout" });
+    const install_link_inputs = b.addSystemCommand(&.{ "roc-stable", "scripts/install_link_inputs.roc", "install-checkout" });
     install_link_inputs.setCwd(b.path("."));
     install_link_inputs.has_side_effects = true;
     const link_inputs_step = b.step("link-inputs-install", "Install the locked linker inputs into platform/targets");

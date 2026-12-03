@@ -62,9 +62,9 @@ request can turn red when a new nightly lands; update your nightly first when a
 failure has nothing to do with your change. Record the exact compiler identity
 when investigating a difference from CI.
 
-Build the native hosts. On Unix, Zig invokes `roc-stable` to install the
-locked macOS interfaces. A build configured with
-`-Dmacos-interfaces-path=PATH` uses the supplied interface tree.
+Build the native hosts with `roc-stable` and `sha256sum` on `PATH` so Zig
+can install the locked macOS interfaces and linker inputs. A build configured
+with `-Dmacos-interfaces-path=PATH` uses the supplied interface tree.
 
 
 [source,bash]

@@ -61,6 +61,7 @@ on:
       - scripts/src/LinkInputManifest.roc
       - scripts/src/LinkInputSource.roc
       - scripts/src/Run.roc
+      - scripts/test_link_input_producer.py
       - scripts/test_link_inputs.py
       - scripts/verify_link_inputs.roc
       - vendor/libvpx/**
@@ -117,7 +118,9 @@ jobs:
           sudo apt-get install -y build-essential cmake pkg-config \
             libegl1-mesa-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - name: Test the producer and consumer contracts
-        run: python3 -m unittest scripts/test_link_inputs.py
+        run: |
+          python3 -m unittest scripts/test_link_inputs.py
+          blueprint run test-link-input-composer
       - name: Build and compose the candidate twice from clean state
         run: |
           zig build link-inputs

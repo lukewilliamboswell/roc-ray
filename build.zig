@@ -479,6 +479,10 @@ pub fn build(b: *std.Build) void {
         macos_interface_tests.setCwd(b.path("."));
         test_step.dependOn(&macos_interface_tests.step);
 
+        const link_input_composer_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-link-input-composer" });
+        link_input_composer_tests.setCwd(b.path("."));
+        test_step.dependOn(&link_input_composer_tests.step);
+
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{
             "python3",

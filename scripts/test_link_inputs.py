@@ -31,10 +31,34 @@ def producer_tree(root: Path) -> Path:
     return tree
 
 
-def compose(root: Path, name: str = "candidate") -> dict:
+def candidate_fixture(root: Path) -> dict:
+    """Write synthetic archives for the Python consumer's fault-injection tests."""
+    tree = producer_tree(root)
+    directory = root / "candidate"
+    directory.mkdir()
+    assets = {}
+    for profile, target in release.PROFILES.items():
+        files = {name: (tree / profile / name).read_bytes() for name in release.inventory(profile)}
+        info = {
+            "schema_version": 1, "kind": release.KIND, "profile": profile, "target": target,
+            "input_fingerprint": FINGERPRINT,
+            "files": {name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                      for name, data in files.items()},
+        }
+        files[release.MANIFEST] = json.dumps(info).encode()
+        archive = directory / f"link-inputs-{profile}.tar"
+        with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as packed:
+            for name, data in sorted(files.items()):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                packed.addfile(member, io.BytesIO(data))
+        assets[profile] = {"asset": archive.name, "size": archive.stat().st_size,
+                           "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
     source = {"repository": release.REPOSITORY, "sha": "a" * 40, "ref": "refs/heads/link-inputs",
               "workflow": release.WORKFLOW, "input_fingerprint": FINGERPRINT}
-    return release.compose(producer_tree(root), root / name, source)
+    manifest = {"schema_version": 1, "kind": release.KIND, "source": source, "assets": assets}
+    (directory / "build-input-release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest
 
 
 def lock_for(root: Path, manifest: dict) -> Path:
@@ -75,9 +99,6 @@ def retar(source: Path, output: Path, edit) -> None:
 class LinkInputTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        fingerprint = mock.patch.object(release, "input_fingerprint", return_value=FINGERPRINT)
-        fingerprint.start()
-        self.addCleanup(fingerprint.stop)
         self.root = Path(self.temporary.name)
 
     def tearDown(self):
@@ -94,16 +115,8 @@ class LinkInputTests(unittest.TestCase):
         self.assertIn("bcryptprimitives.lib", release.declared_inputs("x64win"))
         self.assertNotIn("host.lib", release.declared_inputs("x64win"))
 
-    def test_candidate_is_byte_reproducible(self, _):
-        first = compose(self.root, "first")
-        second = compose(self.root, "second")
-        self.assertEqual(first, second)
-        for asset in first["assets"].values():
-            self.assertEqual((self.root / "first" / asset["asset"]).read_bytes(),
-                             (self.root / "second" / asset["asset"]).read_bytes())
-
     def test_install_downloads_once_then_rehashes_cache_without_network(self, _):
-        lock = lock_for(self.root, compose(self.root))
+        lock = lock_for(self.root, candidate_fixture(self.root))
         cache = self.root / "cache"
         server = FakeRelease(self.root / "candidate")
         with mock.patch.object(link_inputs, "urlopen", server):
@@ -123,7 +136,7 @@ class LinkInputTests(unittest.TestCase):
         self.assertTrue((self.root / "two/licenses/LICENSE.libvpx").is_file())
 
     def test_poisoned_cache_entry_is_removed_and_fails(self, _):
-        lock_path = lock_for(self.root, compose(self.root))
+        lock_path = lock_for(self.root, candidate_fixture(self.root))
         lock = json.loads(lock_path.read_text())
         cache = self.root / "cache"
         cache.mkdir()
@@ -137,7 +150,7 @@ class LinkInputTests(unittest.TestCase):
         self.assertFalse((self.root / "out").exists())
 
     def test_wrong_download_is_rejected(self, _):
-        lock_path = lock_for(self.root, compose(self.root))
+        lock_path = lock_for(self.root, candidate_fixture(self.root))
         (self.root / "candidate/link-inputs-x64mac.tar").write_bytes(b"not the reviewed bytes")
         with mock.patch.object(link_inputs, "urlopen", FakeRelease(self.root / "candidate")):
             with self.assertRaisesRegex(link_inputs.LinkInputError, "truncated|differs"):
@@ -146,7 +159,7 @@ class LinkInputTests(unittest.TestCase):
 
     def _unpack_modified(self, profile, edit):
         if not (self.root / "candidate").exists():
-            lock_for(self.root, compose(self.root))
+            lock_for(self.root, candidate_fixture(self.root))
         lock = json.loads((self.root / "link-inputs.lock.json").read_text())
         archive = self.root / "candidate" / lock["targets"][profile]["asset"]
         modified = self.root / "modified.tar"
@@ -193,7 +206,7 @@ class LinkInputTests(unittest.TestCase):
             self._unpack_modified("x64mac", extra)
 
     def test_wayland_archive_cannot_stand_in_for_x11(self, _):
-        manifest = compose(self.root)
+        manifest = candidate_fixture(self.root)
         lock = json.loads(lock_for(self.root, manifest).read_text())
         wayland = self.root / "candidate" / manifest["assets"]["x64v1glibc-wayland"]["asset"]
         with self.assertRaisesRegex(link_inputs.LinkInputError, "x64v1glibc-x11 profile"):
@@ -203,24 +216,18 @@ class LinkInputTests(unittest.TestCase):
                                 lock_path=self.root / "link-inputs.lock.json", cache=self.root / "cache")
 
     def test_stale_lock_fails_instead_of_rebuilding(self, fingerprint):
-        lock = lock_for(self.root, compose(self.root))
+        lock = lock_for(self.root, candidate_fixture(self.root))
         fingerprint.return_value = "0" * 64
         with self.assertRaisesRegex(link_inputs.LinkInputError, "stale"):
             link_inputs.install(["x64mac"], self.root / "out", lock_path=lock, cache=self.root / "cache")
 
     def test_lock_must_select_every_profile(self, _):
-        lock_path = lock_for(self.root, compose(self.root))
+        lock_path = lock_for(self.root, candidate_fixture(self.root))
         lock = json.loads(lock_path.read_text())
         del lock["targets"]["x64v1glibc-wayland"]
         lock_path.write_text(json.dumps(lock))
         with self.assertRaisesRegex(link_inputs.LinkInputError, "every profile"):
             link_inputs.read_lock(lock_path)
-
-    def test_producer_rejects_a_build_that_misses_a_declared_input(self, _):
-        tree = producer_tree(self.root)
-        (tree / "x64win/targets/x64win/ws2_32.lib").unlink()
-        with self.assertRaisesRegex(ValueError, "ws2_32.lib"):
-            release.compose(tree, self.root / "candidate", {"input_fingerprint": FINGERPRINT})
 
 
 class ProducerInventoryTests(unittest.TestCase):

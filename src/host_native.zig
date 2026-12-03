@@ -713,11 +713,6 @@ const TaskHooks = struct {
     pub fn dropResult(result: tasks_mod.TaskResult) void {
         abi.decrefErasedCallable(result, activeHost());
     }
-    /// The Roc host a queued closure is released or started against. Only the
-    /// frame thread ever asks, and only while an app is running.
-    pub fn host() *RocHost {
-        return activeHost();
-    }
 };
 
 const AppTasks = tasks_mod.Tasks(TaskHooks);
@@ -13058,10 +13053,6 @@ const TestTaskHooks = struct {
     pub fn dropResult(result: tasks_mod.TaskResult) void {
         // The test owns the body; nothing here allocated it.
         _ = result;
-    }
-    pub fn host() *RocHost {
-        // Only the queue drain asks, and no test below spawns past the cap.
-        unreachable;
     }
 };
 

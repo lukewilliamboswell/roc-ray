@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,10 @@ import stage_app_roc
 
 def main(args: list[str]) -> int:
     root = Path(__file__).resolve().parents[1]
-    worker = ["roc-stable", str(root / "scripts" / "run-example.roc"), "--"]
+    source_script = Path("scripts/run-example.roc")
+    worker_cwd = root if local_bundles.IS_WINDOWS else None
+    worker_source = source_script if worker_cwd is not None else root / source_script
+    worker = ["roc-stable", str(worker_source), "--"]
     try:
         # Basic CLI's interrupted foreground commands forcibly terminate their
         # children, and its signal API has no SIGHUP. Keep cleanup in this
@@ -21,7 +25,7 @@ def main(args: list[str]) -> int:
         with local_bundles.terminating_signals():
             with tempfile.TemporaryDirectory(prefix="rr-example-plan-") as scratch:
                 plan = Path(scratch) / "plan"
-                result = subprocess.run([*worker, "--prepare", str(root), str(plan), *args], check=False)
+                result = subprocess.run([*worker, "--prepare", str(root), str(plan), *args], cwd=worker_cwd, check=False)
                 if result.returncode != 0 or not plan.is_file():
                     return result.returncode
                 mode, consumed, encoding, path = plan.read_bytes().split(b"\n", 3)
@@ -33,6 +37,10 @@ def main(args: list[str]) -> int:
                     source = path.decode("utf-8")
             example = Path(source)
             compiler = os.environ.get("ROC", "roc")
+            if local_bundles.IS_WINDOWS:
+                selected = shutil.which(compiler)
+                if selected is not None or os.path.dirname(compiler):
+                    compiler = os.path.abspath(selected or compiler)
             with local_bundles.serve_packages(
                 root,
                 mode=mode.decode("ascii"),
@@ -46,7 +54,7 @@ def main(args: list[str]) -> int:
                     example, packages, packages.scratch_dir / example.parent.name
                 )
                 command = [*worker, "--staged", compiler, source, str(staged), *args[int(consumed):]]
-                return subprocess.run(command, check=False).returncode
+                return subprocess.run(command, cwd=worker_cwd, check=False).returncode
     except local_bundles.LocalBundleError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2

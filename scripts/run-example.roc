@@ -9,6 +9,7 @@ import cli.Env
 import cli.IOErr
 import cli.OsStr
 import cli.Path
+import cli.System
 import src/RocOptions
 import src/Run
 
@@ -42,7 +43,11 @@ run! = |args| {
 			source = Path.from_os_str(source_file)
 			staged = Path.from_os_str(staged_file)
 			# Build is the only option policy used by the examples runner.
-			plan = RocOptions.plan({ command: Build, source: source.display(), host: Other })
+			host = match System.target!().os() {
+				Windows(_) => Windows
+				_ => Other
+			}
+			plan = RocOptions.plan({ command: Build, source: source.display(), host })
 			flags = match plan {
 				UseDefaults => []
 				CheckVersion(_) => RocOptions.args(plan, compiler_version!(compiler)?).map(OsStr.from_str)
@@ -180,17 +185,19 @@ select_example! = |root, entry| {
 		Err(error) => return Err(path_error(error))
 	}
 	source = if (directory) resolved.join("main.roc") else resolved
-	file = match source.canonicalize!() {
-		Ok(target) => target.is_file!() ? path_error
-		Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) => Bool.False
+	target = match source.canonicalize!() {
+		Ok(canonical) => canonical
+		Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) =>
+			return Err(Usage("example does not exist: ${source.display()}"))
 		Err(error) => return Err(path_error(error))
 	}
-	if !file {
+	if !(target.is_file!() ? path_error) {
 		return Err(Usage("example does not exist: ${source.display()}"))
 	}
-	examples = root.join("examples")
+	checkout = root.canonicalize!() ? path_error
+	examples = checkout.join("examples")
 	ancestors : List(Path)
-	ancestors = source.ancestors().collect()
+	ancestors = target.ancestors().collect()
 	if !ancestors.contains(examples) {
 		return Err(Usage("example must be inside ${examples.display()}"))
 	}

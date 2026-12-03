@@ -168,7 +168,7 @@ Host := [].{
 	TextPrepare : { text : Str, size : F32, spacing : F32, font : Font.FontHandle }
 
 	## Failures while preparing text.
-	TextPrepareError : [ResourceLimit, InvalidResource]
+	TextPrepareError : [ResourceLimit, FontUnavailable]
 
 	## Prepared text and its measured size.
 	TextPreparedResult : { prepared : Resource.Prepared, width : F32, height : F32 }
@@ -1209,7 +1209,7 @@ Host := [].{
 	DrawFps : { position : Math.Vec2, size : F32, color : Color.Rgba }
 
 	## Text-drawing parameters.
-	DrawText : { position : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : Font.FontHandle }
+	DrawText : { position : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : [BuiltIn, Loaded(Font.FontHandle)] }
 
 	## Prepared-text drawing parameters.
 	DrawPreparedTextDraw : { prepared : Resource.Prepared, position : Math.Vec2, color : Color.Rgba }

@@ -40,7 +40,7 @@ Msg : [Arrived(List(Udp.Datagram)), ReceiveFailed(Udp.ReceiveError)]
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit, BindFailed])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, BindFailed])
 init! = App.init_for_args(
 	# Both instances, and a lone instance talking to itself, stay on this
 	# machine, so loopback is all the network this example declares.
@@ -68,9 +68,9 @@ init! = App.init_for_args(
 			received: 0,
 			dropped: 0,
 			pointer: { x: 0, y: 0 },
-			title: Text.from("Two pointers, one socket", font).size(26).prepare!()?,
-			subtitle: Text.from("sending is an ordinary line of update!; receiving waits, so it lives in a task", font).size(15).prepare!()?,
-			hint: Text.from("--udp-port / --udp-peer  pair two instances        ESC  quit", font).size(14).spacing(2.0).prepare!()?,
+			title: Text.Run.{ content: "Two pointers, one socket", font, size: 26 }.prepare!()?,
+			subtitle: Text.Run.{ content: "sending is an ordinary line of update!; receiving waits, so it lives in a task", font, size: 15 }.prepare!()?,
+			hint: Text.Run.{ content: "--udp-port / --udp-peer  pair two instances        ESC  quit", font, size: 14, spacing: 2.0 }.prepare!()?,
 		})
 	},
 )

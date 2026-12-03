@@ -138,7 +138,7 @@ read_controls = |devices| {
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
 init! = App.init(
 	{ title: "RocRay Pong", size: { width: 800, height: 600 } },
 	|io| {
@@ -150,19 +150,19 @@ init! = App.init(
 		# win_score.
 		var $digits = []
 		for score in 0..=win_score {
-			$digits = List.append($digits, Text.from(U64.to_str(score), font).size(64).prepare!()?)
+			$digits = List.append($digits, Text.Run.{ content: U64.to_str(score), font, size: 64 }.prepare!()?)
 		}
 		assets = {
 			hit_sound: Audio.gen_tone!({ freq: 440, ms: 60 })?,
 			wall_sound: Audio.gen_tone!({ freq: 220, ms: 50 })?,
 			score_sound: Audio.gen_tone!({ freq: 160, ms: 200 })?,
-			hint: Text.from("W / S  move    SPACE  new match    ESCAPE  quit", font).size(18).prepare!()?,
+			hint: Text.Run.{ content: "W / S  move    SPACE  new match    ESCAPE  quit", font, size: 18 }.prepare!()?,
 			digits: $digits,
 			win_lines: [
-				Text.from("YOU WIN", font).size(44).prepare!()?,
-				Text.from("CPU WINS", font).size(44).prepare!()?,
+				Text.Run.{ content: "YOU WIN", font, size: 44 }.prepare!()?,
+				Text.Run.{ content: "CPU WINS", font, size: 44 }.prepare!()?,
 			],
-			restart_line: Text.from("PRESS SPACE FOR A NEW MATCH", font).size(20).prepare!()?,
+			restart_line: Text.Run.{ content: "PRESS SPACE FOR A NEW MATCH", font, size: 20 }.prepare!()?,
 		}
 		world_seed = {
 			ball: { pos: { x: 0, y: 0 }, velocity: { x: 0, y: 0 } },
@@ -251,13 +251,13 @@ render! = |model, frame| {
 		winner_index = if (world.left.score >= win_score) 0 else 1
 		winner_color = if (winner_index == 0) left_neon else right_neon
 		match List.get(assets.win_lines, winner_index) {
-			Ok(line) => line.draw!(frame, { position: { x: screen_w * 0.5, y: 268 }, color: winner_color, align: (Middle, Center) })
+			Ok(line) => line.draw!(frame, { position: { x: screen_w * 0.5, y: 268 }, color: winner_color, align: { vertical: Middle, horizontal: Center } })
 			Err(_) => {}
 		}
-		assets.restart_line.draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: hint_color, align: (Middle, Center) })
+		assets.restart_line.draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 	} else {}
 
-	assets.hint.draw!(frame, { position: { x: screen_w * 0.5, y: screen_h - 26 }, color: hint_color, align: (Middle, Center) })
+	assets.hint.draw!(frame, { position: { x: screen_w * 0.5, y: screen_h - 26 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 
 	Ok({})
 }
@@ -321,7 +321,7 @@ draw_scores! : Draw.Frame, Assets, World => {}
 draw_scores! = |frame, assets, world| {
 	draw_score! = |score, x, color|
 		match List.get(assets.digits, score) {
-			Ok(glyph) => glyph.draw!(frame, { position: { x: x, y: 30 }, color: color, align: (Top, Center) })
+			Ok(glyph) => glyph.draw!(frame, { position: { x: x, y: 30 }, color: color, align: { vertical: Top, horizontal: Center } })
 			Err(_) => {}
 		}
 

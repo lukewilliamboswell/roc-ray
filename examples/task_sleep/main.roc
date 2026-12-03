@@ -34,7 +34,7 @@ sleep_millis = 1200.U64
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{ title: "RocRay Task Sleep", frame_pacing: Capped(60) },
 	|_io| {
@@ -43,8 +43,8 @@ init! = App.init(
 			state: Waiting,
 			cycle: 0,
 			elapsed: 0,
-			title: Text.from("Sleeping on a task while the frame keeps moving", font).size(22).prepare!()?,
-			hint: Text.from("Escape quits", font).size(14).prepare!()?,
+			title: Text.Run.{ content: "Sleeping on a task while the frame keeps moving", font, size: 22 }.prepare!()?,
+			hint: Text.Run.{ content: "Escape quits", font, size: 14 }.prepare!()?,
 		})
 	},
 )

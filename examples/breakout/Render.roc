@@ -69,11 +69,11 @@ draw_bodies! = |frame, world| {
 draw_hud! : Draw.Frame, GameAssets, Game.World, Bool => {}
 draw_hud! = |frame, assets, world, demo| {
 	assets.title.draw!(frame, { position: { x: 44, y: 22 }, color: paddle_neon })
-	frame.text!({ position: { x: 330, y: 26 }, text: "SCORE ${U64.to_str(world.score)}", size: 22, spacing: Draw.default_spacing, color: hud_color, font: assets.font })
-	frame.text!({ position: { x: 560, y: 26 }, text: "LIVES ${U64.to_str(world.lives)}", size: 22, spacing: Draw.default_spacing, color: hud_color, font: assets.font })
+	frame.text!({ position: { x: 330, y: 26 }, text: "SCORE ${U64.to_str(world.score)}", size: 22, spacing: Draw.default_spacing, color: hud_color, font: Loaded(assets.font) })
+	frame.text!({ position: { x: 560, y: 26 }, text: "LIVES ${U64.to_str(world.lives)}", size: 22, spacing: Draw.default_spacing, color: hud_color, font: Loaded(assets.font) })
 	if (demo) {} else frame.fps!({ position: { x: 730, y: 28 }, size: 18, color: hint_color })
 	frame.line!({ start: { x: 44, y: 58 }, end: { x: 756, y: 58 }, stroke: Draw.stroke(Color.from_hex_rgb(0x2a3566), 2) })
-	assets.hint.draw!(frame, { position: { x: 400, y: 580 }, color: hint_color, align: (Middle, Center) })
+	assets.hint.draw!(frame, { position: { x: 400, y: 580 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 }
 
 ## Pulses waiting-screen text between translucent and opaque.
@@ -84,7 +84,7 @@ prompt_alpha = |elapsed| F32.to_u8_wrap(150 + 105 * (0.5 + 0.5 * F32.sin(elapsed
 draw_state_overlay! : Draw.Frame, GameAssets, Game.World, F32 => {}
 draw_state_overlay! = |frame, assets, world, elapsed|
 	match world.state {
-		Ready => assets.launch_line.draw!(frame, { position: { x: 400, y: 350 }, color: Color.with_alpha(hud_color, prompt_alpha(elapsed)), align: (Middle, Center) })
+		Ready => assets.launch_line.draw!(frame, { position: { x: 400, y: 350 }, color: Color.with_alpha(hud_color, prompt_alpha(elapsed)), align: { vertical: Middle, horizontal: Center } })
 		Playing => {}
 		Won => draw_banner!(frame, assets, assets.won_line, Color.from_hex_rgb(0x4ce0b3), elapsed)
 		GameOver => draw_banner!(frame, assets, assets.over_line, Color.from_hex_rgb(0xff4f7d), elapsed)
@@ -94,8 +94,8 @@ draw_state_overlay! = |frame, assets, world, elapsed|
 draw_banner! : Draw.Frame, GameAssets, Text.Prepared, Color.Rgba, F32 => {}
 draw_banner! = |frame, assets, line, accent, elapsed| {
 	frame.rounded_rectangle!({ x: 190, y: 276, width: 420, height: 124, radius: 0.14, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(field_bottom, 232), outline: Color.with_alpha(accent, 120), thickness: 2 }) })
-	line.draw!(frame, { position: { x: 400, y: 318 }, color: accent, align: (Middle, Center) })
-	assets.restart_line.draw!(frame, { position: { x: 400, y: 362 }, color: Color.with_alpha(hint_color, prompt_alpha(elapsed)), align: (Middle, Center) })
+	line.draw!(frame, { position: { x: 400, y: 318 }, color: accent, align: { vertical: Middle, horizontal: Center } })
+	assets.restart_line.draw!(frame, { position: { x: 400, y: 362 }, color: Color.with_alpha(hint_color, prompt_alpha(elapsed)), align: { vertical: Middle, horizontal: Center } })
 }
 
 field_top = Color.from_hex_rgb(0x161d3c)

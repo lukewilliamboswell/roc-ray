@@ -73,7 +73,7 @@ preview_columns = 96.U64
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init_for_args(
 	startup_config,
 	|io| {
@@ -86,9 +86,9 @@ init! = App.init_for_args(
 			fetch: 0,
 			elapsed: 0,
 			started_waiting: 0,
-			title: Text.from("Fetching while the frame keeps moving", font).size(26).prepare!()?,
-			subtitle: Text.from("Http.send! waits inside a task, so the window keeps drawing while it does", font).size(15).prepare!()?,
-			hint: Text.from("R  fetch again        ESC  quit", font).size(14).spacing(2.0).prepare!()?,
+			title: Text.Run.{ content: "Fetching while the frame keeps moving", font, size: 26 }.prepare!()?,
+			subtitle: Text.Run.{ content: "Http.send! waits inside a task, so the window keeps drawing while it does", font, size: 15 }.prepare!()?,
+			hint: Text.Run.{ content: "R  fetch again        ESC  quit", font, size: 14, spacing: 2.0 }.prepare!()?,
 		})
 	},
 )

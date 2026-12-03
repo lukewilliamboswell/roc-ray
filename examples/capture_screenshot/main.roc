@@ -47,7 +47,7 @@ Msg : [EscapingScreenshotFinished(Try({}, Capture.ScreenshotError)), SavedScreen
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [InvalidNanosecond(U32), ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, InvalidNanosecond(U32), ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay Capture Screenshot",
@@ -63,13 +63,13 @@ init! = App.init(
 			}
 			shot_path = "scene-${at.to_file_stamp()}.png"
 			Ok({
-				title: Text.from("A picture of this frame", font).size(26).prepare!()?,
-				subtitle: Text.from("saved in a task, then reported back as a message", font).size(14).prepare!()?,
-				help: Text.from("S  save        E  try a path outside shots/        ESC  quit", font).size(13).spacing(2.0).prepare!()?,
-				idle: Text.from("no capture yet", font).size(16).prepare!()?,
-				saved: Text.from("saved shots/${shot_path}", font).size(16).prepare!()?,
-				save_failed: Text.from("could not write shots/${shot_path}", font).size(16).prepare!()?,
-				refused: Text.from("refused ../escaped.png -- PathEscapesOutputDir", font).size(16).prepare!()?,
+				title: Text.Run.{ content: "A picture of this frame", font, size: 26 }.prepare!()?,
+				subtitle: Text.Run.{ content: "saved in a task, then reported back as a message", font, size: 14 }.prepare!()?,
+				help: Text.Run.{ content: "S  save        E  try a path outside shots/        ESC  quit", font, size: 13, spacing: 2.0 }.prepare!()?,
+				idle: Text.Run.{ content: "no capture yet", font, size: 16 }.prepare!()?,
+				saved: Text.Run.{ content: "saved shots/${shot_path}", font, size: 16 }.prepare!()?,
+				save_failed: Text.Run.{ content: "could not write shots/${shot_path}", font, size: 16 }.prepare!()?,
+				refused: Text.Run.{ content: "refused ../escaped.png -- PathEscapesOutputDir", font, size: 16 }.prepare!()?,
 				outcome: NoCapture,
 				shot_path: shot_path,
 			})

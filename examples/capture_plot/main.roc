@@ -58,7 +58,7 @@ startup_config = {
 ## starts it. `PermissionDenied` is in the error list only because
 ## `Capture.Writer.start!` can return it; the `io` that `init!` receives always
 ## has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init(
 	startup_config,
 	|io| {
@@ -68,8 +68,8 @@ init! = App.init(
 		Ok({
 			elapsed: 0,
 			frames: 0,
-			title: Text.from("Recording a plot", font).size(24).prepare!()?,
-			status: Text.from("captures/plot.webm", font).size(14).prepare!()?,
+			title: Text.Run.{ content: "Recording a plot", font, size: 24 }.prepare!()?,
+			status: Text.Run.{ content: "captures/plot.webm", font, size: 14 }.prepare!()?,
 		})
 	},
 )

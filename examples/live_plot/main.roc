@@ -1642,16 +1642,13 @@ init! = App.init_for_args(
 		# the top of every frame.
 		glow = Draw.RenderTexture.load!({ width: 64, height: 64 })?
 
-		eyebrow = Text.from("STREAMED FROM THE WORKING DIRECTORY", small_font).size(11).spacing(3.2).prepare!()?
-		title = Text.from("A tree, one line at a time", display_font).size(30).prepare!()?
+		eyebrow = Text.Run.{ content: "STREAMED FROM THE WORKING DIRECTORY", font: small_font, size: 11, spacing: 3.2 }.prepare!()?
+		title = Text.Run.{ content: "A tree, one line at a time", font: display_font, size: 30 }.prepare!()?
 		deck =
-			Text.from("Every readable file under this directory is found, read and parsed while the frame keeps moving. One point is one line.", text_font)
-				.size(14)
+			Text.Run.{ content: "Every readable file under this directory is found, read and parsed while the frame keeps moving. One point is one line.", font: text_font, size: 14 }
 				.prepare!()?
 		hint =
-			Text.from("WHEEL scroll      SHIFT-WHEEL zoom      DRAG pan      R live edge      N true scale      ESC quit", small_font)
-				.size(11)
-				.spacing(1.6)
+			Text.Run.{ content: "WHEEL scroll      SHIFT-WHEEL zoom      DRAG pan      R live edge      N true scale      ESC quit", font: small_font, size: 11, spacing: 1.6 }
 				.prepare!()?
 
 		tree = io.files().working_directory_read!() ? |_| WorkingDirectoryUnavailable
@@ -2743,11 +2740,11 @@ draw_footer! = |frame, model| {
 
 text_left! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
 text_left! = |frame, font, pos, content, size, spacing, color|
-	frame.text!({ position: pos, text: content, size: size, spacing: spacing, color: color, font: font })
+	frame.text!({ position: pos, text: content, size: size, spacing: spacing, color: color, font: Loaded(font) })
 
 text_right! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
 text_right! = |frame, font, pos, content, size, spacing, color|
-	Text.from(content, font).size(size).spacing(spacing).draw!(frame, { position: pos, color, align: (Top, Right) })
+	Text.Run.{ content, font, size, spacing }.draw!(frame, { position: pos, color, align: { vertical: Top, horizontal: Right } })
 
 ## The entrance fades the furniture up rather than sliding it, so nothing in the
 ## figure ever moves except the data.

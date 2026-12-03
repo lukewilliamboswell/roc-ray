@@ -44,10 +44,9 @@ Font := {
 
 	## Resource-free synthetic monospace font for pure layout tests.
 	##
-	## Its handle never resolves to a host resource, so drawing falls back to
-	## the platform's built-in font. One fallback glyph advances one unit at a
-	## base size of one, making measurements deterministic. Do not use it to
-	## test drawing, loading, resource lifetime, or rasterized-font parity.
+	## One fallback glyph advances one unit at a base size of one, making
+	## measurements deterministic. The handle is resource-free. Use a live
+	## font for drawing and preparation.
 	stub : Font
 	stub = {
 		handle: Resource.Handle.stub({}),
@@ -159,7 +158,7 @@ text_codepoints = |text| {
 					while $index < width {
 						byte = match List.get(bytes, offset + $index) {
 							Ok(value) => value
-							Err(OutOfBounds) => crash "Roc string contains truncated UTF-8"
+							Err(OutOfBounds) => crash "Font.text_codepoints: Roc string contains a truncated UTF-8 sequence"
 						}
 						$scalar = $scalar * 64 + byte.to_u32() - 128
 						$index = $index + 1

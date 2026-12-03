@@ -5653,7 +5653,7 @@ test "prepared text rejects resource kind confusion and releases transferred own
         .spacing = 1,
     });
     try std.testing.expectEqual(abi.HostText_prepareResultTag.Err, result.tag);
-    try std.testing.expectEqual(abi.HostText_prepareErr.invalid_resource, result.payload_err());
+    try std.testing.expectEqual(abi.HostText_prepareErr.font_unavailable, result.payload_err());
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
     try std.testing.expectEqual(@as(usize, 0), shader_heap.active());
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
@@ -6355,7 +6355,7 @@ test "resource-free draw handles are inert, and leave real resources alone" {
             .spacing = 1,
         });
         try std.testing.expectEqual(abi.HostText_prepareResultTag.Err, prepared.tag);
-        try std.testing.expectEqual(abi.HostText_prepareErr.invalid_resource, prepared.payload_err());
+        try std.testing.expectEqual(abi.HostText_prepareErr.font_unavailable, prepared.payload_err());
         drainRetiredResourcesUpTo(std.math.maxInt(usize));
         try std.testing.expectEqual(@as(usize, 0), prepared_text_heap.active());
 
@@ -8975,12 +8975,12 @@ test "the store-backed font and shader loaders wait rather than load" {
     try std.testing.expect(last_phase_violation == null);
 }
 
-fn fontForHandle(handle: *u64) raylib.Font {
-    if (builtin.is_test) return undefined;
+fn fontForHandle(handle: *u64) ?raylib.Font {
+    if (headlessMode()) return null;
     if (handle.* == 0) return raylib.defaultFont();
-    const resource = font_heap.get(handle.*) orelse return raylib.defaultFont();
+    const resource = font_heap.get(handle.*) orelse return null;
     return switch (resource.*) {
-        .headless => raylib.defaultFont(),
+        .headless => null,
         .native => |font| font,
     };
 }
@@ -9049,7 +9049,7 @@ fn snapshotRaylibFontMetrics(host: *RocHost, font: raylib.Font) FontMetrics {
 }
 
 fn completeFont(host: *RocHost, handle: *u64) Font {
-    const metrics = if (headlessMode()) headlessFontMetrics(host) else snapshotRaylibFontMetrics(host, fontForHandle(handle));
+    const metrics = if (headlessMode()) headlessFontMetrics(host) else snapshotRaylibFontMetrics(host, fontForHandle(handle).?);
     return .{ .handle = handle, .metrics = metrics };
 }
 
@@ -9087,14 +9087,14 @@ test "complete fonts retain a resource alongside an owned scalar metric snapshot
 fn hostedTextPrepareRaw(host: *RocHost, args: abi.HostText_prepareArgs) callconv(.c) abi.HostText_prepareResult {
     const Result = abi.HostText_prepareResult;
     const Error = abi.HostText_prepareErr;
-    enforcePhase("Text.Builder.prepare!", during_load);
-    const effect = EffectScope.begin("Text.Builder.prepare!", args.text.asSlice().len);
+    enforcePhase("Text.Run.prepare!", during_load);
+    const effect = EffectScope.begin("Text.Run.prepare!", args.text.asSlice().len);
     defer effect.end();
     defer args.text.decref(host);
     prepared_text_prepare_calls += 1;
 
     const font: ?raylib.Font = if (args.font.* == 0)
-        if (builtin.is_test) null else raylib.defaultFont()
+        if (headlessMode()) null else raylib.defaultFont()
     else if (font_heap.get(args.font.*)) |font_resource|
         switch (font_resource.*) {
             .headless => null,
@@ -9102,7 +9102,7 @@ fn hostedTextPrepareRaw(host: *RocHost, args: abi.HostText_prepareArgs) callconv
         }
     else {
         releaseResourceBox(host, args.font);
-        return abiTryErr(Result, Error.invalid_resource);
+        return abiTryErr(Result, Error.font_unavailable);
     };
 
     const text_slice = args.text.asSlice();
@@ -9168,8 +9168,13 @@ fn hostedDrawTextRaw(host: *RocHost, args: abi.HostDraw_textArgs) callconv(.c) v
     const effect = EffectScope.begin("Draw.text!", 0);
     defer effect.end();
     defer args.text.decref(host);
-    defer releaseResourceBox(host, args.font);
+    defer args.font.decref(host);
     if (headlessMode()) return;
+
+    const font = switch (args.font.tag) {
+        .BuiltIn => raylib.defaultFont(),
+        .Loaded => fontForHandle(args.font.payload_loaded()) orelse return,
+    };
 
     const text_slice = args.text.asSlice();
     var stack: [CSTRING_STACK_CAPACITY:0]u8 = undefined;
@@ -9178,7 +9183,7 @@ fn hostedDrawTextRaw(host: *RocHost, args: abi.HostDraw_textArgs) callconv(.c) v
 
     raylib.drawTextZ(
         text.ptr,
-        fontForHandle(args.font),
+        font,
         .{ .x = args.position.x, .y = args.position.y },
         args.size,
         args.spacing,

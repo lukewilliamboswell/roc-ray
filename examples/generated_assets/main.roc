@@ -128,7 +128,7 @@ initial_pixels = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
@@ -154,9 +154,9 @@ init! = App.init_for_args(
 			demo,
 			demo_frame: 0,
 			ui: {
-				title: Text.from("Pixel Workshop", font).size(26).prepare!()?,
-				help: Text.from("Drag to paint  |  1-4 pick a colour  |  C restores the design  |  ESC quits", font).size(14).prepare!()?,
-				palette: Text.from("Palette", font).size(22).prepare!()?,
+				title: Text.Run.{ content: "Pixel Workshop", font, size: 26 }.prepare!()?,
+				help: Text.Run.{ content: "Drag to paint  |  1-4 pick a colour  |  C restores the design  |  ESC quits", font, size: 14 }.prepare!()?,
+				palette: Text.Run.{ content: "Palette", font, size: 22 }.prepare!()?,
 			},
 		})
 	},
@@ -309,8 +309,8 @@ draw_swatch! = |frame, font, index, selected, mouse| {
 		frame.rounded_rectangle!({ x: bounds.x - 5, y: bounds.y - 5, width: bounds.width + 10, height: bounds.height + 10, radius: 11, segments: 8, style: Draw.outlined(theme.accent, 2) })
 	}
 	frame.rounded_rectangle!({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: palette_color(index), outline: edge, thickness: if (chosen) 3 else 2 }) })
-	Text.from(U64.to_str(index + 1), font)
-		.draw!(frame, { position: { x: 752, y: bounds.y + 25 }, color: if (chosen) theme.ink else theme.faint, align: (Middle, Center) })
+	Text.Run.{ content: U64.to_str(index + 1), font }
+		.draw!(frame, { position: { x: 752, y: bounds.y + 25 }, color: if (chosen) theme.ink else theme.faint, align: { vertical: Middle, horizontal: Center } })
 }
 
 ## Perform one edit. A mismatched upload is a programmer error -- the editor

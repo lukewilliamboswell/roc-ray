@@ -107,7 +107,7 @@ demo_finished = |status|
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit, RenderTextureLoadFailed])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, RenderTextureLoadFailed])
 init! = App.init_for_args(
 	postcard_config,
 	|io| {
@@ -117,18 +117,18 @@ init! = App.init_for_args(
 		}
 
 		font = Draw.read_builtin_font!()
-		idle = Text.from("Ready to export 1440x960", font).size(14).prepare!()?
+		idle = Text.Run.{ content: "Ready to export 1440x960", font, size: 14 }.prepare!()?
 		Ok({
 			card: {
-				title: Text.from("POSTCARD STUDIO", font).size(68).prepare!()?,
-				subtitle: Text.from("Wish you were here", font).size(40).prepare!()?,
+				title: Text.Run.{ content: "POSTCARD STUDIO", font, size: 68 }.prepare!()?,
+				subtitle: Text.Run.{ content: "Wish you were here", font, size: 40 }.prepare!()?,
 			},
 			chrome: {
-				help: Text.from("Mouse moves the sun  |  1-3 colourway  |  S exports  |  ESC quits", font).size(13).prepare!()?,
+				help: Text.Run.{ content: "Mouse moves the sun  |  1-3 colourway  |  S exports  |  ESC quits", font, size: 13 }.prepare!()?,
 				idle,
-				saving: Text.from("Exporting sunrise.png ...", font).size(14).prepare!()?,
-				saved: Text.from("Saved postcards/sunrise.png", font).size(14).prepare!()?,
-				failed: Text.from("Export failed", font).size(14).prepare!()?,
+				saving: Text.Run.{ content: "Exporting sunrise.png ...", font, size: 14 }.prepare!()?,
+				saved: Text.Run.{ content: "Saved postcards/sunrise.png", font, size: 14 }.prepare!()?,
+				failed: Text.Run.{ content: "Export failed", font, size: 14 }.prepare!()?,
 			},
 			poster: Draw.RenderTexture.load!({ width: 1440, height: 960 })?,
 			theme: 0,
@@ -230,8 +230,8 @@ render! = |model, frame| {
 	frame.rectangle!({ x: 0, y: window_height - 46, width: window_width, height: 1, style: Draw.filled(Color.with_alpha(colors.ink, 60)) })
 
 	chrome = model.chrome
-	chrome.help.draw!(frame, { position: { x: 24, y: window_height - 23 }, color: Color.with_alpha(colors.ink, 170), align: (Middle, Left) })
-	model.status.draw!(frame, { position: { x: 696, y: window_height - 23 }, color: colors.ink, align: (Middle, Right) })
+	chrome.help.draw!(frame, { position: { x: 24, y: window_height - 23 }, color: Color.with_alpha(colors.ink, 170), align: { vertical: Middle, horizontal: Left } })
+	model.status.draw!(frame, { position: { x: 696, y: window_height - 23 }, color: colors.ink, align: { vertical: Middle, horizontal: Right } })
 
 	Ok({})
 }

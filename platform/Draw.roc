@@ -473,7 +473,10 @@ DrawFrame :: Host.DrawFrame.{
 			size: config.size,
 			spacing: config.spacing,
 			color: config.color,
-			font: config.font.handle,
+			font: match config.font {
+				BuiltIn => BuiltIn
+				Loaded(font) => Loaded(font.handle)
+			},
 		})
 
 	## Draw simple top-left aligned text with the built-in font.
@@ -487,7 +490,7 @@ DrawFrame :: Host.DrawFrame.{
 			size: config.size,
 			spacing: Draw.default_spacing,
 			color: config.color,
-			font: Font.stub,
+			font: BuiltIn,
 		})
 
 	from_host : Host.DrawFrame -> DrawFrame
@@ -699,14 +702,15 @@ Draw := [].{
 		color : Color.Rgba,
 	}
 
-	## Fully configured text draw at a resolved top-left origin.
+	## Fully configured text draw at a resolved top-left origin. Use `BuiltIn`
+	## for the backend font or `Loaded(font)` for a live font handle.
 	Text : {
 		position : Math.Vec2,
 		text : Str,
 		size : F32,
 		spacing : F32,
 		color : Color.Rgba,
-		font : Font,
+		font : [BuiltIn, Loaded(Font)],
 	}
 
 	## Built-in-font text with default spacing.

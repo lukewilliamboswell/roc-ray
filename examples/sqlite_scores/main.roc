@@ -78,7 +78,7 @@ runner_names = ["ada", "grace", "alan", "edsger", "barbara", "ken", "donald", "m
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay SQLite Scores",
@@ -89,9 +89,9 @@ init! = App.init(
 	|io| {
 		rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 		font = Draw.read_builtin_font!()
-		title = Text.from("High scores that outlive the process", font).size(26).prepare!()?
-		subtitle = Text.from("the write and the re-read share one task, so the board is told what the database holds", font).size(15).prepare!()?
-		hint = Text.from("SPACE  record a run        R  reset the board        ESC  quit", font).size(14).spacing(2.0).prepare!()?
+		title = Text.Run.{ content: "High scores that outlive the process", font, size: 26 }.prepare!()?
+		subtitle = Text.Run.{ content: "the write and the re-read share one task, so the board is told what the database holds", font, size: 15 }.prepare!()?
+		hint = Text.Run.{ content: "SPACE  record a run        R  reset the board        ESC  quit", font, size: 14, spacing: 2.0 }.prepare!()?
 
 		# A store that will not open is shown rather than fatal: the stub
 		# handles keep the model well-formed, every later call through them

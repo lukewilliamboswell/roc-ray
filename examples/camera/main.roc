@@ -39,7 +39,7 @@ world_top = -600.F32
 
 world_bottom = 1200.F32
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{ title: "RocRay Camera World", frame_pacing: Capped(120) },
 	|_io| {
@@ -50,9 +50,9 @@ init! = App.init(
 			rotation: 0,
 			mouse: { x: 0, y: 0 },
 			hud: {
-				title: Text.from("Camera world", font).size(24).prepare!()?,
-				subtitle: Text.from("world-space draw + screen-space HUD", font).size(18).prepare!()?,
-				help: Text.from("WASD move, wheel zoom, Q/E rotate, R reset, ESC quit", font).size(14).prepare!()?,
+				title: Text.Run.{ content: "Camera world", font, size: 24 }.prepare!()?,
+				subtitle: Text.Run.{ content: "world-space draw + screen-space HUD", font, size: 18 }.prepare!()?,
+				help: Text.Run.{ content: "WASD move, wheel zoom, Q/E rotate, R reset, ESC quit", font, size: 14 }.prepare!()?,
 			},
 		})
 	},

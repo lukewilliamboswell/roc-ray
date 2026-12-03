@@ -5529,9 +5529,9 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_1c0810576790574b
-pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct {
-    font: *u64,
+/// Element type for __AnonStruct_c6cf45167d8344b5
+pub const __AnonStruct_c6cf45167d8344b5 = if (@sizeOf(usize) == 4) extern struct {
+    font: BuiltInOrLoaded,
     text: RocStr,
     position: MathVec2,
     size: f32,
@@ -5540,7 +5540,7 @@ pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefBoxWith(@ptrCast(value.font), @alignOf(u64), false, null, roc_host);
+        value.font.decref(roc_host);
         value.text.decref(roc_host);
         value.position.decref(roc_host);
         value.color.decref(roc_host);
@@ -5549,13 +5549,13 @@ pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfBox(@ptrCast(value.font), amount);
+        value.font.incref(amount);
         value.text.incref(amount);
         value.position.incref(amount);
         value.color.incref(amount);
     }
 } else extern struct {
-    font: *u64,
+    font: BuiltInOrLoaded,
     text: RocStr,
     position: MathVec2,
     size: f32,
@@ -5564,7 +5564,7 @@ pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefBoxWith(@ptrCast(value.font), @alignOf(u64), false, null, roc_host);
+        value.font.decref(roc_host);
         value.text.decref(roc_host);
         value.position.decref(roc_host);
         value.color.decref(roc_host);
@@ -5573,7 +5573,7 @@ pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfBox(@ptrCast(value.font), amount);
+        value.font.incref(amount);
         value.text.incref(amount);
         value.position.incref(amount);
         value.color.incref(amount);
@@ -5582,12 +5582,12 @@ pub const __AnonStruct_1c0810576790574b = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_1c0810576790574b) != 56) @compileError("__AnonStruct_1c0810576790574b size mismatch");
-        if (@alignOf(__AnonStruct_1c0810576790574b) != 8) @compileError("__AnonStruct_1c0810576790574b alignment mismatch");
+        if (@sizeOf(__AnonStruct_c6cf45167d8344b5) != 64) @compileError("__AnonStruct_c6cf45167d8344b5 size mismatch");
+        if (@alignOf(__AnonStruct_c6cf45167d8344b5) != 8) @compileError("__AnonStruct_c6cf45167d8344b5 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_1c0810576790574b) != 36) @compileError("__AnonStruct_1c0810576790574b size mismatch");
-        if (@alignOf(__AnonStruct_1c0810576790574b) != 4) @compileError("__AnonStruct_1c0810576790574b alignment mismatch");
+        if (@sizeOf(__AnonStruct_c6cf45167d8344b5) != 40) @compileError("__AnonStruct_c6cf45167d8344b5 size mismatch");
+        if (@alignOf(__AnonStruct_c6cf45167d8344b5) != 4) @compileError("__AnonStruct_c6cf45167d8344b5 alignment mismatch");
     }
 }
 
@@ -6449,7 +6449,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType429,
+    min_size: AtLeastOrUnconstrainedType430,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6503,7 +6503,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType429,
+    min_size: AtLeastOrUnconstrainedType430,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -8158,7 +8158,7 @@ pub const HostText_prepareResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostText_prepareResultPayload = extern union {
-    err: InvalidResourceOrResourceLimit,
+    err: FontUnavailableOrResourceLimit,
     ok: __AnonStruct_e1165210b218b76c,
 };
 
@@ -8166,8 +8166,8 @@ pub const HostText_prepareResultPayload = extern union {
 pub const HostText_prepareResult = if (@sizeOf(usize) == 4) extern struct {
     payload: [12]u8 align(4),
     tag: HostText_prepareResultTag,
-    pub fn payload_err(self: *const @This()) InvalidResourceOrResourceLimit {
-        const ptr: *const InvalidResourceOrResourceLimit = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) FontUnavailableOrResourceLimit {
+        const ptr: *const FontUnavailableOrResourceLimit = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     pub fn payload_ok(self: *const @This()) __AnonStruct_e1165210b218b76c {
@@ -8186,7 +8186,7 @@ pub const HostText_prepareResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostText_prepareResultPayload,
     tag: HostText_prepareResultTag,
-    pub fn payload_err(self: *const @This()) InvalidResourceOrResourceLimit {
+    pub fn payload_err(self: *const @This()) FontUnavailableOrResourceLimit {
         return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) __AnonStruct_e1165210b218b76c {
@@ -8216,9 +8216,9 @@ comptime {
     }
 }
 
-/// Tag union: InvalidResourceOrResourceLimit
-pub const InvalidResourceOrResourceLimit = enum(u8) {
-    invalid_resource = 0,
+/// Tag union: FontUnavailableOrResourceLimit
+pub const FontUnavailableOrResourceLimit = enum(u8) {
+    font_unavailable = 0,
     resource_limit = 1,
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -8235,12 +8235,12 @@ pub const InvalidResourceOrResourceLimit = enum(u8) {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(InvalidResourceOrResourceLimit) != 1) @compileError("InvalidResourceOrResourceLimit size mismatch");
-        if (@alignOf(InvalidResourceOrResourceLimit) != 1) @compileError("InvalidResourceOrResourceLimit alignment mismatch");
+        if (@sizeOf(FontUnavailableOrResourceLimit) != 1) @compileError("FontUnavailableOrResourceLimit size mismatch");
+        if (@alignOf(FontUnavailableOrResourceLimit) != 1) @compileError("FontUnavailableOrResourceLimit alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(InvalidResourceOrResourceLimit) != 1) @compileError("InvalidResourceOrResourceLimit size mismatch");
-        if (@alignOf(InvalidResourceOrResourceLimit) != 1) @compileError("InvalidResourceOrResourceLimit alignment mismatch");
+        if (@sizeOf(FontUnavailableOrResourceLimit) != 1) @compileError("FontUnavailableOrResourceLimit size mismatch");
+        if (@alignOf(FontUnavailableOrResourceLimit) != 1) @compileError("FontUnavailableOrResourceLimit alignment mismatch");
     }
 }
 
@@ -12459,6 +12459,65 @@ comptime {
     }
 }
 
+/// Tag discriminant for BuiltInOrLoaded.
+pub const BuiltInOrLoadedTag = enum(u8) {
+    BuiltIn = 0,
+    Loaded = 1,
+};
+
+/// Payload union for BuiltInOrLoaded.
+pub const BuiltInOrLoadedPayload = extern union {
+    built_in: [0]u8,
+    loaded: *u64,
+};
+
+/// Tag union: BuiltInOrLoaded
+pub const BuiltInOrLoaded = if (@sizeOf(usize) == 4) extern struct {
+    payload: [4]u8 align(4),
+    tag: BuiltInOrLoadedTag,
+    pub fn payload_loaded(self: *const @This()) *u64 {
+        const ptr: *const *u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBuiltInOrLoaded(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBuiltInOrLoaded(self, amount);
+    }
+} else extern struct {
+    payload: BuiltInOrLoadedPayload,
+    tag: BuiltInOrLoadedTag,
+    pub fn payload_loaded(self: *const @This()) *u64 {
+        return self.payload.loaded;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefBuiltInOrLoaded(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfBuiltInOrLoaded(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(BuiltInOrLoaded) != 16) @compileError("BuiltInOrLoaded size mismatch");
+        if (@alignOf(BuiltInOrLoaded) != 8) @compileError("BuiltInOrLoaded alignment mismatch");
+        if (@offsetOf(BuiltInOrLoaded, "tag") != 8) @compileError("BuiltInOrLoaded tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(BuiltInOrLoaded) != 8) @compileError("BuiltInOrLoaded size mismatch");
+        if (@alignOf(BuiltInOrLoaded) != 4) @compileError("BuiltInOrLoaded alignment mismatch");
+        if (@offsetOf(BuiltInOrLoaded, "tag") != 4) @compileError("BuiltInOrLoaded tag offset mismatch");
+    }
+}
+
 /// Tag discriminant for Try.
 pub const HostCapture_start_recordingResultTag = enum(u8) {
     Err = 0,
@@ -13332,61 +13391,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType429Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType430Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType429Payload = extern union {
+pub const AtLeastOrUnconstrainedType430Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType429 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType430 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType429Tag,
+    tag: AtLeastOrUnconstrainedType430Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType429(self, roc_host);
+        decrefAtLeastOrUnconstrainedType430(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType429(self, amount);
+        increfAtLeastOrUnconstrainedType430(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType429Payload,
-    tag: AtLeastOrUnconstrainedType429Tag,
+    payload: AtLeastOrUnconstrainedType430Payload,
+    tag: AtLeastOrUnconstrainedType430Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType429(self, roc_host);
+        decrefAtLeastOrUnconstrainedType430(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType429(self, amount);
+        increfAtLeastOrUnconstrainedType430(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType429) != 12) @compileError("AtLeastOrUnconstrainedType429 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType429) != 4) @compileError("AtLeastOrUnconstrainedType429 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType429, "tag") != 8) @compileError("AtLeastOrUnconstrainedType429 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType430) != 12) @compileError("AtLeastOrUnconstrainedType430 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType430) != 4) @compileError("AtLeastOrUnconstrainedType430 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType430, "tag") != 8) @compileError("AtLeastOrUnconstrainedType430 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType429) != 12) @compileError("AtLeastOrUnconstrainedType429 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType429) != 4) @compileError("AtLeastOrUnconstrainedType429 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType429, "tag") != 8) @compileError("AtLeastOrUnconstrainedType429 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType430) != 12) @compileError("AtLeastOrUnconstrainedType430 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType430) != 4) @compileError("AtLeastOrUnconstrainedType430 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType430, "tag") != 8) @compileError("AtLeastOrUnconstrainedType430 tag offset mismatch");
     }
 }
 
@@ -16219,10 +16278,10 @@ comptime {
 }
 
 /// Arguments for Host.draw_text!
-/// Roc signature: { color : Color.Rgba, font : Resource.Handle([FontResource]), position : MathVec2, size : F32, spacing : F32, text : Str } => {}
+/// Roc signature: { color : Color.Rgba, font : [BuiltIn, Loaded(Resource.Handle([FontResource]))], position : MathVec2, size : F32, spacing : F32, text : Str } => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
-    font: *u64,
+    font: BuiltInOrLoaded,
     text: RocStr,
     position: MathVec2,
     size: f32,
@@ -16231,7 +16290,7 @@ pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefBoxWith(@ptrCast(value.font), @alignOf(u64), false, null, roc_host);
+        value.font.decref(roc_host);
         value.text.decref(roc_host);
         value.position.decref(roc_host);
         value.color.decref(roc_host);
@@ -16240,13 +16299,13 @@ pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfBox(@ptrCast(value.font), amount);
+        value.font.incref(amount);
         value.text.incref(amount);
         value.position.incref(amount);
         value.color.incref(amount);
     }
 } else extern struct {
-    font: *u64,
+    font: BuiltInOrLoaded,
     text: RocStr,
     position: MathVec2,
     size: f32,
@@ -16255,7 +16314,7 @@ pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefBoxWith(@ptrCast(value.font), @alignOf(u64), false, null, roc_host);
+        value.font.decref(roc_host);
         value.text.decref(roc_host);
         value.position.decref(roc_host);
         value.color.decref(roc_host);
@@ -16264,7 +16323,7 @@ pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfBox(@ptrCast(value.font), amount);
+        value.font.incref(amount);
         value.text.incref(amount);
         value.position.incref(amount);
         value.color.incref(amount);
@@ -16273,11 +16332,11 @@ pub const HostDraw_textArgs = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostDraw_textArgs) != 56) @compileError("HostDraw_textArgs size mismatch");
+        if (@sizeOf(HostDraw_textArgs) != 64) @compileError("HostDraw_textArgs size mismatch");
         if (@alignOf(HostDraw_textArgs) != 8) @compileError("HostDraw_textArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostDraw_textArgs) != 36) @compileError("HostDraw_textArgs size mismatch");
+        if (@sizeOf(HostDraw_textArgs) != 40) @compileError("HostDraw_textArgs size mismatch");
         if (@alignOf(HostDraw_textArgs) != 4) @compileError("HostDraw_textArgs alignment mismatch");
     }
 }
@@ -17322,7 +17381,7 @@ comptime {
 }
 
 /// Arguments for Host.text_prepare!
-/// Roc signature: { font : Resource.Handle([FontResource]), size : F32, spacing : F32, text : Str } => Try({ height : F32, prepared : Resource.Handle([PreparedTextResource]), width : F32 }, [InvalidResource, ResourceLimit])
+/// Roc signature: { font : Resource.Handle([FontResource]), size : F32, spacing : F32, text : Str } => Try({ height : F32, prepared : Resource.Handle([PreparedTextResource]), width : F32 }, [FontUnavailable, ResourceLimit])
 /// Refcounted fields are owned by the hosted function.
 pub const HostText_prepareArgs = if (@sizeOf(usize) == 4) extern struct {
     font: *u64,
@@ -18282,7 +18341,7 @@ pub const HostDraw_ring_linesArg0 = __AnonStruct_f0fd2507916c55c2;
 pub const HostDraw_ringArg0 = __AnonStruct_8301a0bc99ba927e;
 pub const HostDraw_rounded_rectangle_linesArg0 = __AnonStruct_8edd1366fc9f1a8b;
 pub const HostDraw_rounded_rectangleArg0 = __AnonStruct_2b98c437f1796b13;
-pub const HostDraw_textArg0 = __AnonStruct_1c0810576790574b;
+pub const HostDraw_textArg0 = __AnonStruct_c6cf45167d8344b5;
 pub const HostDraw_texture_instancesArg0 = __AnonStruct_8de8550a76ed0c76;
 pub const HostDraw_texture_instancesArg0Instances = __AnonStruct_579f93ecc4b905bc;
 pub const HostDraw_texture_quadArg0 = __AnonStruct_4590bf705de0ab84;
@@ -18406,7 +18465,7 @@ pub const HostText_load_store_fontArg0 = __AnonStruct_80c864420ea33e1e;
 pub const HostText_load_store_fontErr = FontLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit;
 pub const HostText_load_store_fontOk = Font;
 pub const HostText_prepareArg0 = __AnonStruct_7f4d6dac6c3eef5e;
-pub const HostText_prepareErr = InvalidResourceOrResourceLimit;
+pub const HostText_prepareErr = FontUnavailableOrResourceLimit;
 pub const HostText_prepareOk = __AnonStruct_e1165210b218b76c;
 pub const HostText_startup_default_fontErr = AssetNotFoundOrAssetPathInvalidOrAssetReadFailedOrFontLoadFailedOrPermissionDeniedOrResourceLimit;
 pub const HostText_startup_default_fontOk = Font;
@@ -18491,9 +18550,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType429;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType429Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType429Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType430;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType430Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType430Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_cd2972fe37b52ae5;
 pub const ActiveOrFailedOrFinishedOrIdleActive = __AnonStruct_7536fd9f199c8bf1;
@@ -20754,8 +20813,32 @@ pub const __AnonStruct_8edd1366fc9f1a8bRelease = struct {
     }
 };
 
-pub const __AnonStruct_1c0810576790574bRelease = struct {
-    pub fn release(value: __AnonStruct_1c0810576790574b, roc_host: *RocHost) void {
+pub const __AnonStruct_c6cf45167d8344b5Release = struct {
+    pub fn release(value: __AnonStruct_c6cf45167d8344b5, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefBuiltInOrLoaded(value: BuiltInOrLoaded, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .BuiltIn => {},
+        .Loaded => {
+            decrefBoxWith(@ptrCast(value.payload_loaded()), @alignOf(u64), false, null, roc_host);
+        },
+    }
+}
+
+fn increfBuiltInOrLoaded(value: BuiltInOrLoaded, amount: isize) void {
+    switch (value.tag) {
+        .BuiltIn => {},
+        .Loaded => {
+            increfBox(@ptrCast(value.payload_loaded()), amount);
+        },
+    }
+}
+
+pub const BuiltInOrLoadedRelease = struct {
+    pub fn release(value: BuiltInOrLoaded, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21120,7 +21203,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType430(value: AtLeastOrUnconstrainedType430, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -21129,7 +21212,7 @@ fn decrefAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType430(value: AtLeastOrUnconstrainedType430, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -21138,8 +21221,8 @@ fn increfAtLeastOrUnconstrainedType429(value: AtLeastOrUnconstrainedType429, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType429Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType429, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType430Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType430, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21648,7 +21731,8 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_b9e911d9724e2237) return __AnonStruct_b9e911d9724e2237Release;
     if (T == RocListWith(MathVec2, false)) return RocListSpineRelease(RocListWith(MathVec2, false));
     if (T == __AnonStruct_361ce97d83d32463) return __AnonStruct_361ce97d83d32463Release;
-    if (T == __AnonStruct_1c0810576790574b) return __AnonStruct_1c0810576790574bRelease;
+    if (T == __AnonStruct_c6cf45167d8344b5) return __AnonStruct_c6cf45167d8344b5Release;
+    if (T == BuiltInOrLoaded) return BuiltInOrLoadedRelease;
     if (T == __AnonStruct_a569ebd6fb56b741) return __AnonStruct_a569ebd6fb56b741Release;
     if (T == __AnonStruct_8de8550a76ed0c76) return __AnonStruct_8de8550a76ed0c76Release;
     if (T == RocListWith(__AnonStruct_579f93ecc4b905bc, false)) return RocListSpineRelease(RocListWith(__AnonStruct_579f93ecc4b905bc, false));
@@ -22141,7 +22225,7 @@ pub extern fn roc_draw_rounded_rectangle_lines_raw(arg0: HostDraw_rounded_rectan
 pub extern fn roc_draw_rounded_rectangle_raw(arg0: HostDraw_rounded_rectangleArgs) callconv(.c) void;
 
 /// Hosted symbol for Host.draw_text!
-/// Roc signature: { color : Color.Rgba, font : Resource.Handle([FontResource]), position : MathVec2, size : F32, spacing : F32, text : Str } => {}
+/// Roc signature: { color : Color.Rgba, font : [BuiltIn, Loaded(Resource.Handle([FontResource]))], position : MathVec2, size : F32, spacing : F32, text : Str } => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
@@ -22464,7 +22548,7 @@ pub extern fn roc_text_load_font_raw(arg0: HostText_load_fontArgs) callconv(.c) 
 pub extern fn roc_text_load_store_font_raw(arg0: HostText_load_store_fontArgs) callconv(.c) HostText_load_store_fontResult;
 
 /// Hosted symbol for Host.text_prepare!
-/// Roc signature: { font : Resource.Handle([FontResource]), size : F32, spacing : F32, text : Str } => Try({ height : F32, prepared : Resource.Handle([PreparedTextResource]), width : F32 }, [InvalidResource, ResourceLimit])
+/// Roc signature: { font : Resource.Handle([FontResource]), size : F32, spacing : F32, text : Str } => Try({ height : F32, prepared : Resource.Handle([PreparedTextResource]), width : F32 }, [FontUnavailable, ResourceLimit])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);

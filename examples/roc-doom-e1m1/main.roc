@@ -511,14 +511,14 @@ title_seconds = 8.0
 
 draw_title! = |frame, font| {
 	frame.clear!(Color.from_hex_rgb(0x0b0b0b))
-	Text.from("RocDOOM", font).size(34).draw!(frame, { position: { x: 160, y: 54 }, color: Color.from_hex_rgb(0xd7433f), align: (Middle, Center) })
-	Text.from("E1M1", font).size(15).draw!(frame, { position: { x: 160, y: 80 }, color: Color.ray_white, align: (Middle, Center) })
+	Text.Run.{ content: "RocDOOM", font, size: 34 }.draw!(frame, { position: { x: 160, y: 54 }, color: Color.from_hex_rgb(0xd7433f), align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: "E1M1", font, size: 15 }.draw!(frame, { position: { x: 160, y: 80 }, color: Color.ray_white, align: { vertical: Middle, horizontal: Center } })
 	frame.rectangle!({ x: 92, y: 95, width: 136, height: 1, style: Draw.filled(Color.with_alpha(Color.ray_white, 90)) })
-	Text.from("A Doom-compatible engine written in Roc", font).size(8).draw!(frame, { position: { x: 160, y: 112 }, color: Color.with_alpha(Color.ray_white, 200), align: (Middle, Center) })
-	Text.from("Freedoom 0.13.0 assets, modified BSD licence", font).size(8).draw!(frame, { position: { x: 160, y: 124 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("Not affiliated with or endorsed by id Software", font).size(8).draw!(frame, { position: { x: 160, y: 136 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("or the Freedoom project", font).size(8).draw!(frame, { position: { x: 160, y: 148 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("PRESS SPACE", font).size(11).draw!(frame, { position: { x: 160, y: 176 }, color: Color.from_hex_rgb(0xd6b64c), align: (Middle, Center) })
+	Text.Run.{ content: "A Doom-compatible engine written in Roc", font, size: 8 }.draw!(frame, { position: { x: 160, y: 112 }, color: Color.with_alpha(Color.ray_white, 200), align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: "Freedoom 0.13.0 assets, modified BSD licence", font, size: 8 }.draw!(frame, { position: { x: 160, y: 124 }, color: Color.with_alpha(Color.ray_white, 140), align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: "Not affiliated with or endorsed by id Software", font, size: 8 }.draw!(frame, { position: { x: 160, y: 136 }, color: Color.with_alpha(Color.ray_white, 140), align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: "or the Freedoom project", font, size: 8 }.draw!(frame, { position: { x: 160, y: 148 }, color: Color.with_alpha(Color.ray_white, 140), align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: "PRESS SPACE", font, size: 11 }.draw!(frame, { position: { x: 160, y: 176 }, color: Color.from_hex_rgb(0xd6b64c), align: { vertical: Middle, horizontal: Center } })
 }
 
 overlay! = |frame, size, title, subtitle| {

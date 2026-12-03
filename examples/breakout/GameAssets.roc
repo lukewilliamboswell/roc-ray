@@ -22,17 +22,17 @@ GameAssets := {
 	}
 
 	## Prepares all Breakout sounds, fonts, and text before the first frame.
-	load! : () => Try(GameAssets, [ResourceLimit, SoundGenerationFailed])
+	load! : () => Try(GameAssets, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
 	load! = || {
 		font = Draw.read_builtin_font!()
 		Ok({
 			font,
-			title: Text.from("BREAKOUT", font).size(28).spacing(5).prepare!()?,
-			hint: Text.from("A / D  or  ARROWS  move    SPACE  launch    ESC  quit", font).size(17).prepare!()?,
-			launch_line: Text.from("PRESS SPACE TO LAUNCH", font).size(26).prepare!()?,
-			won_line: Text.from("WALL CLEARED", font).size(34).prepare!()?,
-			over_line: Text.from("GAME OVER", font).size(34).prepare!()?,
-			restart_line: Text.from("PRESS SPACE TO PLAY AGAIN", font).size(19).prepare!()?,
+			title: Text.Run.{ content: "BREAKOUT", font, size: 28, spacing: 5 }.prepare!()?,
+			hint: Text.Run.{ content: "A / D  or  ARROWS  move    SPACE  launch    ESC  quit", font, size: 17 }.prepare!()?,
+			launch_line: Text.Run.{ content: "PRESS SPACE TO LAUNCH", font, size: 26 }.prepare!()?,
+			won_line: Text.Run.{ content: "WALL CLEARED", font, size: 34 }.prepare!()?,
+			over_line: Text.Run.{ content: "GAME OVER", font, size: 34 }.prepare!()?,
+			restart_line: Text.Run.{ content: "PRESS SPACE TO PLAY AGAIN", font, size: 19 }.prepare!()?,
 			sounds: {
 				paddle: Audio.gen_tone!({ freq: 440, ms: 50 })?,
 				brick: Audio.gen_tone!({ freq: 760, ms: 45 })?,

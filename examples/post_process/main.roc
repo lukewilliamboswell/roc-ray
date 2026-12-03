@@ -46,8 +46,8 @@ init! = App.init(
 		font = Draw.read_builtin_font!()
 		target = Draw.RenderTexture.load!({ width: 800, height: 600 })?
 		shader = Shader.from_store!(assets, { vertex_path: "", fragment_path: "post_process.fs" }, { time: 0 })?
-		title = Text.from("offscreen + shader", font).size(48).prepare!()?
-		hint = Text.from("render texture -> additive blend -> fragment shader   (ESC quits)", font).size(18).prepare!()?
+		title = Text.Run.{ content: "offscreen + shader", font, size: 48 }.prepare!()?
+		hint = Text.Run.{ content: "render texture -> additive blend -> fragment shader   (ESC quits)", font, size: 18 }.prepare!()?
 		Ok({ target, shader, title, hint, seconds: 0 })
 	},
 )
@@ -73,8 +73,8 @@ render! = |model, frame| {
 			offscreen = target_frame.read_size!()
 			center = { x: offscreen.width * 0.5, y: offscreen.height * 0.62 }
 			target_frame.rectangle_gradient_v!({ x: 0, y: 0, width: offscreen.width, height: offscreen.height, color_top: Color.from_hex_rgb(0x1a1140), color_bottom: Color.from_hex_rgb(0x060716) })
-			model.title.draw!(target_frame, { position: { x: center.x, y: 96 }, color: Color.ray_white, align: (Middle, Center) })
-			model.hint.draw!(target_frame, { position: { x: center.x, y: 152 }, color: Color.from_hex_rgb(0x9d8fd0), align: (Middle, Center) })
+			model.title.draw!(target_frame, { position: { x: center.x, y: 96 }, color: Color.ray_white, align: { vertical: Middle, horizontal: Center } })
+			model.hint.draw!(target_frame, { position: { x: center.x, y: 152 }, color: Color.from_hex_rgb(0x9d8fd0), align: { vertical: Middle, horizontal: Center } })
 			target_frame.with_blend_mode!(
 				Draw.additive_blend,
 				|blend_frame| {

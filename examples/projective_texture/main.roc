@@ -70,7 +70,7 @@ initial_corners = {
 	top_right: { x: 610, y: 155 },
 }
 
-init! : App.Init(Model, [ResourceLimit, TextureGenerationFailed, NonFiniteQuad, DegenerateQuad, NonConvexQuad, ProjectiveHorizon])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, TextureGenerationFailed, NonFiniteQuad, DegenerateQuad, NonConvexQuad, ProjectiveHorizon])
 init! = App.init(
 	{ title: "RocRay Projective Texture", frame_pacing: Capped(120) },
 	|_io| {
@@ -85,7 +85,7 @@ init! = App.init(
 		Assets.set_texture_filter!(texture, Bilinear)
 		quad = Draw.ProjectiveQuad.from_corners(initial_corners)?
 		font = Draw.read_builtin_font!()
-		guide = Text.from("Drag the blue handle to reshape the perspective  -  R resets  -  ESC quits", font).size(18).prepare!()?
+		guide = Text.Run.{ content: "Drag the blue handle to reshape the perspective  -  R resets  -  ESC quits", font, size: 18 }.prepare!()?
 		Ok({ texture, quad, corners: initial_corners, guide, dragging: Bool.False, elapsed: 0 })
 	},
 )
@@ -133,7 +133,7 @@ render! = |model, frame| {
 	frame.circle!({ center: model.corners.top_right, radius: 13, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x2f80ed), outline: Color.white, thickness: 3 }) })
 
 	frame.rounded_rectangle!({ x: 150, y: 552, width: 500, height: 34, radius: 10, segments: 8, style: Draw.filled(Color.with_alpha(Color.black, 130)) })
-	model.guide.draw!(frame, { position: { x: 400, y: 559 }, color: Color.ray_white, align: (Top, Center) })
+	model.guide.draw!(frame, { position: { x: 400, y: 559 }, color: Color.ray_white, align: { vertical: Top, horizontal: Center } })
 
 	Ok({})
 }

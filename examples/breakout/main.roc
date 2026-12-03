@@ -69,7 +69,7 @@ breakout_config = |args| {
 ##
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, SoundGenerationFailed])
 init! = App.init_for_args(
 	breakout_config,
 	|io| {

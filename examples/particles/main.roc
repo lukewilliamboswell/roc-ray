@@ -175,7 +175,7 @@ initial_particles = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit, TextureGenerationFailed])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, TextureGenerationFailed])
 init! = App.init_for_args(
 	particles_config,
 	|io| {
@@ -190,7 +190,7 @@ init! = App.init_for_args(
 			sprite: sprite,
 			particles: initial_particles,
 			instances: List.map(initial_particles, Particle.to_instance),
-			hud: Text.from("4000 sprites, one draw call - Space widens the spray, ESC quits", font).size(18).prepare!()?,
+			hud: Text.Run.{ content: "4000 sprites, one draw call - Space widens the spray, ESC quits", font, size: 18 }.prepare!()?,
 			demo,
 		})
 	},

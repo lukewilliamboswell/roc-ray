@@ -56,7 +56,7 @@ large_path = "examples/async_read/main.roc"
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit, WorkingDirectoryUnavailable])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, WorkingDirectoryUnavailable])
 init! = App.init(
 	{
 		title: "RocRay Async Read",
@@ -73,9 +73,9 @@ init! = App.init(
 			large: Waiting,
 			meta: Waiting,
 			elapsed: 0,
-			title: Text.from("Reading while the frame keeps moving", font).size(26).prepare!()?,
-			subtitle: Text.from("three tasks in flight, three Msg variants, one frame loop that never stalls", font).size(15).prepare!()?,
-			hint: Text.from("ESC  quit", font).size(14).spacing(2.0).prepare!()?,
+			title: Text.Run.{ content: "Reading while the frame keeps moving", font, size: 26 }.prepare!()?,
+			subtitle: Text.Run.{ content: "three tasks in flight, three Msg variants, one frame loop that never stalls", font, size: 15 }.prepare!()?,
+			hint: Text.Run.{ content: "ESC  quit", font, size: 14, spacing: 2.0 }.prepare!()?,
 		})
 	},
 )

@@ -29,7 +29,7 @@ Controls : Game.Controls
 program = { init!, update!, render! }
 
 ## Loads presentation assets and seeds the first reproducible Snake world.
-init! : App.Init(Model, [ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
 init! = App.init(
 	{
 		title: "RocRay Snake",

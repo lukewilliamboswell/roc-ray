@@ -140,7 +140,7 @@ demo_finished = |status|
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init_for_args(
 	responsive_config,
 	|io| {
@@ -153,15 +153,15 @@ init! = App.init_for_args(
 		Ok({
 			ui: {
 				font,
-				title: Text.from("Settings", font).size(38).prepare!()?,
-				subtitle: Text.from("A resizable, input-aware application screen", font).size(18).prepare!()?,
-				display: Text.from("Display", font).size(22).prepare!()?,
-				audio: Text.from("Audio", font).size(22).prepare!()?,
-				controls: Text.from("Controls", font).size(22).prepare!()?,
-				display_body: Text.from("Live layout preview", font).size(24).prepare!()?,
-				audio_body: Text.from("Mix groups", font).size(24).prepare!()?,
-				controls_body: Text.from("Keyboard bindings", font).size(24).prepare!()?,
-				help: Text.from("Arrow keys, 1-3, or click to select  |  M moves display  |  ESC quits", font).size(16).prepare!()?,
+				title: Text.Run.{ content: "Settings", font, size: 38 }.prepare!()?,
+				subtitle: Text.Run.{ content: "A resizable, input-aware application screen", font, size: 18 }.prepare!()?,
+				display: Text.Run.{ content: "Display", font, size: 22 }.prepare!()?,
+				audio: Text.Run.{ content: "Audio", font, size: 22 }.prepare!()?,
+				controls: Text.Run.{ content: "Controls", font, size: 22 }.prepare!()?,
+				display_body: Text.Run.{ content: "Live layout preview", font, size: 24 }.prepare!()?,
+				audio_body: Text.Run.{ content: "Mix groups", font, size: 24 }.prepare!()?,
+				controls_body: Text.Run.{ content: "Keyboard bindings", font, size: 24 }.prepare!()?,
+				help: Text.Run.{ content: "Arrow keys, 1-3, or click to select  |  M moves display  |  ESC quits", font, size: 16 }.prepare!()?,
 			},
 			selection: Display,
 			mouse: { x: 0, y: 0 },
@@ -253,13 +253,13 @@ draw_menu_item! = |frame, bounds, label, selected, hovered| {
 	if selected {
 		frame.rounded_rectangle!({ x: bounds.x + 8, y: bounds.y + 10, width: 4, height: bounds.height - 20, radius: 2, segments: 4, style: Draw.filled(theme.accent) })
 	}
-	label.draw!(frame, { position: { x: bounds.x + 22, y: bounds.y + bounds.height * 0.5 }, color: if (selected) theme.ink else theme.muted, align: (Middle, Left) })
+	label.draw!(frame, { position: { x: bounds.x + 22, y: bounds.y + bounds.height * 0.5 }, color: if (selected) theme.ink else theme.muted, align: { vertical: Middle, horizontal: Left } })
 }
 
 draw_key! : Draw.Frame, Text.Font, F32, F32, Str => {}
 draw_key! = |frame, font, x, y, label| {
 	frame.rounded_rectangle!({ x, y, width: 68, height: 44, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel_high, outline: theme.edge, thickness: 2 }) })
-	Text.from(label, font).size(18).draw!(frame, { position: { x: x + 34, y: y + 22 }, color: theme.ink, align: (Middle, Center) })
+	Text.Run.{ content: label, font, size: 18 }.draw!(frame, { position: { x: x + 34, y: y + 22 }, color: theme.ink, align: { vertical: Middle, horizontal: Center } })
 }
 
 draw_preview! : Draw.Frame, Math.Rect, Selection, UiCopy, Math.Size, Model => {}
@@ -414,7 +414,7 @@ render! = |model, frame| {
 			Ok({})
 		},
 	)?
-	ui.help.draw!(frame, { position: { x: view.margin, y: view.screen_h - 24 }, color: theme.faint, align: (Bottom, Left) })
+	ui.help.draw!(frame, { position: { x: view.margin, y: view.screen_h - 24 }, color: theme.faint, align: { vertical: Bottom, horizontal: Left } })
 
 	Ok({})
 }

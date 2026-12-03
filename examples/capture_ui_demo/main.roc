@@ -112,7 +112,7 @@ startup_config = {
 ## starts it. `PermissionDenied` is in the error list only because
 ## `Capture.Writer.start!` can return it; the `io` that `init!` receives always
 ## has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init(
 	startup_config,
 	|io| {
@@ -129,9 +129,9 @@ init! = App.init(
 			slider: 0,
 			focused: Bool.False,
 			typed: 0,
-			title: Text.from("Scripted Input", font).size(24).prepare!()?,
-			increment_label: Text.from("Increment", font).size(18).prepare!()?,
-			toggle_label: Text.from("Toggle", font).size(18).prepare!()?,
+			title: Text.Run.{ content: "Scripted Input", font, size: 24 }.prepare!()?,
+			increment_label: Text.Run.{ content: "Increment", font, size: 18 }.prepare!()?,
+			toggle_label: Text.Run.{ content: "Toggle", font, size: 18 }.prepare!()?,
 			counter_labels: prepare_counter_labels!(font)?,
 			field_labels: prepare_field_labels!(font)?,
 		})
@@ -139,11 +139,11 @@ init! = App.init(
 )
 
 ## Prepare one label per reachable click count, so `render!` never lays out text.
-prepare_counter_labels! : Text.Font => Try(List(Text.Prepared), [ResourceLimit])
+prepare_counter_labels! : Text.Font => Try(List(Text.Prepared), [FontUnavailable, ResourceLimit])
 prepare_counter_labels! = |font| {
 	var $labels = []
 	for count in 0.U64..=max_clicks {
-		$labels = $labels.append(Text.from("clicks: ${U64.to_str(count)}", font).size(18).prepare!()?)
+		$labels = $labels.append(Text.Run.{ content: "clicks: ${U64.to_str(count)}", font, size: 18 }.prepare!()?)
 	}
 	Ok($labels)
 }
@@ -152,11 +152,11 @@ prepare_counter_labels! = |font| {
 ##
 ## The script types that string in order and backspace only ever removes from
 ## its end, so every state the field can reach is one of these prefixes.
-prepare_field_labels! : Text.Font => Try(List(Text.Prepared), [ResourceLimit])
+prepare_field_labels! : Text.Font => Try(List(Text.Prepared), [FontUnavailable, ResourceLimit])
 prepare_field_labels! = |font| {
 	var $labels = []
 	for count in 0.U64..=List.len(field_text) {
-		$labels = $labels.append(Text.from(field_prefix(count), font).size(20).prepare!()?)
+		$labels = $labels.append(Text.Run.{ content: field_prefix(count), font, size: 20 }.prepare!()?)
 	}
 	Ok($labels)
 }
@@ -445,7 +445,7 @@ draw_button! = |frame, box, hovered, active, label| {
 		{
 			position: { x: box.x + box.width / 2, y: box.y + box.height / 2 - 10 },
 			color: if (active) Color.from_hex_rgb(0x08131f) else theme.ink,
-			align: (Top, Center),
+			align: { vertical: Top, horizontal: Center },
 		},
 	)
 }

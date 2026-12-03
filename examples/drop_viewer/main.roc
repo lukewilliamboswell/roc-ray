@@ -43,7 +43,7 @@ window_height = 620.F32
 canvas : Math.Rect
 canvas = Math.rect(40, 120, window_width - 80, window_height - 200)
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay Drop Viewer",
@@ -54,11 +54,11 @@ init! = App.init(
 		font = Draw.read_builtin_font!()
 		Ok({
 			font,
-			title: Text.from("Drop Viewer", font).size(28).prepare!()?,
-			subtitle: Text.from("A dropped file, read in a task and decoded into a texture", font).size(15).prepare!()?,
-			empty_hint: Text.from("Drop a PNG, JPEG, GIF, QOI or BMP file here", font).size(18).prepare!()?,
-			overflow_hint: Text.from("That drop carried more than 64 files; only the first 64 were delivered", font).size(16).prepare!()?,
-			footer: Text.from("Drag a file onto the window  |  ESC quits", font).size(14).prepare!()?,
+			title: Text.Run.{ content: "Drop Viewer", font, size: 28 }.prepare!()?,
+			subtitle: Text.Run.{ content: "A dropped file, read in a task and decoded into a texture", font, size: 15 }.prepare!()?,
+			empty_hint: Text.Run.{ content: "Drop a PNG, JPEG, GIF, QOI or BMP file here", font, size: 18 }.prepare!()?,
+			overflow_hint: Text.Run.{ content: "That drop carried more than 64 files; only the first 64 were delivered", font, size: 16 }.prepare!()?,
+			footer: Text.Run.{ content: "Drag a file onto the window  |  ESC quits", font, size: 14 }.prepare!()?,
 			status: WaitingForDrop,
 			image: NoImage,
 			partial_drop: Bool.False,
@@ -252,7 +252,7 @@ render! = |model, frame| {
 
 	match model.image {
 		NoImage =>
-			model.empty_hint.draw!(frame, { position: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: (Middle, Center) })
+			model.empty_hint.draw!(frame, { position: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: { vertical: Middle, horizontal: Center } })
 
 		Shown(texture) =>
 			frame.texture!({ texture, placement: Into(fit({ width: texture.width, height: texture.height }, canvas)) })

@@ -34,8 +34,8 @@ draw_background! = |frame| frame.rectangle_gradient_v!({ x: 0, y: 0, width: 800,
 draw_hud! : Draw.Frame, GameAssets, Game.World => {}
 draw_hud! = |frame, assets, world| {
 	assets.title.draw!(frame, { position: { x: Board.origin.x, y: 26 }, color: snake_head })
-	Text.from("SCORE ${U64.to_str(world.score)}", assets.font).size(24).draw!(frame, { position: { x: 800 - Board.origin.x, y: 30 }, color: hud_color, align: (Top, Right) })
-	assets.hint.draw!(frame, { position: { x: 400, y: 580 }, color: hint_color, align: (Middle, Center) })
+	Text.Run.{ content: "SCORE ${U64.to_str(world.score)}", font: assets.font, size: 24 }.draw!(frame, { position: { x: 800 - Board.origin.x, y: 30 }, color: hud_color, align: { vertical: Top, horizontal: Right } })
+	assets.hint.draw!(frame, { position: { x: 400, y: 580 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 }
 
 ## Draws the bordered playfield and its faint cell lattice.
@@ -113,9 +113,9 @@ draw_game_over! = |frame, assets, world, elapsed|
 		GameOver => {
 			board_w = I32.to_f32(Board.columns) * Board.cell_size
 			frame.rectangle!({ x: Board.origin.x - 8, y: 236, width: board_w + 16, height: 140, style: Draw.filled(Color.with_alpha(field_bottom, 225)) })
-			assets.over_title.draw!(frame, { position: { x: 400, y: 282 }, color: food_neon, align: (Middle, Center) })
+			assets.over_title.draw!(frame, { position: { x: 400, y: 282 }, color: food_neon, align: { vertical: Middle, horizontal: Center } })
 			prompt_alpha = F32.to_u8_wrap(150 + 105 * pulse(elapsed))
-			assets.over_hint.draw!(frame, { position: { x: 400, y: 336 }, color: Color.with_alpha(hint_color, prompt_alpha), align: (Middle, Center) })
+			assets.over_hint.draw!(frame, { position: { x: 400, y: 336 }, color: Color.with_alpha(hint_color, prompt_alpha), align: { vertical: Middle, horizontal: Center } })
 		}
 	}
 

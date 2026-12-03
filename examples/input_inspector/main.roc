@@ -79,7 +79,7 @@ Msg : []
 ## What a clipboard read can come back with.
 Paste : Try(Str, [PermissionDenied, Unavailable, TooLarge, Busy])
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay Input Inspector",
@@ -96,21 +96,21 @@ init! = App.init(
 		Ok({
 			font,
 			chips: {
-				w: Text.from("W", font).size(17).prepare!()?,
-				a: Text.from("A", font).size(17).prepare!()?,
-				s: Text.from("S", font).size(17).prepare!()?,
-				d: Text.from("D", font).size(17).prepare!()?,
-				up: Text.from("^", font).size(17).prepare!()?,
-				left: Text.from("<", font).size(17).prepare!()?,
-				down: Text.from("v", font).size(17).prepare!()?,
-				right: Text.from(">", font).size(17).prepare!()?,
-				one: Text.from("1", font).size(17).prepare!()?,
-				shift: Text.from("Shift", font).size(17).prepare!()?,
-				ctrl: Text.from("Ctrl", font).size(17).prepare!()?,
-				escape: Text.from("Esc", font).size(17).prepare!()?,
-				space: Text.from("Space", font).size(17).prepare!()?,
-				mouse_down: Text.from("Mouse down", font).size(17).prepare!()?,
-				mouse_up: Text.from("Mouse up", font).size(17).prepare!()?,
+				w: Text.Run.{ content: "W", font, size: 17 }.prepare!()?,
+				a: Text.Run.{ content: "A", font, size: 17 }.prepare!()?,
+				s: Text.Run.{ content: "S", font, size: 17 }.prepare!()?,
+				d: Text.Run.{ content: "D", font, size: 17 }.prepare!()?,
+				up: Text.Run.{ content: "^", font, size: 17 }.prepare!()?,
+				left: Text.Run.{ content: "<", font, size: 17 }.prepare!()?,
+				down: Text.Run.{ content: "v", font, size: 17 }.prepare!()?,
+				right: Text.Run.{ content: ">", font, size: 17 }.prepare!()?,
+				one: Text.Run.{ content: "1", font, size: 17 }.prepare!()?,
+				shift: Text.Run.{ content: "Shift", font, size: 17 }.prepare!()?,
+				ctrl: Text.Run.{ content: "Ctrl", font, size: 17 }.prepare!()?,
+				escape: Text.Run.{ content: "Esc", font, size: 17 }.prepare!()?,
+				space: Text.Run.{ content: "Space", font, size: 17 }.prepare!()?,
+				mouse_down: Text.Run.{ content: "Mouse down", font, size: 17 }.prepare!()?,
+				mouse_up: Text.Run.{ content: "Mouse up", font, size: 17 }.prepare!()?,
 			},
 			typed: "",
 			clipboard_status: "clipboard idle",
@@ -351,7 +351,7 @@ theme = {
 panel! : Draw.Frame, Text.Font, { x : F32, y : F32, width : F32, height : F32, label : Str } => {}
 panel! = |frame, font, cfg| {
 	frame.rounded_rectangle!({ x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
-	frame.text!({ position: { x: cfg.x + 18, y: cfg.y + 12 }, text: cfg.label, size: 14, spacing: Draw.default_spacing, color: theme.muted, font: font })
+	frame.text!({ position: { x: cfg.x + 18, y: cfg.y + 12 }, text: cfg.label, size: 14, spacing: Draw.default_spacing, color: theme.muted, font: Loaded(font) })
 }
 
 ## One indicator chip, lit while the snapshot says its input is active.
@@ -361,14 +361,14 @@ chip! = |frame, label, cfg| {
 	edge = if (cfg.on) theme.active else theme.edge
 	ink = if (cfg.on) theme.active_ink else theme.idle_ink
 	frame.rounded_rectangle!({ x: cfg.x, y: cfg.y, width: cfg.width, height: 30, radius: 8, segments: 6, style: Draw.filled_and_outlined({ fill: fill, outline: edge, thickness: 1 }) })
-	label.draw!(frame, { position: { x: cfg.x + cfg.width / 2, y: cfg.y + 15 }, color: ink, align: (Middle, Center) })
+	label.draw!(frame, { position: { x: cfg.x + cfg.width / 2, y: cfg.y + 15 }, color: ink, align: { vertical: Middle, horizontal: Center } })
 }
 
 ## A small square light next to a label, for the signals that are on or off
 ## rather than named keys.
 light! : Draw.Frame, Text.Font, { x : F32, y : F32, label : Str, on : Bool } => {}
 light! = |frame, font, cfg| {
-	frame.text!({ position: { x: cfg.x, y: cfg.y + 3 }, text: cfg.label, size: 16, spacing: Draw.default_spacing, color: theme.muted, font: font })
+	frame.text!({ position: { x: cfg.x, y: cfg.y + 3 }, text: cfg.label, size: 16, spacing: Draw.default_spacing, color: theme.muted, font: Loaded(font) })
 	fill = if (cfg.on) theme.active else theme.idle
 	frame.rounded_rectangle!({ x: cfg.x + 130, y: cfg.y, width: 22, height: 22, radius: 6, segments: 6, style: Draw.filled_and_outlined({ fill: fill, outline: if (cfg.on) theme.active else theme.edge, thickness: 1 }) })
 }
@@ -376,7 +376,7 @@ light! = |frame, font, cfg| {
 ## A line of body text inside a panel.
 line! : Draw.Frame, Text.Font, { x : F32, y : F32, text : Str, color : Color.Rgba } => {}
 line! = |frame, font, cfg|
-	frame.text!({ position: { x: cfg.x, y: cfg.y }, text: cfg.text, size: 16, spacing: Draw.default_spacing, color: cfg.color, font: font })
+	frame.text!({ position: { x: cfg.x, y: cfg.y }, text: cfg.text, size: 16, spacing: Draw.default_spacing, color: cfg.color, font: Loaded(font) })
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
@@ -415,8 +415,8 @@ render! = |model, frame| {
 	stick_moved = F32.abs(left_stick.x) > 0.1 or F32.abs(left_stick.y) > 0.1
 
 	frame.clear!(theme.bg)
-	frame.text!({ position: { x: 30, y: 26 }, text: title, size: 26, spacing: Draw.default_spacing, color: theme.ink, font: font })
-	frame.text!({ position: { x: 30, y: 58 }, text: "Every field of one Devices.Snapshot, live; the bits as chips, the event record as a line", size: 15, spacing: Draw.default_spacing, color: theme.muted, font: font })
+	frame.text!({ position: { x: 30, y: 26 }, text: title, size: 26, spacing: Draw.default_spacing, color: theme.ink, font: Loaded(font) })
+	frame.text!({ position: { x: 30, y: 58 }, text: "Every field of one Devices.Snapshot, live; the bits as chips, the event record as a line", size: 15, spacing: Draw.default_spacing, color: theme.muted, font: Loaded(font) })
 
 	panel!(frame, font, { x: 20, y: 84, width: 780, height: 258, label: "KEYS AND BUTTONS" })
 	chip!(frame, chips.w, { x: 70, y: 126, width: 30, on: w_down })
@@ -443,7 +443,7 @@ render! = |model, frame| {
 	light!(frame, font, { x: 220, y: 424, label: "Left stick", on: stick_moved })
 	light!(frame, font, { x: 410, y: 424, label: "Face down", on: gamepad_action_pressed })
 	line!(frame, font, { x: 600, y: 391, text: "Mouse ${F32.to_str(mouse_position.x)}, ${F32.to_str(mouse_position.y)}", color: theme.muted })
-	frame.text!({ position: { x: 30, y: 446 }, text: model.events_line, size: 13, spacing: Draw.default_spacing, color: theme.ink, font: font })
+	frame.text!({ position: { x: 30, y: 446 }, text: model.events_line, size: 13, spacing: Draw.default_spacing, color: theme.ink, font: Loaded(font) })
 
 	panel!(frame, font, { x: 20, y: 478, width: 780, height: 184, label: "HOST EFFECTS" })
 	line!(frame, font, { x: 30, y: 510, text: cursor_help_visibility, color: theme.muted })
@@ -455,6 +455,6 @@ render! = |model, frame| {
 	frame.rounded_rectangle!({ x: 30, y: 632, width: 22, height: 22, radius: 6, segments: 6, style: Draw.filled_and_outlined({ fill: eyedropper_swatch(model.picked), outline: theme.edge, thickness: 1 }) })
 	line!(frame, font, { x: 62, y: 634, text: eyedropper_label(model.picked), color: theme.muted })
 
-	frame.text!({ position: { x: 30, y: 676 }, text: "Q exits  |  Esc is a normal key  |  hold left mouse for a crosshair", size: 14, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0x5c6b87), font: font })
+	frame.text!({ position: { x: 30, y: 676 }, text: "Q exits  |  Esc is a normal key  |  hold left mouse for a crosshair", size: 14, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0x5c6b87), font: Loaded(font) })
 	Ok({})
 }

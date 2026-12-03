@@ -39,7 +39,7 @@ program = { init!, update!, render! }
 
 ## The default exit key already ends the app when you press Escape, so this app never
 ## checks for Escape itself.
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
 	{
 		title: "Hello RocRay",
@@ -49,8 +49,8 @@ init! = App.init(
 	|_io| {
 		font = Draw.read_builtin_font!()
 		Ok({
-			title: Text.from(title_text, font).size(title_size).prepare!()?,
-			help: Text.from("Move the pointer  -  hold to turn red  -  Escape quits", font).size(18).prepare!()?,
+			title: Text.Run.{ content: title_text, font, size: title_size }.prepare!()?,
+			help: Text.Run.{ content: "Move the pointer  -  hold to turn red  -  Escape quits", font, size: 18 }.prepare!()?,
 			title_width: font.measure({ text: title_text, size: title_size, spacing: Text.default_spacing }).width,
 			pointer: { x: 400, y: 300 },
 			accent_on: Bool.False,
@@ -95,10 +95,10 @@ render! = |model, frame| {
 	frame.rounded_rectangle!({ x: panel.x + 6, y: panel.y + 10, width: panel.width, height: panel.height, radius: 22, segments: 12, style: Draw.filled(Color.with_alpha(Color.black, 90)) })
 	frame.rounded_rectangle!({ x: panel.x, y: panel.y, width: panel.width, height: panel.height, radius: 22, segments: 12, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x18243b), outline: Color.with_alpha(Color.white, 55), thickness: 2 }) })
 
-	model.title.draw!(frame, { position: { x: center_x, y: panel.y + 80 }, color: Color.white, align: (Top, Center) })
+	model.title.draw!(frame, { position: { x: center_x, y: panel.y + 80 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
 	half_title = model.title_width * 0.5
 	frame.line!({ start: { x: center_x - half_title, y: panel.y + 138 }, end: { x: center_x + half_title, y: panel.y + 138 }, stroke: Draw.stroke(Color.with_alpha(accent, 170), 3) })
-	model.help.draw!(frame, { position: { x: center_x, y: panel.y + 160 }, color: Color.from_hex_rgb(0xa8b4cc), align: (Top, Center) })
+	model.help.draw!(frame, { position: { x: center_x, y: panel.y + 160 }, color: Color.from_hex_rgb(0xa8b4cc), align: { vertical: Top, horizontal: Center } })
 
 	# The pointer gets a halo that pulses with the same clock as the backdrop.
 	frame.circle!({ center: Math.Vec2.{ x: model.pointer.x, y: model.pointer.y }, radius: 26 + 8 * pulse, style: Draw.filled(Color.with_alpha(accent, 40)) })

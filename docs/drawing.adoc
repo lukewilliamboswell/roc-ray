@@ -252,15 +252,22 @@ model. A prepared text is laid out once and drawn without allocating:
 [source,roc]
 ----
 # In init!: prepare and keep it.
-title = Text.from("Hello", font).size(38).prepare!()?
+title = Text.Run.{ content: "Hello", font, size: 38 }.prepare!()?
 
 # In render!: draw it, aligned on a point.
-model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
+model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
 ----
 
-Preparing text is legal in `init!`, `update!`, and tasks, not in `render!`.
-`+Text.from(str, font).size(n).draw!(frame, ...)+` draws unprepared text with
-alignment when it changes every frame.
+Prepare text in `init!`, `update!`, or a task. Preparation returns
+`FontUnavailable` if the supplied font has no live resource.
+`Text.Run.draw!` measures and draws text with alignment during `render!`.
+It suits labels whose content changes each frame. A run defaults to size
+`20` and spacing `1`.
+
+Use `frame.text!` when you already know the top-left position. Pass
+`font: BuiltIn` for the backend font or `font: Loaded(font)` for a live
+font you already hold. `frame.text_at!` uses the built-in font and default
+spacing.
 
 === Fonts
 

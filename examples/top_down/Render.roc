@@ -120,9 +120,8 @@ draw_spawn! : Draw.Frame, Level, Text.Font => {}
 draw_spawn! = |frame, level, font| {
 	frame.circle_gradient!({ center: level.spawn, radius: 72, color_inner: Color.with_alpha(Color.from_hex_rgb(0x2a9d8f), 120), color_outer: Color.with_alpha(Color.from_hex_rgb(0x2a9d8f), 0) })
 	frame.circle!({ center: level.spawn, radius: 42, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x2a9d8f), outline: Color.white, thickness: 4 }) })
-	Text.from("START", font)
-		.size(18)
-		.draw!(frame, { position: { x: level.spawn.x, y: level.spawn.y + 63 }, color: Color.with_alpha(Color.white, 190), align: (Top, Center) })
+	Text.Run.{ content: "START", font, size: 18 }
+		.draw!(frame, { position: { x: level.spawn.x, y: level.spawn.y + 63 }, color: Color.with_alpha(Color.white, 190), align: { vertical: Top, horizontal: Center } })
 }
 
 ## Draws the locked or open exit and its label.
@@ -133,9 +132,8 @@ draw_exit! = |frame, level, world, font| {
 	halo = if (is_open) Color.with_alpha(color, 95) else Color.with_alpha(Color.black, 70)
 	frame.circle_gradient!({ center: level.exit_center, radius: 82 + world.gate_flash * 28, color_inner: halo, color_outer: Color.with_alpha(color, 0) })
 	frame.circle!({ center: level.exit_center, radius: level.exit_radius, style: Draw.filled_and_outlined({ fill: Color.with_alpha(color, 190), outline: Color.white, thickness: 4 }) })
-	Text.from(if (is_open) "EXIT OPEN" else "LOCKED EXIT", font)
-		.size(19)
-		.draw!(frame, { position: { x: level.exit_center.x, y: level.exit_center.y + 74 }, color: Color.white, align: (Top, Center) })
+	Text.Run.{ content: if (is_open) "EXIT OPEN" else "LOCKED EXIT", font, size: 19 }
+		.draw!(frame, { position: { x: level.exit_center.x, y: level.exit_center.y + 74 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
 }
 
 ## Draws one solid obstacle and its decorative tile.
@@ -288,14 +286,14 @@ draw_hud! = |frame, level, world, font| {
 	is_open = world.gate.is_open()
 
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: screen_w, height: 76, color_top: Color.with_alpha(Color.black, 220), color_bottom: Color.with_alpha(Color.black, 125) })
-	frame.text!({ position: { x: 22, y: 16 }, text: "Spark Run", size: 27, spacing: Draw.default_spacing, color: Color.white, font: font })
-	frame.text!({ position: { x: 195, y: 18 }, text: Str.concat("Sparks ", Str.concat(U64.to_str(world.score), Str.concat("/", U64.to_str(level.spark_total)))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0xf9c74f), font: font })
-	frame.text!({ position: { x: 382, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
-	frame.text!({ position: { x: 510, y: 18 }, text: if (is_open) "Gate open" else "Collect all sparks", size: 20, spacing: Draw.default_spacing, color: if (is_open) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: font })
+	frame.text!({ position: { x: 22, y: 16 }, text: "Spark Run", size: 27, spacing: Draw.default_spacing, color: Color.white, font: Loaded(font) })
+	frame.text!({ position: { x: 195, y: 18 }, text: Str.concat("Sparks ", Str.concat(U64.to_str(world.score), Str.concat("/", U64.to_str(level.spark_total)))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0xf9c74f), font: Loaded(font) })
+	frame.text!({ position: { x: 382, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: Loaded(font) })
+	frame.text!({ position: { x: 510, y: 18 }, text: if (is_open) "Gate open" else "Collect all sparks", size: 20, spacing: Draw.default_spacing, color: if (is_open) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: Loaded(font) })
 	frame.fps!({ position: { x: 735, y: 20 }, size: 18, color: Color.gray })
 	draw_bar!(frame, 196, 48, 170, 9, U64.to_f32(world.score) / U64.to_f32(level.spark_total), Color.from_hex_rgb(0xf9c74f))
 	draw_bar!(frame, 510, 48, 120, 9, world.player.dash_charge(), Color.from_hex_rgb(0x43aa8b))
-	frame.text!({ position: { x: 640, y: 43 }, text: if (world.player.dash_ready()) "SPACE dash" else "charging", size: 16, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
+	frame.text!({ position: { x: 640, y: 43 }, text: if (world.player.dash_ready()) "SPACE dash" else "charging", size: 16, spacing: Draw.default_spacing, color: Color.light_gray, font: Loaded(font) })
 
 	if world.flash > 0 {
 		frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.red, if (world.flash > 0.45) 120 else 70)) })
@@ -315,6 +313,6 @@ draw_modal! : Draw.Frame, Text.Font, Str, Str, Color.Rgba => {}
 draw_modal! = |frame, font, title, subtitle, accent| {
 	frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.black, 120)) })
 	frame.rounded_rectangle!({ x: 185, y: 226, width: 430, height: 152, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(Color.black, 230), outline: accent, thickness: 4 }) })
-	Text.from(title, font).size(30).draw!(frame, { position: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: (Middle, Center) })
-	Text.from(subtitle, font).size(21).draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: (Middle, Center) })
+	Text.Run.{ content: title, font, size: 30 }.draw!(frame, { position: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: { vertical: Middle, horizontal: Center } })
+	Text.Run.{ content: subtitle, font, size: 21 }.draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: { vertical: Middle, horizontal: Center } })
 }

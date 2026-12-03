@@ -41,12 +41,12 @@ Msg : []
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
     { title: "Clicker" },
     |_io| {
         font = Draw.read_builtin_font!()
-        title = Text.from("Click anywhere", font).size(32).prepare!()?
+        title = Text.Run.{ content: "Click anywhere", font, size: 32 }.prepare!()?
         Ok({ title: title, pointer: { x: 400, y: 300 }, clicks: 0 })
     },
 )
@@ -61,7 +61,7 @@ update! = |model, input, _io| {
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
+    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
     frame.text_at!({ position: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
     frame.circle!({ center: Math.vec2(model.pointer.x, model.pointer.y), radius: 18, style: Draw.filled(Color.red) })
     Ok({})
@@ -130,12 +130,12 @@ model:
 
 [source,roc]
 ----
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
     { title: "Clicker" },
     |_io| {
         font = Draw.read_builtin_font!()
-        title = Text.from("Click anywhere", font).size(32).prepare!()?
+        title = Text.Run.{ content: "Click anywhere", font, size: 32 }.prepare!()?
         Ok({ title: title, pointer: { x: 400, y: 300 }, clicks: 0 })
     },
 )
@@ -256,7 +256,7 @@ input. xref:tasks.adoc#tasks[Tasks: operations that wait] shows how.
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
+    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
     frame.text_at!({ position: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
     frame.circle!({ center: Math.vec2(model.pointer.x, model.pointer.y), radius: 18, style: Draw.filled(Color.red) })
     Ok({})

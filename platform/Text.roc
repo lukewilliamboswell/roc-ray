@@ -2,15 +2,15 @@
 ## per-frame allocation.
 ##
 ## ```roc
-## title = Text.from("Hello", font).size(38).prepare!()?
+## title = Text.Run.{ content: "Hello", font, size: 38 }.prepare!()?
 ## ```
 ##
 ## ```roc
-## Text.from("Score", font).size(24).draw!(frame, { position, color: Color.white, align: (Top, Right) })
+## Text.Run.{ content: "Score", font, size: 24 }.draw!(frame, { position, color: Color.white, align: { vertical: Top, horizontal: Right } })
 ## ```
 ##
 ## ```roc
-## model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
+## model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
 ## ```
 ##
 ## `Prepared.bounds` returns the measured size. `Placement.align` selects which
@@ -38,8 +38,8 @@ Text := [].{
 	## Which vertical edge or centre of the text `position` names.
 	VAlign : [Top, Middle, Bottom]
 
-	## Where `position` sits within the text, as `(vertical, horizontal)`.
-	Align : (VAlign, HAlign)
+	## The point within the measured bounds that `position` names.
+	Align : { vertical : VAlign, horizontal : HAlign }
 
 	## Resource-free synthetic monospace font for pure layout tests.
 	font_stub : Font
@@ -50,39 +50,18 @@ Text := [].{
 	Placement := {
 		position : Math.Vec2,
 		color : Color.Rgba,
-		align : Align ?? (Top, Left),
+		align : Align ?? { vertical: Top, horizontal: Left },
 	}
 
-	## A string and its drawing style. Start one with `Text.from`, adjust it with
-	## the methods below, then draw it immediately or finish it with
-	## `prepare!` for repeated drawing.
-	##
-	## A builder is a plain description, so building and measuring one costs
-	## nothing and it can be assembled anywhere. `draw!` and `prepare!` are the
-	## operations that call the host.
-	Builder :: {
+	## Text and its style, ready to draw or prepare. Constructing a run is pure.
+	## Size and spacing use logical drawing units. For larger glyphs with
+	## sharper edges, load the font at the size you plan to draw.
+	Run := {
 		content : Str,
-		size : F32,
-		spacing : F32,
 		font : PlatformFont.Font,
+		size : F32 ?? 20,
+		spacing : F32 ?? Text.default_spacing,
 	}.{
-
-		## Draw this text at a different pixel size. The default is `20`.
-		##
-		## Sizes far above the font's own `base_size` scale its glyph atlas up
-		## rather than re-rasterizing, so load the font at the size wanted when
-		## the difference shows.
-		size : Builder, F32 -> Builder
-		size = |builder, value| { ..builder, size: value }
-
-		## Change the space added between glyphs. The default is
-		## `Text.default_spacing`.
-		spacing : Builder, F32 -> Builder
-		spacing = |builder, value| { ..builder, spacing: value }
-
-		## Draw this text in a different font.
-		font : Builder, PlatformFont.Font -> Builder
-		font = |builder, value| { ..builder, font: value }
 
 		## Measure this description from the font's immutable metric snapshot,
 		## resolve `placement.align`, and draw it immediately.
@@ -90,31 +69,32 @@ Text := [].{
 		## Legal in `render!` only. This is an alignment convenience for text
 		## that does not need a retained `Prepared` resource; `frame.text!` is the
 		## lower-level operation for callers that already resolved the origin.
-		draw! : Builder, Draw.Frame, Placement => {}
-		draw! = |builder, frame, placement| {
-			measured = builder.font.measure({ text: builder.content, size: builder.size, spacing: builder.spacing })
+		draw! : Run, Draw.Frame, Placement => {}
+		draw! = |run, frame, placement| {
+			measured = run.font.measure({ text: run.content, size: run.size, spacing: run.spacing })
 			position = Text.origin_for(placement.position, measured, placement.align)
 			frame.text!({
 				position,
-				text: builder.content,
-				size: builder.size,
-				spacing: builder.spacing,
+				text: run.content,
+				size: run.size,
+				spacing: run.spacing,
 				color: placement.color,
-				font: builder.font,
+				font: Loaded(run.font),
 			})
 		}
 
 		## Cache immutable UTF-8 text, font and style, and measurement in the
 		## host.
 		##
+		## Returns `FontUnavailable` if the font has no live host resource.
 		## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		prepare! : Builder => Try(Prepared, [ResourceLimit])
-		prepare! = |builder| {
+		prepare! : Run => Try(Prepared, [FontUnavailable, ResourceLimit])
+		prepare! = |run| {
 			result = Host.text_prepare!({
-				text: builder.content,
-				size: builder.size,
-				spacing: builder.spacing,
-				font: builder.font.handle,
+				text: run.content,
+				size: run.size,
+				spacing: run.spacing,
+				font: run.font.handle,
 			})
 			match result {
 				# closed error union to open error union
@@ -127,7 +107,7 @@ Text := [].{
 					),
 				)
 				Err(ResourceLimit) => Err(ResourceLimit)
-				Err(InvalidResource) => crash "prepared text host invariant failed"
+				Err(FontUnavailable) => Err(FontUnavailable)
 			}
 		}
 	}
@@ -147,24 +127,12 @@ Text := [].{
 		bounds : Prepared -> Math.Size
 		bounds = |Prepared.(prepared)| prepared.measured
 
-		## Draw this prepared text at a placement.
-		##
-		## Legal in `render!` only.
-		##
-		## The frame is the second argument here because the prepared text is
-		## the value the method is called on; `Text.draw_prepared!` is the same call with the frame
-		## first.
+		## Draw this prepared text at a placement. Legal in `render!` only.
 		draw! : Prepared, Draw.Frame, Placement => {}
-		draw! = |prepared, frame, placement|
-			Text.draw_prepared!(
-				frame,
-				{
-					text: prepared,
-					position: placement.position,
-					color: placement.color,
-					align: placement.align,
-				},
-			)
+		draw! = |Prepared.(prepared), _frame, placement| {
+			position = Text.origin_for(placement.position, prepared.measured, placement.align)
+			Host.draw_prepared_text!({ prepared: prepared.resource, position, color: placement.color })
+		}
 
 		## Resource-free prepared text for pure tests.
 		##
@@ -188,28 +156,18 @@ Text := [].{
 		)
 	}
 
-	## The letter spacing a `Builder` starts with, and what raylib's own text
+	## The letter spacing a `Run` starts with, and what raylib's own text
 	## drawing uses.
 	default_spacing : F32
 	default_spacing = Draw.default_spacing
-
-	## Start describing a string drawn in a font. Adjust the result with
-	## `size`, `spacing` and `font`, then draw or prepare it.
-	from : Str, PlatformFont.Font -> Builder
-	from = |content, font| {
-		content,
-		size: 20,
-		spacing: Text.default_spacing,
-		font,
-	}
 
 	## How far the anchor named by an `Align` sits from the text's top-left
 	## corner, for a text of this size. `origin_for` is what a draw uses; this
 	## is the piece it is built from.
 	align_offset : Math.Size, Align -> Math.Vec2
 	align_offset = |size, align| {
-		vertical = align.0
-		horizontal = align.1
+		vertical = align.vertical
+		horizontal = align.horizontal
 
 		x = match horizontal {
 			Left => 0
@@ -235,32 +193,31 @@ Text := [].{
 		{ x: position.x - offset.x, y: position.y - offset.y }
 	}
 
-	## Prepared text and its placement, with top-left alignment by default.
-	PreparedPlacement := { text : Prepared, position : Math.Vec2, color : Color.Rgba, align : Align ?? (Top, Left) }
-
-	## Draw prepared text, as `Prepared.draw!` does.
-	##
-	## Legal in `render!` only.
-	##
-	## Prefer the method. This form takes the frame first, like every other
-	## free drawing function, and takes the text as a field of its config
-	## record rather than as its own argument.
-	draw_prepared! : Draw.Frame, PreparedPlacement => {}
-	draw_prepared! = |_frame, config| {
-		Prepared.(prepared) = config.text
-		position = Text.origin_for(config.position, prepared.measured, config.align)
-		Host.draw_prepared_text!({ prepared: prepared.resource, position, color: config.color })
-	}
 }
 
+## A top-left anchor has no offset.
+expect Text.align_offset({ width: 100, height: 40 }, { vertical: Top, horizontal: Left }) == Math.zero
+
+## A bottom-right anchor is offset by the full width and height.
+expect Text.align_offset({ width: 100, height: 40 }, { vertical: Bottom, horizontal: Right }) == { x: 100, y: 40 }
+
 ## Middle-center alignment uses half the measured width and height.
-expect Text.align_offset({ width: 100, height: 40 }, (Middle, Center)) == { x: 50, y: 20 }
+expect Text.align_offset({ width: 100, height: 40 }, { vertical: Middle, horizontal: Center }) == { x: 50, y: 20 }
+
+default_run : Text.Run
+default_run = { content: "Sample", font: PlatformFont.stub }
+
+## Text runs default to twenty logical units of size.
+expect default_run.size == 20
+
+## Text runs default to the platform's built-in glyph spacing.
+expect default_run.spacing == Text.default_spacing
 
 default_placement : Text.Placement
 default_placement = { position: { x: 0, y: 0 }, color: Color.white }
 
 ## Placement defaults to the top-left anchor.
-expect default_placement.align == (Top, Left)
+expect default_placement.align == { vertical: Top, horizontal: Left }
 
 ## Prepared text keeps the size the host measured while preparing it, and the
 ## stub has no measurement to keep. Zeroed bounds are the honest result: they
@@ -269,7 +226,7 @@ expect Text.Prepared.stub.bounds() == { width: 0, height: 0 }
 
 ## With no bounds, every alignment resolves to the placement point itself, which
 ## is what makes drawing a stub harmless in a layout that does happen to run.
-expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), (Middle, Center)) == { x: 40, y: 12 }
+expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), { vertical: Middle, horizontal: Center }) == { x: 40, y: 12 }
 
 ## Bottom-right alignment also leaves the position unchanged for empty bounds.
-expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), (Bottom, Right)) == { x: 40, y: 12 }
+expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), { vertical: Bottom, horizontal: Right }) == { x: 40, y: 12 }

@@ -136,4 +136,9 @@ Escape to quit.
 |`Keys.exit_key_code(setting)` |`Keys.validate_exit_key(setting)` |Validate the key and preserve the disabled setting as a tag.
 |`Keys.is_valid_exit_key_code(code)` |Use `Keys.from_code(code)` and `Keys.validate_exit_key(ExitKey(key))` |Report the invalid code when construction or exit-key validation fails.
 |`Mouse.cursor_mode_code(mode)` |Pass the mode directly to `Mouse.set_cursor_mode!` |The hosted effect takes the same mode tags.
+| `Text.from(content, font).size(size).spacing(spacing)` | `Text.Run.{ content, font, size, spacing }` | Describe the text and style in one record. Size and spacing have defaults.
+| `align: (Top, Center)` | `align: { vertical: Top, horizontal: Center }` | Name each alignment axis.
+| `Text.draw_prepared!(frame, { text, position, color, align })` | `text.draw!(frame, { position, color, align })` | Draw prepared text through its existing method.
+| A bare `Font` or `Font.stub` in `frame.text!` | `font: Loaded(font)` or `font: BuiltIn` | Select a live font or the built-in font explicitly.
+| `prepare!()` on a run containing `Font.stub` | Handle `Err(FontUnavailable)` | Font stubs support pure measurement and cannot prepare text.
 |===

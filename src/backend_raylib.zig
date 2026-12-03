@@ -3269,34 +3269,48 @@ pub const CaptureDownscaler = struct {
                 self.deinit();
                 return null;
             };
-            // Bilinear is what makes a halving step a 2x2 average instead of a
-            // point sample, and clamping keeps the edge taps from wrapping
-            // around to the opposite side of the frame.
-            rl.SetTextureFilter(target.texture, rl.TEXTURE_FILTER_BILINEAR);
-            rl.SetTextureWrap(target.texture, rl.TEXTURE_WRAP_CLAMP);
             self.targets[self.count] = target;
             self.count += 1;
         }
         return self;
     }
 
-    /// Capture only copies colour. Using raylib's general render texture
-    /// adds a depth attachment whose format can make the framebuffer
-    /// incomplete even when raylib gives the textures valid IDs.
+    /// Capture only copies colour. Allocate the RGBA8 storage explicitly:
+    /// the shipped Wayland raylib can attempt a compressed upload when
+    /// given a null data pointer, leaving the generated texture incomplete.
     fn loadColorTarget(width: c_int, height: c_int) ?RenderTexture {
+        const generate_address = rl.rlGetProcAddress("glGenTextures") orelse return null;
+        const allocate_address = rl.rlGetProcAddress("glTexImage2D") orelse return null;
+        const generate: *const fn (c_int, *c_uint) callconv(.c) void = @ptrCast(@alignCast(generate_address));
+        const allocate: *const fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void = @ptrCast(@alignCast(allocate_address));
+
         const id = rl.rlLoadFramebuffer();
         if (id == 0) return null;
-        const format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-        const color = rl.rlLoadTexture(null, width, height, format, 1);
+        var color: c_uint = 0;
+        generate(1, &color);
         if (color == 0) {
             rl.rlUnloadFramebuffer(id);
             return null;
         }
+
+        const gl_texture_2d = 0x0DE1;
+        const gl_rgba8 = 0x8058;
+        const gl_rgba = 0x1908;
+        const gl_unsigned_byte = 0x1401;
+        rl.rlEnableTexture(color);
+        allocate(gl_texture_2d, 0, gl_rgba8, width, height, 0, gl_rgba, gl_unsigned_byte, null);
+        rl.rlDisableTexture();
+
+        const format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
         const target = RenderTexture{
             .id = id,
             .texture = .{ .id = color, .width = width, .height = height, .mipmaps = 1, .format = format },
             .depth = std.mem.zeroes(Texture),
         };
+        // Bilinear averages each 2x2 set of pixels. Clamping keeps samples
+        // at the edge from wrapping to the other side of the frame.
+        rl.SetTextureFilter(target.texture, rl.TEXTURE_FILTER_BILINEAR);
+        rl.SetTextureWrap(target.texture, rl.TEXTURE_WRAP_CLAMP);
         rl.rlFramebufferAttach(id, color, rl.RL_ATTACHMENT_COLOR_CHANNEL0, rl.RL_ATTACHMENT_TEXTURE2D, 0);
         if (!rl.rlFramebufferComplete(id)) {
             rl.UnloadRenderTexture(target);

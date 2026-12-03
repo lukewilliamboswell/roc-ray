@@ -83,6 +83,8 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 		}
 	}
 	executable = if (windows) "main.exe" else "main"
+	# Scope package downloads and cached compilation to this artifact check.
+	cache = scratch.join("roc-cache").to_os_str()
 	for name in $approved {
 		original = examples.join(name).join("main.roc")
 		dir = staged.join(name)
@@ -97,7 +99,8 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 		if built_file.is_file!() ? describe_path {
 			built_file.delete!() ? describe_path
 		}
-		ran = Cmd.new(compiler).args(args.map(OsStr.from_str)).cwd(dir).inherit_stdio().run!()
+		ran = Cmd.new(compiler).args(args.map(OsStr.from_str)).cwd(dir)
+			.env("XDG_CACHE_HOME", cache).env("ROC_CACHE_DIR", cache).inherit_stdio().run!()
 		output = ran ? |error| describe_command_error({ program: compiler.display(), args }, error)
 		wrote_executable = built_file.is_file!() ? describe_path
 		if output.status != Exited(0) {

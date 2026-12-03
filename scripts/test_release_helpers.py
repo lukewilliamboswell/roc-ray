@@ -488,6 +488,7 @@ class BundleArtifactWorkerTests(unittest.TestCase):
             platform.mkdir()
             (platform / "main-wayland.roc").write_text("platform [] {}", encoding="utf-8")
             calls = root / "compiler-calls.txt"
+            cache_dir = scratch / "roc-cache"
             executable = "main.exe" if os.name == "nt" else "main"
             for name, (source, expected) in cases.items():
                 example = root / "examples" / name
@@ -495,9 +496,17 @@ class BundleArtifactWorkerTests(unittest.TestCase):
                 (example / "main.roc").write_bytes(source.encode())
                 expected_bytes = expected.encode() if expected is not None else None
                 (example / "build").write_text(
+                    "import os\n"
                     "from pathlib import Path\n"
                     f"with Path({str(calls)!r}).open('a') as log:\n"
                     f"    print({name!r}, file=log)\n"
+                    "cache = Path(os.environ['XDG_CACHE_HOME'])\n"
+                    f"assert cache == Path({str(cache_dir)!r})\n"
+                    "assert Path(os.environ['ROC_CACHE_DIR']) == cache\n"
+                    "cache.mkdir(exist_ok=True)\n"
+                    "marker = cache / 'fixture artifact digest'\n"
+                    f"assert marker.exists() == {name == 'release'!r}\n"
+                    "marker.touch()\n"
                     f"assert Path('main.roc').read_bytes() == {expected_bytes!r}\n"
                     f"Path({executable!r}).write_bytes(b'new executable')\n",
                     encoding="utf-8",

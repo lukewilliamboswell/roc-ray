@@ -21,9 +21,9 @@ const MiB = 1024 * 1024;
 /// Binary file extensions that should be skipped entirely (not read into the buffer).
 /// These are compiled artifacts, images, and other non-text files.
 const binary_extensions: []const []const u8 = &.{
-    ".ico", ".png", ".webp", ".jpg", ".jpeg", ".gif",   ".bin",
-    ".o",   ".a",   ".lib",  ".dll", ".so",   ".dylib", ".wasm",
-    ".ttf", ".otf", ".pdf",
+    ".ico", ".png", ".webp", ".jpg",  ".jpeg", ".gif",   ".bin",
+    ".o",   ".a",   ".lib",  ".dll",  ".so",   ".dylib", ".wasm",
+    ".ttf", ".otf", ".pdf",  ".webm",
 };
 
 const TermColor = struct {

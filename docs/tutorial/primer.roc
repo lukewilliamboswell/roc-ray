@@ -43,7 +43,8 @@ title = "Paddle"
 
 lives = 3.U64
 # end::values[]
-expect speed > 0 and lives == 3 and title == "Paddle"
+## Annotated literals keep the chosen width and type.
+expect { speed, lives, title } == { speed: 480, lives: 3, title: "Paddle" }
 
 # tag::block[]
 area = {
@@ -52,6 +53,7 @@ area = {
 	width * height
 }
 # end::block[]
+## The last expression supplies the value of the block.
 expect area > 0
 
 # tag::records[]
@@ -61,21 +63,27 @@ paddle_x = paddle.x
 
 moved = { ..paddle, x: paddle.x + 10 }
 # end::records[]
-expect paddle_x == 340 and moved.x == 350
+## A record update changes the new copy of the position.
+expect { before: paddle_x, after: moved.x } == { before: 340, after: 350 }
 
 # tag::pun[]
+make_point : F32, F32 -> { x : F32, y : F32 }
 make_point = |x, y| { x, y }
 # end::pun[]
+## Record field shorthand uses the matching argument names.
 expect make_point(1, 2) == { x: 1, y: 2 }
 
 # tag::single-field[]
+make_score : U64 -> { score : U64 }
 make_score = |score| {
 	score,
 }
 
+make_score_in_full : U64 -> { score : U64 }
 make_score_in_full = |score| { score: score }
 # end::single-field[]
-expect make_score(7) == { score: 7 } and make_score_in_full(7) == { score: 7 }
+## Both single-field record spellings construct the same value.
+expect make_score(7) == make_score_in_full(7)
 
 # tag::alias[]
 Point : { x : F32, y : F32 }
@@ -83,6 +91,7 @@ Point : { x : F32, y : F32 }
 origin : Point
 origin = { x: 0, y: 0 }
 # end::alias[]
+## The point alias gives the origin plain record fields.
 expect origin.x == 0
 
 # tag::nominal[]
@@ -91,22 +100,23 @@ Lives := U64.{
 	lose_one = |Lives.(count)| Lives.(count - 1)
 }
 # end::nominal[]
+## A nominal value can expose an operation on its wrapped count.
 expect {
 	Lives.(left) = Lives.(3).lose_one()
 	left == 2
 }
 
 # tag::tags[]
-Event : [PaddleHit, BallLost, Nothing]
+Event : [PaddleHit, BallLost]
 
 points_for : Event -> U64
 points_for = |event|
 	match event {
 		PaddleHit => 1
 		BallLost => 0
-		Nothing => 0
 	}
 # end::tags[]
+## Losing a ball earns no points.
 expect points_for(BallLost) == 0
 
 # tag::payloads[]
@@ -119,20 +129,22 @@ area_of = |shape|
 		Box(width, height) => width * height
 	}
 # end::payloads[]
+## A box area multiplies its width and height.
 expect area_of(Box(2, 3)) == 6
 
 # tag::if[]
-direction_for : Bool, Bool -> F32
-direction_for = |left_down, right_down|
-	if left_down {
+direction_for : { negative : Bool, positive : Bool } -> F32
+direction_for = |{ negative, positive }|
+	if negative {
 		-1
-	} else if right_down {
+	} else if positive {
 		1
 	} else {
 		0
 	}
 # end::if[]
-expect direction_for(Bool.True, Bool.False) == -1
+## The negative input requests movement to the left.
+expect direction_for({ negative: Bool.True, positive: Bool.False }) == -1
 
 # tag::functions[]
 double : F32 -> F32
@@ -141,6 +153,7 @@ double = |x| x * 2
 clamp_speed : F32, F32 -> F32
 clamp_speed = |value, limit| if (value > limit) limit else value
 # end::functions[]
+## A speed above the limit is reduced to the limit.
 expect clamp_speed(900, 600) == 600
 
 # tag::tuples[]
@@ -152,6 +165,7 @@ tens_digit = {
 	tens
 }
 # end::tuples[]
+## Tuple destructuring extracts the first digit.
 expect tens_digit == 4
 
 # tag::methods[]
@@ -179,15 +193,19 @@ make_sounds! = |{}| {
 }
 # end::try[]
 # tag::expect[]
+## Doubling two returns four.
 expect double(2) == 4
 
+## A paddle hit earns one point.
 expect points_for(PaddleHit) == 1
 
+## Splitting a two-digit score gives both digits in order.
 expect {
 	(tens, ones) = split_score(42)
-	tens == 4 and ones == 2
+	{ tens, ones } == { tens: 4, ones: 2 }
 }
 # end::expect[]
+## Zero stays zero when doubled.
 expect double(0) == 0
 
 # tag::effectful[]

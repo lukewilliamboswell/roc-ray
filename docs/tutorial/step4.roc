@@ -29,7 +29,9 @@ Ball : { pos : Math.Vec2, velocity : Math.Vec2 }
 
 Model : { paddle_x : F32, ball : Ball, score : U64 }
 
-Event : [PaddleHit, BallLost, Nothing]
+Event := [PaddleHit, BallLost].{
+	is_eq : _
+}
 
 Msg : []
 
@@ -52,8 +54,8 @@ update! = |model, input, _io| {
 		} else {
 			0
 		}
-	(next, _event) = advance(model, direction, dt)
-	Ok(next)
+	result = advance(model, { direction, dt })
+	Ok(result.model)
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -65,24 +67,28 @@ render! = |model, frame| {
 	Ok({})
 }
 
-advance : Model, F32, F32 -> (Model, Event)
-advance = |model, direction, dt| {
-	paddle_x = move_paddle(model.paddle_x, direction, dt)
-	(ball, event) = move_ball(model.ball, paddle_x, dt)
+advance : Model, { direction : F32, dt : F32 } -> { model : Model, events : List(Event) }
+advance = |model, { direction, dt }| {
+	paddle_x = move_paddle(model.paddle_x, { direction, dt })
+	{ ball, events } = move_ball(model.ball, { paddle_x, dt })
 	next = { ..model, paddle_x, ball }
-	match event {
-		PaddleHit => ({ ..next, score: next.score + 1 }, event)
-		BallLost => ({ ..next, score: 0 }, event)
-		Nothing => (next, event)
-	}
+	scored = List.fold(
+		events,
+		next,
+		|current, event| match event {
+			PaddleHit => { ..current, score: current.score + 1 }
+			BallLost => { ..current, score: 0 }
+		},
+	)
+	{ model: scored, events }
 }
 
-move_paddle : F32, F32, F32 -> F32
-move_paddle = |x, direction, dt|
+move_paddle : F32, { direction : F32, dt : F32 } -> F32
+move_paddle = |x, { direction, dt }|
 	Math.clamp(x + direction * paddle_speed * dt, { min: 0, max: screen_width - paddle_width })
 
-move_ball : Ball, F32, F32 -> (Ball, Event)
-move_ball = |ball, paddle_x, dt| {
+move_ball : Ball, { paddle_x : F32, dt : F32 } -> { ball : Ball, events : List(Event) }
+move_ball = |ball, { paddle_x, dt }| {
 	x = ball.pos.x + ball.velocity.x * dt
 	y = ball.pos.y + ball.velocity.y * dt
 	off_left = x < ball_radius and ball.velocity.x < 0
@@ -92,11 +98,11 @@ move_ball = |ball, paddle_x, dt| {
 	paddle = Math.rect(paddle_x, paddle_y, paddle_width, paddle_height)
 	touching = Math.circle({ x, y }, ball_radius).overlaps_rect(paddle)
 	if vy > 0 and touching {
-		({ pos: { x, y }, velocity: { x: vx * speed_up, y: -vy * speed_up } }, PaddleHit)
+		{ ball: { pos: { x, y }, velocity: { x: vx * speed_up, y: -vy * speed_up } }, events: [PaddleHit] }
 	} else if y > screen_height + ball_radius {
-		(serve, BallLost)
+		{ ball: serve, events: [BallLost] }
 	} else {
-		({ pos: { x, y }, velocity: { x: vx, y: vy } }, Nothing)
+		{ ball: { pos: { x, y }, velocity: { x: vx, y: vy } }, events: [] }
 	}
 }
 # end::body[]

@@ -116,13 +116,13 @@ covers earlier drawing, so draw from back to front.
 include::tutorial/step4.roc[tag=body,indent=0]
 ----
 
-The ball now bounces off the paddle. The circle’s `overlaps_rect` method reports whether the
-circle and a rectangle overlap. When the ball touches the paddle while moving
-down, `move_ball` sends it back up, a little faster each time (`speed_up`).
+The ball’s `overlaps_rect` method reports whether it touches the paddle. When
+the ball touches the paddle while moving down, `move_ball` sends it back up a
+little faster, using `speed_up`.
 
-`move_ball` also says what happened, as an `Event`: a tag union of
-`PaddleHit`, `BallLost`, and `Nothing`. It returns the new ball and the event
-together, as a tuple.
+`move_ball` returns a record with the new `ball` and a list of `events`.
+The list contains `PaddleHit` when the ball hits the paddle, `BallLost`
+when it falls past the bottom, or no events during ordinary movement.
 
 `advance` holds all of the game logic for one host cycle: move the paddle, move
 the ball, then count the event. A hit adds a point and a miss resets the
@@ -149,7 +149,7 @@ once.
 Making a sound can fail, so `init!` uses `?` on each call and its error list
 grows from `[]` to `Audio.GenerateSoundError`. If generation fails, the app stops at startup and prints which one.
 
-`update!` now uses the event `advance` returns. It plays the matching sound
+`update!` now walks the events `advance` returns. It plays the matching sound
 with `play!`, which starts the sound and returns at once. Playing a sound is
 an _effect_: a call into the host. `update!` may call an effect that returns
 at once, like this one. An effect that has to wait, such as reading a file,
@@ -173,7 +173,7 @@ while `is_key_down` stays true for as long as a key is held. Use `is_key_pressed
 for actions that happen once per press. xref:input.adoc#input[Input, time, and the window] covers the keyboard and
 mouse in full.
 
-`update!` only calls `advance` while at least one life is left, so
+`update!` uses `is_game_over` to decide when to stop calling `advance`, so
 `next.lives - 1` never goes below zero. A `U64` cannot hold a negative number,
 and subtracting past zero stops the app.
 

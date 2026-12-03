@@ -39,7 +39,7 @@ update! = |model, input, _io| {
 		} else {
 			0
 		}
-	Ok({ paddle_x: move_paddle(model.paddle_x, direction, dt) })
+	Ok({ paddle_x: move_paddle(model.paddle_x, { direction, dt }) })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -49,7 +49,7 @@ render! = |model, frame| {
 	Ok({})
 }
 
-move_paddle : F32, F32, F32 -> F32
-move_paddle = |x, direction, dt|
+move_paddle : F32, { direction : F32, dt : F32 } -> F32
+move_paddle = |x, { direction, dt }|
 	Math.clamp(x + direction * paddle_speed * dt, { min: 0, max: screen_width - paddle_width })
 # end::body[]

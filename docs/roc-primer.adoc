@@ -227,14 +227,17 @@ See https://github.com/roc-lang/roc/blob/main/docs/langref/operators.md#-unwrap-
 
 == Tuples
 
-A _tuple_ holds a fixed number of values in order, in parentheses. It is a
-handy way to return two things from a function. Take it apart by writing the
-same shape on the left of `=`:
+A _tuple_ holds a fixed number of values in order, in parentheses. The
+two digits of a score are a positional pair, with tens first and ones
+second. Take it apart by writing the same shape on the left of `=`:
 
 [source,roc]
 ----
 include::tutorial/primer.roc[tag=tuples,indent=0]
 ----
+
+Use a record with named fields for results such as the model and its events in
+xref:first-game.adoc#first-game-step4[the paddle game].
 
 See https://github.com/roc-lang/roc/blob/main/docs/langref/tuples.md[Tuples].
 

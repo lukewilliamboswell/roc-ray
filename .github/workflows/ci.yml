@@ -49,6 +49,7 @@ jobs:
   # all_tests.py checks no built example leaves one for the dynamic linker.
   graphical-smoke:
     name: Graphical smoke tests (${{ matrix.os }})
+    needs: resolve
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -125,6 +126,14 @@ jobs:
           ROC_RAY_REQUIRE_MULTISAMPLING: "1"
         run: ./zig-out/bin/graphical-smoke.exe
 
+      # The Linux host build uses the pinned script compiler for its installers.
+      - name: Install the script compiler for Linux host builds
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-toolchain
+        with:
+          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
+          zig: "false"
+
       - name: Install Roc for the windowed capture probe
         uses: ./.github/actions/setup-toolchain
         with:
@@ -150,10 +159,6 @@ jobs:
         run: |
           sudo apt-get install -y weston libdecor-0-plugin-1-gtk \
             libegl1 libegl-mesa0 libgl1-mesa-dri python3-pil sqlite3
-
-      - name: Set up Blueprint for the Wayland capture verifier
-        if: runner.os == 'Linux'
-        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
 
       # Weston's X11 backend publishes a Wayland seat. Pixman composites its
       # Xvfb window while the Wayland app uses Mesa EGL for its own framebuffer.

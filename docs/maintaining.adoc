@@ -194,10 +194,9 @@ Both bundles take the host archives that `zig build` writes under
 release into a fresh staging directory. The default package takes the
 `x64mac`, `arm64mac`, `x64v1glibc-x11`, and `x64win` profiles, and the Wayland
 package takes `x64v1glibc-wayland`. So a local checkout can build a complete
-bundle, which is what `scripts/all_tests.py` relies on. The Wayland raylib
-archive itself (`vendor/raylib/linux-x64-wayland/libraylib.a`, rebuilt with
-`scripts/build-raylib-wayland.sh`) is a producer input like the other vendored
-libraries.
+bundle, which is what `scripts/all_tests.py` relies on. The linker-input
+producer builds the Wayland raylib archive from a pinned source revision
+before releasing it with the profile.
 
 `bundle.sh` includes all platform modules, including the private `Resource`
 module, with their relative paths preserved. Local tests and release

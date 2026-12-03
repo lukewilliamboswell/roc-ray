@@ -38,10 +38,13 @@ pub fn build(b: *std.Build) void {
         "roc-compiler",
         "The Roc nightly tag this host is built for, recorded in Observatory metadata",
     ) orelse "unavailable";
-    const prepare_macos_interfaces = if (configured_macos_interfaces_path == null) b.addSystemCommand(&.{
-        "python3",
-        "scripts/prepare_dependencies.py",
-    }) else null;
+    const prepare_macos_interfaces = if (configured_macos_interfaces_path == null)
+        b.addSystemCommand(if (builtin.os.tag == .windows)
+            &.{ "python3", "scripts/prepare_dependencies.py" }
+        else
+            &.{ "roc-stable", "scripts/prepare_dependencies.roc" })
+    else
+        null;
     if (prepare_macos_interfaces) |prepare| prepare.setCwd(b.path("."));
     const run_roc_tests = b.option(
         bool,

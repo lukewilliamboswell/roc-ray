@@ -67,28 +67,23 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 	}
 	host = if (windows) Windows else Other
 	copy_tree!(examples, staged, host)?
-	var $unchanged = Bool.False
+	var $approved = []
+	var $failures = []
 	for name in names {
 		source = staged.join(name).join("main.roc")
 		text = source.read_utf8!() ? describe_path
 		match BundleArtifact.rewrite({ source: text, url }) {
-			Rewritten(rewritten) => {
-				content = if (windows) rewritten.replace_each("\n", "\r\n") else rewritten
-				source.write_utf8!(content) ? describe_path
+			Ok(rewritten) => {
+				source.write_utf8!(rewritten) ? describe_path
+				$approved = $approved.append(name)
 			}
-			MissingReference => {
-				original = examples.join(name).join("main.roc").display()
-				Run.say!("Skipping rewrite for ${original}: no platform reference") ? Run.describe
-				$unchanged = Bool.True
+			Err(error) => {
+				$failures = $failures.append("${name}: ${BundleArtifact.describe_rewrite(error)}")
 			}
 		}
 	}
-	if $unchanged {
-		link_platform!(root.join("platform"), scratch.join("platform"), host)?
-	}
 	executable = if (windows) "main.exe" else "main"
-	var $failures = []
-	for name in names {
+	for name in $approved {
 		original = examples.join(name).join("main.roc")
 		dir = staged.join(name)
 		Run.say!("Building: ${original.display()}") ? Run.describe
@@ -121,21 +116,6 @@ copy_tree! : Path, Path, RocOptions.Host => Try({}, Str)
 copy_tree! = |source, destination, host| match host {
 	Windows => PlatformSource.copy_tree!(source, destination).map_err(PlatformSource.describe)
 	_ => source.copy_dir!(destination).map_err(describe_copy)
-}
-
-link_platform! : Path, Path, RocOptions.Host => Try({}, Str)
-link_platform! = |source, destination, host| {
-	if source.is_dir!() ? describe_path {
-		match host {
-			Windows => copy_tree!(source, destination, host)
-			_ => match source.symlink!(destination, Directory) {
-				Ok({}) => Ok({})
-				Err(_) => copy_tree!(source, destination, host)
-			}
-		}
-	} else {
-		Ok({})
-	}
 }
 
 version! : OsStr => Try(Str, Str)

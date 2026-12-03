@@ -455,6 +455,68 @@ class BundleArtifactWorkerTests(unittest.TestCase):
             self.assertEqual(b"stale executable", (pong / executable).read_bytes())
             self.assertEqual([], list(scratch.rglob(executable)))
 
+    def test_only_builds_examples_with_an_artifact_platform_header(self) -> None:
+        local = "../../platform/main.roc"
+        release = "https://github.com/lukewilliamboswell/roc-ray/releases/download/0.14.0/default.tar.zst"
+        served = "http://127.0.0.1:8765/default.tar.zst"
+        cases = {
+            "local": (
+                f'# old source: "{local}"\r\napp [main!] {{\r\n\trr: platform "{local}",\r\n}}\r\n'
+                f'other = "{release}"\n',
+                f'# old source: "{local}"\r\napp [main!] {{\r\n\trr: platform "{served}",\r\n}}\r\n'
+                f'other = "{release}"\n',
+            ),
+            "release": (
+                f'# local default: "{local}"\napp [main!] {{ rr: platform "{release}" }}\nother = "{local}"\n',
+                f'# local default: "{local}"\napp [main!] {{ rr: platform "{served}" }}\nother = "{local}"\n',
+            ),
+            "missing": (f'app [main!] {{}}\nother = "{local}"\n', None),
+            "unsupported": (
+                f'app [main!] {{ rr: platform "../../platform/main-wayland.roc" }}\nother = "{local}"\n',
+                None,
+            ),
+            "ambiguous": (
+                f'app [main!] {{ rr: platform "{local}", other: platform "{release}" }}\n',
+                None,
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scratch = root / "stage"
+            scratch.mkdir()
+            platform = root / "platform"
+            platform.mkdir()
+            (platform / "main-wayland.roc").write_text("platform [] {}", encoding="utf-8")
+            calls = root / "compiler-calls.txt"
+            executable = "main.exe" if os.name == "nt" else "main"
+            for name, (source, expected) in cases.items():
+                example = root / "examples" / name
+                example.mkdir(parents=True)
+                (example / "main.roc").write_bytes(source.encode())
+                expected_bytes = expected.encode() if expected is not None else None
+                (example / "build").write_text(
+                    "from pathlib import Path\n"
+                    f"with Path({str(calls)!r}).open('a') as log:\n"
+                    f"    print({name!r}, file=log)\n"
+                    f"assert Path('main.roc').read_bytes() == {expected_bytes!r}\n"
+                    f"Path({executable!r}).write_bytes(b'new executable')\n",
+                    encoding="utf-8",
+                )
+            result = run_roc(
+                "test_bundle_artifact.roc", "--", "staged", str(root), str(scratch),
+                sys.executable, served, "dev", *cases,
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertEqual(["local", "release"], calls.read_text().splitlines())
+            self.assertIn("Bundle test failed:\n  - missing: app header has no platform dependency", result.stdout)
+            self.assertIn("  - unsupported: app header uses an unsupported platform reference", result.stdout)
+            self.assertIn("  - ambiguous: app header has more than one platform dependency", result.stdout)
+            self.assertNotIn("  - local", result.stdout)
+            self.assertNotIn("  - release", result.stdout)
+            self.assertFalse((scratch / "platform").exists())
+            for name, (source, _) in cases.items():
+                self.assertEqual(source.encode(), (root / "examples" / name / "main.roc").read_bytes())
+
 
 class ExamplesArchiveWorkerTests(unittest.TestCase):
     def test_reports_successful_compiler_without_executable(self) -> None:

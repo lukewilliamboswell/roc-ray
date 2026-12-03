@@ -78,7 +78,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path == "/slow":
             time.sleep(SLOW_ROUTE_SECONDS)
-        elif self.path not in ("/data.txt", "/gzip", "/empty"):
+        elif self.path not in ("/data.txt", "/gzip", "/empty", "/invalid-utf8", "/body.json"):
             self.send_error(404)
             return
         self.send_response(200)
@@ -88,6 +88,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             body = GZIP_BODY
         elif self.path == "/empty":
             body = b""
+        elif self.path == "/invalid-utf8":
+            body = b"\xff"
+        elif self.path == "/body.json":
+            body = b'{"value":"JSON fixture value"}'
         else:
             body = SERVED_BODY
         self.send_header("Content-Length", str(len(body)))
@@ -153,7 +157,7 @@ def _run_case(
         print(output, file=sys.stderr)
         return f"http client {name} (exit {result.returncode})"
     if expected_trace is None:
-        if "http GET" in output:
+        if "[TASK] http " in output:
             print(output, file=sys.stderr)
             return f"http client {name} made a network request"
     elif expected_trace not in output:
@@ -267,7 +271,66 @@ def run_http_client_test(
                     "--http-max-bytes",
                     str(64 * 1024 * 1024 + 1),
                     "--http-expect-error",
-                    "requested response limit is unsupported",
+                    "requested response limit 67108865 exceeds the maximum 67108864",
+                ],
+                None,
+            ),
+            (
+                "zero deadline expires before connecting",
+                [
+                    "--http-url",
+                    f"{base_url}/data.txt",
+                    "--http-timeout-ms",
+                    "0",
+                    "--http-expect-error",
+                    "timed out",
+                ],
+                None,
+            ),
+            (
+                "explicitly no deadline",
+                [
+                    "--http-url",
+                    f"{base_url}/data.txt",
+                    "--http-no-deadline",
+                    "--http-expect",
+                    token,
+                ],
+                f"http body: {token}",
+            ),
+            (
+                "invalid UTF-8 body",
+                [
+                    "--http-url",
+                    f"{base_url}/invalid-utf8",
+                    "--http-get-utf8",
+                    "yes",
+                    "--http-expect-error",
+                    "the response body was not valid UTF-8",
+                ],
+                "resumed with 1 byte body",
+            ),
+            (
+                "JSON convenience getter",
+                [
+                    "--http-url",
+                    f"{base_url}/body.json",
+                    "--http-get-json",
+                    "yes",
+                    "--http-expect",
+                    "JSON fixture value",
+                ],
+                "http body: ",
+            ),
+            (
+                "unsupported method",
+                [
+                    "--http-url",
+                    f"{base_url}/data.txt",
+                    "--http-query-method",
+                    "yes",
+                    "--http-expect-error",
+                    "the host cannot send the QUERY method",
                 ],
                 None,
             ),

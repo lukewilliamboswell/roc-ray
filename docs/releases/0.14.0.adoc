@@ -52,4 +52,15 @@ Escape to quit.
 |`url.append_query_param(name, value)` |`url.append_query_param({ name, value })` |Name the two strings at the call site.
 |`url.query_pairs()` returning a list of tuples |`url.query_pairs()` returning `Try` with name and value records |Handle `QueryNotUtf8` when decoded bytes are invalid UTF-8.
 |Construct an HTTP origin from URL components |`url.origin()` |Use the canonical scheme, bracketed IPv6 host, and any non-default port.
+|`Http.TransportErr` and `HttpErr(error)` |`Http.TransportError` and `HttpError(error)` |Use the full transport error names.
+|Spell out the raw send error union |`Http.SendError` |Name the failures shared by `send!` and `send_with!`.
+|`Other(bytes)` |`Other(message)` with a `Str` |Read host diagnostics as text.
+|`Other` for known request and exchange failures |`UnsupportedMethod(name)`, `UnsupportedUri`, `BodyNotAllowed`, `InvalidHeader`, `TlsFailure`, or `OutOfMemory` |Match the failure the host can identify.
+|`ResponseLimitUnsupported` |`LimitExceedsMax({ requested, max })` |Read the requested response limit and the host maximum.
+|`BadBody(message)` |`BodyNotUtf8` |Report invalid UTF-8 in the response body.
+|`JsonErr(error)` |`JsonError(error)` |Use the full name for JSON encoding and decoding failures.
+|`timeout_ms: n` |`timeout: Milliseconds(n)` |State the deadline unit in the value.
+|`timeout_ms: 0` to disable the timer |`timeout: NoDeadline` |Zero milliseconds expires before connecting.
+|`get!` and `get_with!` |`get_json!` and `get_json_with!` |Name the body decoding operation.
+|`InvalidUrl` from the text and JSON getters |Handle `Url.parse` when constructing a dynamic `Url` |The getters send validated URLs directly.
 |===

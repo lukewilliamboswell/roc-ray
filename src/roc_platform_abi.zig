@@ -2091,6 +2091,52 @@ comptime {
     }
 }
 
+/// Element type for __AnonStruct_fc642424773bfbcb
+pub const __AnonStruct_fc642424773bfbcb = if (@sizeOf(usize) == 4) extern struct {
+    max: u64,
+    requested: u64,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+} else extern struct {
+    max: u64,
+    requested: u64,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_fc642424773bfbcb) != 16) @compileError("__AnonStruct_fc642424773bfbcb size mismatch");
+        if (@alignOf(__AnonStruct_fc642424773bfbcb) != 8) @compileError("__AnonStruct_fc642424773bfbcb alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_fc642424773bfbcb) != 16) @compileError("__AnonStruct_fc642424773bfbcb size mismatch");
+        if (@alignOf(__AnonStruct_fc642424773bfbcb) != 8) @compileError("__AnonStruct_fc642424773bfbcb alignment mismatch");
+    }
+}
+
 /// Element type for __AnonStruct_a14cd3b7d5755441
 pub const __AnonStruct_a14cd3b7d5755441 = if (@sizeOf(usize) == 4) extern struct {
     body: RocListWith(u8, false),
@@ -2185,67 +2231,69 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_85380e02323174c5
-pub const __AnonStruct_85380e02323174c5 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_e75328cbe4daec30
+pub const __AnonStruct_e75328cbe4daec30 = if (@sizeOf(usize) == 4) extern struct {
     max_response_bytes: u64,
-    timeout_ms: u64,
+    timeout: MillisecondsOrNoDeadline,
     body: RocListWith(u8, false),
     headers: RocList(__AnonStruct_82a96c5d55d63488),
-    method_ext: RocStr,
     uri: RocStr,
-    method: u8,
+    method: CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.timeout.decref(roc_host);
         value.body.decref(roc_host);
         decrefListOf__AnonStruct_82a96c5d55d63488(value.headers, roc_host);
-        value.method_ext.decref(roc_host);
         value.uri.decref(roc_host);
+        value.method.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.timeout.incref(amount);
         value.body.incref(amount);
         value.headers.incref(amount);
-        value.method_ext.incref(amount);
         value.uri.incref(amount);
+        value.method.incref(amount);
     }
 } else extern struct {
     max_response_bytes: u64,
-    timeout_ms: u64,
+    timeout: MillisecondsOrNoDeadline,
     body: RocListWith(u8, false),
     headers: RocList(__AnonStruct_82a96c5d55d63488),
-    method_ext: RocStr,
     uri: RocStr,
-    method: u8,
+    method: CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.timeout.decref(roc_host);
         value.body.decref(roc_host);
         decrefListOf__AnonStruct_82a96c5d55d63488(value.headers, roc_host);
-        value.method_ext.decref(roc_host);
         value.uri.decref(roc_host);
+        value.method.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.timeout.incref(amount);
         value.body.incref(amount);
         value.headers.incref(amount);
-        value.method_ext.incref(amount);
         value.uri.incref(amount);
+        value.method.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_85380e02323174c5) != 120) @compileError("__AnonStruct_85380e02323174c5 size mismatch");
-        if (@alignOf(__AnonStruct_85380e02323174c5) != 8) @compileError("__AnonStruct_85380e02323174c5 alignment mismatch");
+        if (@sizeOf(__AnonStruct_e75328cbe4daec30) != 104) @compileError("__AnonStruct_e75328cbe4daec30 size mismatch");
+        if (@alignOf(__AnonStruct_e75328cbe4daec30) != 8) @compileError("__AnonStruct_e75328cbe4daec30 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_85380e02323174c5) != 72) @compileError("__AnonStruct_85380e02323174c5 size mismatch");
-        if (@alignOf(__AnonStruct_85380e02323174c5) != 8) @compileError("__AnonStruct_85380e02323174c5 alignment mismatch");
+        if (@sizeOf(__AnonStruct_e75328cbe4daec30) != 64) @compileError("__AnonStruct_e75328cbe4daec30 size mismatch");
+        if (@alignOf(__AnonStruct_e75328cbe4daec30) != 8) @compileError("__AnonStruct_e75328cbe4daec30 alignment mismatch");
     }
 }
 
@@ -9556,16 +9604,16 @@ pub const HostHttp_sendResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostHttp_sendResultPayload = extern union {
-    err: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable,
+    err: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri,
     ok: __AnonStruct_a14cd3b7d5755441,
 };
 
 /// Tag union: Try
 pub const HostHttp_sendResult = if (@sizeOf(usize) == 4) extern struct {
-    payload: [28]u8 align(4),
+    payload: [28]u8 align(8),
     tag: HostHttp_sendResultTag,
-    pub fn payload_err(self: *const @This()) BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable {
-        const ptr: *const BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri {
+        const ptr: *const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     pub fn payload_ok(self: *const @This()) __AnonStruct_a14cd3b7d5755441 {
@@ -9584,7 +9632,7 @@ pub const HostHttp_sendResult = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostHttp_sendResultPayload,
     tag: HostHttp_sendResultTag,
-    pub fn payload_err(self: *const @This()) BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable {
+    pub fn payload_err(self: *const @This()) BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri {
         return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) __AnonStruct_a14cd3b7d5755441 {
@@ -9609,81 +9657,192 @@ comptime {
     }
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(HostHttp_sendResult) != 32) @compileError("HostHttp_sendResult size mismatch");
-        if (@alignOf(HostHttp_sendResult) != 4) @compileError("HostHttp_sendResult alignment mismatch");
+        if (@alignOf(HostHttp_sendResult) != 8) @compileError("HostHttp_sendResult alignment mismatch");
         if (@offsetOf(HostHttp_sendResult, "tag") != 28) @compileError("HostHttp_sendResult tag offset mismatch");
     }
 }
 
-/// Tag discriminant for BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable.
-pub const BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableTag = enum(u8) {
-    Busy = 0,
-    MalformedResponse = 1,
-    NetworkError = 2,
-    Other = 3,
-    PermissionDenied = 4,
-    ResponseLimitUnsupported = 5,
-    ResponseTooLarge = 6,
-    Timeout = 7,
-    Unavailable = 8,
+/// Tag discriminant for BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri.
+pub const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriTag = enum(u8) {
+    BodyNotAllowed = 0,
+    Busy = 1,
+    InvalidHeader = 2,
+    LimitExceedsMax = 3,
+    MalformedResponse = 4,
+    NetworkError = 5,
+    Other = 6,
+    OutOfMemory = 7,
+    PermissionDenied = 8,
+    ResponseTooLarge = 9,
+    Timeout = 10,
+    TlsFailure = 11,
+    Unavailable = 12,
+    UnsupportedUri = 13,
 };
 
-/// Payload union for BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable.
-pub const BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailablePayload = extern union {
+/// Payload union for BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri.
+pub const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriPayload = extern union {
+    body_not_allowed: [0]u8,
     busy: [0]u8,
+    invalid_header: [0]u8,
+    limit_exceeds_max: __AnonStruct_fc642424773bfbcb,
     malformed_response: [0]u8,
     network_error: [0]u8,
     other: RocStr,
+    out_of_memory: [0]u8,
     permission_denied: [0]u8,
-    response_limit_unsupported: [0]u8,
     response_too_large: [0]u8,
     timeout: [0]u8,
+    tls_failure: [0]u8,
     unavailable: [0]u8,
+    unsupported_uri: [0]u8,
 };
 
-/// Tag union: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable
-pub const BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable = if (@sizeOf(usize) == 4) extern struct {
-    payload: [12]u8 align(4),
-    tag: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableTag,
+/// Tag union: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri
+pub const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri = if (@sizeOf(usize) == 4) extern struct {
+    payload: [16]u8 align(8),
+    tag: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriTag,
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        const ptr: *const __AnonStruct_fc642424773bfbcb = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
     pub fn payload_other(self: *const @This()) RocStr {
         const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(self, roc_host);
+        decrefBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(self, amount);
+        increfBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(self, amount);
     }
 } else extern struct {
-    payload: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailablePayload,
-    tag: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableTag,
+    payload: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriPayload,
+    tag: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriTag,
+    pub fn payload_limit_exceeds_max(self: *const @This()) __AnonStruct_fc642424773bfbcb {
+        return self.payload.limit_exceeds_max;
+    }
     pub fn payload_other(self: *const @This()) RocStr {
         return self.payload.other;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(self, roc_host);
+        decrefBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(self, amount);
+        increfBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable) != 32) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable size mismatch");
-        if (@alignOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable) != 8) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable alignment mismatch");
-        if (@offsetOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable, "tag") != 24) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable tag offset mismatch");
+        if (@sizeOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri) != 32) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri size mismatch");
+        if (@alignOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri) != 8) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri alignment mismatch");
+        if (@offsetOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri, "tag") != 24) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable) != 16) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable size mismatch");
-        if (@alignOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable) != 4) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable alignment mismatch");
-        if (@offsetOf(BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable, "tag") != 12) @compileError("BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable tag offset mismatch");
+        if (@sizeOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri) != 24) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri size mismatch");
+        if (@alignOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri) != 8) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri alignment mismatch");
+        if (@offsetOf(BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri, "tag") != 16) @compileError("BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri tag offset mismatch");
+    }
+}
+
+/// Tag union: CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE
+pub const CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE = enum(u8) {
+    connect = 0,
+    delete = 1,
+    get = 2,
+    head = 3,
+    options = 4,
+    patch = 5,
+    post = 6,
+    put = 7,
+    trace = 8,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE) != 1) @compileError("CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE size mismatch");
+        if (@alignOf(CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE) != 1) @compileError("CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE) != 1) @compileError("CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE size mismatch");
+        if (@alignOf(CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE) != 1) @compileError("CONNECTOrDELETEOrGETOrHEADOrOPTIONSOrPATCHOrPOSTOrPUTOrTRACE alignment mismatch");
+    }
+}
+
+/// Tag discriminant for MillisecondsOrNoDeadline.
+pub const MillisecondsOrNoDeadlineTag = enum(u8) {
+    Milliseconds = 0,
+    NoDeadline = 1,
+};
+
+/// Payload union for MillisecondsOrNoDeadline.
+pub const MillisecondsOrNoDeadlinePayload = extern union {
+    milliseconds: u64,
+    no_deadline: [0]u8,
+};
+
+/// Tag union: MillisecondsOrNoDeadline
+pub const MillisecondsOrNoDeadline = if (@sizeOf(usize) == 4) extern struct {
+    payload: [8]u8 align(8),
+    tag: MillisecondsOrNoDeadlineTag,
+    pub fn payload_milliseconds(self: *const @This()) u64 {
+        const ptr: *const u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefMillisecondsOrNoDeadline(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfMillisecondsOrNoDeadline(self, amount);
+    }
+} else extern struct {
+    payload: MillisecondsOrNoDeadlinePayload,
+    tag: MillisecondsOrNoDeadlineTag,
+    pub fn payload_milliseconds(self: *const @This()) u64 {
+        return self.payload.milliseconds;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefMillisecondsOrNoDeadline(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfMillisecondsOrNoDeadline(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(MillisecondsOrNoDeadline) != 16) @compileError("MillisecondsOrNoDeadline size mismatch");
+        if (@alignOf(MillisecondsOrNoDeadline) != 8) @compileError("MillisecondsOrNoDeadline alignment mismatch");
+        if (@offsetOf(MillisecondsOrNoDeadline, "tag") != 8) @compileError("MillisecondsOrNoDeadline tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(MillisecondsOrNoDeadline) != 16) @compileError("MillisecondsOrNoDeadline size mismatch");
+        if (@alignOf(MillisecondsOrNoDeadline) != 8) @compileError("MillisecondsOrNoDeadline alignment mismatch");
+        if (@offsetOf(MillisecondsOrNoDeadline, "tag") != 8) @compileError("MillisecondsOrNoDeadline tag offset mismatch");
     }
 }
 
@@ -15524,11 +15683,11 @@ pub const HostFiles_write_textArgs = extern struct {
 };
 
 /// Arguments for Host.http_send!
-/// Roc signature: Resource.Authority, { body : List(U8), headers : List({ name : Str, value : Str }), max_response_bytes : U64, method : U8, method_ext : Str, timeout_ms : U64, uri : Str } => Try({ body : List(U8), headers : List({ name : Str, value : Str }), status : U16 }, [Busy, MalformedResponse, NetworkError, Other(Str), PermissionDenied, ResponseLimitUnsupported, ResponseTooLarge, Timeout, Unavailable])
+/// Roc signature: Resource.Authority, { body : List(U8), headers : List({ name : Str, value : Str }), max_response_bytes : U64, method : [CONNECT, DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, TRACE], timeout : [Milliseconds(U64), NoDeadline], uri : Str } => Try({ body : List(U8), headers : List({ name : Str, value : Str }), status : U16 }, [BodyNotAllowed, Busy, InvalidHeader, LimitExceedsMax({ max : U64, requested : U64 }), MalformedResponse, NetworkError, Other(Str), OutOfMemory, PermissionDenied, ResponseTooLarge, Timeout, TlsFailure, Unavailable, UnsupportedUri])
 /// Refcounted fields are owned by the hosted function.
 pub const HostHttp_sendArgs = extern struct {
     arg0: u64,
-    arg1: __AnonStruct_85380e02323174c5,
+    arg1: __AnonStruct_e75328cbe4daec30,
 };
 
 /// Arguments for Host.keys_set_exit_key!
@@ -16856,12 +17015,14 @@ pub const HostFiles_write_textResult = HostFiles_write_bytesResult;
 pub const HostFiles_write_textResultPayload = HostFiles_write_bytesResultPayload;
 pub const HostFiles_write_textResultTag = HostFiles_write_bytesResultTag;
 pub const HostFiles_write_textErr = AccessRefusedOrNoSpaceOrNotFoundOrPathInvalidOrPermissionDeniedOrUnavailableOrWriteFailed;
-pub const HostHttp_sendArg1 = __AnonStruct_85380e02323174c5;
+pub const HostHttp_sendArg1 = __AnonStruct_e75328cbe4daec30;
 pub const HostHttp_sendArg1Headers = __AnonStruct_82a96c5d55d63488;
-pub const HostHttp_sendErr = BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable;
-pub const HostHttp_sendErrPayload = BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailablePayload;
-pub const HostHttp_sendErrTag = BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableTag;
+pub const HostHttp_sendErr = BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri;
+pub const HostHttp_sendErrPayload = BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriPayload;
+pub const HostHttp_sendErrTag = BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriTag;
+pub const HostHttp_sendErrLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
 pub const HostHttp_sendOk = __AnonStruct_a14cd3b7d5755441;
+pub const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriLimitExceedsMax = __AnonStruct_fc642424773bfbcb;
 pub const HostHttp_sendOkHeaders = __AnonStruct_82a96c5d55d63488;
 pub const HostShader_bind_uniformsArg1 = __AnonStruct_a3e1a06b0ef2a409;
 pub const HostShader_bind_uniformsErr = ResourceLimitOrUniformNotFoundOrUniformReflectionUnavailableOrUniformTypeMismatch;
@@ -18002,40 +18163,60 @@ pub const HostHttp_sendResultRelease = struct {
     }
 };
 
-fn decrefBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(value: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable, roc_host: *RocHost) void {
+fn decrefBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(value: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri, roc_host: *RocHost) void {
     switch (value.tag) {
+        .BodyNotAllowed => {},
         .Busy => {},
+        .InvalidHeader => {},
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().decref(roc_host);
+        },
         .MalformedResponse => {},
         .NetworkError => {},
         .Other => {
             value.payload_other().decref(roc_host);
         },
+        .OutOfMemory => {},
         .PermissionDenied => {},
-        .ResponseLimitUnsupported => {},
         .ResponseTooLarge => {},
         .Timeout => {},
+        .TlsFailure => {},
         .Unavailable => {},
+        .UnsupportedUri => {},
     }
 }
 
-fn increfBusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable(value: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable, amount: isize) void {
+fn increfBodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri(value: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri, amount: isize) void {
     switch (value.tag) {
+        .BodyNotAllowed => {},
         .Busy => {},
+        .InvalidHeader => {},
+        .LimitExceedsMax => {
+            value.payload_limit_exceeds_max().incref(amount);
+        },
         .MalformedResponse => {},
         .NetworkError => {},
         .Other => {
             value.payload_other().incref(amount);
         },
+        .OutOfMemory => {},
         .PermissionDenied => {},
-        .ResponseLimitUnsupported => {},
         .ResponseTooLarge => {},
         .Timeout => {},
+        .TlsFailure => {},
         .Unavailable => {},
+        .UnsupportedUri => {},
     }
 }
 
-pub const BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableRelease = struct {
-    pub fn release(value: BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable, roc_host: *RocHost) void {
+pub const BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriRelease = struct {
+    pub fn release(value: BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_fc642424773bfbcbRelease = struct {
+    pub fn release(value: __AnonStruct_fc642424773bfbcb, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -18052,8 +18233,30 @@ pub const __AnonStruct_82a96c5d55d63488Release = struct {
     }
 };
 
-pub const __AnonStruct_85380e02323174c5Release = struct {
-    pub fn release(value: __AnonStruct_85380e02323174c5, roc_host: *RocHost) void {
+pub const __AnonStruct_e75328cbe4daec30Release = struct {
+    pub fn release(value: __AnonStruct_e75328cbe4daec30, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefMillisecondsOrNoDeadline(value: MillisecondsOrNoDeadline, roc_host: *RocHost) void {
+    _ = roc_host;
+    switch (value.tag) {
+        .Milliseconds => {},
+        .NoDeadline => {},
+    }
+}
+
+fn increfMillisecondsOrNoDeadline(value: MillisecondsOrNoDeadline, amount: isize) void {
+    _ = amount;
+    switch (value.tag) {
+        .Milliseconds => {},
+        .NoDeadline => {},
+    }
+}
+
+pub const MillisecondsOrNoDeadlineRelease = struct {
+    pub fn release(value: MillisecondsOrNoDeadline, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -19700,11 +19903,11 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == HostFiles_open_cursorResult) return HostFiles_open_cursorResultRelease;
     if (T == HostFiles_cursor_nextResult) return HostFiles_cursor_nextResultRelease;
     if (T == HostHttp_sendResult) return HostHttp_sendResultRelease;
-    if (T == BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailable) return BusyOrMalformedResponseOrNetworkErrorOrOtherOrPermissionDeniedOrResponseLimitUnsupportedOrResponseTooLargeOrTimeoutOrUnavailableRelease;
+    if (T == BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUri) return BodyNotAllowedOrBusyOrInvalidHeaderOrLimitExceedsMaxOrMalformedResponseOrNetworkErrorOrOtherOrOutOfMemoryOrPermissionDeniedOrResponseTooLargeOrTimeoutOrTlsFailureOrUnavailableOrUnsupportedUriRelease;
     if (T == __AnonStruct_a14cd3b7d5755441) return __AnonStruct_a14cd3b7d5755441Release;
     if (T == RocList(__AnonStruct_82a96c5d55d63488)) return RocListRelease(RocList(__AnonStruct_82a96c5d55d63488), __AnonStruct_82a96c5d55d63488Release);
     if (T == __AnonStruct_82a96c5d55d63488) return __AnonStruct_82a96c5d55d63488Release;
-    if (T == __AnonStruct_85380e02323174c5) return __AnonStruct_85380e02323174c5Release;
+    if (T == __AnonStruct_e75328cbe4daec30) return __AnonStruct_e75328cbe4daec30Release;
     if (T == HostCmd_runResult) return HostCmd_runResultRelease;
     if (T == AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailable) return AccessRefusedOrBusyOrCommandNotFoundOrPermissionDeniedOrSpawnFailedOrStderrLimitExceededOrStdoutLimitExceededOrTimeoutOrUnavailableRelease;
     if (T == __AnonStruct_45d496287297bf7f) return __AnonStruct_45d496287297bf7fRelease;
@@ -20398,12 +20601,12 @@ pub extern fn roc_files_write_bytes(arg0: u64, arg1: RocStr, arg2: RocStr, arg3:
 pub extern fn roc_files_write_text(arg0: u64, arg1: RocStr, arg2: RocStr, arg3: RocStr) callconv(.c) HostFiles_write_bytesResult;
 
 /// Hosted symbol for Host.http_send!
-/// Roc signature: Resource.Authority, { body : List(U8), headers : List({ name : Str, value : Str }), max_response_bytes : U64, method : U8, method_ext : Str, timeout_ms : U64, uri : Str } => Try({ body : List(U8), headers : List({ name : Str, value : Str }), status : U16 }, [Busy, MalformedResponse, NetworkError, Other(Str), PermissionDenied, ResponseLimitUnsupported, ResponseTooLarge, Timeout, Unavailable])
+/// Roc signature: Resource.Authority, { body : List(U8), headers : List({ name : Str, value : Str }), max_response_bytes : U64, method : [CONNECT, DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, TRACE], timeout : [Milliseconds(U64), NoDeadline], uri : Str } => Try({ body : List(U8), headers : List({ name : Str, value : Str }), status : U16 }, [BodyNotAllowed, Busy, InvalidHeader, LimitExceedsMax({ max : U64, requested : U64 }), MalformedResponse, NetworkError, Other(Str), OutOfMemory, PermissionDenied, ResponseTooLarge, Timeout, TlsFailure, Unavailable, UnsupportedUri])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg1.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_http_send(arg0: u64, arg1: __AnonStruct_85380e02323174c5) callconv(.c) HostHttp_sendResult;
+pub extern fn roc_http_send(arg0: u64, arg1: __AnonStruct_e75328cbe4daec30) callconv(.c) HostHttp_sendResult;
 
 /// Hosted symbol for Host.keys_set_exit_key!
 /// Roc signature: I32 => {}

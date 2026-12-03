@@ -600,29 +600,26 @@ Host := [].{
 
 	## Http interface
 	## One ordered HTTP header.
-	HttpHeaderPair : {
-		name : Str,
-		value : Str,
-	}
+	HttpHeaderPair : { name : Str, value : Str }
 
-	## A validated request flattened for the host.
-	##
-	## `method_ext` remains for basic-cli layout compatibility but is always
-	## empty because `Http` rejects extended methods first.
-	##
-	## `timeout_ms == 0` means no deadline. `max_response_bytes` caps the
-	## decompressed body, including a zero-byte limit for an empty response.
+	## The methods std.http can send.
+	HttpMethod : [CONNECT, DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, TRACE]
+
+	## Deadline for the entire exchange.
+	HttpTimeout : [Milliseconds(U64), NoDeadline]
+
+	## The canonical URI and byte limit for one request. A zero-byte limit
+	## accepts an empty response body.
 	HttpRequestToHost : {
-		method : U8,
-		method_ext : Str,
+		method : HttpMethod,
 		headers : List(HttpHeaderPair),
 		uri : Str,
 		body : List(U8),
-		timeout_ms : U64,
+		timeout : HttpTimeout,
 		max_response_bytes : U64,
 	}
 
-	## A complete response. A non-2xx `status` is a reply, not a failure.
+	## A complete response. Any HTTP status can accompany a complete reply.
 	HttpResponseFromHost : {
 		status : U16,
 		headers : List(HttpHeaderPair),
@@ -630,10 +627,22 @@ Host := [].{
 	}
 
 	## Failures while running one HTTP exchange.
-	##
-	## `Other` carries the host's own description, so a host that learns to
-	## distinguish a new failure still reports something an app can print.
-	HttpSendError : [Busy, MalformedResponse, NetworkError, Other(Str), PermissionDenied, ResponseLimitUnsupported, ResponseTooLarge, Timeout, Unavailable]
+	HttpSendError : [
+		BodyNotAllowed,
+		Busy,
+		InvalidHeader,
+		LimitExceedsMax({ requested : U64, max : U64 }),
+		MalformedResponse,
+		NetworkError,
+		Other(Str),
+		OutOfMemory,
+		PermissionDenied,
+		ResponseTooLarge,
+		Timeout,
+		TlsFailure,
+		Unavailable,
+		UnsupportedUri,
+	]
 
 	## Send one request and wait for the whole response.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.

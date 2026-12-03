@@ -200,14 +200,20 @@ fetch! = |http, id, url|
 			}
 		Err(PermissionDenied) => Broke(id, "the server redirected to an origin this app did not declare")
 		Err(InvalidUrl(_)) => Broke(id, "that is not a URL this platform will fetch")
-		Err(HttpErr(Busy)) => Broke(id, "the host has other large responses in flight")
-		Err(HttpErr(ResponseLimitUnsupported)) => Broke(id, "the requested response limit is too high")
-		Err(HttpErr(ResponseTooLarge)) => Broke(id, "the response exceeded the byte limit")
-		Err(HttpErr(Unavailable)) => Broke(id, "the HTTP runtime has stopped")
-		Err(HttpErr(Timeout)) => Broke(id, "the request timed out")
-		Err(HttpErr(NetworkError)) => Broke(id, "the request failed at the network layer")
-		Err(HttpErr(MalformedResponse)) => Broke(id, "the reply was not a well-formed HTTP response")
-		Err(HttpErr(Other(bytes))) => Broke(id, Str.from_utf8(bytes) ?? "the request failed")
+		Err(HttpError(Busy)) => Broke(id, "the host has other large responses in flight")
+		Err(HttpError(LimitExceedsMax({ requested, max }))) => Broke(id, "the requested limit ${requested.to_str()} exceeds ${max.to_str()} bytes")
+		Err(HttpError(ResponseTooLarge)) => Broke(id, "the response exceeded the byte limit")
+		Err(HttpError(Unavailable)) => Broke(id, "the HTTP runtime has stopped")
+		Err(HttpError(Timeout)) => Broke(id, "the request timed out")
+		Err(HttpError(NetworkError)) => Broke(id, "the request failed at the network layer")
+		Err(HttpError(MalformedResponse)) => Broke(id, "the reply was not a well-formed HTTP response")
+		Err(HttpError(BodyNotAllowed)) => Broke(id, "this method cannot carry a request body")
+		Err(HttpError(InvalidHeader)) => Broke(id, "a request header is invalid")
+		Err(HttpError(OutOfMemory)) => Broke(id, "the host ran out of memory during the request")
+		Err(HttpError(TlsFailure)) => Broke(id, "the host could not initialize TLS")
+		Err(HttpError(UnsupportedUri)) => Broke(id, "the host could not use the URI")
+		Err(HttpError(UnsupportedMethod(name))) => Broke(id, "the host cannot send the ${name} method")
+		Err(HttpError(Other(message))) => Broke(id, message)
 	}
 
 ## Fold one delivered message into the panel's state, if it belongs to the fetch

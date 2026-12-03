@@ -2739,34 +2739,28 @@ fn hostedHttpSend(request: http_effect.Request) callconv(.c) abi.HostHttp_sendRe
     const external_started = observatoryMeasurementStart();
     const result = http_effect.send(roc_host, allocatorFromHost(roc_host), request, admitHttpHop);
     effect.setExternalElapsed(external_started);
-    if (result.err == http_effect.ERR_OK) {
-        result.err_message.decref(roc_host);
-        return abiTryOk(Result, abi.HostHttp_sendOk{
-            .status = result.status,
-            .headers = result.headers,
-            .body = result.body,
-        });
-    }
-    effect.setOutcome(switch (result.err) {
-        http_effect.ERR_BUSY, http_effect.ERR_RESPONSE_LIMIT_UNSUPPORTED, http_effect.ERR_NOT_PERMITTED, http_effect.ERR_UNAVAILABLE => .refused,
+    if (result == .received) return abiTryOk(Result, result.received);
+
+    const failure = result.failed;
+    effect.setOutcome(switch (failure) {
+        .busy, .limit_exceeds_max, .permission_denied, .unavailable => .refused,
         else => .runtime_error,
     });
-    result.headers.decref(roc_host);
-    result.body.decref(roc_host);
-    if (result.err == http_effect.ERR_OTHER) {
-        return abiTryErr(Result, abiUnionPayload(Union, .Other, "other", result.err_message));
-    }
-    result.err_message.decref(roc_host);
-    return abiTryErr(Result, switch (result.err) {
-        http_effect.ERR_BUSY => abiUnion(Union, .Busy),
-        http_effect.ERR_TIMEOUT => abiUnion(Union, .Timeout),
-        http_effect.ERR_NETWORK => abiUnion(Union, .NetworkError),
-        http_effect.ERR_BAD_BODY => abiUnion(Union, .MalformedResponse),
-        http_effect.ERR_NOT_PERMITTED => abiUnion(Union, .PermissionDenied),
-        http_effect.ERR_RESPONSE_LIMIT_UNSUPPORTED => abiUnion(Union, .ResponseLimitUnsupported),
-        http_effect.ERR_RESPONSE_TOO_LARGE => abiUnion(Union, .ResponseTooLarge),
-        http_effect.ERR_UNAVAILABLE => abiUnion(Union, .Unavailable),
-        else => unreachable,
+    return abiTryErr(Result, switch (failure) {
+        .body_not_allowed => abiUnion(Union, .BodyNotAllowed),
+        .busy => abiUnion(Union, .Busy),
+        .invalid_header => abiUnion(Union, .InvalidHeader),
+        .limit_exceeds_max => |limit| abiUnionPayload(Union, .LimitExceedsMax, "limit_exceeds_max", limit),
+        .malformed_response => abiUnion(Union, .MalformedResponse),
+        .network_error => abiUnion(Union, .NetworkError),
+        .other => |message| abiUnionPayload(Union, .Other, "other", abi.RocStr.fromSlice(message, roc_host)),
+        .out_of_memory => abiUnion(Union, .OutOfMemory),
+        .permission_denied => abiUnion(Union, .PermissionDenied),
+        .response_too_large => abiUnion(Union, .ResponseTooLarge),
+        .timeout => abiUnion(Union, .Timeout),
+        .tls_failure => abiUnion(Union, .TlsFailure),
+        .unavailable => abiUnion(Union, .Unavailable),
+        .unsupported_uri => abiUnion(Union, .UnsupportedUri),
     });
 }
 
@@ -16675,7 +16669,7 @@ fn capsExportedFilesWriteBytes(authority: u64, root_arg: abi.RocStr, path_arg: a
 /// Capability boundary for http_send!; the implementation below it is trusted host code.
 ///
 /// The first request is checked here. A URL that does not parse is left for
-/// the exchange to report as `InvalidUrl`, but only once HTTP is declared, so
+/// the exchange to report as `UnsupportedUri`, but only once HTTP is declared, so
 /// an undeclared use fails the same way whatever the URL. Every redirect hop
 /// is checked again inside the exchange through `admitHttpHop`.
 fn capsHostedHttpSend(authority: u64, request: http_effect.Request) callconv(.c) abi.HostHttp_sendResult {

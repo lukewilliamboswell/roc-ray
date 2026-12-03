@@ -21,10 +21,10 @@
 //!
 //! ## Limits
 //!
-//! The request carries both limits: `timeout_ms` bounds the whole exchange
-//! through `runWithDeadline`, and `max_response_bytes` bounds the decompressed
-//! body. A zero deadline means no timer and a zero byte limit admits an empty
-//! body. Before starting any network work, reserve room for this limit and one
+//! The timeout bounds the whole exchange through runWithDeadline. NoDeadline
+//! leaves it without a timer, and a zero-duration deadline expires before
+//! connecting. max_response_bytes bounds the decompressed body. A zero-byte
+//! limit admits an empty body. Before connecting, reserve room for the cap and one
 //! equally sized temporary buffer in the shared response budget. The second
 //! buffer accounts for resizing and copying back into Roc. A response over its
 //! limit fails the entire send.
@@ -36,50 +36,33 @@ const abi = @import("roc_platform_abi.zig");
 /// The flattened request `Http` hands the host, as `roc glue` generated it.
 pub const Request = abi.HostHttp_sendArg1;
 
-/// A finished exchange, before it is named in the app's vocabulary.
-///
-/// The exchange has one internal code table because every failure it can hit
-/// is described the same way here; `host_native` translates it into the
-/// hosted function's closed error union on the way out. `err_message` is
-/// meaningful only for `ERR_OTHER`, and the payload fields only for `ERR_OK`.
-pub const Response = struct {
-    err: u8,
-    err_message: abi.RocStr,
-    status: u16,
-    headers: abi.RocList(HeaderPair),
-    body: abi.RocListWith(u8, false),
+/// The result owns the Roc values in a complete response. Open-ended error
+/// text remains host-owned until the ABI adapter copies it to a Roc string.
+pub const Response = union(enum) {
+    received: abi.HostHttp_sendOk,
+    failed: Failure,
+};
+
+/// Failures named by the exchange so the ABI adapter can report them exactly.
+pub const Failure = union(enum) {
+    body_not_allowed,
+    busy,
+    invalid_header,
+    limit_exceeds_max: abi.HostHttp_sendErrLimitExceedsMax,
+    malformed_response,
+    network_error,
+    other: []const u8,
+    out_of_memory,
+    permission_denied,
+    response_too_large,
+    timeout,
+    tls_failure,
+    unavailable,
+    unsupported_uri,
 };
 
 /// One header on the wire, in the order the peer sent or expects it.
 pub const HeaderPair = abi.HostHttp_sendOkHeaders;
-
-/// The exchange completed; `status`, `headers` and `body` are meaningful.
-pub const ERR_OK: u8 = 0;
-
-/// The exchange did not finish inside `timeout_ms`.
-pub const ERR_TIMEOUT: u8 = 1;
-
-/// The connection could not be made or did not survive the exchange.
-pub const ERR_NETWORK: u8 = 2;
-
-/// A reply arrived but was not a well-formed HTTP response.
-pub const ERR_BAD_BODY: u8 = 3;
-
-/// Anything else; `err_message` describes it. `Http` maps this to `Other`.
-pub const ERR_OTHER: u8 = 4;
-
-/// A redirect led to an origin the app did not declare. `Http` maps this to
-/// `PermissionDenied`.
-pub const ERR_NOT_PERMITTED: u8 = 5;
-
-/// The decoded body exceeded the request's response limit.
-pub const ERR_RESPONSE_TOO_LARGE: u8 = 6;
-/// The requested limit exceeds the host's maximum per response.
-pub const ERR_RESPONSE_LIMIT_UNSUPPORTED: u8 = 7;
-/// Other exchanges have reserved the response working budget.
-pub const ERR_BUSY: u8 = 8;
-/// The app's runtime is inactive or cancelling this request.
-pub const ERR_UNAVAILABLE: u8 = 9;
 
 /// A per-exchange cap for the decoded body and a shared cap for working
 /// allocations. The task runtime independently bounds simultaneous exchanges.
@@ -175,7 +158,6 @@ const ExchangeError = error{
     ResponseTooLarge,
     MalformedResponse,
     NetworkFailure,
-    UnsupportedMethod,
     UnsupportedUri,
     BodyNotAllowed,
     InvalidHeader,
@@ -214,21 +196,34 @@ const Exchange = struct {
 
 /// Send one request and wait for the whole response.
 ///
-/// Consumes `args`. The returned record's `err` is `ERR_OK` on success and one
-/// of the other codes otherwise, in which case `err_message` describes the
-/// failure and the other fields are empty.
+/// Consumes args. Success transfers ownership of the Roc header list and body.
 pub fn send(roc_host: *abi.RocHost, allocator: std.mem.Allocator, args: Request, admit_hop: AdmitHop) Response {
     defer args.decref(roc_host);
 
-    const rt = runtime orelse return failure(roc_host, ERR_UNAVAILABLE, "");
-    const charge = response_budget.reserve(args.max_response_bytes) catch |err| return describe(roc_host, err);
+    const rt = runtime orelse return .{ .failed = .unavailable };
+    const charge = response_budget.reserve(args.max_response_bytes) catch |err| return .{ .failed = switch (err) {
+        error.Busy => .busy,
+        error.ResponseLimitUnsupported => .{ .limit_exceeds_max = .{
+            .requested = args.max_response_bytes,
+            .max = max_response_bytes,
+        } },
+    } };
     defer response_budget.release(charge);
+
+    const timeout: zio.Timeout = switch (args.timeout.tag) {
+        .NoDeadline => .none,
+        .Milliseconds => deadline: {
+            const ms = args.timeout.payload_milliseconds();
+            if (ms == 0) return .{ .failed = .timeout };
+            break :deadline .fromMilliseconds(ms);
+        },
+    };
 
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var exchange = prepare(arena, allocator, rt.io(), args, admit_hop) catch |err| return describe(roc_host, err);
+    var exchange = prepare(arena, allocator, rt.io(), args, admit_hop) catch |err| return .{ .failed = describe(err) };
     defer exchange.response_body.deinit(allocator);
 
     if (trace) std.log.info("[TASK] http {s} {s} parking", .{
@@ -236,10 +231,9 @@ pub fn send(roc_host: *abi.RocHost, allocator: std.mem.Allocator, args: Request,
         args.uri.asSlice(),
     });
 
-    const timeout: zio.Timeout = if (args.timeout_ms == 0) .none else .fromMilliseconds(args.timeout_ms);
     runWithDeadline(&exchange, timeout) catch |err| {
         if (trace) std.log.info("[TASK] http {s} failed: {s}", .{ @tagName(exchange.method), @errorName(err) });
-        return describe(roc_host, err);
+        return .{ .failed = describe(err) };
     };
 
     if (trace) {
@@ -251,13 +245,11 @@ pub fn send(roc_host: *abi.RocHost, allocator: std.mem.Allocator, args: Request,
         tracePreview(exchange.response_body.items);
     }
 
-    return .{
-        .err = ERR_OK,
-        .err_message = abi.RocStr.empty(),
+    return .{ .received = .{
         .status = exchange.status,
         .headers = toRocHeaders(roc_host, exchange.headers),
         .body = abi.RocListWith(u8, false).fromSlice(exchange.response_body.items, roc_host),
-    };
+    } };
 }
 
 /// Turn the Roc request into the Zig values the exchange runs on.
@@ -265,7 +257,7 @@ pub fn send(roc_host: *abi.RocHost, allocator: std.mem.Allocator, args: Request,
 /// Every slice this produces is copied into the arena, so the Roc strings the
 /// caller owns can be released the moment `send` returns whatever happens.
 fn prepare(arena: std.mem.Allocator, body_allocator: std.mem.Allocator, io: std.Io, args: Request, admit_hop: AdmitHop) ExchangeError!Exchange {
-    const method = try methodFromCode(args.method);
+    const method = nativeMethod(args.method);
     const uri = std.Uri.parse(try arena.dupe(u8, args.uri.asSlice())) catch return error.UnsupportedUri;
 
     const body = try arena.dupe(u8, args.body.items());
@@ -493,29 +485,18 @@ fn copyHeaders(arena: std.mem.Allocator, head: std.http.Client.Response.Head) Ex
     return out.items;
 }
 
-/// Map basic-cli's numeric method codes onto the methods this host can send.
-///
-/// `std.http.Method` is a closed enum of the nine RFC methods, so `QUERY` and
-/// any `Unknown(ext)` method cannot be put on the wire from here and are
-/// reported rather than silently rewritten.
-///
-/// `Http.Client.send_with!` refuses both before the effect runs, so this is kept as
-/// defence rather than as the reachable path: the host is a separate trust
-/// boundary from the Roc code above it, and code `2` is the one the wire can
-/// still carry. `request.method_ext` names the method Roc meant; nothing here
-/// can use it, because there is no `std.http.Method` to become.
-fn methodFromCode(code: u8) ExchangeError!std.http.Method {
-    return switch (code) {
-        0 => .CONNECT,
-        1 => .DELETE,
-        3 => .GET,
-        4 => .HEAD,
-        5 => .OPTIONS,
-        6 => .PATCH,
-        7 => .POST,
-        8 => .PUT,
-        9 => .TRACE,
-        else => error.UnsupportedMethod,
+/// Map the glue-checked method tag to the standard library's method.
+fn nativeMethod(method: @FieldType(Request, "method")) std.http.Method {
+    return switch (method) {
+        .connect => .CONNECT,
+        .delete => .DELETE,
+        .get => .GET,
+        .head => .HEAD,
+        .options => .OPTIONS,
+        .patch => .PATCH,
+        .post => .POST,
+        .put => .PUT,
+        .trace => .TRACE,
     };
 }
 
@@ -594,41 +575,21 @@ fn translate(err: anyerror) ExchangeError {
     };
 }
 
-/// Turn an exchange failure into the response record, with a message the app
-/// can print. Nothing is allocated in the arena at this point, so the message
-/// is built straight into a Roc string.
-fn describe(roc_host: *abi.RocHost, err: anyerror) Response {
+/// Only an unnamed failure needs to carry a diagnostic string.
+fn describe(err: anyerror) Failure {
     return switch (err) {
-        error.Timeout => failure(roc_host, ERR_TIMEOUT, ""),
-        error.Canceled => failure(roc_host, ERR_UNAVAILABLE, ""),
-        error.MalformedResponse => failure(roc_host, ERR_BAD_BODY, ""),
-        error.NetworkFailure => failure(roc_host, ERR_NETWORK, ""),
-        error.ResponseTooLarge => failure(roc_host, ERR_RESPONSE_TOO_LARGE, ""),
-        error.ResponseLimitUnsupported => failure(roc_host, ERR_RESPONSE_LIMIT_UNSUPPORTED, ""),
-        error.Busy => failure(roc_host, ERR_BUSY, ""),
-        error.UnsupportedUri => failure(roc_host, ERR_OTHER, "the host could not use this URI"),
-        error.RedirectNotPermitted => failure(roc_host, ERR_NOT_PERMITTED, ""),
-        error.UnsupportedMethod => failure(
-            roc_host,
-            ERR_OTHER,
-            "this host can only send the nine standard HTTP methods, not QUERY or an extension method",
-        ),
-        error.BodyNotAllowed => failure(roc_host, ERR_OTHER, "this HTTP method cannot carry a request body"),
-        error.InvalidHeader => failure(roc_host, ERR_OTHER, "a request header name or value is not legal on the wire"),
-        error.TlsFailure => failure(roc_host, ERR_OTHER, "the system certificate store could not be loaded for TLS"),
-        error.OutOfMemory => failure(roc_host, ERR_OTHER, "out of memory while sending the request"),
-        else => failure(roc_host, ERR_OTHER, @errorName(err)),
-    };
-}
-
-/// An empty response carrying only a code and a message.
-fn failure(roc_host: *abi.RocHost, code: u8, message: []const u8) Response {
-    return .{
-        .err = code,
-        .err_message = abi.RocStr.fromSlice(message, roc_host),
-        .status = 0,
-        .headers = abi.RocList(HeaderPair).empty(),
-        .body = abi.RocListWith(u8, false).empty(),
+        error.BodyNotAllowed => .body_not_allowed,
+        error.Canceled => .unavailable,
+        error.InvalidHeader => .invalid_header,
+        error.MalformedResponse => .malformed_response,
+        error.NetworkFailure => .network_error,
+        error.OutOfMemory => .out_of_memory,
+        error.RedirectNotPermitted => .permission_denied,
+        error.ResponseTooLarge => .response_too_large,
+        error.Timeout => .timeout,
+        error.TlsFailure => .tls_failure,
+        error.UnsupportedUri => .unsupported_uri,
+        else => .{ .other = @errorName(err) },
     };
 }
 
@@ -672,12 +633,25 @@ fn tracePreview(body: []const u8) void {
     });
 }
 
-test "a method code outside the nine standard methods is refused" {
-    try std.testing.expectEqual(std.http.Method.GET, try methodFromCode(3));
-    try std.testing.expectEqual(std.http.Method.POST, try methodFromCode(7));
-    // 2 is basic-cli's code for QUERY and for every Unknown(ext) method.
-    // `Http.Client.send_with!` refuses those first; this is the host's own guard.
-    try std.testing.expectError(error.UnsupportedMethod, methodFromCode(2));
+test "every hosted method maps to the corresponding native method" {
+    try std.testing.expectEqual(std.http.Method.CONNECT, nativeMethod(.connect));
+    try std.testing.expectEqual(std.http.Method.DELETE, nativeMethod(.delete));
+    try std.testing.expectEqual(std.http.Method.GET, nativeMethod(.get));
+    try std.testing.expectEqual(std.http.Method.HEAD, nativeMethod(.head));
+    try std.testing.expectEqual(std.http.Method.OPTIONS, nativeMethod(.options));
+    try std.testing.expectEqual(std.http.Method.PATCH, nativeMethod(.patch));
+    try std.testing.expectEqual(std.http.Method.POST, nativeMethod(.post));
+    try std.testing.expectEqual(std.http.Method.PUT, nativeMethod(.put));
+    try std.testing.expectEqual(std.http.Method.TRACE, nativeMethod(.trace));
+}
+
+test "exchange failure kinds retain their typed cause" {
+    try std.testing.expect(describe(error.UnsupportedUri) == .unsupported_uri);
+    try std.testing.expect(describe(error.BodyNotAllowed) == .body_not_allowed);
+    try std.testing.expect(describe(error.InvalidHeader) == .invalid_header);
+    try std.testing.expect(describe(error.TlsFailure) == .tls_failure);
+    try std.testing.expect(describe(error.OutOfMemory) == .out_of_memory);
+    try std.testing.expectEqualStrings("ExampleDiagnostic", describe(error.ExampleDiagnostic).other);
 }
 
 test "header bytes that would break the wire format are refused" {
@@ -694,7 +668,7 @@ test "a header the client emits itself becomes an override" {
     try std.testing.expect(!try overrideStandardHeader(&headers, "Accept", "application/json"));
 }
 
-test "std's error sets fold onto the transport codes Http maps" {
+test "standard library errors map to exchange failures" {
     try std.testing.expectEqual(error.Canceled, translate(error.Canceled));
     try std.testing.expectEqual(error.MalformedResponse, translate(error.HttpHeadersInvalid));
     try std.testing.expectEqual(error.UnsupportedUri, translate(error.UnsupportedUriScheme));

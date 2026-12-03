@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       previous_release_url:
-        description: "Previous default bundle URL for roc bump; empty resolves from latest release notes"
+        description: "Previous default bundle URL for roc bump; empty selects the previous published Default bundle"
         required: false
         default: ""
         type: string
@@ -49,24 +49,22 @@ jobs:
       contents: read
       attestations: read
     env:
+      RP_NAME: roc-ray
       ROC_RAY_DEPENDENCY_CACHE: ${{ github.workspace }}/../roc-ray-dependencies
     outputs:
       release_version: ${{ steps.validate.outputs.release_version }}
       docs_version: ${{ steps.validate.outputs.docs_version }}
       test_matrix: ${{ steps.bundles.outputs.test_matrix }}
+      is_dry_run: ${{ steps.validate.outputs.is_dry_run }}
+      is_prerelease: ${{ steps.validate.outputs.is_prerelease }}
+      default_file: ${{ steps.bundles.outputs.default_file }}
+      wayland_file: ${{ steps.bundles.outputs.wayland_file }}
       roc_stable_version: ${{ steps.release-hosts.outputs.roc-stable-version }}
     defaults:
       run:
         shell: bash
 
     steps:
-      - name: Require a version for publication
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ inputs.release_version }}
-        run: test -n "$RELEASE_VERSION" || { echo "A release version is required for publication" >&2; exit 1; }
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,26 +76,66 @@ jobs:
         with:
           nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
 
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+        with:
+          cache: "true"
+          cache-workload: scripts
+
+      - name: Validate release request
+        id: validate
+        env:
+          REQUESTED_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || '' }}
+          DRY_RUN: ${{ github.event_name != 'workflow_dispatch' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          blueprint run validate-release-request -- --dry-run "$DRY_RUN" --release-version "$REQUESTED_VERSION"
+
+      # The held interface needs a published profile-aware binary. Set these
+      # only for a reviewed roc-automation tools release. Move the binary to a
+      # digest-locked Blueprint recipe once that release is available.
+      - name: Install the verified profile-aware release utility
+        env:
+          TOOL_URL: ${{ vars.RELEASE_PACKAGE_PROFILES_URL }}
+          TOOL_SHA256: ${{ vars.RELEASE_PACKAGE_PROFILES_SHA256 }}
+        run: |
+          if [[ ! "$TOOL_URL" =~ ^https://github\.com/lukewilliamboswell/roc-automation/releases/download/tools-[A-Za-z0-9._-]+/release-package-x86_64-linux$ ||
+                ! "$TOOL_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Set RELEASE_PACKAGE_PROFILES_URL and RELEASE_PACKAGE_PROFILES_SHA256 for the reviewed profile-aware x86_64-linux tools release"
+            exit 1
+          fi
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/release-package-profiles.XXXXXX")"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            "$TOOL_URL" -o "$tool_dir/release-package"
+          printf '%s  %s\n' "$TOOL_SHA256" "$tool_dir/release-package" | sha256sum --check
+          chmod +x "$tool_dir/release-package"
+          printf '%s\n' "$tool_dir" >> "$GITHUB_PATH"
+
+      - name: Check version bump
+        env:
+          VERSION: ${{ steps.validate.outputs.release_version }}
+          DRY_RUN: ${{ steps.validate.outputs.is_dry_run }}
+          PREVIOUS_RELEASE_URL: ${{ inputs.previous_release_url }}
+          GH_TOKEN: ${{ github.token }}
+          RP_DIRECTORY: ${{ runner.temp }}/release-package-version
+        run: |
+          mkdir -p .release
+          : > .release/previous-url.txt
+          if [[ "$DRY_RUN" == true ]]; then
+            printf 'roc bump check skipped for dry-run release %s.\n' "$VERSION" > .release/bump-output.txt
+          else
+            blueprint run release-package-profiles -- check-version "$VERSION" \
+              --platform-prefix default --previous-url "$PREVIOUS_RELEASE_URL" 2>&1 | tee .release/bump-output.txt
+            sed -n 's/^PREVIOUS //p' .release/bump-output.txt > .release/previous-url.txt
+            if [[ ! -s .release/previous-url.txt ]]; then
+              echo "::error::No previous default bundle was resolved; supply previous_release_url"
+              exit 1
+            fi
+          fi
+
       - name: Verify locked macOS interface attestations
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/verify_release_attestations.py dependencies.lock.json --cache "$ROC_RAY_DEPENDENCY_CACHE"
-
-      - name: Validate release request
-        id: validate
-        uses: roc-lang/release-package/actions/validate-release@af2f0cd8662874b825ff3917f4286e793ba18c55
-        with:
-          release_version: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || '' }}
-          dry_run: ${{ github.event_name != 'workflow_dispatch' }}
-          github_token: ${{ github.token }}
-
-      - name: Validate release branch
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          if [[ "${GITHUB_REF_TYPE:-}" != "branch" ]]; then
-            echo "Release workflow must be run from a branch, normally main."
-            exit 1
-          fi
 
       # Linker inputs come from the release locked by link-inputs.lock.json.
       # The cache only saves a download: every use rehashes the archives
@@ -137,11 +175,6 @@ jobs:
             --skip-bundle-test --skip-integration-probes \
             --platform-mode=bundle --skip-windowed --headless-frames=3
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
-        with:
-          cache: "true"
-          cache-workload: scripts
-
       - name: Verify release hosts
         id: release-hosts
         run: |
@@ -149,86 +182,95 @@ jobs:
           printf 'roc-stable-version=%s\n' "${version#Roc compiler version }" >> "$GITHUB_OUTPUT"
           blueprint run check-release-hosts
 
-      - name: Resolve previous default bundle
-        if: github.event_name == 'workflow_dispatch'
-        id: previous
-        run: |
-          python3 scripts/release_helpers.py resolve-previous-default-url \
-            --provided-url "$PREVIOUS_RELEASE_URL" \
-            --repo "${{ github.repository }}" \
-            --output-file .release/previous-url.txt \
-            --github-output "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREVIOUS_RELEASE_URL: ${{ inputs.previous_release_url }}
-
-      - name: Check version bump
-        uses: roc-lang/release-package/actions/run-bump-check@af2f0cd8662874b825ff3917f4286e793ba18c55
-        with:
-          release_version: ${{ steps.validate.outputs.release_version }}
-          dry_run: ${{ github.event_name != 'workflow_dispatch' }}
-          bump_check: require
-          bump_entrypoint: platform/main.roc
-          previous_url: ${{ steps.previous.outputs.previous_url }}
-
-      - name: Ensure release metadata files exist
-        run: touch .release/previous-url.txt
-
       - name: Bundle platform packages
         id: bundle
         run: |
-          mkdir -p dist
-
-          default_output="$(scripts/bundle.sh --platform default --output-dir dist)"
-          echo "$default_output"
-          default_bundle="$(printf '%s\n' "$default_output" | awk '/^Created:/ {print $2}' | tail -1)"
-          if [[ -z "$default_bundle" || ! -f "$default_bundle" ]]; then
-            echo "Error: could not determine default bundle filename"
+          mkdir -p dist/prebuilt-platforms
+          scripts/bundle.sh --platform default --output-dir dist/prebuilt-platforms
+          scripts/bundle.sh --platform wayland --output-dir dist/prebuilt-platforms
+          shopt -s nullglob
+          defaults=(dist/prebuilt-platforms/default-*.tar.zst)
+          wayland=(dist/prebuilt-platforms/wayland-*.tar.zst)
+          if [[ "${#defaults[@]}" != 1 || "${#wayland[@]}" != 1 ]]; then
+            echo "::error::Expected exactly one Default and one Wayland archive"
             exit 1
           fi
+          printf 'default_bundle=%s\nwayland_bundle=%s\n' "${defaults[0]}" "${wayland[0]}" >> "$GITHUB_OUTPUT"
 
-          wayland_output="$(scripts/bundle.sh --platform wayland --output-dir dist)"
-          echo "$wayland_output"
-          wayland_bundle="$(printf '%s\n' "$wayland_output" | awk '/^Created:/ {print $2}' | tail -1)"
-          if [[ -z "$wayland_bundle" || ! -f "$wayland_bundle" ]]; then
-            echo "Error: could not determine Wayland bundle filename"
-            exit 1
-          fi
-
-          echo "default_bundle=$default_bundle" >> "$GITHUB_OUTPUT"
-          echo "wayland_bundle=$wayland_bundle" >> "$GITHUB_OUTPUT"
-
-      - name: Write bundle test manifest
+      - name: Write profile manifest
+        env:
+          DEFAULT_BUNDLE: ${{ steps.bundle.outputs.default_bundle }}
+          WAYLAND_BUNDLE: ${{ steps.bundle.outputs.wayland_bundle }}
         run: |
-          python3 scripts/release_helpers.py write-bundle-manifest \
-            --default-bundle "${{ steps.bundle.outputs.default_bundle }}" \
-            --wayland-bundle "${{ steps.bundle.outputs.wayland_bundle }}" \
-            --output .release/bundle-manifest.json
+          blueprint run write-release-profile-manifest -- --default-bundle "$DEFAULT_BUNDLE" \
+            --wayland-bundle "$WAYLAND_BUNDLE" --output .release/platform-profiles.json
 
-      - name: Prepare release bundle metadata
+      # Build the publishable examples ZIP once. Its headers reference only
+      # the Default profile. Upload these exact bytes for the runner gates.
+      - name: Assemble the bundles and examples archive
+        id: package
+        env:
+          VERSION: ${{ steps.validate.outputs.release_version }}
+          RP_DIRECTORY: ${{ runner.temp }}/release-package-assembly
+          RP_OUTPUT: dist/release-package
+        run: |
+          blueprint run release-package-profiles -- build "$VERSION" \
+            --platform-profiles .release/platform-profiles.json --bundles-and-examples-only
+
+      - name: Record and verify the release asset identities
         id: bundles
-        uses: roc-lang/release-package/actions/prepare-bundles@af2f0cd8662874b825ff3917f4286e793ba18c55
-        with:
-          bundle_glob: dist/*.tar.zst
-          bundle_manifest_path: .release/bundle-manifest.json
-
-      # The examples archive is built here, from the tested commit, with every
-      # header naming the default bundle URL this release will publish. The
-      # test jobs run these bytes and the publish job attaches them unchanged.
-      # A pull request builds it for the synthetic dry-run version.
-      - name: Package the examples archive
+        env:
+          DEFAULT_BUNDLE: ${{ steps.bundle.outputs.default_bundle }}
+          WAYLAND_BUNDLE: ${{ steps.bundle.outputs.wayland_bundle }}
+          PACKAGE_BUNDLES: ${{ steps.package.outputs.bundles }}
+          PACKAGE_EXAMPLES: ${{ steps.package.outputs.examples }}
+          EXAMPLE_BUNDLES: ${{ steps.package.outputs.example-bundles }}
+          VERSION: ${{ steps.validate.outputs.release_version }}
         run: |
-          python3 scripts/release_helpers.py package-examples \
-            --release-version "${{ steps.validate.outputs.release_version }}" \
+          default_file="${DEFAULT_BUNDLE##*/}"
+          wayland_file="${WAYLAND_BUNDLE##*/}"
+          default_asset="dist/release-package/$default_file"
+          wayland_asset="dist/release-package/$wayland_file"
+          examples_file="roc-ray-examples-$VERSION.zip"
+          test "$PACKAGE_BUNDLES" = "$(printf '%s\n%s' "$default_asset" "$wayland_asset")"
+          test "$EXAMPLE_BUNDLES" = "$default_asset"
+          test "$PACKAGE_EXAMPLES" = "dist/release-package/$examples_file"
+          cmp -- "$DEFAULT_BUNDLE" "$default_asset"
+          cmp -- "$WAYLAND_BUNDLE" "$wayland_asset"
+          (
+            cd dist/release-package
+            sha256sum -- "$default_file" "$wayland_file" "$examples_file"
+          ) > .release/package.sha256
+
+          blueprint run write-bundle-manifest -- --default-bundle "$default_asset" \
+            --wayland-bundle "$wayland_asset" --output .release/bundle-manifest.json
+          jq -c '[.[] | . as $bundle | .test_os[] |
+            {bundle_name: $bundle.name, artifact_file: ($bundle.path | split("/") | last), os: .}]' \
+            .release/bundle-manifest.json > .release/test-matrix.json
+          jq '[.[] | {name, artifact_file: (.path | split("/") | last), source_path: .path}]' \
+            .release/bundle-manifest.json > .release/release-bundles.json
+          printf 'default_file=%s\nwayland_file=%s\ntest_matrix=%s\n' \
+            "$default_file" "$wayland_file" "$(cat .release/test-matrix.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Make release notes
+        env:
+          VERSION: ${{ steps.validate.outputs.release_version }}
+          DOCS_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          ROC_NIGHTLY_TAG: ${{ needs.resolve.outputs.nightly-tag }}
+          ROC_STABLE_VERSION: ${{ steps.release-hosts.outputs.roc-stable-version }}
+        run: |
+          blueprint run make-release-notes -- --release-version "$VERSION" \
             --release-bundles .release/release-bundles.json \
-            --repo "${{ github.repository }}" \
-            --output-dir .release/examples
+            --output-file .release/release-notes.md --docs-url "$DOCS_URL" --notes-dir docs/releases \
+            --roc-version "$ROC_NIGHTLY_TAG" --roc-release-version "$ROC_RELEASE_VERSION" \
+            --roc-stable-version "$ROC_STABLE_VERSION"
+          test -s .release/release-notes.md
 
       - name: Upload release bundles
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-bundles
-          path: .release/bundles/*
+          path: ${{ steps.package.outputs.bundles }}
           if-no-files-found: error
           retention-days: 7
 
@@ -236,7 +278,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: examples-archive
-          path: .release/examples/*.zip
+          path: ${{ steps.package.outputs.examples }}
           if-no-files-found: error
           retention-days: 7
 
@@ -249,6 +291,9 @@ jobs:
             .release/previous-url.txt
             .release/release-bundles.json
             .release/test-matrix.json
+            .release/package.sha256
+            .release/release-notes.md
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
@@ -386,13 +431,22 @@ jobs:
           name: release-bundles
           path: .release/test-bundles
 
+      # The platform bundle gate also covers Wayland, which the examples ZIP
+      # intentionally does not name. Use the same runner-side checks on Windows.
       - name: Test release bundle
-        uses: roc-lang/release-package/actions/test-bundle@af2f0cd8662874b825ff3917f4286e793ba18c55
-        with:
-          test_bundle_command: scripts/test_bundle_artifact.py ${{ github.event_name == 'pull_request' && '--port 8765' || '' }}
-          bundle_path: .release/test-bundles/${{ matrix.bundle.artifact_file }}
-          bundle_name: ${{ matrix.bundle.bundle_name }}
-          release_version: ${{ needs.build.outputs.release_version }}
+        env:
+          BUNDLE_FILE: ${{ matrix.bundle.artifact_file }}
+          BUNDLE_NAME: ${{ matrix.bundle.bundle_name }}
+          RELEASE_VERSION: ${{ needs.build.outputs.release_version }}
+        run: |
+          BUNDLE_PATH="$PWD/.release/test-bundles/$BUNDLE_FILE"
+          export BUNDLE_PATH
+          test -f "$BUNDLE_PATH"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 scripts/test_bundle_artifact.py --port 8765 "$BUNDLE_PATH"
+          else
+            python3 scripts/test_bundle_artifact.py "$BUNDLE_PATH"
+          fi
 
       - name: Download the examples archive
         if: matrix.bundle.bundle_name == 'default'
@@ -401,15 +455,17 @@ jobs:
           name: examples-archive
           path: .release/examples
 
-      # The archive exactly as it will be published: every recorded case in its
-      # spec.json, with the release URL served from loopback. See
-      # scripts/test_examples_archive.py.
+      # Check, build and run the exact archive users will download with a
+      # fresh package cache and just the Default bundle served on loopback.
       - name: Test the examples archive
         if: matrix.bundle.bundle_name == 'default'
+        env:
+          BUNDLE_FILE: ${{ matrix.bundle.artifact_file }}
+          RELEASE_VERSION: ${{ needs.build.outputs.release_version }}
         run: |
-          scripts/test_examples_archive.py \
-            --archive ".release/examples/roc-ray-examples-${{ needs.build.outputs.release_version }}.zip" \
-            --bundle ".release/test-bundles/${{ matrix.bundle.artifact_file }}"
+          python3 scripts/test_examples_archive.py \
+            --archive ".release/examples/roc-ray-examples-$RELEASE_VERSION.zip" \
+            --bundle ".release/test-bundles/$BUNDLE_FILE"
 
   required:
     name: Release required
@@ -433,84 +489,59 @@ jobs:
   publish-release:
     name: Publish GitHub release
     needs:
-      - resolve
       - build
       - build-docs
-      - test-bundles
-    if: github.event_name == 'workflow_dispatch'
+      - required
+    if: github.event_name == 'workflow_dispatch' && needs.build.outputs.is_dry_run == 'false'
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download release bundles
+      - name: Download the tested release bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-bundles
-          path: .release/bundles
-
-      - name: Download release metadata
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-metadata
-          path: .release
-
-      - name: Make release notes
-        uses: roc-lang/release-package/actions/make-release-notes@af2f0cd8662874b825ff3917f4286e793ba18c55
-        env:
-          ROC_NIGHTLY_TAG: ${{ needs.resolve.outputs.nightly-tag }}
-          ROC_STABLE_VERSION: ${{ needs.build.outputs.roc_stable_version }}
-        with:
-          release_version: ${{ needs.build.outputs.release_version }}
-          docs_url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          release_notes_command: >-
-            python3 scripts/release_helpers.py make-release-notes
-            --release-version "$RELEASE_VERSION"
-            --release-bundles "$RELEASE_BUNDLES_PATH"
-            --output-file "$RELEASE_NOTES_PATH"
-            --docs-url "$DOCS_URL"
-            --notes-dir docs/releases
-            --roc-version "$ROC_NIGHTLY_TAG"
-            --roc-release-version "$ROC_RELEASE_VERSION"
-            --roc-stable-version "$ROC_STABLE_VERSION"
-          github_token: ${{ github.token }}
+          path: .release/assets
 
       - name: Download the tested examples archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: examples-archive
-          path: .release
+          path: .release/assets
 
       - name: Download the documentation assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-docs
+          path: .release/assets
+
+      - name: Download the rendered notes and release metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-metadata
           path: .release
 
+      - name: Verify the transferred bundles and examples
+        working-directory: .release/assets
+        run: sha256sum --strict --check ../package.sha256
+
+      # Only the pinned publisher uses a write token. It compares the draft
+      # assets with these transferred files and tags the tested commit.
       - name: Publish release
-        uses: roc-lang/release-package/actions/publish-release@af2f0cd8662874b825ff3917f4286e793ba18c55
-        # The action pushes the tag. Git gets the action's token through gh
-        # for this step only.
-        env:
-          GIT_CONFIG_COUNT: "2"
-          GIT_CONFIG_KEY_0: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_0: ""
-          GIT_CONFIG_KEY_1: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_1: "!gh auth git-credential"
+        uses: lukewilliamboswell/roc-automation/actions/publish-release@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
         with:
-          release_version: ${{ needs.build.outputs.release_version }}
-          additional_assets: |
-            .release/roc-ray-examples-${{ needs.build.outputs.release_version }}.zip
-            .release/roc-ray-docs-${{ needs.build.outputs.release_version }}.zip
-            .release/roc-ray-${{ needs.build.outputs.release_version }}.pdf
-          github_token: ${{ github.token }}
+          version: ${{ needs.build.outputs.release_version }}
+          prerelease: ${{ needs.build.outputs.is_prerelease }}
+          notes-file: .release/release-notes.md
+          assets: |
+            .release/assets/${{ needs.build.outputs.default_file }}
+            .release/assets/${{ needs.build.outputs.wayland_file }}
+            .release/assets/roc-ray-examples-${{ needs.build.outputs.release_version }}.zip
+            .release/assets/roc-ray-docs-${{ needs.build.outputs.release_version }}.zip
+            .release/assets/roc-ray-${{ needs.build.outputs.release_version }}.pdf
+          target: ${{ github.sha }}
 
   # Deploys the site build-docs assembled; it checks out and builds nothing.
   publish-docs:

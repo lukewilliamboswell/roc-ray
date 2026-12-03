@@ -110,7 +110,8 @@ run_suite! = |settings| {
 				$failures = $failures.append(message)
 			}
 		}
-		runtime = ExamplesArchive.runtime(example, { executable: executable.display(), suite: settings.root.display() })
+		runtime_example = if (host == Windows) { ..example, run: example.run.map(|argument| suite_file(settings.root, argument)) } else example
+		runtime = ExamplesArchive.runtime(runtime_example, { executable: executable.display(), suite: settings.root.display() })
 		for item in example.cases {
 			match item {
 				Skip({ name: case_name, reason }) => {
@@ -137,6 +138,17 @@ run_suite! = |settings| {
 		Run.say!(Str.join_with([header].concat($failures.map(|failure| "  - ${failure}")), "\n")) ? Run.describe
 		Ok(Bool.False)
 	}
+}
+
+suite_file : Path, Str -> Str
+suite_file = |root, argument|
+	if (argument.starts_with("{suite}/")) ArchivePath.join(root, argument.drop_prefix("{suite}/")).display() else argument
+
+## Standalone paths under the suite need native separators on verbatim Windows roots.
+expect {
+	root = Path.windows("\\\\?\\C:\\archive with spaces")
+	["{suite}/examples/http_fetch/smoke.py", "{executable}", "--root={suite}"].map(|argument| suite_file(root, argument))
+		== ["\\\\?\\C:\\archive with spaces\\examples\\http_fetch\\smoke.py", "{executable}", "--root={suite}"]
 }
 
 compile! : Settings, Str, ExamplesArchive.Compile => Try(Compilation, Str)

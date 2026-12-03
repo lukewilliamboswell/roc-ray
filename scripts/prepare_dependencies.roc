@@ -8,6 +8,7 @@ import cli.Env
 import cli.OsStr
 import cli.Path
 import cli.System
+import src/ArchivePath
 import src/DependencyArchive
 import src/DependencyCache
 import src/DependencyManifest
@@ -91,7 +92,7 @@ prepare! = |options| {
 		Ok(path) => path
 		Err(Default) => cache!()?
 	}
-	output = options.output ?? root.join("platform/targets/macos-sysroot")
+	output = options.output ?? default_output(root)
 	text = lock.read_utf8!() ? path_error
 	entry = DependencyManifest.read_release(text, identity)?
 	if entry.locked.name != "macos-interfaces" or entry.locked.target != "macos-sysroot" {
@@ -115,10 +116,16 @@ cache! = ||
 				_ => "HOME"
 			}
 			home_path = Env.var!(home_var) ? |_| "could not locate the dependency cache. Set ROC_RAY_DEPENDENCY_CACHE or pass --cache"
-			Ok(Path.from_os_str(home_path).join(".cache/roc-ray/dependencies"))
+			Ok(default_cache(Path.from_os_str(home_path)))
 		}
 		Err(EnvErr(cause)) => Err(cause.to_str())
 	}
+
+default_output : Path -> Path
+default_output = |root| ArchivePath.join(root, "platform/targets/macos-sysroot")
+
+default_cache : Path -> Path
+default_cache = |home| ArchivePath.join(home, ".cache/roc-ray/dependencies")
 
 interface_files! : DependencyArchive.Checked => Try(List((Str, List(U8))), Str)
 interface_files! = |archive| {
@@ -248,6 +255,14 @@ path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
 ## A missing path is reported before the dependency cache is accessed.
 expect parse([OsStr.from_str("--cache")], { lock: Err(Default), cache: Err(Default), output: Err(Default) })
 	== Err(Invalid("--cache needs a path"))
+
+## The default paths use native separators even under verbatim Windows roots.
+expect {
+	root = Path.windows("\\\\?\\C:\\RocRay checkout")
+	home = Path.windows("\\\\?\\D:\\Users\\Ada")
+	[default_output(root).display(), default_cache(home).display()]
+		== ["\\\\?\\C:\\RocRay checkout\\platform\\targets\\macos-sysroot", "\\\\?\\D:\\Users\\Ada\\.cache\\roc-ray\\dependencies"]
+}
 
 ## Trailing separators are removed without changing a Unix backslash name.
 expect {

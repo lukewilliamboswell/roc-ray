@@ -24,7 +24,7 @@ import rr.Text
 
 ## Walk a source tree and plot every line while it is still being discovered.
 ##
-## Nothing about the dataset is known when this starts. There is no list of
+## NoRefetch about the dataset is known when this starts. There is no list of
 ## files: `Files.list!` reports one directory, the app decides which of its
 ## entries are worth descending into or reading, and enqueues more work. Run
 ## from the root of this repository it finds around five hundred files and a
@@ -105,7 +105,7 @@ import rr.Text
 ## parsing, interaction, and drawing advance a little at a time without keeping
 ## every line from every file in memory.
 Model : {
-	demo : Bool,
+	mode : Mode,
 
 	## The directory being walked: the working directory, read-only, as the
 	## config declares. Every listing and read names a path beneath it.
@@ -163,7 +163,7 @@ Model : {
 	## The lane a re-read is currently being fetched for, if any. At most one is
 	## outstanding, so scrolling fast through evicted lanes queues one file
 	## rather than hundreds.
-	refetching : [Nothing, Fetching(U64)],
+	refetching : [NoRefetch, Fetching(U64)],
 
 	## The longest line found anywhere so far, copied out of its file.
 	peak : Peak,
@@ -182,7 +182,7 @@ Model : {
 
 	## Whether the view is pinned to the newest lane. Any scroll or drag drops
 	## out of it; `R` returns.
-	following : Bool,
+	view : ViewMode,
 
 	## The logical window size this cycle. `render!` is handed the model and a
 	## frame but not the input, so laying the furniture out means sampling the
@@ -229,7 +229,7 @@ Model : {
 ##
 ## The figure opens `Normalised` and keeps the length comparison the other mode
 ## would have given: the gutter draws each file's length as a bar.
-XMode : [Normalised, True]
+XMode : [Normalised, TrueLength]
 
 ## What the directory walk has found and what it still owes.
 ##
@@ -317,12 +317,12 @@ Lane : {
 ## in this figure is always a file that was read.
 Progress : [Working, Ready]
 
+Mode : [Interactive, RecordingDemo]
+
+ViewMode : [Following, Panned]
+
 ## The longest line seen, as a bounded copy of its bytes rather than a view.
-Peak : {
-	path : Str,
-	columns : U64,
-	text : Str,
-}
+Peak : [NoPeak, Longest({ path : Str, columns : U64, text : Str })]
 
 ## Throughput over the last `rate_window` samples.
 ##
@@ -336,24 +336,28 @@ Rates := {
 }.{
 	is_eq : _
 
+	new : () -> Rates
 	new = || Rates.{ samples: [], clock: 0, bytes: 0, lines: 0 }
 
+	add_bytes : Rates, U64 -> Rates
 	add_bytes = |rates, count| Rates.{ samples: rates.samples, clock: rates.clock, bytes: rates.bytes + count, lines: rates.lines }
 
+	add_lines : Rates, U64 -> Rates
 	add_lines = |rates, count| Rates.{ samples: rates.samples, clock: rates.clock, bytes: rates.bytes, lines: rates.lines + count }
 
+	sample : Rates, F32 -> Rates
 	sample = |rates, delta| {
 		ticked = rates.clock + delta
 		if ticked < sample_period {
 			Rates.{ samples: rates.samples, clock: ticked, bytes: rates.bytes, lines: rates.lines }
 		} else {
-			kept = if List.len(rates.samples) >= rate_window {
-				List.drop_first(rates.samples, 1)
+			kept = if rates.samples.len() >= rate_window {
+				rates.samples.drop_first(1)
 			} else {
 				rates.samples
 			}
 			Rates.{
-				samples: List.append(kept, { bytes: rates.bytes, lines: rates.lines }),
+				samples: kept.append({ bytes: rates.bytes, lines: rates.lines }),
 				clock: ticked - sample_period,
 				bytes: 0,
 				lines: 0,
@@ -361,21 +365,24 @@ Rates := {
 		}
 	}
 
-	peak = |rates, measure| List.fold(rates.samples, 1, |most, item| U64.max(most, measure(item)))
+	peak : Rates, (Sample -> U64) -> U64
+	peak = |rates, measure| rates.samples.fold(1, |most, item| U64.max(most, measure(item)))
 
+	latest : Rates, (Sample -> U64) -> U64
 	latest = |rates, measure|
-		match List.last(rates.samples) {
+		match rates.samples.last() {
 			Ok(item) => measure(item)
 			Err(_) => 0
 		}
 
+	recent_mean : Rates, (Sample -> U64) -> F32
 	recent_mean = |rates, measure| {
-		len = List.len(rates.samples)
+		len = rates.samples.len()
 		span = U64.min(len, mean_window)
 		if span == 0 {
 			0
 		} else {
-			total = List.fold(List.sublist(rates.samples, { start: len - span, len: span }), 0, |sum, item| sum + measure(item))
+			total = rates.samples.sublist({ start: len - span, len: span }).fold(0, |sum, item| sum + measure(item))
 			U64.to_f32(total) / U64.to_f32(span)
 		}
 	}
@@ -384,26 +391,52 @@ Rates := {
 ## A sample stays open until its period has elapsed.
 expect {
 	part = Rates.{ samples: [], clock: 0, bytes: 900, lines: 4 }.sample(sample_period / 2)
-	List.is_empty(part.samples) and part.bytes == 900
+	actual =
+		\\history still empty: ${Str.inspect(part.samples.is_empty())}
+		\\active byte count: ${Str.inspect(part.bytes)}
+	expected =
+		\\history still empty: True
+		\\active byte count: 900
+	actual == expected
 }
 
+## A closed sample stores both counts and resets the active counters.
 expect {
 	closed = Rates.{ samples: [], clock: 0, bytes: 900, lines: 4 }.sample(sample_period)
-	closed.samples == [{ bytes: 900, lines: 4 }] and closed.bytes == 0 and closed.lines == 0
+	actual =
+		\\completed sample: ${Str.inspect(closed.samples == [{ bytes: 900, lines: 4 }])}
+		\\active byte count: ${Str.inspect(closed.bytes)}
+		\\active line count: ${Str.inspect(closed.lines)}
+	expected =
+		\\completed sample: True
+		\\active byte count: 0
+		\\active line count: 0
+	actual == expected
 }
 
 ## Sampling keeps a fixed-size history.
 expect {
 	full = List.repeat({ bytes: 1, lines: 1 }, rate_window)
 	rolled = Rates.{ samples: full, clock: 0, bytes: 7, lines: 7 }.sample(sample_period)
-	List.len(rolled.samples) == rate_window and List.last(rolled.samples) == Ok({ bytes: 7, lines: 7 })
+	actual =
+		\\history length: ${Str.inspect(rolled.samples.len() == rate_window)}
+		\\latest sample: ${Str.inspect(rolled.samples.last() == Ok({ bytes: 7, lines: 7 }))}
+	expected =
+		\\history length: True
+		\\latest sample: True
+	actual == expected
 }
 
+## The peak is the largest measured sample.
 expect Rates.{ samples: [{ bytes: 3, lines: 1 }, { bytes: 9, lines: 2 }], clock: 0, bytes: 0, lines: 0 }.peak(|item| item.bytes) == 9
 
 ## An empty history still has a peak because it is used as a divisor.
 expect Rates.new().peak(|item| item.bytes) == 1
+
+## An empty history has no recorded lines.
 expect Rates.new().latest(|item| item.lines) == 0
+
+## The latest sample supplies the latest measurement.
 expect Rates.{ samples: [{ bytes: 1, lines: 5 }], clock: 0, bytes: 0, lines: 0 }.latest(|item| item.lines) == 5
 
 Sample : {
@@ -419,8 +452,8 @@ Budget : {
 
 ## What one bounded scan found, and how to resume after it.
 ##
-## `full` says the line budget, not the end of the window, is what stopped the
-## scan. `best` locates the longest line inside this chunk as an offset into the
+## The stop reason distinguishes the line budget from the end of the window.
+## `best` locates the longest line inside this chunk as an offset into the
 ## file, so the caller can decide whether it is worth copying out.
 ScanResult : {
 	dots : List(Draw.TextureInstance),
@@ -433,7 +466,7 @@ ScanResult : {
 	col : U64,
 	lines : U64,
 	best : BestLine,
-	full : Bool,
+	stop : [EndOfWindow, LineBudgetReached],
 }
 
 ## Where a line starts in the file, and how long it is.
@@ -447,7 +480,7 @@ Msg : [
 	## gone by the time the message arrives, so this message is all the app has
 	## to work from -- to attribute the result, and to rebuild the work if it
 	## ever needs asking for again.
-	Listed(Str, Try(List(Files.Entry), Files.ListError)),
+	Listed(ListingPath, Try(List(Files.Entry), Files.ListError)),
 	FileRead(Str, [New, Lane(U64)], Try(List(U8), Files.ReadBytesError)),
 ]
 
@@ -455,7 +488,9 @@ Msg : [
 ##
 ## Ordinary data, so the backlog can be compared, counted and tested without a
 ## window. `start_work!` is the only place it becomes an effect.
-Work : [ListDir(Str), ReadFile(Str, [New, Lane(U64)])]
+Work : [ListDir(ListingPath), ReadFile(Str, [New, Lane(U64)])]
+
+ListingPath : [Root, Under(Str)]
 
 max_in_flight = 6.U64
 
@@ -464,25 +499,34 @@ max_in_flight = 6.U64
 WorkQueue := { pending : List(Work), in_flight : U64 }.{
 	is_eq : _
 
+	new : () -> WorkQueue
 	new = || WorkQueue.{ pending: [], in_flight: 0 }
 
-	enqueue = |queue, work| WorkQueue.{ pending: List.append(queue.pending, work), in_flight: queue.in_flight }
+	enqueue : WorkQueue, Work -> WorkQueue
+	enqueue = |queue, work| WorkQueue.{ pending: queue.pending.append(work), in_flight: queue.in_flight }
 
+	completed : WorkQueue -> WorkQueue
 	completed = |queue| WorkQueue.{ pending: queue.pending, in_flight: if (queue.in_flight == 0) 0 else queue.in_flight - 1 }
 
+	take_ready : WorkQueue -> { queue : WorkQueue, starting : List(Work) }
 	take_ready = |queue| {
 		room = if (queue.in_flight >= max_in_flight) 0 else max_in_flight - queue.in_flight
-		split = List.split_at(queue.pending, U64.min(room, List.len(queue.pending)))
+		split = queue.pending.split_at(U64.min(room, queue.pending.len()))
 		{
-			queue: WorkQueue.{ pending: split.others, in_flight: queue.in_flight + List.len(split.before) },
+			queue: WorkQueue.{ pending: split.others, in_flight: queue.in_flight + split.before.len() },
 			starting: split.before,
 		}
 	}
 }
 
-expect WorkQueue.{ pending: [ListDir("a"), ListDir("b"), ListDir("c")], in_flight: 4 }.take_ready()
-	== { queue: WorkQueue.{ pending: [ListDir("c")], in_flight: 6 }, starting: [ListDir("a"), ListDir("b")] }
+## Queued work starts in order without exceeding the in-flight limit.
+expect WorkQueue.{ pending: [ListDir(Under("a")), ListDir(Under("b")), ListDir(Under("c"))], in_flight: 4 }.take_ready()
+	== { queue: WorkQueue.{ pending: [ListDir(Under("c"))], in_flight: 6 }, starting: [ListDir(Under("a")), ListDir(Under("b"))] }
+
+## An empty queue starts no work.
 expect WorkQueue.new().take_ready() == { queue: WorkQueue.new(), starting: [] }
+
+## A synthetic completion leaves the empty queue idle.
 expect WorkQueue.new().completed() == WorkQueue.new()
 
 program = { init!, update!, render! }
@@ -503,6 +547,15 @@ demo_recording =
 		limit: Frames(demo_frames),
 	}) ?? crash "live_plot: invalid fixed recording properties"
 
+window_size : { width : I32, height : I32 }
+window_size = { width: 1240, height: 860 }
+
+initial_screen : Math.Vec2
+initial_screen = { x: window_size.width.to_f32(), y: window_size.height.to_f32() }
+
+mode_from_args : List(Str) -> Mode
+mode_from_args = |args| if (args.contains(record_demo_flag)) RecordingDemo else Interactive
+
 ## Declares the working directory, read-only, then selects an interactive
 ## window or a hidden one that records the demo.
 live_plot_config : List(Str) -> App.Config
@@ -510,7 +563,7 @@ live_plot_config = |args| {
 	base : App.Config
 	base = {
 		title: "RocRay Live Plot",
-		size: { width: 1240, height: 860 },
+		size: window_size,
 		min_size: AtLeast({ width: 980, height: 640 }),
 		resizing: Resizable,
 		frame_pacing: VSync,
@@ -518,11 +571,10 @@ live_plot_config = |args| {
 		# The plot walks and reads the directory it was launched from.
 		permissions: [WorkingDirectory(ReadOnly)],
 	}
-	if (List.contains(args, record_demo_flag)) {
-		..base,
-		visibility: Hidden,
-		output_dir: "examples/gallery",
-	} else base
+	match mode_from_args(args) {
+		RecordingDemo => { ..base, visibility: Hidden, output_dir: "examples/gallery" }
+		Interactive => base
+	}
 }
 
 ## A small built-in tree for reproducible capture. Each file still enters as a
@@ -551,8 +603,7 @@ demo_paths = [
 
 demo_bytes : U64 -> List(U8)
 demo_bytes = |file_index| {
-	lines = List.map_with_index(
-		List.repeat({}, 96),
+	lines = List.repeat({}, 96).map_with_index(
 		|_unit, line_index| {
 			width = 12 + ((line_index * 29 + file_index * 17 + (line_index % 7) * 11) % 104)
 			Str.repeat(
@@ -568,16 +619,17 @@ demo_bytes = |file_index| {
 	Str.to_utf8(Str.join_with(lines, "\n"))
 }
 
-demo_message : U64 -> Try(Msg, [None])
+demo_interval = 6.U64
+
+demo_message : U64 -> Try(Msg, [NotDue, DemoExhausted])
 demo_message = |cycle| {
-	interval = 6
-	if cycle % interval != 0 {
-		Err(None)
+	if cycle % demo_interval != 0 {
+		Err(NotDue)
 	} else {
-		index = cycle / interval
-		match List.get(demo_paths, index) {
+		index = cycle / demo_interval
+		match demo_paths.get(index) {
 			Ok(path) => Ok(FileRead(path, New, Ok(demo_bytes(index))))
-			Err(_) => Err(None)
+			Err(_) => Err(DemoExhausted)
 		}
 	}
 }
@@ -633,81 +685,57 @@ languages = [
 
 ## The colour a file is drawn in, or nothing if the walk should not read it.
 tint_of : Str -> Try(Color.Rgba, [Unread])
-tint_of = |path|
-	match List.find_first(languages, |language| language.ext == extension_of(path)) {
+tint_of = |path| {
+	extension = extension_of(path) ? |_| Unread
+	match languages.find_first(|language| language.ext == extension) {
 		Ok(language) => Ok(language.tint)
 		Err(_) => Err(Unread)
 	}
+}
 
 ## Everything after a path's last dot, if that dot is in its last segment.
 ##
 ## `main.roc` is `roc`, `.gitignore` is nothing rather than `gitignore` -- a
 ## leading dot names the file, it does not give it a type -- and a path with a
 ## dot in a directory name but not in its filename has no extension at all.
-extension_of : Str -> Str
+extension_of : Str -> Try(Str, [NoExtension])
 extension_of = |path| {
-	bytes = Str.to_utf8(path)
-	at = last_dot(bytes, List.len(bytes))
-	if at == 0 or at >= List.len(bytes) {
-		""
-	} else {
-		Str.from_utf8_lossy(List.release_excess_capacity(List.sublist(bytes, { start: at, len: List.len(bytes) - at })))
+	filename = match path.split_last("/") {
+		Ok({ after, .. }) => after
+		Err(_) => path
+	}
+	match filename.split_last(".") {
+		Ok({ before, after }) => if before == "" or after == "" {
+			Err(NoExtension)
+		} else {
+			Ok(after)
+		}
+		Err(_) => Err(NoExtension)
 	}
 }
 
-## Where a path's extension starts, or zero if it has none.
-last_dot : List(U8), U64 -> U64
-last_dot = |bytes, at|
-	if at == 0 {
-		0
-	} else {
-		before = at - 1
-		match List.get(bytes, before) {
-			# A dot at the start of a segment names the file rather than typing
-			# it, so it is not an extension.
-			Ok(46) => if before == 0 or is_separator(bytes, before - 1) {
-				0
-			} else {
-				at
-			}
-			Ok(47) => 0
-			Ok(_) => last_dot(bytes, before)
-			Err(_) => 0
-		}
-	}
-
-is_separator : List(U8), U64 -> Bool
-is_separator = |bytes, at| List.get(bytes, at) == Ok(47)
-
 ## Join a directory to one of its entries.
-join_path : Str, Str -> Str
-join_path = |dir, name|
-	if dir == "" {
-		name
-	} else {
-		Str.concat(dir, Str.concat("/", name))
+join_path : { dir : ListingPath, name : Str } -> Str
+join_path = |{ dir, name }|
+	match dir {
+		Root => name
+		Under(parent) => "${parent}/${name}"
 	}
-
-## The root the walk starts from, relative to the directory handle: the
-## handle's own directory. Everything else is discovered.
-walk_root : Str
-walk_root = ""
 
 ## Run one unit of work as a task. The only effectful line in the walk.
-start_work! : Files.ReadDir, App.Input(Msg), Work => {}
-start_work! = |files, input, work|
+start_work! : Files.ReadDir, { input : App.Input(Msg), work : Work } => {}
+start_work! = |files, { input, work }|
 	match work {
 		ListDir(path) => Task.spawn!(input, || Listed(path, list_discovered!(files, path)))
 		ReadFile(path, slot) => Task.spawn!(input, || FileRead(path, slot, read_discovered!(files, path)))
 	}
 
 ## Use the handle itself for the initial walk and validate discovered names.
-list_discovered! : Files.ReadDir, Str => Try(List(Files.Entry), Files.ListError)
+list_discovered! : Files.ReadDir, ListingPath => Try(List(Files.Entry), Files.ListError)
 list_discovered! = |files, path| {
-	target = if path == walk_root {
-		ThisDirectory
-	} else {
-		At(Files.RelativePath.from_str(path)?)
+	target = match path {
+		Root => ThisDirectory
+		Under(child) => At(Files.RelativePath.from_str(child)?)
 	}
 	files.list!(target)
 }
@@ -722,18 +750,17 @@ read_discovered! = |files, path| files.read_bytes!(Files.RelativePath.from_str(p
 ## is counted and dropped. Both go on the same queue, which is what makes the
 ## walk breadth-first in practice and, more to the point, paced: discovering a
 ## directory of four hundred files cannot outrun the reads.
-enqueue_entries : Model, Str, List(Files.Entry) -> Model
-enqueue_entries = |model, dir, entries|
-	List.fold(
-		entries,
+enqueue_entries : Model, { dir : ListingPath, entries : List(Files.Entry) } -> Model
+enqueue_entries = |model, { dir, entries }|
+	entries.fold(
 		model,
 		|acc, entry| {
-			path = join_path(dir, entry.name)
+			path = join_path({ dir, name: entry.name })
 			match classify(entry) {
 				Descend => {
 					..acc,
 					walk: { ..acc.walk, dirs_found: acc.walk.dirs_found + 1 },
-					queue: acc.queue.enqueue(ListDir(path)),
+					queue: acc.queue.enqueue(ListDir(Under(path))),
 				}
 
 				Read => {
@@ -757,7 +784,7 @@ Decision : [Descend, Read, Ignore]
 classify : Files.Entry -> Decision
 classify = |entry|
 	match entry.kind {
-		Dir => if List.contains(skipped_dirs, entry.name) {
+		Dir => if skipped_dirs.contains(entry.name) {
 			Ignore
 		} else {
 			Descend
@@ -769,32 +796,6 @@ classify = |entry|
 			}
 
 		Other => Ignore
-	}
-
-describe_list_error : Files.ListError -> Str
-describe_list_error = |reason|
-	match reason {
-		NotFound => "not found"
-		NotADirectory => "not a directory"
-		PermissionDenied => "outside the declared directories"
-		PathInvalid => "path refused"
-		ReadFailed => "read failed"
-		Busy => "host busy"
-		Unavailable => "listings unavailable"
-		TooLarge => "too many entries"
-		InvalidName => "a file name is not valid UTF-8"
-	}
-
-describe_read_error : Files.ReadBytesError -> Str
-describe_read_error = |reason|
-	match reason {
-		NotFound => "not found"
-		PermissionDenied => "outside the declared directories"
-		PathInvalid => "path refused"
-		ReadFailed => "read failed"
-		Busy => "host busy"
-		Unavailable => "reads unavailable"
-		TooLarge => "over the host's per-file limit"
 	}
 
 # ---------------------------------------------------------------------------
@@ -831,38 +832,36 @@ point_budget = 60_000.U64
 ## a prefix drop leaves every remaining point exactly where it was.
 evict : Model -> Model
 evict = |model| {
-	trimmed = trim(model.instances, model.runs, point_budget)
+	trimmed = trim(model.instances, { runs: model.runs, budget: point_budget })
 	{ ..model, instances: trimmed.instances, runs: trimmed.runs }
 }
 
 ## The pure half of `evict`, so the retention rule can be tested without a
 ## `Model`. Never drops the last run: that is the file being parsed right now,
 ## and dropping it would leave the scan appending to points that are not there.
-trim : List(Draw.TextureInstance), List(Run), U64 -> { instances : List(Draw.TextureInstance), runs : List(Run) }
-trim = |instances, runs, budget|
-	if List.len(instances) <= budget or List.len(runs) <= 1 {
+trim : List(Draw.TextureInstance), { runs : List(Run), budget : U64 } -> { instances : List(Draw.TextureInstance), runs : List(Run) }
+trim = |instances, { runs, budget }|
+	if instances.len() <= budget or runs.len() <= 1 {
 		{ instances: instances, runs: runs }
 	} else {
-		match List.first(runs) {
-			Err(_) => { instances: instances, runs: runs }
-			Ok(oldest) => trim(List.drop_first(instances, oldest.count), List.drop_first(runs, 1), budget)
+		match runs {
+			[oldest, .. as rest] => trim(instances.drop_first(oldest.count), { runs: rest, budget })
+			_ => crash "live_plot.trim: a batch above budget must have a run to evict"
 		}
 	}
 
 ## Whether a lane's points are still being kept.
 has_run : List(Run), U64 -> Bool
-has_run = |runs, lane| List.any(runs, |run| run.lane == lane)
+has_run = |runs, lane| runs.any(|run| run.lane == lane)
 
 ## Add this cycle's points to the run being parsed.
 grow_run : List(Run), U64 -> List(Run)
 grow_run = |runs, added|
-	match List.last(runs) {
+	match runs.last() {
 		Err(_) => runs
 		Ok(current) =>
-			match List.set(runs, List.len(runs) - 1, { ..current, count: current.count + added }) {
-				Ok(grown) => grown
-				Err(_) => runs
-			}
+			runs.set(runs.len() - 1, { ..current, count: current.count + added })
+				?? crash "live_plot.grow_run: the last run index is outside its list"
 	}
 
 # ---------------------------------------------------------------------------
@@ -897,25 +896,24 @@ newline = 10.U8
 scan_chunk : Scan, Budget -> ScanResult
 scan_chunk = |scan, budget| {
 	place = placement_for(scan)
-	remaining = List.len(scan.bytes) - scan.cursor
-	window = List.sublist(scan.bytes, { start: scan.cursor, len: U64.min(remaining, budget.max_bytes) })
+	remaining = scan.bytes.len() - scan.cursor
+	window = scan.bytes.sublist({ start: scan.cursor, len: U64.min(remaining, budget.max_bytes) })
 
-	List.fold(
-		window,
-		{ dots: [], cols: [], consumed: 0, col: scan.col, lines: 0, best: { start: 0, columns: 0 }, full: Bool.False },
+	window.fold(
+		{ dots: [], cols: [], consumed: 0, col: scan.col, lines: 0, best: { start: 0, columns: 0 }, stop: EndOfWindow },
 		|acc, byte|
-			if acc.full {
+			if acc.stop == LineBudgetReached {
 				acc
 			} else if byte == newline {
 				lines = acc.lines + 1
 				{
-					dots: List.append(acc.dots, plot_dot(scan.line + acc.lines, acc.col, place)),
-					cols: List.append(acc.cols, acc.col),
+					dots: acc.dots.append(plot_dot(scan.line + acc.lines, { columns: acc.col, place })),
+					cols: acc.cols.append(acc.col),
 					consumed: acc.consumed + 1,
 					col: 0,
 					lines: lines,
-					best: longer_line(acc.best, scan.cursor + acc.consumed - acc.col, acc.col),
-					full: lines >= budget.max_lines,
+					best: longer_line(acc.best, { start: scan.cursor + acc.consumed - acc.col, columns: acc.col }),
+					stop: if (lines >= budget.max_lines) LineBudgetReached else EndOfWindow,
 				}
 			} else {
 				{ ..acc, consumed: acc.consumed + 1, col: acc.col + 1 }
@@ -940,8 +938,8 @@ placement_for = |scan| {
 }
 
 ## Keep whichever of two lines has more columns.
-longer_line : BestLine, U64, U64 -> BestLine
-longer_line = |current, start, columns|
+longer_line : BestLine, { start : U64, columns : U64 } -> BestLine
+longer_line = |current, { start, columns }|
 	if columns > current.columns {
 		{ start, columns }
 	} else {
@@ -954,8 +952,8 @@ longer_line = |current, start, columns|
 ## what lets `relayout` move a whole lane by multiplying: a point at index `n`
 ## under scale `a` is at `n * a`, so the same point under scale `b` is at
 ## `x * b / a`, and no line index has to be stored anywhere to find it again.
-plot_dot : U64, U64, Placement -> Draw.TextureInstance
-plot_dot = |line, columns, place| {
+plot_dot : U64, { columns : U64, place : Placement } -> Draw.TextureInstance
+plot_dot = |line, { columns, place }| {
 	x = U64.to_f32(line) * place.x_scale
 	y = place.baseline - column_offset(U64.to_f32(columns))
 	{
@@ -980,7 +978,7 @@ advance = |model|
 		# leave the rest of it laid out under the old one.
 		Parsing(scan) => scan_once(model, { ..scan, x_scale: scale_of(model, scan.lane), size: current_dot_size(model) })
 		Idle =>
-			match List.first(model.arrivals) {
+			match model.arrivals.first() {
 				Ok(arrival) => open_scan(model, arrival)
 				Err(_) => model
 			}
@@ -1001,7 +999,7 @@ open_scan = |model, arrival| {
 
 	slot =
 		match arrival.replaces {
-			New => List.len(model.lanes)
+			New => model.lanes.len()
 			Lane(index) => index
 		}
 
@@ -1009,8 +1007,8 @@ open_scan = |model, arrival| {
 		match arrival.replaces {
 			New => { files: 0, lines: 0 }
 			Lane(index) =>
-				match List.get(model.lanes, index) {
-					Err(_) => { files: 0, lines: 0 }
+				match model.lanes.get(index) {
+					Err(_) => crash "live_plot.open_scan: refetched lane is outside the model"
 					Ok(lane) => {
 						files: match lane.progress {
 							Ready => 1
@@ -1025,7 +1023,7 @@ open_scan = |model, arrival| {
 		path: arrival.path,
 		tint: tint,
 		lines: 0,
-		bytes: List.len(arrival.bytes),
+		bytes: arrival.bytes.len(),
 		progress: Working,
 		x_scale: line_scale,
 		hist: List.repeat(0, hist_buckets),
@@ -1035,24 +1033,24 @@ open_scan = |model, arrival| {
 	# reset to empty first rather than counting every line twice.
 	lanes =
 		match arrival.replaces {
-			New => List.append(model.lanes, fresh)
+			New => model.lanes.append(fresh)
 			Lane(index) =>
-				match List.set(model.lanes, index, fresh) {
+				match model.lanes.set(index, fresh) {
 					Ok(reset) => reset
-					Err(_) => model.lanes
+					Err(_) => crash "live_plot.open_scan: refetched lane is outside the model"
 				}
 		}
 
 	started = {
 		..model,
-		arrivals: List.drop_first(model.arrivals, 1),
+		arrivals: model.arrivals.drop_first(1),
 		lanes: lanes,
 		files_parsed: model.files_parsed - previous.files,
 		lines_parsed: model.lines_parsed - previous.lines,
-		runs: List.append(model.runs, { lane: slot, count: 0 }),
+		runs: model.runs.append({ lane: slot, count: 0 }),
 		refetching: match arrival.replaces {
 			New => model.refetching
-			Lane(_) => Nothing
+			Lane(_) => NoRefetch
 		},
 	}
 
@@ -1061,7 +1059,7 @@ open_scan = |model, arrival| {
 	# the end is relative to.
 	scale = scale_of(started, slot)
 	scan_once(
-		{ ..started, lanes: set_scale(started.lanes, slot, scale) },
+		{ ..started, lanes: set_scale(started.lanes, { index: slot, scale }) },
 		{
 			lane: slot,
 			bytes: arrival.bytes,
@@ -1079,38 +1077,38 @@ scan_once : Model, Scan -> Model
 scan_once = |model, scan| {
 	result = scan_chunk(scan, scan_budget)
 	cursor = scan.cursor + result.consumed
-	done = cursor >= List.len(scan.bytes)
+	done = cursor >= scan.bytes.len()
 
 	# A file whose last line has no newline still has a last line.
 	tail =
 		if done and result.col > 0 {
-			[plot_dot(scan.line + result.lines, result.col, placement_for(scan))]
+			[plot_dot(scan.line + result.lines, { columns: result.col, place: placement_for(scan) })]
 		} else {
 			[]
 		}
 
 	cols = if done and result.col > 0 {
-		List.append(result.cols, result.col)
+		result.cols.append(result.col)
 	} else {
 		result.cols
 	}
-	dots = List.concat(result.dots, tail)
+	dots = result.dots.concat(tail)
 	grown = {
 		..model,
 		# One concat per cycle, not one per point. The model is still
 		# referenced by the box it arrived in, so the first write to a
 		# collection copies it -- batching a cycle's points into one append is
 		# what turns 512 copies into one.
-		instances: List.concat(model.instances, dots),
-		runs: grow_run(model.runs, List.len(dots)),
-		peak: retain_peak(model.peak, scan, result.best, lane_path(model, scan.lane)),
-		lanes: add_lane_lines(add_columns(model.lanes, scan.lane, cols), scan.lane, List.len(dots)),
-		rates: model.rates.add_lines(List.len(dots)),
-		lines_parsed: model.lines_parsed + List.len(dots),
+		instances: model.instances.concat(dots),
+		runs: grow_run(model.runs, dots.len()),
+		peak: retain_peak(model.peak, { scan, best: result.best, path: lane_path(model, scan.lane) }),
+		lanes: add_lane_lines(add_columns(model.lanes, { index: scan.lane, cols }), { index: scan.lane, lines: dots.len() }),
+		rates: model.rates.add_lines(dots.len()),
+		lines_parsed: model.lines_parsed + dots.len(),
 	}
 
 	if done {
-		# Dropping `scan` here is what frees the file. Nothing else references
+		# Dropping `scan` here is what frees the file. NoRefetch else references
 		# those bytes by now: the arrival was moved out of `arrivals` when the
 		# scan started, and the points are plain numbers.
 		#
@@ -1118,7 +1116,7 @@ scan_once = |model, scan| {
 		# this is the moment the estimate it was drawn under is corrected --
 		# one pass over the batch, once per file, and the lane snaps to its
 		# final width.
-		relayout({ ..grown, parsing: Idle, lanes: set_progress(grown.lanes, scan.lane, Ready), files_parsed: grown.files_parsed + 1 })
+		relayout({ ..grown, parsing: Idle, lanes: set_progress(grown.lanes, { index: scan.lane, progress: Ready }), files_parsed: grown.files_parsed + 1 })
 	} else {
 		{ ..grown, parsing: Parsing({ ..scan, cursor: cursor, col: result.col, line: scan.line + result.lines }) }
 	}
@@ -1138,27 +1136,27 @@ peak_bytes = 56.U64
 ##
 ## `Str.from_utf8_lossy` may share storage with the list it is given, which is
 ## exactly why the copy has to happen first rather than being left to it.
-retain_peak : Peak, Scan, BestLine, Str -> Peak
-retain_peak = |peak, scan, best, path|
-	if best.columns <= peak.columns {
+retain_peak : Peak, { scan : Scan, best : BestLine, path : Str } -> Peak
+retain_peak = |peak, { scan, best, path }| {
+	previous = match peak {
+		NoPeak => 0
+		Longest(line) => line.columns
+	}
+	if best.columns <= previous {
 		peak
 	} else {
-		slice = List.sublist(scan.bytes, { start: best.start, len: U64.min(best.columns, peak_bytes) })
-		{
-			path: path,
-			columns: best.columns,
-			text: Str.from_utf8_lossy(List.release_excess_capacity(slice)),
-		}
+		slice = scan.bytes.sublist({ start: best.start, len: U64.min(best.columns, peak_bytes) })
+		Longest({ path, columns: best.columns, text: Str.from_utf8_lossy(slice.release_excess_capacity()) })
 	}
+}
 
 # ---------------------------------------------------------------------------
 # Lane bookkeeping
 # ---------------------------------------------------------------------------
 
-update_lane : List(Lane), U64, (Lane -> Lane) -> List(Lane)
-update_lane = |lanes, index, change|
-	List.map_with_index(
-		lanes,
+update_lane : List(Lane), { index : U64, change : (Lane -> Lane) } -> List(Lane)
+update_lane = |lanes, { index, change }|
+	lanes.map_with_index(
 		|lane, at|
 			if at == index {
 				change(lane)
@@ -1167,21 +1165,20 @@ update_lane = |lanes, index, change|
 			},
 	)
 
-set_progress : List(Lane), U64, Progress -> List(Lane)
-set_progress = |lanes, index, progress| update_lane(lanes, index, |lane| { ..lane, progress: progress })
+set_progress : List(Lane), { index : U64, progress : Progress } -> List(Lane)
+set_progress = |lanes, { index, progress }| update_lane(lanes, { index, change: |lane| { ..lane, progress: progress } })
 
-set_scale : List(Lane), U64, F32 -> List(Lane)
-set_scale = |lanes, index, scale| update_lane(lanes, index, |lane| { ..lane, x_scale: scale })
+set_scale : List(Lane), { index : U64, scale : F32 } -> List(Lane)
+set_scale = |lanes, { index, scale }| update_lane(lanes, { index, change: |lane| { ..lane, x_scale: scale } })
 
-add_lane_lines : List(Lane), U64, U64 -> List(Lane)
-add_lane_lines = |lanes, index, lines| update_lane(lanes, index, |lane| { ..lane, lines: lane.lines + lines })
+add_lane_lines : List(Lane), { index : U64, lines : U64 } -> List(Lane)
+add_lane_lines = |lanes, { index, lines }| update_lane(lanes, { index, change: |lane| { ..lane, lines: lane.lines + lines } })
 
 lane_path : Model, U64 -> Str
-lane_path = |model, index|
-	match List.get(model.lanes, index) {
-		Ok(lane) => lane.path
-		Err(_) => ""
-	}
+lane_path = |model, index| {
+	lane = model.lanes.get(index) ?? crash "live_plot.lane_path: lane index is outside the model"
+	lane.path
+}
 
 ## How many buckets the per-file distribution is drawn with. Twenty over 120
 ## columns is one bucket per six columns: fine enough that the 60-to-90 column
@@ -1190,7 +1187,7 @@ lane_path = |model, index|
 hist_buckets = 20.U64
 
 bucket_of : U64 -> U64
-bucket_of = |columns| U64.min(columns * hist_buckets / 120, hist_buckets - 1)
+bucket_of = |columns| U64.min(columns * hist_buckets / column_limit, hist_buckets - 1)
 
 ## Fold one cycle's line lengths into a lane's distribution.
 ##
@@ -1198,26 +1195,19 @@ bucket_of = |columns| U64.min(columns * hist_buckets / 120, hist_buckets - 1)
 ## the list it writes into is local to this call, so after the first bucket is
 ## written it is unshared and every later write is in place -- a few hundred
 ## increments on a twenty-element list, once a cycle.
-add_columns : List(Lane), U64, List(U64) -> List(Lane)
-add_columns = |lanes, index, cols| update_lane(lanes, index, |lane| { ..lane, hist: List.fold(cols, lane.hist, bump_bucket) })
+add_columns : List(Lane), { index : U64, cols : List(U64) } -> List(Lane)
+add_columns = |lanes, { index, cols }| update_lane(lanes, { index, change: |lane| { ..lane, hist: cols.fold(lane.hist, bump_bucket) } })
 
 bump_bucket : List(U64), U64 -> List(U64)
 bump_bucket = |hist, columns| {
-	at = bucket_of(columns)
-	match List.get(hist, at) {
-		Ok(count) =>
-			match List.set(hist, at, count + 1) {
-				Ok(bumped) => bumped
-				Err(_) => hist
-			}
-
-		Err(_) => hist
-	}
+	index = bucket_of(columns)
+	count = hist.get(index) ?? crash "live_plot.bump_bucket: the histogram is missing its computed bucket"
+	hist.set(index, count + 1) ?? crash "live_plot.bump_bucket: the bucket disappeared during the update"
 }
 
 ## The tallest bucket in a distribution, which is what a violin is scaled to.
 hist_peak : List(U64) -> U64
-hist_peak = |hist| List.fold(hist, 1, U64.max)
+hist_peak = |hist| hist.fold(1, U64.max)
 
 ## How many bytes of delivered file this app is currently pinning.
 ##
@@ -1226,7 +1216,7 @@ hist_peak = |hist| List.fold(hist, 1, U64.max)
 ## Showing the total makes the ownership visible: it rises while the reads
 ## outrun the parser and falls back to zero as the parser catches up.
 held_bytes : List(Arrival) -> U64
-held_bytes = |arrivals| List.fold(arrivals, 0, |total, arrival| total + List.len(arrival.bytes))
+held_bytes = |arrivals| arrivals.fold(0, |total, arrival| total + arrival.bytes.len())
 
 # ---------------------------------------------------------------------------
 # Throughput
@@ -1258,7 +1248,10 @@ line_scale = 0.08.F32
 ## rescale it. A plot whose axes move every time a longer line arrives cannot
 ## be read while it is still filling in, which is the state this app is in for
 ## most of its interesting life.
-max_columns = 120.F32
+column_limit = 120.U64
+
+max_columns : F32
+max_columns = column_limit.to_f32()
 
 ## How much of a lane, in world units, the trace may use. The rest is the gap
 ## to the lane below.
@@ -1293,7 +1286,7 @@ world_width = 12_000 * line_scale
 ## How tall the plot is right now. It grows by one lane every time a file
 ## finishes being read, which is why the figure scrolls rather than fits.
 world_height : List(Lane) -> F32
-world_height = |lanes| F32.max(U64.to_f32(List.len(lanes)) * lane_height, lane_height)
+world_height = |lanes| F32.max(U64.to_f32(lanes.len()) * lane_height, lane_height)
 
 ## The sprite the batch draws, in pixels. It is painted once per frame by
 ## `paint_glow!` and sampled by every one of the instances.
@@ -1328,14 +1321,14 @@ max_dot_step = 9.I32
 step_base = 1.2.F32
 
 dot_step_of : F32 -> I32
-dot_step_of = |zoom| steps_above(zoom, step_base, 0)
+dot_step_of = |zoom| steps_above(zoom, { threshold: step_base, step: 0 })
 
-steps_above : F32, F32, I32 -> I32
-steps_above = |zoom, threshold, step|
+steps_above : F32, { threshold : F32, step : I32 } -> I32
+steps_above = |zoom, { threshold, step }|
 	if step >= max_dot_step or zoom < threshold {
 		step
 	} else {
-		steps_above(zoom, threshold * step_ratio, step + 1)
+		steps_above(zoom, { threshold: threshold * step_ratio, step: step + 1 })
 	}
 
 dot_size_for : I32 -> F32
@@ -1396,7 +1389,7 @@ max_zoom = 24.F32
 target_scale : XMode, Lane -> F32
 target_scale = |mode, lane|
 	match mode {
-		True => line_scale
+		TrueLength => line_scale
 		Normalised =>
 			match lane.progress {
 				Ready => normalised_scale(lane.lines)
@@ -1406,9 +1399,9 @@ target_scale = |mode, lane|
 
 scale_of : Model, U64 -> F32
 scale_of = |model, index|
-	match List.get(model.lanes, index) {
+	match model.lanes.get(index) {
 		Ok(lane) => target_scale(model.x_mode, lane)
-		Err(_) => line_scale
+		Err(_) => crash "live_plot.scale_of: the active lane index is outside the model"
 	}
 
 ## Spread `span` lines across the full width of the plot. The last line lands on
@@ -1435,8 +1428,8 @@ estimated_lines = |bytes| U64.max(bytes / bytes_per_line, 1)
 relayout : Model -> Model
 relayout = |model| {
 	..model,
-	instances: rescale(model.instances, factors_for(model.x_mode, model.lanes), current_dot_size(model)),
-	lanes: List.map(model.lanes, |lane| { ..lane, x_scale: target_scale(model.x_mode, lane) }),
+	instances: rescale(model.instances, { factors: factors_for(model.x_mode, model.lanes), size: current_dot_size(model) }),
+	lanes: model.lanes.map(|lane| { ..lane, x_scale: target_scale(model.x_mode, lane) }),
 	dot_step: dot_step_of(model.camera.zoom()),
 }
 
@@ -1444,20 +1437,19 @@ relayout = |model| {
 ## where the mode says they belong. A lane already in the right place answers 1,
 ## which is most of them most of the time.
 factors_for : XMode, List(Lane) -> List(F32)
-factors_for = |mode, lanes| List.map(lanes, |lane| target_scale(mode, lane) / lane.x_scale)
+factors_for = |mode, lanes| lanes.map(|lane| target_scale(mode, lane) / lane.x_scale)
 
 ## Apply those factors, and resize every point while the list is being walked
 ## anyway. This is the only function in the app that touches every retained
 ## instance, and nothing calls it from a frame.
-rescale : List(Draw.TextureInstance), List(F32), F32 -> List(Draw.TextureInstance)
-rescale = |instances, factors, size|
-	List.map(
-		instances,
+rescale : List(Draw.TextureInstance), { factors : List(F32), size : F32 } -> List(Draw.TextureInstance)
+rescale = |instances, { factors, size }|
+	instances.map(
 		|instance| {
 			factor =
-				match List.get(factors, lane_of(instance.dest.y)) {
+				match factors.get(lane_of(instance.dest.y)) {
 					Ok(found) => found
-					Err(_) => 1
+					Err(_) => crash "live_plot.rescale: point has no corresponding lane scale"
 				}
 			{
 				..instance,
@@ -1504,8 +1496,8 @@ visible_height = |area, zoom| area.height / zoom
 tail_room = 0.15.F32
 
 ## Keep a scroll position inside the strip, plus that room at the end.
-clamp_scroll : F32, List(Lane), Math.Rect, F32 -> F32
-clamp_scroll = |y, lanes, area, zoom| {
+clamp_scroll : F32, { lanes : List(Lane), area : Math.Rect, zoom : F32 } -> F32
+clamp_scroll = |y, { lanes, area, zoom }| {
 	visible = visible_height(area, zoom)
 	half = visible / 2
 	Math.clamp(y, { min: half, max: F32.max(world_height(lanes) + visible * tail_room - half, half) })
@@ -1516,12 +1508,12 @@ clamp_scroll = |y, lanes, area, zoom| {
 ## The newest lane is placed three quarters of the way down rather than at the
 ## bottom edge, so the lane being parsed has room under it and the eye is not
 ## tracking something that is about to leave the screen.
-follow_scroll : List(Lane), Math.Rect, F32 -> F32
-follow_scroll = |lanes, area, zoom| clamp_scroll(world_height(lanes) - visible_height(area, zoom) * tail_room, lanes, area, zoom)
+follow_scroll : List(Lane), { area : Math.Rect, zoom : F32 } -> F32
+follow_scroll = |lanes, { area, zoom }| clamp_scroll(world_height(lanes) - visible_height(area, zoom) * tail_room, { lanes, area, zoom })
 
 ## Build the camera for a scroll position.
-camera_at : Math.Rect, F32, F32 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
-camera_at = |area, zoom, scroll|
+camera_at : Math.Rect, { zoom : F32, scroll : F32 } -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
+camera_at = |area, { zoom, scroll }|
 	Camera.new({ target: { x: world_width / 2, y: scroll }, offset: area.center(), rotation: 0, zoom: zoom })
 
 ## Zoom about the pointer, so the point under it stays under it.
@@ -1530,8 +1522,8 @@ camera_at = |area, zoom, scroll|
 ## the zoom, read it again, and shift the target by the difference. Both reads
 ## use the platform's own `screen_to_world`, so the plot cannot drift away from
 ## what `Draw.Frame.with_camera!` will do with the same camera.
-zoom_at : Camera.Camera2D, Math.Vec2, F32 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
-zoom_at = |camera, pointer, wheel|
+zoom_at : Camera.Camera2D, { pointer : Math.Vec2, wheel : F32 } -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
+zoom_at = |camera, { pointer, wheel }|
 	if wheel == 0 {
 		Ok(camera)
 	} else {
@@ -1569,11 +1561,11 @@ scroll_by = |camera, notches|
 ## discover that fifteen of them are on screen.
 Visible : { first : U64, last : U64 }
 
-visible_lanes : Camera.Camera2D, Math.Rect, List(Lane) -> Visible
-visible_lanes = |camera, area, lanes| {
+visible_lanes : Camera.Camera2D, { area : Math.Rect, lanes : List(Lane) } -> Visible
+visible_lanes = |camera, { area, lanes }| {
 	top = camera.screen_to_world({ x: area.x, y: area.y }).y
 	bottom = camera.screen_to_world({ x: area.x, y: area.y + area.height }).y
-	count = List.len(lanes)
+	count = lanes.len()
 	first = U64.min(
 		lane_index_at(top),
 		if count == 0 {
@@ -1616,8 +1608,8 @@ ease_out = |t| {
 other_mode : XMode -> XMode
 other_mode = |mode|
 	match mode {
-		Normalised => True
-		True => Normalised
+		Normalised => TrueLength
+		TrueLength => Normalised
 	}
 
 # ---------------------------------------------------------------------------
@@ -1628,9 +1620,10 @@ init! : App.Init(Model, _)
 init! = App.init_for_args(
 	live_plot_config,
 	|io| {
-		demo = List.contains(io.read_args!(), record_demo_flag)
-		if demo {
-			io.capture().start!(demo_recording)?
+		mode = mode_from_args(io.read_args!())
+		match mode {
+			RecordingDemo => io.capture().start!(demo_recording)?
+			Interactive => {}
 		}
 
 		# Two sizes of the same face rather than one scaled about. A glyph atlas
@@ -1654,9 +1647,9 @@ init! = App.init_for_args(
 			Text.Run.{ content: "WHEEL scroll      SHIFT-WHEEL zoom      DRAG pan      R live edge      N true scale      ESC quit", font: small_font, size: 11, spacing: 1.6 }
 				.prepare!()?
 
-		tree = io.files().open_working_directory_read!() ? |_| WorkingDirectoryUnavailable
+		tree = io.files().open_working_directory_read!()?
 		Ok({
-			demo,
+			mode,
 			tree,
 			glow: glow,
 			queue: WorkQueue.new(),
@@ -1666,16 +1659,16 @@ init! = App.init_for_args(
 			lanes: [],
 			instances: [],
 			runs: [],
-			refetching: Nothing,
-			peak: { path: "", columns: 0, text: "" },
+			refetching: NoRefetch,
+			peak: NoPeak,
 			rates: Rates.new(),
 			files_parsed: 0,
 			lines_parsed: 0,
 			camera: Camera.default,
-			following: Bool.True,
+			view: Following,
 			# The configured size, replaced by the sampled one on the first
 			# cycle. `render!` never sees this value: a cycle updates first.
-			screen: { x: 1240, y: 860 },
+			screen: initial_screen,
 			sweep: 0,
 			entrance: 0,
 			fps: 0,
@@ -1702,31 +1695,8 @@ update! = |model, input, _io| {
 	# 1. Fold this cycle's completions in. Each one ends a task this update
 	#    started, so each one frees a slot -- and a listing may enqueue a great
 	#    deal more work while it is at it.
-	received = List.fold(input.messages, model, receive)
-	settled_model =
-		if model.demo {
-			match demo_message(input.time.cycle_count) {
-				Ok(message) => {
-					with_file = { ..received, walk: { ..received.walk, files_found: received.walk.files_found + 1 } }
-					receive(with_file, message)
-				}
-				Err(_) => received
-			}
-		} else {
-			received
-		}
-
-	# 2. Ask for the root. Everything else in the walk is discovered from it.
-	primed =
-		if !model.demo and input.time.cycle_count == 0 {
-			{
-				..settled_model,
-				walk: { ..settled_model.walk, dirs_found: 1 },
-				queue: settled_model.queue.enqueue(ListDir(walk_root)),
-			}
-		} else {
-			settled_model
-		}
+	received = input.messages.fold(model, receive)
+	primed = ingest_cycle(received, input.time.cycle_count)
 
 	# 3. One bounded window of parsing, whatever else happened, and then the
 	#    retention budget. Eviction is here rather than in `render!` because it
@@ -1750,11 +1720,7 @@ update! = |model, input, _io| {
 
 	# 5. Ask for a file back if the view has scrolled onto a lane whose points
 	#    were dropped. At most one of these is outstanding.
-	refetched = if model.demo {
-		viewed
-	} else {
-		request_refetch(viewed)
-	}
+	refetched = request_refetch(viewed)
 
 	# 6. Start whatever fits -- unless the parser is already behind. The
 	#    in-flight budget bounds how many reads are *running*; this bounds how
@@ -1762,23 +1728,58 @@ update! = |model, input, _io| {
 	#    that actually pins memory. Without it a fast disk fills the model with
 	#    a whole tree of bytes while the parser works through it one window at
 	#    a time.
-	ready =
-		if model.demo or List.len(refetched.arrivals) >= arrival_limit {
-			{ queue: refetched.queue, starting: [] }
-		} else {
-			refetched.queue.take_ready()
-		}
+	ready = schedule_work(refetched.queue, { mode: refetched.mode, arrivals: refetched.arrivals.len() })
 
 	for work in ready.starting {
-		start_work!(model.tree, input, work)
+		start_work!(model.tree, { input, work })
 	}
 
 	# Decided before the zone closes, so an exit still ends the trace zone.
-	finished = if (model.demo) input.capture.exit_when_finished() else Ok({})
+	finished = match model.mode {
+		RecordingDemo => input.capture.exit_when_finished()
+		Interactive => Ok({})
+	}
 	Trace.end!(update_zone)
 	finished?
 	Ok({ ..refetched, queue: ready.queue })
 }
+
+## Decide which new input the example creates in this cycle.
+cycle_work : Mode, U64 -> [DemoMessage(Msg), ListRoot, NoWorkDue]
+cycle_work = |mode, cycle|
+	match mode {
+		RecordingDemo =>
+			match demo_message(cycle) {
+				Ok(message) => DemoMessage(message)
+				Err(NotDue) | Err(DemoExhausted) => NoWorkDue
+			}
+
+		Interactive => if (cycle == 0) ListRoot else NoWorkDue
+	}
+
+## Feed a recorded file into the same parser, or queue the root of a live walk.
+ingest_cycle : Model, U64 -> Model
+ingest_cycle = |model, cycle|
+	match cycle_work(model.mode, cycle) {
+		DemoMessage(message) => {
+			counted = { ..model, walk: { ..model.walk, files_found: model.walk.files_found + 1 } }
+			receive(counted, message)
+		}
+		ListRoot => { ..model, walk: { ..model.walk, dirs_found: 1 }, queue: model.queue.enqueue(ListDir(Root)) }
+		NoWorkDue => model
+	}
+
+schedule_work : WorkQueue, { mode : Mode, arrivals : U64 } -> { queue : WorkQueue, starting : List(Work) }
+schedule_work = |queue, { mode, arrivals }|
+	match mode {
+		RecordingDemo => { queue, starting: [] }
+		Interactive =>
+			if arrivals >= arrival_limit {
+				{ queue, starting: [] }
+			} else {
+				queue.take_ready()
+			}
+	}
 
 ## Fold one completion into the model.
 receive : Model, Msg -> Model
@@ -1791,8 +1792,7 @@ receive = |model, message|
 					queue: model.queue.completed(),
 					walk: { ..model.walk, dirs_listed: model.walk.dirs_listed + 1 },
 				},
-				dir,
-				entries,
+				{ dir, entries },
 			)
 
 		# A refused listing still ended, so its slot is free, and the work goes
@@ -1815,9 +1815,9 @@ receive = |model, message|
 			queue: model.queue.completed(),
 			# The bytes go straight into the model. There is no copy here and
 			# no host handle to hold: the list *is* the ownership.
-			arrivals: List.append(model.arrivals, { path: path, bytes: bytes, replaces: slot }),
-			walk: { ..model.walk, bytes_read: model.walk.bytes_read + List.len(bytes) },
-			rates: model.rates.add_bytes(List.len(bytes)),
+			arrivals: model.arrivals.append({ path: path, bytes: bytes, replaces: slot }),
+			walk: { ..model.walk, bytes_read: model.walk.bytes_read + bytes.len() },
+			rates: model.rates.add_bytes(bytes.len()),
 		}
 
 		FileRead(path, slot, Err(Busy)) => {
@@ -1836,8 +1836,19 @@ receive = |model, message|
 		FileRead(_path, Lane(_index), Err(_reason)) => {
 			..model,
 			queue: model.queue.completed(),
-			refetching: Nothing,
+			refetching: NoRefetch,
 		}
+	}
+
+## Reset takes precedence over movement. Otherwise movement leaves the live edge.
+next_view : ViewMode, { refit : Bool, moved : Bool } -> ViewMode
+next_view = |view, { refit, moved }|
+	if refit {
+		Following
+	} else if moved {
+		Panned
+	} else {
+		view
 	}
 
 ## Advance the camera, the clocks and the throughput samples.
@@ -1858,11 +1869,7 @@ look = |model, input| {
 
 	# Any deliberate movement of the view leaves the live edge; `R` returns.
 	moved = (wheel != 0) or dragging
-	following = if refit {
-		Bool.True
-	} else {
-		model.following and !moved
-	}
+	view = next_view(model.view, { refit, moved })
 
 	fitted = fit_zoom(screen)
 
@@ -1871,7 +1878,7 @@ look = |model, input| {
 	base = model.camera.with_offset(area.center())?
 	zoomed = (
 		if zooming {
-			zoom_at(base, Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }, wheel)
+			zoom_at(base, { pointer: Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }, wheel })
 		} else {
 			scroll_by(base, wheel)
 		}
@@ -1886,11 +1893,23 @@ look = |model, input| {
 		if model.entrance < 1 {
 			# The opening move. The camera is the fitted one seen slightly too
 			# close, easing back, and pinned to the top of the strip.
-			camera_at(area, fitted * Math.lerp({ from: 0.87, to: 1, amount: ease_out(opened) }), clamp_scroll(0, model.lanes, area, fitted))?
-		} else if following {
-			camera_at(area, panned.zoom(), follow_scroll(model.lanes, area, panned.zoom()))?
+			camera_at(
+				area,
+				{
+					zoom: fitted * Math.lerp({ from: 0.87, to: 1, amount: ease_out(opened) }),
+					scroll: clamp_scroll(0, { lanes: model.lanes, area, zoom: fitted }),
+				},
+			)?
+		} else if view == Following {
+			camera_at(
+				area,
+				{
+					zoom: panned.zoom(),
+					scroll: follow_scroll(model.lanes, { area, zoom: panned.zoom() }),
+				},
+			)?
 		} else {
-			panned.with_target({ x: panned.target().x, y: clamp_scroll(panned.target().y, model.lanes, area, panned.zoom()) })?
+			panned.with_target({ x: panned.target().x, y: clamp_scroll(panned.target().y, { lanes: model.lanes, area, zoom: panned.zoom() }) })?
 		}
 
 	mode = if devices.is_key_pressed(KeyN) {
@@ -1902,7 +1921,7 @@ look = |model, input| {
 	next = {
 		..model,
 		camera: settled,
-		following: following,
+		view,
 		screen: screen,
 		sweep: if advanced >= sweep_period {
 			advanced - sweep_period
@@ -1937,56 +1956,47 @@ look = |model, input| {
 ## delivered as the same message, parsed by the same scanner.
 request_refetch : Model -> Model
 request_refetch = |model|
-	match model.refetching {
-		Fetching(_) => model
-		Nothing =>
-			if model.following {
-				model
-			} else {
-				area = plot_area(model.screen)
-				window = visible_lanes(model.camera, area, model.lanes)
-				match first_evicted(model, window) {
-					Err(_) => model
-					Ok(index) => {
-						..model,
-						refetching: Fetching(index),
-						queue: model.queue.enqueue(ReadFile(lane_path(model, index), Lane(index))),
-					}
+	match { mode: model.mode, refetching: model.refetching, view: model.view } {
+		{ mode: Interactive, refetching: NoRefetch, view: Panned } => {
+			area = plot_area(model.screen)
+			window = visible_lanes(model.camera, { area, lanes: model.lanes })
+			match first_evicted(model, window) {
+				Err(NoLaneEvicted) => model
+				Ok(index) => {
+					..model,
+					refetching: Fetching(index),
+					queue: model.queue.enqueue(ReadFile(lane_path(model, index), Lane(index))),
 				}
 			}
+		}
+
+		_ => model
 	}
 
 ## The first visible lane that is finished but has no points left.
-first_evicted : Model, Visible -> Try(U64, [None])
-first_evicted = |model, window| scan_for_evicted(model, window.first, window.last)
+first_evicted : Model, Visible -> Try(U64, [NoLaneEvicted])
+first_evicted = |model, window| {
+	visible = model.lanes.sublist({ start: window.first, len: if (window.last < window.first) 0 else window.last - window.first + 1 })
+	find_evicted(visible, { first: window.first, runs: model.runs })
+}
 
-scan_for_evicted : Model, U64, U64 -> Try(U64, [None])
-scan_for_evicted = |model, at, last|
-	if at > last {
-		Err(None)
-	} else {
-		match List.get(model.lanes, at) {
-			Err(_) => Err(None)
-			Ok(lane) =>
-				match lane.progress {
-					Ready =>
-						if has_run(model.runs, at) {
-							scan_for_evicted(model, at + 1, last)
-						} else {
-							Ok(at)
-						}
-
-					_ => scan_for_evicted(model, at + 1, last)
-				}
+find_evicted : List(Lane), { first : U64, runs : List(Run) } -> Try(U64, [NoLaneEvicted])
+find_evicted = |lanes, { first, runs }| {
+	for (offset, lane) in lanes.iter().with_index() {
+		index = first + offset
+		if lane.progress == Ready and !has_run(runs, index) {
+			return Ok(index)
 		}
 	}
+	Err(NoLaneEvicted)
+}
 
 # ---------------------------------------------------------------------------
 # The palette
 # ---------------------------------------------------------------------------
 #
 # One ground, four inks, one accent, and the language ramp in `languages`.
-# Nothing outside them.
+# NoRefetch outside them.
 
 ground_top : Color.Rgba
 ground_top = Color.from_hex_rgb(0x0e131b)
@@ -2094,7 +2104,7 @@ draw_page! = |frame, model| {
 draw_plot! : Draw.Frame, Model => Try({}, [ScopeLimit])
 draw_plot! = |frame, model| {
 	area = plot_area(model.screen)
-	window = visible_lanes(model.camera, area, model.lanes)
+	window = visible_lanes(model.camera, { area, lanes: model.lanes })
 
 	frame.with_scissor!(
 		area,
@@ -2104,20 +2114,20 @@ draw_plot! = |frame, model| {
 			# of the table, so it should span the plot however far the view has
 			# been dragged sideways -- which a world-space rectangle stops doing
 			# the moment it is panned.
-			draw_bands!(clipped, model, area, window)
-			draw_rules!(clipped, model, area, window)
+			draw_bands!(clipped, { model, area, window })
+			draw_rules!(clipped, { model, area, window })
 
 			clipped.with_camera!(
 				model.camera,
 				|world| {
-					draw_summaries!(world, model, window)
+					draw_summaries!(world, { model, window })
 					draw_points!(world, model)?
 					draw_head!(world, model)
 					Ok({})
 				},
 			)?
 
-			draw_sweep!(clipped, model, area)
+			draw_sweep!(clipped, { model, area })
 			Ok({})
 		},
 	)?
@@ -2128,8 +2138,8 @@ draw_plot! = |frame, model| {
 
 ## One band per visible file, alternating, with the lane being parsed lifted out
 ## of the alternation so the eye can find it.
-draw_bands! : Draw.Frame, Model, Math.Rect, Visible => {}
-draw_bands! = |frame, model, area, window| {
+draw_bands! : Draw.Frame, { model : Model, area : Math.Rect, window : Visible } => {}
+draw_bands! = |frame, { model, area, window }| {
 	for index in lane_indices(window) {
 		top = screen_y(model, U64.to_f32(index) * lane_height)
 		bottom = screen_y(model, U64.to_f32(index + 1) * lane_height)
@@ -2158,8 +2168,8 @@ draw_bands! = |frame, model, area, window| {
 ## columns, which is the only y in this figure that means something outside it:
 ## it is the width most of these files were written to keep under, so how much
 ## of a lane's mass sits above it is how often that file broke its own rule.
-draw_rules! : Draw.Frame, Model, Math.Rect, Visible => {}
-draw_rules! = |frame, model, area, window| {
+draw_rules! : Draw.Frame, { model : Model, area : Math.Rect, window : Visible } => {}
+draw_rules! = |frame, { model, area, window }| {
 	named = window.first
 	for index in lane_indices(window) {
 		baseline = screen_y(model, lane_baseline(index))
@@ -2183,7 +2193,17 @@ draw_rules! = |frame, model, area, window| {
 			# figure that means anything outside it, and the only thing that
 			# says the axis is not linear.
 			if index == named {
-				text_left!(frame, model.small, { x: area.x + 8, y: eighty - 14 }, "80 COLUMNS", 9, 1.6, ink_faint)
+				text_left!(
+					frame,
+					{
+						font: model.small,
+						position: { x: area.x + 8, y: eighty - 14 },
+						content: "80 COLUMNS",
+						size: 9,
+						spacing: 1.6,
+						color: ink_faint,
+					},
+				)
 			} else {
 				{}
 			}
@@ -2201,22 +2221,22 @@ draw_rules! = |frame, model, area, window| {
 ## exactly, so the lane shows its distribution as a stack of bands rather than
 ## going blank. Scrolling onto one asks for the file again; until it arrives,
 ## this is what is there.
-draw_summaries! : Draw.Frame, Model, Visible => {}
-draw_summaries! = |frame, model, window| {
+draw_summaries! : Draw.Frame, { model : Model, window : Visible } => {}
+draw_summaries! = |frame, { model, window }| {
 	for index in lane_indices(window) {
 		if has_run(model.runs, index) {
 			{}
 		} else {
-			match List.get(model.lanes, index) {
+			match model.lanes.get(index) {
 				Err(_) => {}
-				Ok(lane) => draw_density!(frame, lane, index)
+				Ok(lane) => draw_density!(frame, { lane, index })
 			}
 		}
 	}
 }
 
-draw_density! : Draw.Frame, Lane, U64 => {}
-draw_density! = |frame, lane, index| {
+draw_density! : Draw.Frame, { lane : Lane, index : U64 } => {}
+draw_density! = |frame, { lane, index }| {
 	baseline = lane_baseline(index)
 	peak = U64.to_f32(hist_peak(lane.hist))
 	span = max_columns / U64.to_f32(hist_buckets)
@@ -2258,12 +2278,11 @@ draw_points! = |frame, model|
 			match model.parsing {
 				Idle => {}
 				Parsing(_) => {
-					total = List.len(model.instances)
+					total = model.instances.len()
 					len = U64.min(total, trail_length)
 					blended.texture_instances!({
 						texture: sprite_of(model),
-						instances: List.map_with_index(
-							List.sublist(model.instances, { start: total - len, len: len }),
+						instances: model.instances.sublist({ start: total - len, len: len }).map_with_index(
 							|instance, at| {
 								# Newest last, so the far end of the tail is the
 								# brightest part of it.
@@ -2299,8 +2318,8 @@ draw_head! = |frame, model|
 
 ## A slow highlight crossing the plot, driven by `input.time` alone, so the frame
 ## has something moving in it whether or not data is still arriving.
-draw_sweep! : Draw.Frame, Model, Math.Rect => {}
-draw_sweep! = |frame, model, area| {
+draw_sweep! : Draw.Frame, { model : Model, area : Math.Rect } => {}
+draw_sweep! = |frame, { model, area }| {
 	width = area.width * 0.16
 	x = area.x - width + (area.width + width * 2) * (model.sweep / sweep_period)
 	frame.rectangle_gradient_h!({
@@ -2352,11 +2371,11 @@ draw_masthead! = |frame, model| {
 	model.title.draw!(frame, { position: { x: margin, y: 40 }, color: fade_to(ink, fade) })
 	model.deck.draw!(frame, { position: { x: margin, y: 84 }, color: fade_to(ink_dim, fade) })
 
-	draw_graphs!(frame, model, fade)
+	draw_graphs!(frame, { model, fade })
 
 	frame.line!({ start: { x: margin, y: 116 }, end: { x: model.screen.x - margin, y: 116 }, stroke: Draw.stroke(rule, 1) })
 
-	draw_figures!(frame, model, fade)
+	draw_figures!(frame, { model, fade })
 }
 
 ## The two things this figure is actually measuring about itself: how fast bytes
@@ -2366,36 +2385,40 @@ draw_masthead! = |frame, model| {
 ## cannot show the shape of it -- the burst while a directory of small files
 ## lands, the plateau while a 400 KB file is read, the fall to nothing when the
 ## walk runs out. `Rates` keeps eight seconds of it in eighty samples.
-draw_graphs! : Draw.Frame, Model, F32 => {}
-draw_graphs! = |frame, model, fade| {
+draw_graphs! : Draw.Frame, { model : Model, fade : F32 } => {}
+draw_graphs! = |frame, { model, fade }| {
 	width = 208
 	gap = 18
 	right = model.screen.x - margin
-	reading = Str.concat(one_decimal(per_second(model.rates.recent_mean(|sample| sample.bytes)) / 1_048_576), " MiB/s")
-	parsing = Str.concat(commas(rounded(per_second(model.rates.recent_mean(|sample| sample.lines)))), " lines/s")
+	reading = "${one_decimal(per_second(model.rates.recent_mean(|sample| sample.bytes)) / bytes_per_mib.to_f32())} MiB/s"
+	parsing = "${commas(rounded(per_second(model.rates.recent_mean(|sample| sample.lines))))} lines/s"
 
 	draw_graph!(
 		frame,
-		model,
 		{
-			bounds: Math.rect(right - width * 2 - gap, 24, width, 64),
-			label: "READ THROUGHPUT",
-			value: reading,
-			of: |sample| sample.bytes,
-			tint: Color.from_hex_rgb(0x6fa8d8),
-			fade: fade,
+			model,
+			graph: {
+				bounds: Math.rect(right - width * 2 - gap, 24, width, 64),
+				label: "READ THROUGHPUT",
+				value: reading,
+				of: |sample| sample.bytes,
+				tint: Color.from_hex_rgb(0x6fa8d8),
+				fade: fade,
+			},
 		},
 	)
 	draw_graph!(
 		frame,
-		model,
 		{
-			bounds: Math.rect(right - width, 24, width, 64),
-			label: "PARSE RATE",
-			value: parsing,
-			of: |sample| sample.lines,
-			tint: Color.from_hex_rgb(0x7fc0a0),
-			fade: fade,
+			model,
+			graph: {
+				bounds: Math.rect(right - width, 24, width, 64),
+				label: "PARSE RATE",
+				value: parsing,
+				of: |sample| sample.lines,
+				tint: Color.from_hex_rgb(0x7fc0a0),
+				fade: fade,
+			},
 		},
 	)
 }
@@ -2409,8 +2432,8 @@ Graph : {
 	fade : F32,
 }
 
-draw_graph! : Draw.Frame, Model, Graph => {}
-draw_graph! = |frame, model, graph| {
+draw_graph! : Draw.Frame, { model : Model, graph : Graph } => {}
+draw_graph! = |frame, { model, graph }| {
 	bounds = graph.bounds
 	plot_top = bounds.y + 30
 	plot_height = bounds.y + bounds.height - plot_top
@@ -2418,8 +2441,28 @@ draw_graph! = |frame, model, graph| {
 	peak = U64.to_f32(model.rates.peak(measure))
 	step = bounds.width / U64.to_f32(rate_window)
 
-	text_left!(frame, model.small, { x: bounds.x, y: bounds.y }, graph.label, 9, 1.5, fade_to(ink_faint, graph.fade))
-	text_left!(frame, model.font, { x: bounds.x, y: bounds.y + 12 }, graph.value, 14, Draw.default_spacing, fade_to(ink, graph.fade))
+	text_left!(
+		frame,
+		{
+			font: model.small,
+			position: { x: bounds.x, y: bounds.y },
+			content: graph.label,
+			size: 9,
+			spacing: 1.5,
+			color: fade_to(ink_faint, graph.fade),
+		},
+	)
+	text_left!(
+		frame,
+		{
+			font: model.font,
+			position: { x: bounds.x, y: bounds.y + 12 },
+			content: graph.value,
+			size: 14,
+			spacing: Draw.default_spacing,
+			color: fade_to(ink, graph.fade),
+		},
+	)
 
 	frame.line!({
 		start: { x: bounds.x, y: bounds.y + bounds.height },
@@ -2453,58 +2496,91 @@ draw_graph! = |frame, model, graph| {
 ## Everything here is a fact about how the app is working rather than about the
 ## data. That is deliberate: the walk, the queue and the retention budget are
 ## what the example is demonstrating, so they get the room.
-draw_figures! : Draw.Frame, Model, F32 => {}
-draw_figures! = |frame, model, fade| {
+draw_figures! : Draw.Frame, { model : Model, fade : F32 } => {}
+draw_figures! = |frame, { model, fade }| {
 	figures = [
 		{
 			label: "FILES PARSED",
-			value: Str.concat(commas(model.files_parsed), Str.concat(" of ", commas(model.walk.files_found))),
-			note: Str.concat("SKIPPED ", commas(model.walk.files_skipped)),
+			value: "${commas(model.files_parsed)} of ${commas(model.walk.files_found)}",
+			note: Note("SKIPPED ${commas(model.walk.files_skipped)}"),
 		},
-		{ label: "LINES", value: commas(model.lines_parsed), note: Str.concat("READ ", size_str(model.walk.bytes_read)) },
+		{ label: "LINES", value: commas(model.lines_parsed), note: Note("READ ${size_str(model.walk.bytes_read)}") },
 		{
 			label: "DIRECTORIES",
-			value: Str.concat(commas(model.walk.dirs_listed), Str.concat(" of ", commas(model.walk.dirs_found))),
+			value: "${commas(model.walk.dirs_listed)} of ${commas(model.walk.dirs_found)}",
 			note: if model.walk.dirs_failed == 0 {
-				""
+				NoNote
 			} else {
-				Str.concat("FAILED ", commas(model.walk.dirs_failed))
+				Note("FAILED ${commas(model.walk.dirs_failed)}")
 			},
 		},
 		{
 			label: "QUEUED",
-			value: commas(List.len(model.queue.pending)),
-			note: Str.concat("IN FLIGHT ", Str.concat(U64.to_str(model.queue.in_flight), Str.concat(" / ", U64.to_str(max_in_flight)))),
+			value: commas(model.queue.pending.len()),
+			note: Note("IN FLIGHT ${model.queue.in_flight.to_str()} / ${max_in_flight.to_str()}"),
 		},
 		{
 			label: "FILE BYTES HELD",
 			value: size_str(held_bytes(model.arrivals)),
-			note: Str.concat("TO PARSE ", commas(List.len(model.arrivals))),
+			note: Note("TO PARSE ${commas(model.arrivals.len())}"),
 		},
 		{
 			label: "POINTS KEPT",
-			value: commas(List.len(model.instances)),
-			note: Str.concat("OF ", Str.concat(commas(point_budget), Str.concat(" IN ", Str.concat(commas(List.len(model.runs)), " FILES")))),
+			value: commas(model.instances.len()),
+			note: Note("OF ${commas(point_budget)} IN ${commas(model.runs.len())} FILES"),
 		},
 		{
 			label: "X AXIS",
 			value: mode_label(model.x_mode),
-			note: if model.following {
-				"FOLLOWING"
+			note: if model.view == Following {
+				Note("FOLLOWING")
 			} else {
-				"HELD"
+				Note("HELD")
 			},
 		},
-		{ label: "FRAME RATE", value: Str.concat(U64.to_str(rounded(model.fps)), " fps"), note: "" },
+		{ label: "FRAME RATE", value: "${rounded(model.fps).to_str()} fps", note: NoNote },
 	]
 
-	pitch = (model.screen.x - margin * 2) / U64.to_f32(List.len(figures))
+	pitch = (model.screen.x - margin * 2) / U64.to_f32(figures.len())
 
 	for (index, figure) in figures.iter().with_index() {
 		x = margin + U64.to_f32(index) * pitch
-		text_left!(frame, model.small, { x: x, y: 130 }, figure.label, 10, 1.5, fade_to(ink_faint, fade))
-		text_left!(frame, model.font, { x: x, y: 144 }, figure.value, 17, Draw.default_spacing, fade_to(ink, fade))
-		text_left!(frame, model.small, { x: x, y: 166 }, figure.note, 9, 1.4, fade_to(Color.with_alpha(ink_faint, 190), fade))
+		text_left!(
+			frame,
+			{
+				font: model.small,
+				position: { x: x, y: 130 },
+				content: figure.label,
+				size: 10,
+				spacing: 1.5,
+				color: fade_to(ink_faint, fade),
+			},
+		)
+		text_left!(
+			frame,
+			{
+				font: model.font,
+				position: { x: x, y: 144 },
+				content: figure.value,
+				size: 17,
+				spacing: Draw.default_spacing,
+				color: fade_to(ink, fade),
+			},
+		)
+		match figure.note {
+			NoNote => {}
+			Note(content) => text_left!(
+				frame,
+				{
+					font: model.small,
+					position: { x: x, y: 166 },
+					content,
+					size: 9,
+					spacing: 1.4,
+					color: fade_to(Color.with_alpha(ink_faint, 190), fade),
+				},
+			)
+		}
 	}
 }
 
@@ -2512,7 +2588,7 @@ mode_label : XMode -> Str
 mode_label = |mode|
 	match mode {
 		Normalised => "normalised"
-		True => "true length"
+		TrueLength => "true length"
 	}
 
 # ---------------------------------------------------------------------------
@@ -2525,26 +2601,28 @@ mode_label = |mode|
 draw_gutter! : Draw.Frame, Model => Try({}, [ScopeLimit])
 draw_gutter! = |frame, model| {
 	area = plot_area(model.screen)
-	window = visible_lanes(model.camera, area, model.lanes)
+	window = visible_lanes(model.camera, { area, lanes: model.lanes })
 	longest = F32.max(U64.to_f32(widest_lane(model, window)), 1)
 
 	frame.with_scissor!(
 		Math.rect(0, area.y, hud_left, area.height),
 		|clipped| {
 			for index in lane_indices(window) {
-				match List.get(model.lanes, index) {
+				match model.lanes.get(index) {
 					Err(_) => {}
 					Ok(lane) =>
 						draw_row!(
 							clipped,
-							model,
 							{
-								lane: lane,
-								index: index,
-								top: screen_y(model, U64.to_f32(index) * lane_height),
-								bottom: screen_y(model, U64.to_f32(index + 1) * lane_height),
-								longest: longest,
-								area: area,
+								model,
+								row: {
+									lane: lane,
+									index: index,
+									top: screen_y(model, U64.to_f32(index) * lane_height),
+									bottom: screen_y(model, U64.to_f32(index + 1) * lane_height),
+									longest: longest,
+									area: area,
+								},
 							},
 						)
 				}
@@ -2563,7 +2641,7 @@ widest_lane : Model, Visible -> U64
 widest_lane = |model, window| {
 	var $most = 1
 	for index in lane_indices(window) {
-		match List.get(model.lanes, index) {
+		match model.lanes.get(index) {
 			Ok(lane) => {
 				$most = U64.max($most, lane.lines)
 			}
@@ -2582,8 +2660,8 @@ Row : {
 	area : Math.Rect,
 }
 
-draw_row! : Draw.Frame, Model, Row => {}
-draw_row! = |frame, model, row| {
+draw_row! : Draw.Frame, { model : Model, row : Row } => {}
+draw_row! = |frame, { model, row }| {
 	working = is_working(model, row.index)
 	kept = has_run(model.runs, row.index)
 	height = row.bottom - row.top
@@ -2626,36 +2704,50 @@ draw_row! = |frame, model, row| {
 
 		text_left!(
 			frame,
-			model.font,
-			{ x: margin + 14, y: label_y },
-			shorten(row.lane.path, 26),
-			12.5,
-			Draw.default_spacing,
-			if working {
-				ink
-			} else {
-				ink_dim
+			{
+				font: model.font,
+				position: { x: margin + 14, y: label_y },
+				content: shorten(row.lane.path, 26),
+				size: 12.5,
+				spacing: Draw.default_spacing,
+				color: if working {
+					ink
+				} else {
+					ink_dim
+				},
 			},
 		)
 
 		right = hud_left - 96
 		if working {
-			text_right!(frame, model.small, { x: right, y: label_y + 2 }, "parsing", 10, 1.2, accent)
+			text_right!(
+				frame,
+				{
+					font: model.small,
+					position: { x: right, y: label_y + 2 },
+					content: "parsing",
+					size: 10,
+					spacing: 1.2,
+					color: accent,
+				},
+			)
 		} else {
 			# Dimmer when the lane's points have been dropped, so the gutter
 			# says which of the rows on screen are showing detail and which are
 			# showing the summary that stands in for it.
 			text_right!(
 				frame,
-				model.font,
-				{ x: right, y: label_y },
-				commas(row.lane.lines),
-				12.5,
-				Draw.default_spacing,
-				if kept {
-					ink_dim
-				} else {
-					ink_faint
+				{
+					font: model.font,
+					position: { x: right, y: label_y },
+					content: commas(row.lane.lines),
+					size: 12.5,
+					spacing: Draw.default_spacing,
+					color: if kept {
+						ink_dim
+					} else {
+						ink_faint
+					},
 				},
 			)
 		}
@@ -2681,7 +2773,7 @@ draw_row! = |frame, model, row| {
 			),
 		})
 
-		draw_violin!(frame, row.lane, row.top, row.bottom)
+		draw_violin!(frame, { lane: row.lane, top: row.top, bottom: row.bottom })
 	}
 }
 
@@ -2691,8 +2783,8 @@ draw_row! = |frame, model, row| {
 ## It is the summary the lane cannot give. Overlapping points say where the mass
 ## is only approximately, and only while the file's points are still being kept;
 ## this says it exactly, in forty pixels, for the whole run.
-draw_violin! : Draw.Frame, Lane, F32, F32 => {}
-draw_violin! = |frame, lane, top, bottom| {
+draw_violin! : Draw.Frame, { lane : Lane, top : F32, bottom : F32 } => {}
+draw_violin! = |frame, { lane, top, bottom }| {
 	height = Math.clamp(bottom - top - 6, { min: 16, max: 40 })
 	middle = (top + bottom) / 2
 	origin = middle - height / 2
@@ -2730,19 +2822,31 @@ draw_footer! = |frame, model| {
 	fade = ease_out(model.entrance)
 	bottom = model.screen.y
 
-	text_left!(frame, model.font, { x: margin, y: bottom - hud_bottom + 12 }, peak_line(model), 12.5, Draw.default_spacing, fade_to(ink_dim, fade))
+	text_left!(
+		frame,
+		{
+			font: model.font,
+			position: { x: margin, y: bottom - hud_bottom + 12 },
+			content: peak_line(model),
+			size: 12.5,
+			spacing: Draw.default_spacing,
+			color: fade_to(ink_dim, fade),
+		},
+	)
 
 	frame.line!({ start: { x: margin, y: bottom - 46 }, end: { x: model.screen.x - margin, y: bottom - 46 }, stroke: Draw.stroke(rule, 1) })
 
 	model.hint.draw!(frame, { position: { x: margin, y: bottom - 34 }, color: fade_to(ink_faint, fade) })
 	text_right!(
 		frame,
-		model.small,
-		{ x: model.screen.x - margin, y: bottom - 34 },
-		Str.concat("ZOOM ", Str.concat(percent(model.camera.zoom()), "%")),
-		11,
-		2,
-		fade_to(ink_faint, fade),
+		{
+			font: model.small,
+			position: { x: model.screen.x - margin, y: bottom - 34 },
+			content: "ZOOM ${percent(model.camera.zoom())}%",
+			size: 11,
+			spacing: 2,
+			color: fade_to(ink_faint, fade),
+		},
 	)
 }
 
@@ -2750,12 +2854,12 @@ draw_footer! = |frame, model| {
 # Text and numbers
 # ---------------------------------------------------------------------------
 
-text_left! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
-text_left! = |frame, font, pos, content, size, spacing, color|
+text_left! : Draw.Frame, { font : Text.Font, position : Math.Vec2, content : Str, size : F32, spacing : F32, color : Color.Rgba } => {}
+text_left! = |frame, { font, position: pos, content, size, spacing, color }|
 	frame.text!({ position: pos, text: content, size: size, spacing: spacing, color: color, font: Loaded(font) })
 
-text_right! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
-text_right! = |frame, font, pos, content, size, spacing, color|
+text_right! : Draw.Frame, { font : Text.Font, position : Math.Vec2, content : Str, size : F32, spacing : F32, color : Color.Rgba } => {}
+text_right! = |frame, { font, position: pos, content, size, spacing, color }|
 	Text.Run.{ content, font, size, spacing }.draw!(frame, { position: pos, color, align: { vertical: Top, horizontal: Right } })
 
 ## The entrance fades the furniture up rather than sliding it, so nothing in the
@@ -2771,7 +2875,7 @@ alpha_of = |value|
 		Ok(scaled) =>
 			match U64.to_u8_try(scaled) {
 				Ok(byte) => byte
-				Err(_) => 255
+				Err(_) => crash "live_plot.alpha_of: clamped opacity does not fit a byte"
 			}
 
 		Err(_) => 0
@@ -2786,29 +2890,35 @@ alpha_of = |value|
 ## result, so this never exceeds `keep`.
 shorten : Str, U64 -> Str
 shorten = |path, keep| {
-	bytes = Str.to_utf8(path)
-	len = List.len(bytes)
-	if len <= keep {
+	length = path.count_utf8_bytes()
+	if length <= keep {
 		path
+	} else if keep <= 3 {
+		"..."
 	} else {
+		bytes = path.to_utf8()
 		room = keep - 3
-		start =
-			match next_separator(bytes, len - room, len) {
-				Ok(at) => at + 1
-				Err(_) => len - room
-			}
-		Str.concat("...", Str.from_utf8_lossy(List.release_excess_capacity(List.sublist(bytes, { start: start, len: len - start }))))
+		suffix = bytes.sublist({ start: length - room, len: room })
+		tail = match next_separator(suffix) {
+			Ok(index) => suffix.drop_first(index + 1)
+			Err(NoSeparator) => suffix
+		}
+		# A byte limit can land inside the first Unicode scalar of the suffix.
+		start = match tail.find_first_index(|byte| byte < 0x80 or byte >= 0xC0) {
+			Ok(index) => index
+			Err(_) => tail.len()
+		}
+		text = Str.from_utf8(tail.drop_first(start).release_excess_capacity())
+			?? crash "live_plot.shorten: suffix contains invalid UTF-8 after its first character boundary"
+		"...${text}"
 	}
 }
 
-next_separator : List(U8), U64, U64 -> Try(U64, [None])
-next_separator = |bytes, at, len|
-	if at >= len {
-		Err(None)
-	} else if List.get(bytes, at) == Ok(47) {
-		Ok(at)
-	} else {
-		next_separator(bytes, at + 1, len)
+next_separator : List(U8) -> Try(U64, [NoSeparator])
+next_separator = |bytes|
+	match bytes.find_first_index(|byte| byte == 47) {
+		Ok(index) => Ok(index)
+		Err(_) => Err(NoSeparator)
 	}
 
 ## Thousands separators. A quarter of a million lines is a figure a reader is
@@ -2818,59 +2928,53 @@ commas = |value|
 	if value < 1000 {
 		U64.to_str(value)
 	} else {
-		commas(value / 1000)
-			|> Str.concat(",")
-			|> Str.concat(pad_three(value % 1000))
+		"${commas(value / 1000)},${pad_three(value % 1000)}"
 	}
 
 pad_three : U64 -> Str
 pad_three = |value|
 	if value < 10 {
-		Str.concat("00", U64.to_str(value))
+		"00${value.to_str()}"
 	} else if value < 100 {
-		Str.concat("0", U64.to_str(value))
+		"0${value.to_str()}"
 	} else {
 		U64.to_str(value)
 	}
+
+bytes_per_kib : U64
+bytes_per_kib = 1024
+
+bytes_per_mib : U64
+bytes_per_mib = bytes_per_kib * bytes_per_kib
 
 ## Bytes at whichever scale reads as a quantity rather than a number.
 size_str : U64 -> Str
 size_str = |bytes|
 	if bytes == 0 {
 		"none"
-	} else if bytes < 1024 {
-		Str.concat(U64.to_str(bytes), " B")
-	} else if bytes < 1024 * 1024 {
-		Str.concat(commas(bytes / 1024), " KiB")
+	} else if bytes < bytes_per_kib {
+		"${bytes.to_str()} B"
+	} else if bytes < bytes_per_mib {
+		"${commas(bytes / bytes_per_kib)} KiB"
 	} else {
-		Str.concat(one_decimal(U64.to_f32(bytes) / 1_048_576), " MiB")
+		"${one_decimal(bytes.to_f32() / bytes_per_mib.to_f32())} MiB"
 	}
 
 one_decimal : F32 -> Str
 one_decimal = |value| {
 	tenths = rounded(value * 10)
-	Str.concat(commas(tenths / 10), Str.concat(".", U64.to_str(tenths % 10)))
+	"${commas(tenths / 10)}.${(tenths % 10).to_str()}"
 }
 
 ## The longest line found anywhere, and as much of it as was kept.
 peak_line : Model -> Str
 peak_line = |model|
-	if model.peak.columns == 0 {
-		"Longest line: still reading."
-	} else {
-		"Longest line: "
-			|> Str.concat(commas(model.peak.columns))
-			|> Str.concat(" columns, in ")
-			|> Str.concat(model.peak.path)
-			|> Str.concat("      ")
-			|> Str.concat(model.peak.text)
-			|> Str.concat(
-				if model.peak.columns > peak_bytes {
-					"..."
-				} else {
-					""
-				},
-			)
+	match model.peak {
+		NoPeak => "Longest line: still reading."
+		Longest(peak) => {
+			suffix = if (peak.columns > peak_bytes) "..." else ""
+			"Longest line: ${commas(peak.columns)} columns, in ${peak.path}      ${peak.text}${suffix}"
+		}
 	}
 
 percent : F32 -> Str
@@ -2899,44 +3003,79 @@ rounded = |value|
 
 # --- Walking ----------------------------------------------------------------
 
-expect extension_of("src/host_native.zig") == "zig"
-expect extension_of("main.roc") == "roc"
-expect extension_of("Makefile") == ""
-expect extension_of("archive.tar.gz") == "gz"
+## A source-file path returns the extension of its filename.
+expect extension_of("src/host_native.zig") == Ok("zig")
+
+## A bare source filename still has an extension.
+expect extension_of("main.roc") == Ok("roc")
+
+## A filename without a dot has no extension.
+expect extension_of("Makefile") == Err(NoExtension)
+
+## Only the last suffix is an extension.
+expect extension_of("archive.tar.gz") == Ok("gz")
 
 ## A leading dot names a file rather than typing it, so a dotfile has no
 ## extension -- otherwise `.gitignore` would be read as a `gitignore` source
 ## file, and every dotfile in the tree with it.
-expect extension_of(".gitignore") == ""
-expect extension_of("etc/.gitignore") == ""
+expect extension_of(".gitignore") == Err(NoExtension)
+
+## A dotfile inside a directory has no extension either.
+expect extension_of("etc/.gitignore") == Err(NoExtension)
 
 ## A dot in a directory name is not the file's extension.
-expect extension_of("www/0.9.0/index") == ""
-expect extension_of("www/0.9.0/index.html") == "html"
+expect extension_of("www/0.9.0/index") == Err(NoExtension)
 
-expect join_path("", "src") == "src"
-expect join_path("src", "host_native.zig") == "src/host_native.zig"
-expect join_path("a/b", "c") == "a/b/c"
+## A filename can have an extension beneath a dotted directory.
+expect extension_of("www/0.9.0/index.html") == Ok("html")
+
+## A root entry needs no directory prefix.
+expect join_path({ dir: Root, name: "src" }) == "src"
+
+## A nested entry keeps its directory prefix.
+expect join_path({ dir: Under("src"), name: "host_native.zig" }) == "src/host_native.zig"
+
+## A deeper prefix keeps both directory segments.
+expect join_path({ dir: Under("a/b"), name: "c" }) == "a/b/c"
 
 ## The language table is the filter as well as the palette, so a file it does
 ## not name is not read at all.
 expect tint_of("main.roc") == Ok(Color.from_hex_rgb(0xe6b168))
+
+## A library archive is filtered out.
 expect tint_of("vendor/raylib/libraylib.a") == Err(Unread)
+
+## A font is filtered out.
 expect tint_of("assets/fonts/LiberationSans-Regular.ttf") == Err(Unread)
 
+## An ordinary directory is descended into.
 expect classify({ name: "src", kind: Dir }) == Descend
+
+## The Git metadata directory is skipped.
 expect classify({ name: ".git", kind: Dir }) == Ignore
+
+## The Zig build directory is skipped.
 expect classify({ name: "zig-out", kind: Dir }) == Ignore
+
+## A recognised source file is read.
 expect classify({ name: "main.roc", kind: File }) == Read
+
+## A binary library is skipped.
 expect classify({ name: "libraylib.a", kind: File }) == Ignore
+
+## A non-file directory entry is skipped.
 expect classify({ name: "link", kind: Other }) == Ignore
 
 ## Every directory the walk descends into becomes exactly one more listing, and
 ## every readable file exactly one more read, so the queue depth is the backlog
 ## and not an approximation of it.
-expect List.count_if(sample_entries, |entry| classify(entry) == Descend) == 1
-expect List.count_if(sample_entries, |entry| classify(entry) == Read) == 2
-expect List.count_if(sample_entries, |entry| classify(entry) == Ignore) == 3
+expect sample_entries.count_if(|entry| classify(entry) == Descend) == 1
+
+## The sample tree yields two readable files.
+expect sample_entries.count_if(|entry| classify(entry) == Read) == 2
+
+## The sample tree yields three ignored entries.
+expect sample_entries.count_if(|entry| classify(entry) == Ignore) == 3
 
 sample_entries : List(Files.Entry)
 sample_entries = [
@@ -2956,35 +3095,60 @@ sample_runs : List(Run)
 sample_runs = [{ lane: 0, count: 4 }, { lane: 1, count: 3 }, { lane: 2, count: 2 }]
 
 sample_points : List(Draw.TextureInstance)
-sample_points = List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |line| plot_dot(line, 10, { baseline: lane_baseline(0), tint: ink, x_scale: line_scale, size: dot_size }))
+sample_points = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(
+	|line| plot_dot(
+		line,
+		{
+			columns: 10,
+			place: { baseline: lane_baseline(0), tint: ink, x_scale: line_scale, size: dot_size },
+		},
+	),
+)
 
 ## Under budget, nothing moves.
-expect trim(sample_points, sample_runs, 9).runs == sample_runs
-expect List.len(trim(sample_points, sample_runs, 9).instances) == 9
+expect trim(sample_points, { runs: sample_runs, budget: 9 }).runs == sample_runs
+
+## All points survive when the batch is within budget.
+expect (trim(sample_points, { runs: sample_runs, budget: 9 }).instances).len() == 9
 
 ## Over budget, whole runs go from the front, and the points that remain are
 ## exactly the ones the surviving runs describe.
 expect {
-	trimmed = trim(sample_points, sample_runs, 5)
-	trimmed.runs == [{ lane: 1, count: 3 }, { lane: 2, count: 2 }]
-		and List.len(trimmed.instances) == 5
-		and trimmed.instances == List.drop_first(sample_points, 4)
+	trimmed = trim(sample_points, { runs: sample_runs, budget: 5 })
+	actual =
+		\\surviving runs: ${Str.inspect(trimmed.runs == [{ lane: 1, count: 3 }, { lane: 2, count: 2 }])}
+		\\surviving count: ${Str.inspect(trimmed.instances.len())}
+		\\retained suffix: ${Str.inspect(trimmed.instances == sample_points.drop_first(4))}
+	expected =
+		\\surviving runs: True
+		\\surviving count: 5
+		\\retained suffix: True
+	actual == expected
 }
 
 ## It drops as many as it takes, not one.
-expect trim(sample_points, sample_runs, 2).runs == [{ lane: 2, count: 2 }]
+expect trim(sample_points, { runs: sample_runs, budget: 2 }).runs == [{ lane: 2, count: 2 }]
 
 ## The last run is the file being parsed, and is never dropped however small the
 ## budget is -- the scan is still appending to it.
-expect trim(sample_points, sample_runs, 0).runs == [{ lane: 2, count: 2 }]
-expect List.len(trim(sample_points, sample_runs, 0).instances) == 2
+expect trim(sample_points, { runs: sample_runs, budget: 0 }).runs == [{ lane: 2, count: 2 }]
 
+## Both points of the final run survive a zero budget.
+expect (trim(sample_points, { runs: sample_runs, budget: 0 }).instances).len() == 2
+
+## An existing run keeps its lane.
 expect has_run(sample_runs, 1)
+
+## An absent run leaves its lane evicted.
 expect !(has_run(sample_runs, 7))
+
+## An empty batch keeps no lanes.
 expect !(has_run([], 0))
 
 ## A cycle's points go on the end of the run being parsed, and nowhere else.
 expect grow_run(sample_runs, 5) == [{ lane: 0, count: 4 }, { lane: 1, count: 3 }, { lane: 2, count: 7 }]
+
+## An empty run list has nothing to grow.
 expect grow_run([], 5) == []
 
 ## Ten samples a second, so a sample is a tenth of the rate.
@@ -3015,22 +3179,37 @@ generous = { max_lines: 64, max_bytes: 4096 }
 ## A closed line becomes one point, and the point's x is the line's index.
 expect {
 	result = scan_chunk(scan_of(sample_bytes), generous)
-	result.lines == 2 and List.len(result.dots) == 2
+	actual =
+		\\closed lines: ${Str.inspect(result.lines)}
+		\\emitted points: ${Str.inspect(result.dots.len())}
+	expected =
+		\\closed lines: 2
+		\\emitted points: 2
+	actual == expected
 }
 
+## A point sits at exactly the x coordinate of its line index.
 expect {
 	dots = scan_chunk(scan_of(sample_bytes), generous).dots
-	List.map(dots, |dot| dot.dest.x) == [0, line_scale]
+	dots.map(|dot| dot.dest.x) == [0, line_scale]
 }
 
 ## A shorter line plots higher up its lane than a longer one, and both sit
 ## above the lane's baseline.
 expect {
 	dots = scan_chunk(scan_of(sample_bytes), generous).dots
-	match { first: List.get(dots, 0), second: List.get(dots, 1) } {
-		{ first: Ok(first), second: Ok(second) } =>
-			first.dest.y > second.dest.y and second.dest.y > 0 and first.dest.y < lane_baseline(0)
-
+	match dots {
+		[first, second] => {
+			actual =
+				\\shorter line above: ${Str.inspect(first.dest.y > second.dest.y)}
+				\\inside top: ${Str.inspect(second.dest.y > 0)}
+				\\inside baseline: ${Str.inspect(first.dest.y < lane_baseline(0))}
+			expected =
+				\\shorter line above: True
+				\\inside top: True
+				\\inside baseline: True
+			actual == expected
+		}
 		_ => Bool.False
 	}
 }
@@ -3039,14 +3218,30 @@ expect {
 ## partial line is left in `col` for the caller to finish.
 expect {
 	result = scan_chunk(scan_of(sample_bytes), generous)
-	result.consumed == List.len(sample_bytes) and result.col == 1 and !(result.full)
+	actual =
+		\\bytes consumed: ${Str.inspect(result.consumed == sample_bytes.len())}
+		\\partial line columns: ${Str.inspect(result.col)}
+		\\stop reason: ${Str.inspect(result.stop)}
+	expected =
+		\\bytes consumed: True
+		\\partial line columns: 1
+		\\stop reason: EndOfWindow
+	actual == expected
 }
 
 ## The line budget stops the scan at the line it names, and `consumed` stops
 ## with it rather than running to the end of the window.
 expect {
 	result = scan_chunk(scan_of(sample_bytes), { max_lines: 1, max_bytes: 4096 })
-	result.lines == 1 and result.consumed == 3 and result.full
+	actual =
+		\\lines closed: ${Str.inspect(result.lines)}
+		\\bytes consumed: ${Str.inspect(result.consumed)}
+		\\stop reason: ${Str.inspect(result.stop)}
+	expected =
+		\\lines closed: 1
+		\\bytes consumed: 3
+		\\stop reason: LineBudgetReached
+	actual == expected
 }
 
 ## Resuming from that stop finds the second line, and it still lands at the x
@@ -3055,7 +3250,13 @@ expect {
 expect {
 	first = scan_chunk(scan_of(sample_bytes), { max_lines: 1, max_bytes: 4096 })
 	second = scan_chunk(resume(scan_of(sample_bytes), first), { max_lines: 1, max_bytes: 4096 })
-	second.lines == 1 and List.map(second.dots, |dot| dot.dest.x) == [line_scale]
+	actual =
+		\\next finished line: ${Str.inspect(second.lines)}
+		\\point position: ${Str.inspect(second.dots.map(|dot| dot.dest.x) == [line_scale])}
+	expected =
+		\\next finished line: 1
+		\\point position: True
+	actual == expected
 }
 
 ## A byte budget that cuts a line in half carries the columns already seen into
@@ -3063,12 +3264,22 @@ expect {
 expect {
 	first = scan_chunk(scan_of(sample_bytes), { max_lines: 64, max_bytes: 1 })
 	second = scan_chunk(resume(scan_of(sample_bytes), first), generous)
-	first.lines == 0 and first.col == 1 and second.lines == 2
+	actual =
+		\\lines after first byte: ${Str.inspect(first.lines)}
+		\\columns after first byte: ${Str.inspect(first.col)}
+		\\total finished lines: ${Str.inspect(second.lines)}
+	expected =
+		\\lines after first byte: 0
+		\\columns after first byte: 1
+		\\total finished lines: 2
+	actual == expected
 }
 
 ## Scanning a file one byte at a time produces exactly the points that scanning
 ## it in one go does. This is the property the whole design rests on.
 expect columns_of(sample_bytes, { max_lines: 64, max_bytes: 1 }) == columns_of(sample_bytes, generous)
+
+## Resuming after each newline yields the same two complete lines.
 expect columns_of(sample_bytes, { max_lines: 1, max_bytes: 4096 }) == [2, 3]
 
 ## The columns a scan reports and the columns its points encode are the same
@@ -3077,16 +3288,16 @@ expect columns_of(sample_bytes, { max_lines: 1, max_bytes: 4096 }) == [2, 3]
 expect scan_chunk(scan_of(sample_bytes), generous).cols == columns_of(sample_bytes, generous)
 
 columns_of : List(U8), Budget -> List(U64)
-columns_of = |bytes, budget| gather(scan_of(bytes), budget, [])
+columns_of = |bytes, budget| gather(scan_of(bytes), { budget, seen: [] })
 
-gather : Scan, Budget, List(U64) -> List(U64)
-gather = |scan, budget, seen| {
+gather : Scan, { budget : Budget, seen : List(U64) } -> List(U64)
+gather = |scan, { budget, seen }| {
 	result = scan_chunk(scan, budget)
-	found = List.concat(seen, List.map(result.dots, |dot| columns_from_y(dot.dest.y, scan.lane)))
+	found = seen.concat(result.dots.map(|dot| columns_from_y(dot.dest.y, scan.lane)))
 	if result.consumed == 0 {
 		found
 	} else {
-		gather(resume(scan, result), budget, found)
+		gather(resume(scan, result), { budget, seen: found })
 	}
 }
 
@@ -3104,7 +3315,15 @@ columns_from_y = |y, lane| {
 ## An empty file is finished by the scan that starts it, and produces nothing.
 expect {
 	result = scan_chunk(scan_of([]), generous)
-	result.consumed == 0 and result.lines == 0 and List.is_empty(result.dots)
+	actual =
+		\\bytes consumed: ${Str.inspect(result.consumed)}
+		\\lines closed: ${Str.inspect(result.lines)}
+		\\no points: ${Str.inspect(result.dots.is_empty())}
+	expected =
+		\\bytes consumed: 0
+		\\lines closed: 0
+		\\no points: True
+	actual == expected
 }
 
 ## The longest line in the chunk is reported by offset, so the caller can decide
@@ -3114,9 +3333,12 @@ expect scan_chunk(scan_of(sample_bytes), generous).best == { start: 3, columns: 
 ## Retaining that line copies it out rather than keeping a view of the file, and
 ## a shorter line does not displace it.
 expect {
-	kept = retain_peak({ path: "", columns: 0, text: "" }, scan_of(sample_bytes), { start: 3, columns: 3 }, "a.txt")
-	held = retain_peak(kept, scan_of(sample_bytes), { start: 0, columns: 2 }, "b.txt")
-	kept.text == "cde" and kept.path == "a.txt" and held.columns == 3 and held.path == "a.txt"
+	kept = retain_peak(NoPeak, { scan: scan_of(sample_bytes), best: { start: 3, columns: 3 }, path: "a.txt" })
+	held = retain_peak(kept, { scan: scan_of(sample_bytes), best: { start: 0, columns: 2 }, path: "b.txt" })
+	{ first: kept, after_shorter: held } == {
+		first: Longest({ path: "a.txt", columns: 3, text: "cde" }),
+		after_shorter: Longest({ path: "a.txt", columns: 3, text: "cde" }),
+	}
 }
 
 # --- Layout of the batch ----------------------------------------------------
@@ -3125,13 +3347,23 @@ expect {
 ## line can have. This is what lets the batch be rescaled without recording
 ## anything per point.
 expect lane_of(lane_baseline(0)) == 0
+
+## A later lane is recovered from its own baseline.
 expect lane_of(lane_baseline(9)) == 9
+
+## The top of a lane still belongs to that lane.
 expect lane_of(lane_baseline(9) - lane_span) == 9
+
+## Lane coordinates also work well into a long strip.
 expect lane_of(lane_baseline(431)) == 431
 
 ## A lane never reaches into its neighbour, which is the assumption above.
 expect lane_span < lane_height
+
+## The maximum column count reaches the top of its band.
 expect column_offset(max_columns) == lane_span
+
+## Zero columns lie on the baseline.
 expect column_offset(0) == 0
 
 ## The crowded end of the scale really does get the room: half the columns take
@@ -3141,6 +3373,8 @@ expect column_offset(max_columns / 2) > lane_span * 0.6
 ## Normalising puts the last line of a file on the right edge of the plot,
 ## whatever the file's length.
 expect F32.abs(U64.to_f32(299) * normalised_scale(300) - world_width) < 0.001
+
+## A long file also ends at the right edge.
 expect F32.abs(U64.to_f32(11_111) * normalised_scale(11_112) - world_width) < 0.001
 
 ## A file drawn under an estimate of its length and then corrected when the true
@@ -3154,23 +3388,25 @@ expect {
 	place = { baseline: lane_baseline(0), tint: ink, x_scale: drawn, size: dot_size }
 	lane = { ..empty_lane, progress: Ready, lines: lines, bytes: bytes, x_scale: drawn }
 
-	# The estimate really is wrong, or this proves nothing.
-	estimated_lines(bytes) != lines
-		and match List.first(rescale([plot_dot(lines - 1, 10, place)], factors_for(Normalised, [lane]), dot_size)) {
-			Ok(dot) => F32.abs(dot.dest.x - world_width) < 0.01
-			Err(_) => Bool.False
-		}
+	dot = rescale([plot_dot(lines - 1, { columns: 10, place })], { factors: factors_for(Normalised, [lane]), size: dot_size }).first()?
+	actual =
+		\\estimate differs: ${Str.inspect(estimated_lines(bytes) != lines)}
+		\\corrected right edge: ${Str.inspect(F32.abs(dot.dest.x - world_width) < 0.01)}
+	expected =
+		\\estimate differs: True
+		\\corrected right edge: True
+	actual == expected
 }
 
 ## A lane already laid out for the mode it is in does not move.
-expect factors_for(True, [{ ..empty_lane, progress: Ready, lines: 300, x_scale: line_scale }]) == [1]
+expect factors_for(TrueLength, [{ ..empty_lane, progress: Ready, lines: 300, x_scale: line_scale }]) == [1]
 
 ## Switching to true length puts a file back on the shared scale, so the same
 ## line index is at the same x in every lane.
 expect {
 	lane = { ..empty_lane, progress: Ready, lines: 300, bytes: 12_000, x_scale: normalised_scale(300) }
 	place = { baseline: lane_baseline(0), tint: ink, x_scale: lane.x_scale, size: dot_size }
-	match List.first(rescale([plot_dot(120, 10, place)], factors_for(True, [lane]), dot_size)) {
+	match rescale([plot_dot(120, { columns: 10, place })], { factors: factors_for(TrueLength, [lane]), size: dot_size }).first() {
 		Ok(dot) => F32.abs(dot.dest.x - 120 * line_scale) < 0.01
 		Err(_) => Bool.False
 	}
@@ -3180,10 +3416,14 @@ expect {
 ## is still centred on its own coordinates.
 expect {
 	place = { baseline: lane_baseline(0), tint: ink, x_scale: line_scale, size: dot_size }
-	match List.first(rescale([plot_dot(10, 10, place)], [1], 2.0)) {
-		Ok(dot) => dot.dest.width == 2.0 and dot.origin == { x: 1.0, y: 1.0 }
-		Err(_) => Bool.False
-	}
+	dot = rescale([plot_dot(10, { columns: 10, place })], { factors: [1], size: 2.0 }).first()?
+	actual =
+		\\requested width: ${Str.inspect(dot.dest.width == 2.0)}
+		\\centered origin: ${Str.inspect(dot.origin == { x: 1.0, y: 1.0 })}
+	expected =
+		\\requested width: True
+		\\centered origin: True
+	actual == expected
 }
 
 empty_lane : Lane
@@ -3192,40 +3432,62 @@ empty_lane = { path: "", tint: ink, lines: 0, bytes: 0, progress: Working, x_sca
 ## Points shrink in world units as the view grows, so once the first step has
 ## been taken their size on screen stays inside a factor of `step_ratio`
 ## however far it is zoomed.
-expect held_on_screen(step_base)
-expect held_on_screen(3)
-expect held_on_screen(6)
-expect held_on_screen(max_zoom)
+expect is_point_size_held(step_base)
+
+## The point size remains in range at three times zoom.
+expect is_point_size_held(3)
+
+## The point size remains in range at six times zoom.
+expect is_point_size_held(6)
+
+## The point size remains in range at maximum zoom.
+expect is_point_size_held(max_zoom)
 
 ## Below the first step there is nothing to hold: points get smaller with the
 ## view, and the batch is never rewritten at all.
 expect dot_size_for(dot_step_of(0.5)) == dot_size
+
+## Zooms below the first resize threshold share a step.
 expect dot_step_of(1) == dot_step_of(1.1)
+
+## Maximum zoom requires more resize steps.
 expect dot_step_of(1) < dot_step_of(max_zoom)
 
-held_on_screen : F32 -> Bool
-held_on_screen = |zoom| {
+is_point_size_held : F32 -> Bool
+is_point_size_held = |zoom| {
 	size = dot_size_for(dot_step_of(zoom)) * zoom
 	size >= dot_size * step_base / step_ratio - 0.001 and size <= dot_size * step_base + 0.001
 }
 
 # --- Distributions ----------------------------------------------------------
 
+## An empty line lies in the first histogram bucket.
 expect bucket_of(0) == 0
+
+## The last in-range columns reach the last bucket.
 expect bucket_of(119) == hist_buckets - 1
+
+## Wider lines stay in the last bucket.
 expect bucket_of(4000) == hist_buckets - 1
 
 ## Counting is per lane and cumulative across the cycles that scanned it.
 expect {
-	once = add_columns([empty_lane, empty_lane], 0, [0, 3, 119])
-	twice = add_columns(once, 0, [119])
-	match { first: List.get(twice, 0), second: List.get(twice, 1) } {
-		{ first: Ok(counted), second: Ok(untouched) } =>
-			List.get(counted.hist, 0) == Ok(2)
-				and List.get(counted.hist, hist_buckets - 1) == Ok(2)
-				and hist_peak(counted.hist) == 2
-				and untouched.hist == List.repeat(0, hist_buckets)
-
+	once = add_columns([empty_lane, empty_lane], { index: 0, cols: [0, 3, 119] })
+	twice = add_columns(once, { index: 0, cols: [119] })
+	match twice {
+		[counted, untouched] => {
+			actual =
+				\\first bucket: ${Str.inspect(counted.hist.get(0) == Ok(2))}
+				\\last bucket: ${Str.inspect(counted.hist.get(hist_buckets - 1) == Ok(2))}
+				\\histogram peak: ${Str.inspect(hist_peak(counted.hist))}
+				\\untouched lane: ${Str.inspect(untouched.hist == List.repeat(0, hist_buckets))}
+			expected =
+				\\first bucket: True
+				\\last bucket: True
+				\\histogram peak: 2
+				\\untouched lane: True
+			actual == expected
+		}
 		_ => Bool.False
 	}
 }
@@ -3237,52 +3499,72 @@ expect hist_peak(List.repeat(0, hist_buckets)) == 1
 
 ## The strip is as tall as the tree is long, and grows by a lane per file.
 expect world_height([]) == lane_height
+
+## Five hundred files occupy five hundred lanes.
 expect world_height(List.repeat(empty_lane, 500)) == 500 * lane_height
 
 ## Scrolling is clamped to the strip, so neither end can be scrolled past.
 expect {
-	area = plot_area({ x: 1240, y: 860 })
+	area = plot_area(initial_screen)
 	lanes = List.repeat(empty_lane, 500)
 	half = visible_height(area, 1) / 2
 	ceiling = world_height(lanes) + visible_height(area, 1) * tail_room - half
-	clamp_scroll(0 - 99_999, lanes, area, 1) == half and clamp_scroll(99_999, lanes, area, 1) == ceiling
+	actual =
+		\\top limit: ${Str.inspect(clamp_scroll(0 - 99_999, { lanes, area, zoom: 1 }) == half)}
+		\\bottom limit: ${Str.inspect(clamp_scroll(99_999, { lanes, area, zoom: 1 }) == ceiling)}
+	expected =
+		\\top limit: True
+		\\bottom limit: True
+	actual == expected
 }
 
 ## A tree shorter than the window pins the view rather than letting it drift.
 expect {
-	area = plot_area({ x: 1240, y: 860 })
+	area = plot_area(initial_screen)
 	half = visible_height(area, 1) / 2
-	clamp_scroll(0, [empty_lane], area, 1) == half and clamp_scroll(500, [empty_lane], area, 1) == half
+	actual =
+		\\top request pins: ${Str.inspect(clamp_scroll(0, { lanes: [empty_lane], area, zoom: 1 }) == half)}
+		\\bottom request pins: ${Str.inspect(clamp_scroll(500, { lanes: [empty_lane], area, zoom: 1 }) == half)}
+	expected =
+		\\top request pins: True
+		\\bottom request pins: True
+	actual == expected
 }
 
 ## Following puts the newest lane inside the window with room under it.
 expect {
-	area = plot_area({ x: 1240, y: 860 })
+	area = plot_area(initial_screen)
 	lanes = List.repeat(empty_lane, 500)
-	zoom = fit_zoom({ x: 1240, y: 860 })
-	scroll = follow_scroll(lanes, area, zoom)
+	zoom = fit_zoom(initial_screen)
+	scroll = follow_scroll(lanes, { area, zoom })
 	top = scroll - visible_height(area, zoom) / 2
 	bottom = scroll + visible_height(area, zoom) / 2
-	world_height(lanes) > top and world_height(lanes) < bottom
+	actual =
+		\\newest lane below top: ${Str.inspect(world_height(lanes) > top)}
+		\\room below newest lane: ${Str.inspect(world_height(lanes) < bottom)}
+	expected =
+		\\newest lane below top: True
+		\\room below newest lane: True
+	actual == expected
 }
 
 ## The fitted zoom is the one that makes the plot exactly as wide as its area.
 expect {
-	screen = { x: 1240, y: 860 }
+	screen = initial_screen
 	F32.abs(fit_zoom(screen) * world_width - plot_area(screen).width) < 0.001
 }
 
 ## Only the lanes on screen are ever walked, which is what keeps the furniture's
 ## cost independent of how large the tree is.
 expect {
-	screen = { x: 1240, y: 860 }
+	screen = initial_screen
 	area = plot_area(screen)
 	zoom = fit_zoom(screen)
 	lanes = List.repeat(empty_lane, 500)
-	window = visible_lanes(camera_at(area, zoom, follow_scroll(lanes, area, zoom))?, area, lanes)
+	window = visible_lanes(camera_at(area, { zoom, scroll: follow_scroll(lanes, { area, zoom }) })?, { area, lanes })
 	actual =
-		\\fewer than forty lanes: ${Str.inspect(List.len(lane_indices(window).iter().collect()) < 40)}
-		\\ends at the latest lane: ${Str.inspect(window.last == List.len(lanes) - 1)}
+		\\fewer than forty lanes: ${Str.inspect(window.last - window.first + 1 < 40)}
+		\\ends at the latest lane: ${Str.inspect(window.last == lanes.len() - 1)}
 	expected =
 		\\fewer than forty lanes: True
 		\\ends at the latest lane: True
@@ -3292,12 +3574,12 @@ expect {
 ## A window never names a lane that does not exist, however far the view has
 ## been scrolled or zoomed out.
 expect {
-	screen = { x: 1240, y: 860 }
+	screen = initial_screen
 	area = plot_area(screen)
 	lanes = List.repeat(empty_lane, 3)
-	window = visible_lanes(camera_at(area, min_zoom, 0)?, area, lanes)
+	window = visible_lanes(camera_at(area, { zoom: min_zoom, scroll: 0 })?, { area, lanes })
 	actual =
-		\\last lane in range: ${Str.inspect(window.last < List.len(lanes))}
+		\\last lane in range: ${Str.inspect(window.last < lanes.len())}
 		\\ordered bounds: ${Str.inspect(window.first <= window.last)}
 	expected =
 		\\last lane in range: True
@@ -3305,18 +3587,23 @@ expect {
 	actual == expected
 }
 
+## A range of visible lanes includes both ends.
 expect lane_indices({ first: 2, last: 5 }).iter().collect() == [2, 3, 4, 5]
+
+## A one-lane window yields that lane.
 expect lane_indices({ first: 4, last: 4 }).iter().collect() == [4]
+
+## Reversed bounds yield an empty range.
 expect lane_indices({ first: 5, last: 4 }).iter().collect() == []
 
 ## Zooming keeps the world point under the pointer under the pointer. That is
 ## the only thing zoom-at-cursor has to get right.
 expect {
-	area = plot_area({ x: 1240, y: 860 })
-	camera = camera_at(area, fit_zoom({ x: 1240, y: 860 }), 400)?
+	area = plot_area(initial_screen)
+	camera = camera_at(area, { zoom: fit_zoom(initial_screen), scroll: 400 })?
 	pointer = { x: 700, y: 500 }
 	before = camera.screen_to_world(pointer)
-	after = (zoom_at(camera, pointer, 3)?).screen_to_world(pointer)
+	after = (zoom_at(camera, { pointer, wheel: 3 })?).screen_to_world(pointer)
 	actual =
 		\\x stays under pointer: ${Str.inspect(F32.abs(after.x - before.x) < 0.01)}
 		\\y stays under pointer: ${Str.inspect(F32.abs(after.y - before.y) < 0.01)}
@@ -3327,19 +3614,19 @@ expect {
 }
 
 ## Zoom stays inside its limits however hard the wheel is spun.
-expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 400)?).zoom() <= max_zoom
+expect (zoom_at(test_camera(initial_screen)?, { pointer: { x: 700, y: 500 }, wheel: 400 })?).zoom() <= max_zoom
 
 ## Fast reverse scrolling respects the minimum zoom.
-expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 0 - 400)?).zoom() >= min_zoom
+expect (zoom_at(test_camera(initial_screen)?, { pointer: { x: 700, y: 500 }, wheel: 0 - 400 })?).zoom() >= min_zoom
 
 ## An idle wheel preserves the zoom.
-expect (zoom_at(test_camera(test_screen)?, { x: 700, y: 500 }, 0)?).zoom() == (test_camera(test_screen)?).zoom()
+expect (zoom_at(test_camera(initial_screen)?, { pointer: { x: 700, y: 500 }, wheel: 0 })?).zoom() == (test_camera(initial_screen)?).zoom()
 
 ## A wheel notch moves the page by the same number of pixels at any zoom, which
 ## is what makes it a scroll rather than a move through the world.
 expect {
-	close = (test_camera(test_screen)?).with_zoom(4)?
-	far = (test_camera(test_screen)?).with_zoom(0.5)?
+	close = (test_camera(initial_screen)?).with_zoom(4)?
+	far = (test_camera(initial_screen)?).with_zoom(0.5)?
 	near_delta = (close.target().y - (scroll_by(close, 1)?).target().y) * 4
 	far_delta = (far.target().y - (scroll_by(far, 1)?).target().y) * 0.5
 	actual =
@@ -3352,54 +3639,81 @@ expect {
 }
 
 ## An idle wheel preserves the camera target.
-expect (scroll_by(test_camera(test_screen)?, 0)?).target() == (test_camera(test_screen)?).target()
+expect (scroll_by(test_camera(initial_screen)?, 0)?).target() == (test_camera(initial_screen)?).target()
 
 ## Scrolling never moves the view sideways.
-expect (scroll_by(test_camera(test_screen)?, 3)?).target().x == (test_camera(test_screen)?).target().x
+expect (scroll_by(test_camera(initial_screen)?, 3)?).target().x == (test_camera(initial_screen)?).target().x
 
 ## Dragging right moves the world right, which means the target moves left, by
 ## the screen distance divided by the zoom.
 expect {
-	camera = (test_camera(test_screen)?).with_zoom(2)?
+	camera = (test_camera(initial_screen)?).with_zoom(2)?
 	moved = pan(camera, { x: 20, y: 0 })?
 	F32.abs(moved.target().x - (camera.target().x - 10)) < 0.001
 }
-
-test_screen : Math.Vec2
-test_screen = { x: 1240, y: 860 }
 
 test_camera : Math.Vec2 -> Try(Camera.Camera2D, [NonFiniteCamera, ZeroZoom])
 test_camera = |screen| {
 	area = plot_area(screen)
 	zoom = fit_zoom(screen)
-	camera_at(area, zoom, 400)
+	camera_at(area, { zoom, scroll: 400 })
 }
 
 ## The entrance starts where it is and finishes where it is going, and never
 ## overshoots either.
 expect ease_out(0) == 0
+
+## The entrance reaches full opacity at one.
 expect ease_out(1) == 1
+
+## The entrance advances more quickly early in the animation.
 expect ease_out(0.5) > 0.5
+
+## The entrance stays complete after one.
 expect ease_out(2) == 1
 
+## Switching scales twice restores the original mode.
 expect other_mode(other_mode(Normalised)) == Normalised
+
+## True-length mode has a readable description.
 expect mode_label(other_mode(Normalised)) == "true length"
 
 # --- Figures ----------------------------------------------------------------
 
+## Zero needs no grouping.
 expect commas(0) == "0"
+
+## Three digits need no grouping.
 expect commas(999) == "999"
+
+## Four digits introduce a separator.
 expect commas(1_000) == "1,000"
+
+## Six digits group into two sets of three.
 expect commas(274_822) == "274,822"
+
+## Missing interior digits are padded with zeroes.
 expect commas(1_000_005) == "1,000,005"
 
+## A size with no bytes is shown as none.
 expect size_str(0) == "none"
+
+## A sub-kilobyte size is rendered in bytes.
 expect size_str(512) == "512 B"
+
+## Exactly one kibibyte switches unit.
 expect size_str(1024) == "1 KiB"
+
+## A larger sub-mebibyte size stays in kibibytes.
 expect size_str(903_168) == "882 KiB"
+
+## A multi-mebibyte size has one decimal place.
 expect size_str(26_214_400) == "25.0 MiB"
 
+## The decimal formatter prints a fractional zero.
 expect one_decimal(0) == "0.0"
+
+## The decimal formatter rounds half up.
 expect one_decimal(1.25) == "1.3"
 
 ## A path is shortened from the front, because the end of it is the part that
@@ -3409,6 +3723,8 @@ expect shorten("src/host_native.zig", 40) == "src/host_native.zig"
 ## The cut lands on a directory boundary when there is one within reach, so the
 ## result still reads as a path.
 expect shorten("examples/cave_climb/assets/cave_climb.tsx", 26) == "...assets/cave_climb.tsx"
+
+## A short suffix retains the last directory and filename.
 expect shorten("a/very/long/path/to/somewhere.roc", 20) == "...to/somewhere.roc"
 
 ## With no boundary inside the room available it falls back to a plain cut
@@ -3418,5 +3734,78 @@ expect shorten("www/0.9.0/Draw/index.html", 12) == "...ndex.html"
 ## Moving the cut forward only ever shortens, so the bound really is a bound.
 expect List.all(
 	[3, 8, 12, 20, 26, 40],
-	|keep| List.len(Str.to_utf8(shorten("examples/cave_climb/assets/cave_climb.tsx", keep))) <= U64.max(keep, 3),
+	|keep| shorten("examples/cave_climb/assets/cave_climb.tsx", keep).count_utf8_bytes() <= U64.max(keep, 3),
 )
+
+## Only a matching argument selects recording mode.
+expect mode_from_args(["plot", "--record-demo-other"]) == Interactive
+
+## The recording flag can appear after the executable name.
+expect mode_from_args(["plot", record_demo_flag]) == RecordingDemo
+
+## A live plot requests its root in the first cycle.
+expect cycle_work(Interactive, 0) == ListRoot
+
+## A live plot requests no new root on later cycles.
+expect cycle_work(Interactive, 1) == NoWorkDue
+
+## The demo emits the expected source bytes into the normal file-message path.
+expect demo_message(0) == Ok(FileRead("platform/App.roc", New, Ok(demo_bytes(0))))
+
+## A cycle between demo files has no message due.
+expect demo_message(1) == Err(NotDue)
+
+## A finite demo has no more files once the last path has been delivered.
+expect demo_message(demo_paths.len() * demo_interval) == Err(DemoExhausted)
+
+## A live backlog starts work while the parser has room.
+expect {
+	queue = WorkQueue.new().enqueue(ListDir(Root))
+	schedule_work(queue, { mode: Interactive, arrivals: arrival_limit - 1 })
+		== { queue: WorkQueue.{ pending: [], in_flight: 1 }, starting: [ListDir(Root)] }
+}
+
+## Full parser intake leaves all waiting work queued.
+expect {
+	queue = WorkQueue.new().enqueue(ListDir(Root))
+	schedule_work(queue, { mode: Interactive, arrivals: arrival_limit }) == { queue, starting: [] }
+}
+
+## Recording mode leaves disk work untouched.
+expect {
+	queue = WorkQueue.new().enqueue(ListDir(Root))
+	schedule_work(queue, { mode: RecordingDemo, arrivals: 0 }) == { queue, starting: [] }
+}
+
+## Refitting takes precedence over deliberate movement.
+expect next_view(Panned, { refit: Bool.True, moved: Bool.True }) == Following
+
+## Hand movement leaves the live edge.
+expect next_view(Following, { refit: Bool.False, moved: Bool.True }) == Panned
+
+## An idle cycle preserves a panned view.
+expect next_view(Panned, { refit: Bool.False, moved: Bool.False }) == Panned
+
+## The oldest finished lane outside retention is chosen after the live and retained lanes.
+expect find_evicted(
+	[empty_lane, { ..empty_lane, progress: Ready }, { ..empty_lane, progress: Ready }],
+	{ first: 4, runs: [{ lane: 5, count: 1 }] },
+) == Ok(6)
+
+## A visible unfinished lane does not count as evicted.
+expect find_evicted([empty_lane], { first: 0, runs: [] }) == Err(NoLaneEvicted)
+
+## Path shortening finds the first separator in the suffix.
+expect next_separator("foo/bar/foo".to_utf8()) == Ok(3)
+
+## A plain filename supplies no directory boundary when shortened.
+expect next_separator("plain.roc".to_utf8()) == Err(NoSeparator)
+
+## A final dot supplies no extension.
+expect extension_of("main.") == Err(NoExtension)
+
+## The ellipsis itself fits the minimum display width.
+expect shorten("directory/big.txt", 0) == "..."
+
+## A byte cut inside a Unicode character advances to the next complete character.
+expect shorten("nested/😀ab", 6) == "...ab"

@@ -312,6 +312,11 @@ value type and pure helpers live in the platform's `Texture` module.
 Keep transport details inside the platform. Flattened ABI records, scalar
 handles, and hosted helpers should not leak into normal application code.
 
+Hosted effects return closed error unions with a fixed ABI layout. When a
+wrapper returns a wider error union, match the hosted result and reconstruct
+each error tag in the wrapper's result type. Propagate a hosted error
+directly with `?` when the wrapper returns the exact hosted error type.
+
 === Keep drawing frame-scoped
 
 The native host opens and closes the outer raylib drawing scope. Roc receives an

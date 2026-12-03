@@ -122,7 +122,7 @@ def run_roc_worker(
                     roc, url, os.environ.get("ROC_BUILD_OPT", "dev"),
                     *(example.parent.name for example in examples),
                 ]
-                result = subprocess.run(command, check=False)
+                result = local_bundles.run_staged_worker(command)
                 return result.returncode if result.returncode >= 0 else 128 - result.returncode
             finally:
                 httpd.shutdown()

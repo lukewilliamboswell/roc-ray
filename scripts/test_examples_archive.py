@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_bundle_artifact import check_bundle_url, serve_dir  # noqa: E402
 from roc_options import compiler_args
-from local_bundles import terminating_signals
+from local_bundles import run_staged_worker, terminating_signals
 
 IS_WINDOWS = platform.system() == "Windows"
 COMPILE_TIMEOUT = 300
@@ -46,7 +46,7 @@ def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
         with terminating_signals(), tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
             work = Path(temporary)
             root = extract(archive, work / "suite")
-            admission = subprocess.run([*worker, "admit", str(root), bundle.name], check=False)
+            admission = run_staged_worker([*worker, "admit", str(root), bundle.name])
             if admission.returncode != 0:
                 return admission.returncode
             served = work / "served"
@@ -56,10 +56,9 @@ def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
             try:
                 local_url = f"http://127.0.0.1:{local_port}/{bundle.name}"
                 check_bundle_url(local_url)
-                result = subprocess.run(
+                result = run_staged_worker(
                     [*worker, "staged", str(root), bundle.name, local_url,
                      str(work / "bin"), str(work / "roc-cache"), roc],
-                    check=False,
                 )
                 return result.returncode if result.returncode >= 0 else 128 - result.returncode
             finally:

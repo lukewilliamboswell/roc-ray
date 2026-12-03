@@ -120,7 +120,7 @@ blueprint run materialize-dependency-archive -- dependencies.lock.json \
 
 Screenshots go through raylib's own PNG writer, but GIF and video need encoders
 the vendored raylib does not have. Both are vendored as _source_ and compiled for
-every target by the linker-input producer (`zig build link-inputs`, recipes in
+every target by the linker-input producer (`blueprint run build-link-inputs`, recipes in
 `link_inputs.zig`), so there is no configure step and no per-OS build runner in
 the loop:
 

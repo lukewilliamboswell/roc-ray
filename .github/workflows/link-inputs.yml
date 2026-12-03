@@ -40,7 +40,7 @@ on:
       - platform/targets/x64v1glibc/crtn.o
       - platform/targets/x64v1glibc/libc_stub.s
       - platform/targets/x64v1glibc/libm_stub.s
-      - scripts/build_raylib_wayland.py
+      - scripts/build_raylib_wayland.roc
       - scripts/check_wayland_bundle.py
       - scripts/check_wayland_bundle.roc
       - scripts/src/WaylandBundle.roc
@@ -122,12 +122,13 @@ jobs:
         run: |
           python3 -m unittest scripts/test_link_inputs.py
           blueprint run test-link-input-composer
+          blueprint run test-wayland-raylib-builder
       - name: Build and compose the candidate twice from clean state
         run: |
-          zig build link-inputs
+          blueprint run build-link-inputs
           blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/candidate"
           rm -rf .zig-cache zig-out
-          zig build link-inputs
+          blueprint run build-link-inputs
           blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/rebuild"
           diff -r "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
           ls -l "$RUNNER_TEMP/candidate"

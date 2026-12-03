@@ -146,7 +146,7 @@ stale lock until the newly attested release is adopted.
 Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.0 at
 its pinned source commit, checks the source archive's SHA-256, and compiles
 the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
-install `build-essential`, `cmake`, `pkg-config`, `libegl1-mesa-dev`,
+install `build-essential`, `cmake`, `curl`, `pkg-config`, `libegl1-mesa-dev`,
 `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`, and
 `wayland-protocols` alongside Zig, Blueprint and Python. Ordinary builds use the locked
 release and need no Wayland build tools.
@@ -155,7 +155,7 @@ release and need no Wayland build tools.
    Iterate locally with the producer commands:
 
    ```bash
-   zig build link-inputs                      # every profile into zig-out/link-inputs/
+   blueprint run build-link-inputs            # every profile into zig-out/link-inputs/
    zig build libvpx-parity                    # SIMD kernels against their C references
    blueprint run compose-link-input-release -- --output /tmp/candidate
    blueprint run install-link-input-candidate -- . /tmp/candidate platform --targets-only

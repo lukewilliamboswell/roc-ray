@@ -15,7 +15,7 @@ platform/targets/x64v1glibc/crti.o
 platform/targets/x64v1glibc/crtn.o
 platform/targets/x64v1glibc/libc_stub.s
 platform/targets/x64v1glibc/libm_stub.s
-scripts/build_raylib_wayland.py
+scripts/build_raylib_wayland.roc
 scripts/install_link_inputs.roc
 scripts/link_input_fingerprint.py
 scripts/link_input_release.py

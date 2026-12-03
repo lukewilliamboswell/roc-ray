@@ -610,8 +610,10 @@ pub const Profile = enum {
             .x64mac, .arm64mac => b.path("vendor/raylib/macos/libraylib.a"),
             .@"x64v1glibc-x11" => b.path("vendor/raylib/linux-x64/libraylib.a"),
             .@"x64v1glibc-wayland" => blk: {
-                const build = b.addSystemCommand(&.{"python3"});
-                build.addFileArg(b.path("scripts/build_raylib_wayland.py"));
+                const build = b.addSystemCommand(&.{"roc-stable"});
+                build.addFileArg(b.path("scripts/build_raylib_wayland.roc"));
+                build.addFileInput(b.path("scripts/src/Run.roc"));
+                build.addFileInput(b.path("Blueprint.lock"));
                 break :blk build.addOutputFileArg("libraylib.a");
             },
             .x64win => b.path("vendor/raylib/windows-x64/raylib.lib"),

@@ -25,6 +25,13 @@ python3 scripts/doom_assets.py
 python3 scripts/doom_assets.py --check
 ```
 
+The Roc task uses the same pinned Pillow encoder and produces the same files:
+
+```sh
+blueprint run doom-source-atlas
+blueprint run doom-source-atlas -- --check
+```
+
 The genuine Phase 1 E1M1 extraction is a separate reproducible stage:
 
 ```sh
@@ -44,7 +51,8 @@ sample metadata, and source/output checksums. See
 and 28 MB WAD are not committed; `--archive` permits an offline rebuild.
 
 For an offline source-atlas rebuild, download the archive named in
-`source/manifest.json` and pass it to `doom_assets.py --archive`. For an offline
+`source/manifest.json` and pass it to `doom_assets.py --archive` or
+`blueprint run doom-source-atlas -- --archive PATH`. For an offline
 E1M1 WAD rebuild, use the release ZIP named in `source/e1m1_release.json` with
 `doom_wad.py --archive`. Each script verifies its archive SHA-256 before
 reading it. The source-atlas stage selects only its listed upstream files and

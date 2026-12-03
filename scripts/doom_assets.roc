@@ -1,0 +1,221 @@
+#!/usr/bin/env roc-stable
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
+}
+
+import cli.Env
+import cli.File
+import cli.IOErr
+import cli.OsStr
+import cli.Path
+import src/ApiDocsRepr
+import src/DependencyCache
+import src/Run
+import src/SourceAtlas
+import "src/source_atlas_codec.py" as codec : Str
+
+Options : { archive : Try(Str, [Download]), output : Str, mode : [Build, Check] }
+
+Invocation : [Help, Run(Options)]
+
+## Regenerate or check the separately published source-asset atlas.
+main! : List(OsStr) => Try({}, [Exit(I32)])
+main! = |args| {
+	invocation = parse(args.map(OsStr.display))
+	match invocation {
+		Err(message) => Run.fail!({ message, code: 2 })
+		Ok(Help) => {
+			Run.say!("usage: doom_assets.roc [--archive TAR] [--output DIRECTORY] [--check]") ? |_| Exit(1)
+			Ok({})
+		}
+		Ok(Run(options)) => {
+			match with_scratch!(options) {
+				Ok({}) => Ok({})
+				Err(reason) => Run.fail!({ message: reason, code: 1 })
+			}
+		}
+	}
+}
+
+parse : List(Str) -> Try(Invocation, Str)
+parse = |args| {
+	arguments = match args {
+		["--", .. as rest] => rest
+		_ => args
+	}
+	parse_options(arguments, { archive: Err(Download), output: "examples/roc-doom-e1m1/assets/freedoom", mode: Build })
+}
+
+parse_options : List(Str), Options -> Try(Invocation, Str)
+parse_options = |args, options| match args {
+	[] => Ok(Run(options))
+	["-h", ..] | ["--help", ..] => Ok(Help)
+	["--check", .. as rest] => parse_options(rest, { ..options, mode: Check })
+	["--archive", value, .. as rest] if !value.starts_with("--") => parse_options(rest, { ..options, archive: Ok(value) })
+	["--output", value, .. as rest] if !value.starts_with("--") => parse_options(rest, { ..options, output: value })
+	[arg, .. as rest] if arg.starts_with("--archive=") => parse_options(rest, { ..options, archive: Ok(arg.drop_prefix("--archive=")) })
+	[arg, .. as rest] if arg.starts_with("--output=") => parse_options(rest, { ..options, output: arg.drop_prefix("--output=") })
+	["--archive", ..] => Err("argument --archive: expected one argument")
+	["--output", ..] => Err("argument --output: expected one argument")
+	[arg, ..] => Err("unrecognized argument: ${arg}")
+}
+
+with_scratch! : Options => Try({}, Str)
+with_scratch! = |options| {
+	scratch = Env.create_temp_dir_with_prefix!("rr-source-atlas-") ? |TempDirErr(cause)| cause.to_str()
+	result = prepare!(options, scratch)
+	cleanup = scratch.delete_all!().map_err(path_error)
+	result?
+	cleanup
+}
+
+prepare! : Options, Path => Try({}, Str)
+prepare! = |options, scratch| {
+	_ = invoke_codec!(["version"], [])?
+	compressed = load!(options.archive, scratch)?
+	sources = scratch.join("sources")
+	candidate = scratch.join("candidate")
+	declaration = SourceAtlas.selection
+	received = invoke_codec!(["inspect", SourceAtlas.root, sources.display(), Json.to_str(declaration)], compressed)?
+	receipt : SourceAtlas.Receipt
+	receipt = Json.parse(received) ? |_| "invalid source atlas codec inventory"
+	placements = SourceAtlas.place({
+		images: declaration.images,
+		sources: receipt.images,
+		width: SourceAtlas.width,
+		height: SourceAtlas.height,
+	}) ? |error| match error {
+		MissingImage(name) => "upstream image is missing: ${name}"
+		AtlasTooSmall(name) => "atlas is too small while packing ${name}"
+	}
+	assets = declaration.images.concat(declaration.audio).map(|item| item.source)
+	files = receipt.files.keep_if(|item| assets.contains(item.source)).map(|item| (item.source, item.sha256))
+	manifest = {
+		project: "Freedoom",
+		version: SourceAtlas.version,
+		release: SourceAtlas.release,
+		source_url: SourceAtlas.url,
+		archive_sha256: SourceAtlas.sha256,
+		files: Dict.from_list(files),
+	}
+	plan = { width: SourceAtlas.width, height: SourceAtlas.height, placements, manifest }
+	_ = invoke_codec!(["paint", sources.display(), candidate.display()], Json.to_str(plan).to_utf8())?
+	copies = declaration.audio.map(|entry| { source: entry.source, name: "generated/audio/${entry.name}" }).concat(declaration.notices)
+	for item in copies {
+		copy!(sources.join(item.source), candidate.join(item.name))?
+	}
+	files_to_publish = ["generated/atlas.png", "generated/atlas.json", "source/manifest.json"].concat(copies.map(|entry| entry.name))
+	output = Path.utf8(options.output)
+	match options.mode {
+		Build => {
+			for name in files_to_publish {
+				copy!(candidate.join(name), output.join(name))?
+			}
+			Ok({})
+		}
+		Check => compare!(candidate, output, files_to_publish)
+	}
+}
+
+load! : Try(Str, [Download]), Path => Try(List(U8), Str)
+load! = |option, scratch| {
+	match option {
+		Ok(path_text) => {
+			path = Path.utf8(path_text)
+			size = path.size_in_bytes!() ? path_error
+			if size > 32_000_000 {
+				return Err("Freedoom source archive exceeds 32000000 bytes")
+			}
+			reader = File.open_reader!(path) ? path_error
+			bytes = reader.read_exactly!(size) ? |_| "could not read the complete Freedoom source archive"
+			match reader.read_up_to!(1) {
+				Err(EndOfInput) => {}
+				_ => return Err("Freedoom source archive changed while reading")
+			}
+			actual = DependencyCache.sha256!(bytes)?
+			if actual != SourceAtlas.sha256 {
+				return Err("Freedoom archive checksum mismatch: expected ${SourceAtlas.sha256}, got ${actual}")
+			}
+			Ok(bytes)
+		}
+		Err(Download) => {
+			asset = { filename: "source.tar.gz", sha256: SourceAtlas.sha256, length: Exact(SourceAtlas.archive_size) }
+			response = DependencyCache.fetch_named!(scratch, asset, { url: SourceAtlas.url, timeout_ms: 60000 })?
+			Ok(response.bytes)
+		}
+	}
+}
+
+invoke_codec! : List(Str), List(U8) => Try(Str, Str)
+invoke_codec! = |args, input| {
+	command = { program: "python3", args: ["-c", codec, "10.2.0"].concat(args) }
+	Run.capture_input!(command, input).map_err(
+		|error| match error {
+			CommandFailed({ stderr, .. }) => Str.from_utf8_lossy(stderr).trim()
+			_ => Run.describe(error)
+		},
+	)
+}
+
+copy! : Path, Path => Try({}, Str)
+copy! = |source, destination| {
+	parent = destination.parent() ? |_| "missing parent directory"
+	parent.create_all!() ? path_error
+	source.copy!(destination).map_err(|CopyErr({ operation, error, .. })| "${operation} ${source.display()}: ${error.to_str()}")
+}
+
+compare! : Path, Path, List(Str) => Try({}, Str)
+compare! = |candidate, output, files| {
+	var $missing = []
+	var $changed = []
+	for name in files {
+		expected = candidate.join(name).read_bytes!() ? path_error
+		path = output.join(name)
+		match path.canonicalize!() {
+			Ok(file) => {
+				present = file.is_file!() ? path_error
+				if !present {
+					$missing = $missing.append(name)
+				} else {
+					actual = file.read_bytes!() ? path_error
+					if actual != expected {
+						$changed = $changed.append(name)
+					}
+				}
+			}
+			Err(PathErr(NotFound, _)) => {
+				$missing = $missing.append(name)
+			}
+			Err(error) => return Err(path_error(error))
+		}
+	}
+	if $missing.is_empty() and $changed.is_empty() {
+		Ok({})
+	} else {
+		ranges = ApiDocsRepr.nonprinting({})
+		fmt = |names| Str.join_with(names.sort_with(by_name).map(|name| ApiDocsRepr.prefix(ranges, { text: name, limit: name.count_utf8_bytes() })), ", ")
+		Err("asset output differs (missing=[${fmt($missing)}], changed=[${fmt($changed)}])")
+	}
+}
+
+by_name : Str, Str -> [Before, Same, After]
+by_name = |left, right| by_bytes(left.to_utf8(), right.to_utf8())
+
+by_bytes : List(U8), List(U8) -> [Before, Same, After]
+by_bytes = |left, right| match (left, right) {
+	([], []) => Same
+	([], _) => Before
+	(_, []) => After
+	([a, .. as rest_a], [b, .. as rest_b]) => if (a < b) Before else if (a > b) After else by_bytes(rest_a, rest_b)
+}
+
+path_error : [PathErr(IOErr, Path)] -> Str
+path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
+
+## Both valued options accept the ordinary flag spelling and --check selects comparison.
+expect parse(["--archive", "pinned.tar.gz", "--output=out", "--check"]) == Ok(Run({ archive: Ok("pinned.tar.gz"), output: "out", mode: Check }))
+
+## CLI spelling and missing values are rejected before archive processing.
+expect [parse(["--wat"]), parse(["--archive"]), parse(["--output", "--check"])]
+	== [Err("unrecognized argument: --wat"), Err("argument --archive: expected one argument"), Err("argument --output: expected one argument")]

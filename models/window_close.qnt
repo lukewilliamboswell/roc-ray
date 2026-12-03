@@ -85,16 +85,15 @@ module window_close {
     },
   }
 
-  val coverageWitness = state.totalInputs == 3 and state.closeInputs == 2
-    and state.deliveredRequests == 3
+  val coverageWitness = state.currentRequest and state.closeInputs == 1 and state.deliveredRequests == 2
 
   run coalescedThenQuietTest = boot(Deliver)
     .then(requestClose).then(requestClose).then(offerInput)
-    .expect(state.currentRequest and state.closeInputs == 1 and state.deliveredRequests == 2)
+    .expect(coverageWitness and allInvariants)
     .then(continueApp).then(offerInput)
     .expect(not(state.currentRequest) and state.closeInputs == 1)
     .then(continueApp).then(requestClose).then(offerInput)
-    .expect(coverageWitness and allInvariants)
+    .expect(state.totalInputs == 3 and state.closeInputs == 2 and state.deliveredRequests == 3 and allInvariants)
 
   run closeExitsWithoutInputTest = boot(Exit).then(requestClose).then(closeUnderExit)
     .expect(state.lifetime == Stopped(CloseButton) and state.totalInputs == 0 and allInvariants)

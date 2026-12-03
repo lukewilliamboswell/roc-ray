@@ -115,7 +115,7 @@ module capture_lifecycle {
     },
   }
 
-  val coverageWitness = state.status == Finished and state.frames == 2 and state.dropped == 1
+  val coverageWitness = state.status == Finished and state.frames > 0 and not(state.sinkOpen)
 
   run emptyRecordingDoesNotOpenSinkTest = init.then(beginRecording(Container, Frames(0), 1, false))
     .expect(state.status == Finished and state.result == Accepted and allInvariants)
@@ -124,7 +124,7 @@ module capture_lifecycle {
 
   run strideAndCapTest = init.then(beginRecording(Container, Frames(2), 2, true))
     .then(presentFrame(true, true)).then(presentFrame(true, true)).then(presentFrame(true, true))
-    .expect(coverageWitness and not(state.sinkOpen) and allInvariants)
+    .expect(coverageWitness and state.frames == 2 and state.dropped == 1 and allInvariants)
 
   run duplicatePreservesRecordingTest = init.then(beginRecording(Container, UntilStopped, 1, true))
     .then(presentFrame(true, true)).then(refuseDuplicate)

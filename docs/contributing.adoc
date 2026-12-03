@@ -107,6 +107,8 @@ example in one step. Arguments after `--` go to the app.
   release ships, instead of the platform sources.
 
 To check the platform's own Roc code, run `roc check platform/main.roc`.
+Run `blueprint run check-examples-as-written` to check every example against
+its checked-in platform reference.
 `scripts/all_tests.py`, described below, checks and runs every example against
 a bundled copy of the platform, as a release ships it.
 

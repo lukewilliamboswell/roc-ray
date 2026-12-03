@@ -94,7 +94,7 @@ and producing workflow before building. To verify it yourself, run:
 
 [source,bash]
 ----
-python3 scripts/verify_release_attestations.py dependencies.lock.json \
+blueprint run verify-release-attestations -- dependencies.lock.json \
     --cache ~/.cache/roc-ray/dependencies
 ----
 

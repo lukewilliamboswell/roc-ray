@@ -238,6 +238,14 @@ job builds the documentation and `package-docs` packages it, on every pull
 request as well as for a release. Pages serves only the current release's
 documentation; the release assets keep each release's own copy.
 
+To package the checkout examples against a selected Default bundle locally,
+pass the tag and bundle URL to the Blueprint task.
+
+[source,bash]
+----
+blueprint run package-examples -- --tag "$version" --bundle-url "$default_url"
+----
+
 === Release notes
 
 Copy the release-note template to `docs/releases/<version>.adoc` and remove

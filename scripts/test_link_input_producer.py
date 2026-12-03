@@ -1,14 +1,19 @@
-"""Run the real linker-input composer and installer against synthetic inputs."""
+"""Run the linker-input composer, installer and cache against synthetic inputs."""
 
+from contextlib import contextmanager
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
+from threading import Thread
 import unittest
+from urllib.parse import urlsplit
 
 from test_link_inputs import candidate_fixture, fingerprint, lock_for, producer_tree, release, retar
 
@@ -21,6 +26,134 @@ def compose(tree: Path, output: Path) -> subprocess.CompletedProcess:
         text=True,
         check=False,
     )
+
+
+@contextmanager
+def serve_asset(body: bytes, *, chunked: bool = False, content_length: int | None = None):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 5
+
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                length = len(body) if content_length is None else content_length
+                self.send_header("Content-Length", str(length))
+            try:
+                self.end_headers()
+                if chunked:
+                    self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n")
+                else:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                # The cache reader can close an over-limit transfer early.
+                pass
+            self.close_connection = True
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/asset", requests
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+class LinkInputTransportTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    @staticmethod
+    def fetch(url: str, cache: Path, filename: str, digest: str, bound: int | str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["roc-stable", "scripts/test_link_input_fetch.roc", "--", url, str(cache), filename, digest, str(bound)],
+            cwd=release.ROOT,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    def assert_download(self, result, cache: Path, filename: str, body: bytes) -> None:
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+        path = cache / filename
+        self.assertEqual(path, Path(result.stdout.strip()))
+        self.assertEqual(body, path.read_bytes())
+        self.assertEqual([path], list(cache.iterdir()))
+
+    def assert_download_refused(self, result, cache: Path, diagnostic: str, retained: tuple[Path, ...] = ()) -> None:
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertIn(diagnostic, result.stderr)
+        self.assertEqual(list(retained), list(cache.iterdir()))
+
+    def test_cold_exact_archive_is_cached_and_reused_after_server_stops(self):
+        archive = candidate_fixture(self.root)["assets"]["x64mac"]
+        body = (self.root / "candidate" / archive["asset"]).read_bytes()
+        digest, size = archive["sha256"], archive["size"]
+        cache = self.root / "archive cache"
+        filename = f"{digest}-{archive['asset']}"
+        with serve_asset(body) as (url, requests):
+            self.assert_download(self.fetch(url, cache, filename, digest, size), cache, filename, body)
+            self.assertEqual(["/asset"], requests)
+
+        endpoint = urlsplit(url)
+        with socket.socket() as check:
+            check.settimeout(1)
+            self.assertNotEqual(0, check.connect_ex((endpoint.hostname, endpoint.port)))
+        self.assert_download(self.fetch(url, cache, filename, digest, size), cache, filename, body)
+        cached = cache / filename
+        wrong = body[:-1] + bytes([body[-1] ^ 1])
+        cached.write_bytes(wrong)
+        self.assert_download_refused(
+            self.fetch(url, cache, filename, digest, size), cache,
+            "dependency archive differs from locked digest or size", retained=(cached,),
+        )
+        self.assertEqual(wrong, cached.read_bytes())
+
+    def test_wrong_digest_and_truncated_downloads_publish_nothing(self):
+        archive = candidate_fixture(self.root)["assets"]["x64mac"]
+        body = (self.root / "candidate" / archive["asset"]).read_bytes()
+        wrong = body[:-1] + bytes([body[-1] ^ 1])
+        digest, size = archive["sha256"], archive["size"]
+        filename = f"{digest}-{archive['asset']}"
+        for case, delivered, diagnostic in (
+            ("wrong digest", wrong, "dependency archive differs from locked digest or size"),
+            ("truncated body", body[:-1], "truncated dependency download"),
+        ):
+            with self.subTest(case=case), serve_asset(delivered, content_length=size) as (url, requests):
+                cache = self.root / f"{case} cache"
+                self.assert_download_refused(self.fetch(url, cache, filename, digest, size), cache, diagnostic)
+                self.assertEqual(["/asset"], requests)
+
+    def test_chunked_manifest_accepts_the_cap_and_refuses_one_byte_more(self):
+        contents = b'{"fixture": true}'
+        for length in (1_048_576, 1_048_577):
+            with self.subTest(length=length):
+                body = contents.ljust(length, b" ")
+                digest = hashlib.sha256(body).hexdigest()
+                filename = f"{digest}-build-input-release.json"
+                cache = self.root / f"manifest cache {length}"
+                with serve_asset(body, chunked=True) as (url, requests):
+                    result = self.fetch(url, cache, filename, digest, "manifest")
+                    if length == 1_048_576:
+                        self.assert_download(result, cache, filename, body)
+                    else:
+                        self.assert_download_refused(result, cache, "dependency download exceeds locked size")
+                    self.assertEqual(["/asset"], requests)
 
 
 class LinkInputComposerTests(unittest.TestCase):

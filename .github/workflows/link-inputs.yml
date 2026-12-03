@@ -62,6 +62,7 @@ on:
       - scripts/src/LinkInputManifest.roc
       - scripts/src/LinkInputSource.roc
       - scripts/src/Run.roc
+      - scripts/test_link_input_fetch.roc
       - scripts/test_link_input_producer.py
       - scripts/test_link_inputs.py
       - scripts/verify_link_inputs.roc

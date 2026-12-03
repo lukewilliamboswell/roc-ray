@@ -50,8 +50,9 @@ ROC_RAY_MACOS_INTERFACES_DIR=/tmp/roc-ray-macos-sysroot \
     scripts/run-example.py examples/pong
 ----
 
-Use `scripts/audit_macos_archives.py` only to inventory unresolved references
-in RocRay's five macOS archives. An archive reference does not establish public
+Use `blueprint run audit-macos-archives` to inventory unresolved references in
+RocRay's five macOS archives. Pass the `--llvm-nm` reader and the five archive
+paths after `--`. Add `--verify-closure` to check the reviewed catalog. An archive reference does not establish public
 API status or library ownership; additions to
 `dependencies/macos-interfaces/interfaces.json` require the evidence described
 in https://github.com/lukewilliamboswell/roc-ray/blob/main/dependencies/macos-interfaces/README.md[`dependencies/macos-interfaces/README.md`].

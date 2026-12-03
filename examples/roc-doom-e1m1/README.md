@@ -108,7 +108,7 @@ absent and reports total and `update!` allocation per cycle when enabled:
 /tmp/doom-profile --host-alloc-stats --host-headless \
     --host-headless-frames=500
 ROC=roc \
-    scripts/test_doom_performance.py --frames 500
+    scripts/test_doom_performance.roc --frames 500
 ```
 
 The script is the repository's bounded performance gate; direct output is more
@@ -134,6 +134,14 @@ Stop when the remaining samples are linear work required by the frame, further
 experiments produce noise-sized gains or regressions, or the next improvement
 would require a deliberate architecture change. Record that larger proposal
 separately instead of hiding it inside a local optimization.
+
+### Review the scripted capture
+
+Run `scripts/test_doom_visual.roc --keep` on a display that produces 320×200
+capture pixels. ImageMagick decodes the PNGs, and the script also checks the VP8
+stream when `ffprobe` is installed. Add `--long` to include the damaging-floor
+checkpoint. The WebM is retained in `evidence/` beside the example. Omit
+`--keep` to remove the PNGs after a successful check.
 
 Asset provenance, licensing, and the behavioural-reference policy are
 recorded in [`THIRD-PARTY-LICENCES.md`](../../THIRD-PARTY-LICENCES.md).

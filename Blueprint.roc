@@ -116,6 +116,7 @@ config = [
 	Environment("release-inputs", [Extend("dependency-tools"), Expect(["jq"])]),
 	Environment("release-examples", [Extend("scripts"), Expect(["python3"])]),
 	Environment("release-docs", [Extend("scripts"), Expect(["bsdtar"])]),
+	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
@@ -132,6 +133,8 @@ config = [
 	Task("test-roc-values", [Use("tutorial-check"), Run(["python3", "scripts/all_tests.py", "--roc-value-tests-only"])]),
 	Task("test-roc-compiler-lanes", [Use("dev"), Run(["python3", "scripts/all_tests.py", "--roc-compiler-lanes-only"])]),
 	Task("test-driver-roc", [Use("test-probes"), Run(["python3", "scripts/all_tests.py", "--roc-driver"])]),
+	Task("test-doom-performance", [Use("scripts"), Run(["scripts/test_doom_performance.roc"])]),
+	Task("test-doom-visual", [Use("doom-visual"), Run(["scripts/test_doom_visual.roc"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
 	Task("build-macos-interfaces", [Use("scripts"), Run(["scripts/build_macos_interfaces.roc"])]),

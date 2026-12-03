@@ -216,6 +216,7 @@ jobs:
 
   release-candidate:
     name: Attest and expose the candidate
+    if: github.event_name == 'workflow_dispatch' && inputs.release_candidate
     needs: [produce, libvpx-parity, validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -225,7 +226,6 @@ jobs:
       attestations: write
     steps:
       - name: Admit only the publisher's exact requested commit
-        if: inputs.release_candidate
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$GITHUB_SHA"
@@ -234,11 +234,9 @@ jobs:
           name: link-input-candidate
           path: ${{ runner.temp }}/release
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        if: inputs.release_candidate
         with:
           subject-path: ${{ runner.temp }}/release/*
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: inputs.release_candidate
         with:
           name: link-input-release
           path: ${{ runner.temp }}/release/*

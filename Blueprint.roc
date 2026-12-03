@@ -162,6 +162,7 @@ config = [
 	Task("inspect-msaa-capture", [Use("observatory"), Run(["scripts/inspect_msaa_capture.roc"])]),
 	Task("check-msaa-capture-roc", [Use("test-probes"), Run(["python3", "scripts/check_msaa_capture.py", "--roc-verifier"])]),
 	Task("test-integration-probes", [Use("test-probes"), Run(["python3", "scripts/check_integration_probes.py"])]),
+	Task("test-http-model-probes", [Use("test-probes"), Run(["python3", "scripts/check_http_model_probes.py"])]),
 	Task("benchmark-observatory", [Use("observatory-bench"), Run(["scripts/benchmark_observatory.roc"])]),
 	Task("profile-example-allocations", [Use("scripts"), Run(["scripts/profile-example-allocations.roc"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),

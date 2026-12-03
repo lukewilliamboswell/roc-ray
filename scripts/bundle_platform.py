@@ -40,7 +40,7 @@ def main(arguments):
     root = Path(__file__).resolve().parent.parent
     try:
         with terminating_signals():
-            stage = Path(tempfile.mkdtemp(dir=root, prefix=".bundle-supervisor-"))
+            stage = Path(tempfile.mkdtemp(dir=root, prefix=".bundle-stage-supervisor."))
             try:
                 env = os.environ | {"ROC_RAY_BUNDLE_STAGE_PARENT": str(stage)}
                 process = subprocess.Popen(

@@ -280,7 +280,7 @@ publish! = |archive, final, output| {
 	}
 	# Use mv into a sibling temporary directory for cross-device copies, then
 	# publish the complete archive with a rename local to the output filesystem.
-	scratch = Env.create_temp_dir_in!(output, ".bundle-publish-") ? |TempDirErr(cause)| cause.to_str()
+	scratch = Env.create_temp_dir_in!(output, ".bundle-stage-publish.") ? |TempDirErr(cause)| cause.to_str()
 	staged = scratch.join("archive")
 	result = move_archive!(archive, staged, final)
 	match (result, scratch.delete_all!()) {

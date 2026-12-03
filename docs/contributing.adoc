@@ -200,8 +200,9 @@ November 18's cached `Devices` tests stall, cached Doom tests crash, and cached
 `top_down` checks crash. Its unspecialized native builds and tests also crash with
 fresh compilation, so this one example enables development specialization
 while retaining the cache. The November 23–25 nightlies still need uncached
-`top_down` checks and specialized builds and tests. The released examples specification requests a
-specialized build for nightly compatibility testing. On November 18,
+`top_down` checks and specialized builds and tests. Roc 0.1.0 also needs
+specialization to build `top_down`. The released examples specification
+requests a specialized build for nightly compatibility testing. On November 18,
 cached Pong, Snake, and SQLite Scores tests also
 fail with `OutOfMemory` on Intel macOS, as do the eight tutorial tests on
 Windows; those exact test commands compile from source on those hosts.

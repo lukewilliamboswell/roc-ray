@@ -48,6 +48,9 @@ def compiler_args(roc: str, command: str, source: Path) -> list[str]:
     if not cached_test_oom and (command, name) not in CACHE_EXCEPTIONS and not (command in ("build", "test") and name == "top_down"):
         return []
     version = compiler_version(roc)
+    # Released Roc also crashes in unspecialized Boxy lowering for Spark Run.
+    if command == "build" and name == "top_down" and version == "Roc compiler version 0.1.0":
+        return ["--specialize=yes"]
     # These nightlies still crash in Boxy lowering with cached checks or
     # unspecialized builds and tests of top_down.
     if name == "top_down" and version in {

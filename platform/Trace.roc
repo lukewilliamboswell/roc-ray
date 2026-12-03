@@ -13,19 +13,6 @@
 ## out-of-order zone is a programmer error, including when recording is off.
 import Host
 
-## Keep the ABI numbering private. The public contract is `Trace.Unit`, not
-## these transport codes.
-trace_unit_code : [Bytes, Count, Nanoseconds, Microseconds, Milliseconds, Ratio] -> U8
-trace_unit_code = |unit|
-	match unit {
-		Bytes => 0
-		Count => 1
-		Nanoseconds => 2
-		Microseconds => 3
-		Milliseconds => 4
-		Ratio => 5
-	}
-
 Trace := [].{
 
 	## Opaque identity for one active diagnostic zone.
@@ -36,7 +23,7 @@ Trace := [].{
 
 	## Unit attached to a numeric sample. `Ratio` is a label only; its value is
 	## not restricted to any particular range.
-	Unit : [Bytes, Count, Nanoseconds, Microseconds, Milliseconds, Ratio]
+	Unit : Host.TraceUnit
 
 	## Add one instantaneous annotation to the current callback or task. The
 	## label must be valid UTF-8 no longer than 255 encoded bytes.
@@ -60,12 +47,12 @@ Trace := [].{
 
 	## Record one signed integer sample. Its label has the same 255-byte bound.
 	## Legal in `init!`, `update!`, `render!`, and tasks.
-	sample_i64! : Str, I64, Unit => {}
-	sample_i64! = |label, value, unit| Host.trace_sample_i64!(label, value, trace_unit_code(unit))
+	sample_i64! : Str, { value : I64, unit : Unit } => {}
+	sample_i64! = Host.trace_sample_i64!
 
 	## Record one finite floating-point sample. Negative finite values are valid;
 	## NaN and infinities are programmer errors. Its label has the same bound.
 	## Legal in `init!`, `update!`, `render!`, and tasks.
-	sample_f64! : Str, F64, Unit => {}
-	sample_f64! = |label, value, unit| Host.trace_sample_f64!(label, value, trace_unit_code(unit))
+	sample_f64! : Str, { value : F64, unit : Unit } => {}
+	sample_f64! = Host.trace_sample_f64!
 }

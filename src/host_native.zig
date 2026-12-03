@@ -84,11 +84,11 @@ const UpdateResult = abi.Update_for_hostResult;
 /// One finished task's message, wrapped in the erased thunk Roc calls to
 /// unwrap it. The host only moves it; it never calls it.
 const TaskResultEnvelope = abi.Update_for_hostArg1TaskResults;
-const CaptureFromHost = abi.Update_for_hostArg1Capture;
+const CaptureFromHost = @FieldType(abi.Update_for_hostArg1, "capture");
 /// One file dropped onto the window, crossing as the public `App.Dropped`.
 const DroppedFile = abi.Update_for_hostArg1Dropped;
 const DroppedPosition = abi.Update_for_hostArg1DroppedPosition;
-/// One input event in the flat shape the platform input adapter decodes.
+/// One event in the closed input transport union.
 const InputEventRecord = abi.Update_for_hostArg1DevicesEvents;
 const TilemapRawMap = abi.HostTilemap_load_tmxOk;
 const TilemapRawLayer = abi.HostTilemap_load_tmxOkLayers;
@@ -1591,11 +1591,9 @@ fn exportedFilesWriteBytes(root_arg: abi.RocStr, path_arg: abi.RocStr, bytes_arg
 ///
 /// Printed straight to standard error rather than through the queued writer:
 /// the app is about to end, and this is the one line that says why.
-fn hostedAppReportError(callback: abi.RocStr, message: abi.RocStr) callconv(.c) void {
-    const roc_host = activeHost();
-    defer callback.decref(roc_host);
-    defer message.decref(roc_host);
-    std.debug.print("roc-ray: {s} returned an error: {s}\n", .{ callback.asSlice(), message.asSlice() });
+fn hostedAppReportError(line: abi.RocStr) callconv(.c) void {
+    defer line.decref(activeHost());
+    std.debug.print("{s}", .{line.asSlice()});
 }
 
 /// Where a directory handle may start, as `Files` asks for it.
@@ -2019,16 +2017,14 @@ fn hostedTimeNow() callconv(.c) abi.HostTime_nowRetRecord {
     return timestampFromNanos(std.Io.Clock.real.now(waitingIo()).nanoseconds);
 }
 
-/// The stream a `StdioHost` call names. Mirrored in `StdioHost.roc`.
-const STDIO_STREAM_STDOUT: u8 = 1;
+const StdioStream = @FieldType(abi.HostStdio_write_textArg1, "stream");
 
-/// The ring one of those numbers stands for.
-///
-/// The number is written by `Stdout` and `Stderr` rather than by the app, so
-/// there is no third case to report: anything that is not standard output is
-/// standard error.
-fn streamRing(stream: u8) u8 {
-    return if (stream == STDIO_STREAM_STDOUT) stdio_effect.stdout_index else stdio_effect.stderr_index;
+/// Host queue for a hosted standard stream tag.
+fn streamRing(stream: StdioStream) u8 {
+    return switch (stream) {
+        .stdout => stdio_effect.stdout_index,
+        .stderr => stdio_effect.stderr_index,
+    };
 }
 
 /// Copy one payload into a stream's queue. See `src/stdio_effect.zig`.
@@ -2037,7 +2033,7 @@ fn streamRing(stream: u8) u8 {
 /// text and its newline together and nothing another write queues can land
 /// between them. The copy happens here, on the frame thread, while the Roc
 /// value is still alive; the caller releases it as this returns.
-fn queueStreamWrite(stream: u8, head: []const u8, tail: []const u8) u8 {
+fn queueStreamWrite(stream: StdioStream, head: []const u8, tail: []const u8) u8 {
     return stdio_effect.write(streamRing(stream), head, tail);
 }
 
@@ -2049,12 +2045,13 @@ fn stdioWriteResult(comptime Result: type, code: u8) Result {
         stdio_effect.OK => abiTryEmptyOk(Result),
         stdio_effect.ERR_TOO_LARGE => abiTryErr(Result, abiUnion(Union, .too_large)),
         stdio_effect.ERR_BUFFER_FULL => abiTryErr(Result, abiUnion(Union, .buffer_full)),
-        else => abiTryErr(Result, abiUnion(Union, .unavailable)),
+        stdio_effect.ERR_UNAVAILABLE => abiTryErr(Result, abiUnion(Union, .unavailable)),
+        else => @panic("invalid stdio queue result"),
     };
 }
 
-fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr) u8 {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.write!" else "Stderr.Writer.write!";
+fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: StdioStream, text_arg: abi.RocStr) u8 {
+    const name = if (stream == .stdout) "Stdout.Writer.write!" else "Stderr.Writer.write!";
     enforcePhase(name, during_update);
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
@@ -2064,20 +2061,12 @@ fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr
     return result;
 }
 
-fn hostedStdioWriteText(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_textResult {
-    return stdioWriteResult(abi.HostStdio_write_textResult, hostedStdioWriteTextCode(roc_host, stream, text_arg));
-}
-
-fn exportedStdioWriteText(stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_textResult {
-    return hostedStdioWriteText(activeHost(), stream, text_arg);
-}
-
 /// `Stdout.Writer.line!` and `Stderr.Writer.line!`: the app's string and one newline.
 ///
 /// The newline is the host's byte rather than a copy of the app's string with
 /// one appended, so a line costs no allocation and is queued as one payload.
-fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr) u8 {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.line!" else "Stderr.Writer.line!";
+fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: StdioStream, text_arg: abi.RocStr) u8 {
+    const name = if (stream == .stdout) "Stdout.Writer.line!" else "Stderr.Writer.line!";
     enforcePhase(name, during_update);
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
@@ -2087,17 +2076,9 @@ fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr
     return result;
 }
 
-fn hostedStdioWriteLine(roc_host: *RocHost, stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_lineResult {
-    return stdioWriteResult(abi.HostStdio_write_lineResult, hostedStdioWriteLineCode(roc_host, stream, text_arg));
-}
-
-fn exportedStdioWriteLine(stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_lineResult {
-    return hostedStdioWriteLine(activeHost(), stream, text_arg);
-}
-
 /// `Stdout.Writer.write_bytes!` and `Stderr.Writer.write_bytes!`: bytes, passed through.
-fn hostedStdioWriteBytesCode(roc_host: *RocHost, stream: u8, bytes_arg: abi.RocListWith(u8, false)) u8 {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
+fn hostedStdioWriteBytesCode(roc_host: *RocHost, stream: StdioStream, bytes_arg: abi.RocListWith(u8, false)) u8 {
+    const name = if (stream == .stdout) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
     enforcePhase(name, during_update);
     var effect = EffectScope.begin(name, bytes_arg.items().len);
     defer effect.end();
@@ -2105,14 +2086,6 @@ fn hostedStdioWriteBytesCode(roc_host: *RocHost, stream: u8, bytes_arg: abi.RocL
     const result = queueStreamWrite(stream, bytes_arg.items(), &.{});
     if (result != 0) effect.setOutcome(.refused);
     return result;
-}
-
-fn hostedStdioWriteBytes(roc_host: *RocHost, stream: u8, bytes_arg: abi.RocListWith(u8, false)) callconv(.c) abi.HostStdio_write_bytesResult {
-    return stdioWriteResult(abi.HostStdio_write_bytesResult, hostedStdioWriteBytesCode(roc_host, stream, bytes_arg));
-}
-
-fn exportedStdioWriteBytes(stream: u8, bytes_arg: abi.RocListWith(u8, false)) callconv(.c) abi.HostStdio_write_bytesResult {
-    return hostedStdioWriteBytes(activeHost(), stream, bytes_arg);
 }
 
 /// `Capture.Writer.screenshot!`: one PNG of the frame the caller is waiting on.
@@ -4105,30 +4078,43 @@ fn hostedTraceEnd(token: u64) callconv(.c) void {
     track.depth -= 1;
 }
 
-fn validateTraceUnit(unit: u8) bool {
-    if (unit <= 5) return true;
-    traceProgrammerError("annotation sample unit is invalid");
-    return false;
+const TraceUnit = @FieldType(abi.HostTrace_sample_i64Arg1, "unit");
+
+/// Observatory's persisted schema assigns its own codes to sample units.
+fn traceUnitCode(unit: TraceUnit) u8 {
+    return switch (unit) {
+        .bytes => 0,
+        .count => 1,
+        .nanoseconds => 2,
+        .microseconds => 3,
+        .milliseconds => 4,
+        .ratio => 5,
+    };
 }
 
-fn hostedTraceSampleI64(label: abi.RocStr, value: i64, unit: u8) callconv(.c) void {
+fn hostedTraceSampleI64(label: abi.RocStr, sample: abi.HostTrace_sample_i64Arg1) callconv(.c) void {
     defer label.decref(activeHost());
     enforcePhase("Trace.sample_i64!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label) or !validateTraceUnit(unit)) return;
-    traceEmit(.sample_i64, label.asSlice(), value, 0, unit);
+    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label)) return;
+    traceEmit(.sample_i64, label.asSlice(), sample.value, 0, traceUnitCode(sample.unit));
 }
 
-fn hostedTraceSampleF64(label: abi.RocStr, value: f64, unit: u8) callconv(.c) void {
+fn hostedTraceSampleF64(label: abi.RocStr, sample: abi.HostTrace_sample_f64Arg1) callconv(.c) void {
     defer label.decref(activeHost());
     enforcePhase("Trace.sample_f64!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label) or !std.math.isFinite(value) or !validateTraceUnit(unit)) {
-        if (!std.math.isFinite(value)) traceProgrammerError("floating-point annotation samples must be finite");
+    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label) or !std.math.isFinite(sample.value)) {
+        if (!std.math.isFinite(sample.value)) traceProgrammerError("floating-point annotation samples must be finite");
         return;
     }
-    traceEmit(.sample_f64, label.asSlice(), 0, value, unit);
+    traceEmit(.sample_f64, label.asSlice(), 0, sample.value, traceUnitCode(sample.unit));
 }
 
-test "Trace annotations validate labels units and every callback phase" {
+test "every Trace unit keeps its persisted Observatory code" {
+    const units = [_]TraceUnit{ .bytes, .count, .nanoseconds, .microseconds, .milliseconds, .ratio };
+    for (units, 0..) |unit, code| try std.testing.expectEqual(@as(u8, @intCast(code)), traceUnitCode(unit));
+}
+
+test "Trace annotations validate labels values and every callback phase" {
     var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
     var roc_host = abi.makeRocHost(&roc_env);
     active_roc_host = &roc_host;
@@ -4138,8 +4124,8 @@ test "Trace annotations validate labels units and every callback phase" {
     inline for (.{ Phase.startup, .update, .render, .task }) |phase| {
         const scope = PhaseScope.enter(phase);
         hostedTraceMark(abi.RocStr.fromSlice("mark", &roc_host));
-        hostedTraceSampleI64(abi.RocStr.fromSlice("count", &roc_host), -1, 1);
-        hostedTraceSampleF64(abi.RocStr.fromSlice("ratio", &roc_host), -0.5, 5);
+        hostedTraceSampleI64(abi.RocStr.fromSlice("count", &roc_host), .{ .value = -1, .unit = .count });
+        hostedTraceSampleF64(abi.RocStr.fromSlice("ratio", &roc_host), .{ .value = -0.5, .unit = .ratio });
         const zone = hostedTraceBegin(abi.RocStr.fromSlice("zone", &roc_host));
         try std.testing.expect(zone != 0);
         hostedTraceEnd(zone);
@@ -4148,10 +4134,7 @@ test "Trace annotations validate labels units and every callback phase" {
     }
 
     const update = PhaseScope.enter(.update);
-    hostedTraceSampleI64(abi.RocStr.fromSlice("bad-unit", &roc_host), 0, 6);
-    try std.testing.expectEqualStrings("annotation sample unit is invalid", last_trace_violation.?);
-    last_trace_violation = null;
-    hostedTraceSampleF64(abi.RocStr.fromSlice("nan", &roc_host), std.math.nan(f64), 0);
+    hostedTraceSampleF64(abi.RocStr.fromSlice("nan", &roc_host), .{ .value = std.math.nan(f64), .unit = .bytes });
     try std.testing.expectEqualStrings("floating-point annotation samples must be finite", last_trace_violation.?);
     last_trace_violation = null;
     var long_label: [TRACE_LABEL_MAX_BYTES + 1]u8 = @splat('x');
@@ -5358,7 +5341,7 @@ fn startupFrameCap(pacing: abi.AppFramePacing) c_int {
     };
 }
 
-fn startupExitKey(key: abi.ExitKeyOrNoExitKey) c_int {
+fn raylibExitKey(key: abi.ExitKeyOrNoExitKey) c_int {
     return switch (key.tag) {
         .ExitKey => key.payload_exit_key(),
         .NoExitKey => 0, // raylib's KEY_NULL
@@ -9691,10 +9674,11 @@ fn exportedMonitors() callconv(.c) abi.RocList(abi.HostWindow_monitors) {
     return hostedMonitors(activeHost());
 }
 
-fn hostedSetExitKey(key_code: i32) callconv(.c) void {
+fn hostedSetExitKey(setting: abi.ExitKeyOrNoExitKey) callconv(.c) void {
     enforcePhase("Keys.set_exit_key!", during_update);
     const effect = EffectScope.begin("Keys.set_exit_key!", 0);
     defer effect.end();
+    const key_code = raylibExitKey(setting);
     active_exit_key = key_code;
     if (headlessMode()) return;
     raylib.setExitKey(key_code);
@@ -9875,7 +9859,7 @@ fn startCaptureRecording(request: capture.Request) u8 {
     // file handle leaks, its partial file never gets a trailer, and starting a
     // different format would leave two sinks open with only the first ever
     // closed. An *active* recording is still refused by `Session.start`.
-    if (capture_session.status == capture.status_failed) {
+    if (capture_session.status == .failed) {
         _ = capture_session.stop();
         _ = closeCaptureSink(true);
     }
@@ -10196,17 +10180,83 @@ fn hostedCaptureStopRecording() callconv(.c) abi.HostCapture_stop_recordingResul
 /// Starting and stopping are effects called from `update!`, and a recording
 /// can also end on its own -- at its frame cap, or on an encoder failure -- so
 /// the input is where an app learns what happened without asking every frame.
-/// It is five scalars, so it rides along on the input record rather than
-/// costing a host call on every frame regardless of whether anything is
-/// recording.
+/// The input carries one typed state and its fields.
 fn captureStateForStep() CaptureFromHost {
-    return .{
-        .status = capture_session.status,
-        .err = capture_session.failure,
-        .frames = capture_session.captured_frames,
-        .dropped = capture_session.dropped_frames,
-        .bytes = capture_recording_bytes,
+    return switch (capture_session.status) {
+        .idle => .{ .payload = undefined, .tag = .Idle },
+        .active => abiUnionPayload(CaptureFromHost, .Active, "active", abi.ActiveOrFailedOrFinishedOrIdleActive{
+            .frames = capture_session.captured_frames,
+            .dropped = capture_session.dropped_frames,
+        }),
+        .failed => abiUnionPayload(CaptureFromHost, .Failed, "failed", abi.ActiveOrFailedOrFinishedOrIdleFailed{
+            .frames = capture_session.captured_frames,
+            .reason = captureFailureReason(capture_session.failure),
+        }),
+        .finished => abiUnionPayload(CaptureFromHost, .Finished, "finished", abi.ActiveOrFailedOrFinishedOrIdleFinished{
+            .frames = capture_session.captured_frames,
+            .bytes = capture_recording_bytes,
+        }),
     };
+}
+
+fn captureFailureReason(code: capture.Failure) @FieldType(abi.ActiveOrFailedOrFinishedOrIdleFailed, "reason") {
+    return switch (code) {
+        capture.err_already_recording => .already_recording,
+        capture.err_budget_exceeded => .budget_exceeded,
+        capture.err_encode_failed => .encode_failed,
+        capture.err_out_of_memory => .out_of_memory,
+        capture.err_path_escapes => .path_escapes_output_dir,
+        capture.err_path_invalid => .path_invalid,
+        capture.err_unsupported_format => .unsupported_format,
+        capture.err_write_failed => .write_failed,
+        else => @panic("invalid recording failure reason"),
+    };
+}
+
+test "capture samples every state and carries each native recording failure" {
+    const old_session = capture_session;
+    const old_bytes = capture_recording_bytes;
+    defer {
+        capture_session = old_session;
+        capture_recording_bytes = old_bytes;
+    }
+    capture_session = .{};
+    try std.testing.expectEqual(.Idle, captureStateForStep().tag);
+
+    capture_session.status = .active;
+    capture_session.captured_frames = 12;
+    capture_session.dropped_frames = 3;
+    const active = captureStateForStep();
+    try std.testing.expectEqual(.Active, active.tag);
+    try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleActive{ .frames = 12, .dropped = 3 }, active.payload_active());
+
+    capture_session.status = .failed;
+    const Reason = @FieldType(abi.ActiveOrFailedOrFinishedOrIdleFailed, "reason");
+    const codes = [_]struct { code: capture.Failure, reason: Reason }{
+        .{ .code = capture.err_already_recording, .reason = .already_recording },
+        .{ .code = capture.err_budget_exceeded, .reason = .budget_exceeded },
+        .{ .code = capture.err_encode_failed, .reason = .encode_failed },
+        .{ .code = capture.err_out_of_memory, .reason = .out_of_memory },
+        .{ .code = capture.err_path_escapes, .reason = .path_escapes_output_dir },
+        .{ .code = capture.err_path_invalid, .reason = .path_invalid },
+        .{ .code = capture.err_unsupported_format, .reason = .unsupported_format },
+        .{ .code = capture.err_write_failed, .reason = .write_failed },
+    };
+    for (codes) |test_case| {
+        capture_session.failure = test_case.code;
+        const failed = captureStateForStep();
+        try std.testing.expectEqual(.Failed, failed.tag);
+        try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleFailed{
+            .frames = 12,
+            .reason = test_case.reason,
+        }, failed.payload_failed());
+    }
+
+    capture_session.status = .finished;
+    capture_recording_bytes = 4096;
+    const finished = captureStateForStep();
+    try std.testing.expectEqual(.Finished, finished.tag);
+    try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleFinished{ .frames = 12, .bytes = 4096 }, finished.payload_finished());
 }
 
 /// Find the terminator without scanning arbitrary backend data. Stop at the
@@ -10279,11 +10329,7 @@ fn exportedSetClipboardText(text_arg: abi.RocStr) callconv(.c) abi.HostWindow_se
     return hostedSetClipboardText(activeHost(), text_arg);
 }
 
-const CursorMode = enum {
-    visible,
-    hidden,
-    locked,
-};
+const CursorMode = @FieldType(abi.HostMouse_set_cursor_modeArgs, "arg0");
 
 const CursorFocusState = struct {
     desired: CursorMode = .visible,
@@ -10323,15 +10369,7 @@ fn serviceCursorFocus(focused: bool) void {
     if (transition.reassert_lock) applyCursorMode(.locked);
 }
 
-fn cursorModeFromCode(code: u8) CursorMode {
-    return switch (code) {
-        1 => .hidden,
-        2 => .locked,
-        else => .visible,
-    };
-}
-
-fn hostedMouseSetCursorModeRaw(mode_code: u8) callconv(.c) NotSupportedResult {
+fn hostedMouseSetCursorMode(mode: CursorMode) callconv(.c) NotSupportedResult {
     enforcePhase("Mouse.set_cursor_mode!", during_update);
     var effect = EffectScope.begin("Mouse.set_cursor_mode!", 0);
     defer effect.end();
@@ -10339,7 +10377,6 @@ fn hostedMouseSetCursorModeRaw(mode_code: u8) callconv(.c) NotSupportedResult {
         effect.setOutcome(.refused);
         return .err;
     }
-    const mode = cursorModeFromCode(mode_code);
     active_cursor_focus.desired = mode;
     applyCursorMode(mode);
     return .ok;
@@ -10370,13 +10407,6 @@ fn hostedMouseSetCursorRaw(cursor: u8) callconv(.c) NotSupportedResult {
 test "mouse cursor codes map invalid values to default" {
     try std.testing.expectEqual(raylib.MouseCursor.pointing_hand, mouseCursorFromCode(4));
     try std.testing.expectEqual(raylib.MouseCursor.default, mouseCursorFromCode(255));
-}
-
-test "cursor mode codes map invalid values to visible" {
-    try std.testing.expectEqual(CursorMode.visible, cursorModeFromCode(0));
-    try std.testing.expectEqual(CursorMode.hidden, cursorModeFromCode(1));
-    try std.testing.expectEqual(CursorMode.locked, cursorModeFromCode(2));
-    try std.testing.expectEqual(CursorMode.visible, cursorModeFromCode(255));
 }
 
 test "locked cursor reasserts on first focus and every focus regain only" {
@@ -11216,7 +11246,7 @@ comptime {
         @export(&hostedSuggestWindowMonitor, .{ .name = "roc_window_suggest_monitor" });
         @export(&hostedWindowScaleDpi, .{ .name = "roc_window_scale_dpi" });
         @export(&exportedMonitors, .{ .name = "roc_window_monitors" });
-        @export(&hostedMouseSetCursorModeRaw, .{ .name = "roc_mouse_set_cursor_mode_raw" });
+        @export(&hostedMouseSetCursorMode, .{ .name = "roc_mouse_set_cursor_mode_raw" });
         @export(&hostedMouseSetCursorRaw, .{ .name = "roc_mouse_set_cursor_raw" });
         @export(&exportedTilemapDrawRaw, .{ .name = "roc_tilemap_draw_raw" });
         @export(&exportedTilemapLoadTmxRaw, .{ .name = "roc_tilemap_load_tmx_raw" });
@@ -12401,8 +12431,8 @@ fn configureCapture(app_config: AppConfig) void {
 /// Reaching the frame cap, calling `Capture.Writer.stop!`, and simply exiting all have
 /// to produce a complete file, so every exit path funnels through here.
 fn finalizeCapture() void {
-    if (capture_session.status == capture.status_idle or
-        capture_session.status == capture.status_finished)
+    if (capture_session.status == .idle or
+        capture_session.status == .finished)
     {
         // A recording stopped through `Capture.stop` has already closed its
         // container; this only guards against a sink left open some other way.
@@ -14265,8 +14295,8 @@ test "window-size suggestions and frame-rate caps are taken during update" {
         try std.testing.expectEqual(.err, hostedSuggestWindowMinSize(.{ .width = width, .height = height }));
         try std.testing.expectEqual(.err, hostedSetTargetFps(fps));
         try std.testing.expectEqual(.err, hostedMouseSetCursorRaw(4));
-        try std.testing.expectEqual(.err, hostedMouseSetCursorModeRaw(2));
-        hostedSetExitKey(256);
+        try std.testing.expectEqual(.err, hostedMouseSetCursorMode(.locked));
+        hostedSetExitKey(abiUnionPayload(abi.ExitKeyOrNoExitKey, .ExitKey, "exit_key", @as(i32, 256)));
         try std.testing.expectEqual(@as(c_int, 256), active_exit_key);
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
         try std.testing.expectEqual(@as(i32, 321), headless_screen_width);
@@ -15073,7 +15103,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         const minimum = app_config.min_size.payload_at_least();
         raylib.suggestWindowMinSize(minimum.width, minimum.height);
     }
-    active_exit_key = startupExitKey(app_config.exit_key);
+    active_exit_key = raylibExitKey(app_config.exit_key);
     raylib.setExitKey(active_exit_key);
     // Under `Deliver` the close button reports to `update!` instead of ending
     // the loop. The exit key is unaffected: raylib raises the close flag for
@@ -15082,11 +15112,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         std.log.warn("no GLFW window to watch for close requests; the close button will end the app", .{});
     }
     raylib.setTargetFps(startupFrameCap(app_config.frame_pacing));
-    const configured_cursor_mode: CursorMode = switch (app_config.cursor_mode) {
-        .visible => .visible,
-        .hidden => .hidden,
-        .locked => .locked,
-    };
+    const configured_cursor_mode = app_config.cursor_mode;
     active_cursor_focus = .{ .desired = configured_cursor_mode, .was_focused = false };
     applyCursorMode(configured_cursor_mode);
     active_mouse_cursor_code = 255;
@@ -15350,7 +15376,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     beginAppLifetime();
     resetHeadlessRuntime(app_config);
     recordObservatoryBackendFacts(app_config, true);
-    active_exit_key = startupExitKey(app_config.exit_key);
+    active_exit_key = raylibExitKey(app_config.exit_key);
     defer deinitResources();
     // A failed or early-exiting run must not poison the next app lifetime.
     defer file_bytes_delivery_reservations.clearAfterWorkStops();
@@ -16069,14 +16095,14 @@ test "a stream payload past the whole queue is refused and still releases the st
     // this test if the early return skips it.
     try std.testing.expectEqual(
         stdio_effect.ERR_TOO_LARGE,
-        hostedStdioWriteTextCode(&roc_host, STDIO_STREAM_STDOUT, abi.RocStr.fromSlice(oversized, &roc_host)),
+        hostedStdioWriteTextCode(&roc_host, .stdout, abi.RocStr.fromSlice(oversized, &roc_host)),
     );
 
     // A line queues the newline with its text, so the longest string a line
     // can carry is one byte shorter than the longest `write!` can.
     try std.testing.expectEqual(
         stdio_effect.ERR_TOO_LARGE,
-        hostedStdioWriteLineCode(&roc_host, STDIO_STREAM_STDOUT, abi.RocStr.fromSlice(oversized[0..stdio_effect.ring_capacity], &roc_host)),
+        hostedStdioWriteLineCode(&roc_host, .stdout, abi.RocStr.fromSlice(oversized[0..stdio_effect.ring_capacity], &roc_host)),
     );
 }
 
@@ -16119,7 +16145,7 @@ test "a queued write with no drainer running is unavailable" {
     // drain is refused rather than accepted and forgotten.
     try std.testing.expectEqual(
         stdio_effect.ERR_UNAVAILABLE,
-        hostedStdioWriteLineCode(&roc_host, STDIO_STREAM_STDOUT, abi.RocStr.fromSlice("nobody home", &roc_host)),
+        hostedStdioWriteLineCode(&roc_host, .stdout, abi.RocStr.fromSlice("nobody home", &roc_host)),
     );
 }
 
@@ -16145,7 +16171,7 @@ test "lines queued from update! reach the stream in order, and shutdown drains t
             const text = std.fmt.bufPrint(&digits, "line {d}", .{line}) catch unreachable;
             try std.testing.expectEqual(
                 @as(u8, 0),
-                hostedStdioWriteLineCode(&roc_host, STDIO_STREAM_STDOUT, abi.RocStr.fromSlice(text, &roc_host)),
+                hostedStdioWriteLineCode(&roc_host, .stdout, abi.RocStr.fromSlice(text, &roc_host)),
             );
         }
 
@@ -16153,7 +16179,7 @@ test "lines queued from update! reach the stream in order, and shutdown drains t
         const raw = [_]u8{ 'r', 'a', 'w', '\n' };
         try std.testing.expectEqual(
             @as(u8, 0),
-            hostedStdioWriteBytesCode(&roc_host, STDIO_STREAM_STDOUT, abi.RocListWith(u8, false).fromSlice(&raw, &roc_host)),
+            hostedStdioWriteBytesCode(&roc_host, .stdout, abi.RocListWith(u8, false).fromSlice(&raw, &roc_host)),
         );
     }
 
@@ -16825,27 +16851,27 @@ fn capsExportedCmdRun(authority: u64, args: abi.HostCmd_runArg1) callconv(.c) ab
 // authority that is not this lifetime's.
 
 /// Capability boundary for stdio_write_line!; the implementation below it is trusted host code.
-fn capsExportedStdioWriteLine(authority: u64, stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_lineResult {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.line!" else "Stderr.Writer.line!";
+fn capsExportedStdioWriteLine(authority: u64, args: abi.HostStdio_write_lineArg1) callconv(.c) abi.HostStdio_write_lineResult {
+    const name = if (args.stream == .stdout) "Stdout.Writer.line!" else "Stderr.Writer.line!";
     enforcePhase(name, during_update);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_lineResult, name, .{ stream, text_arg });
-    return exportedStdioWriteLine(stream, text_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_lineResult, name, .{args});
+    return stdioWriteResult(abi.HostStdio_write_lineResult, hostedStdioWriteLineCode(activeHost(), args.stream, args.text));
 }
 
 /// Capability boundary for stdio_write_text!; the implementation below it is trusted host code.
-fn capsExportedStdioWriteText(authority: u64, stream: u8, text_arg: abi.RocStr) callconv(.c) abi.HostStdio_write_textResult {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.write!" else "Stderr.Writer.write!";
+fn capsExportedStdioWriteText(authority: u64, args: abi.HostStdio_write_textArg1) callconv(.c) abi.HostStdio_write_textResult {
+    const name = if (args.stream == .stdout) "Stdout.Writer.write!" else "Stderr.Writer.write!";
     enforcePhase(name, during_update);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_textResult, name, .{ stream, text_arg });
-    return exportedStdioWriteText(stream, text_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_textResult, name, .{args});
+    return stdioWriteResult(abi.HostStdio_write_textResult, hostedStdioWriteTextCode(activeHost(), args.stream, args.text));
 }
 
 /// Capability boundary for stdio_write_bytes!; the implementation below it is trusted host code.
-fn capsExportedStdioWriteBytes(authority: u64, stream: u8, bytes_arg: abi.RocListWith(u8, false)) callconv(.c) abi.HostStdio_write_bytesResult {
-    const name = if (stream == STDIO_STREAM_STDOUT) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
+fn capsExportedStdioWriteBytes(authority: u64, args: abi.HostStdio_write_bytesArg1) callconv(.c) abi.HostStdio_write_bytesResult {
+    const name = if (args.stream == .stdout) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
     enforcePhase(name, during_update);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_bytesResult, name, .{ stream, bytes_arg });
-    return exportedStdioWriteBytes(stream, bytes_arg);
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_bytesResult, name, .{args});
+    return stdioWriteResult(abi.HostStdio_write_bytesResult, hostedStdioWriteBytesCode(activeHost(), args.stream, args.bytes));
 }
 
 /// Capability boundary for udp_bind!; the implementation below it is trusted host code.
@@ -17079,9 +17105,9 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     try expectPermissionDenied(capsExportedFilesWriteBytes(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice("denied-long-file-name-never-opened", &roc_host), abi.RocListWith(u8, false).empty()));
     try expectPermissionDenied(capsHostedHttpSend(stub, deniedTestArgument(http_effect.Request)));
     try expectPermissionDenied(capsExportedCmdRun(stub, deniedTestArgument(abi.HostCmd_runArg1)));
-    try expectPermissionDenied(capsExportedStdioWriteLine(stub, deniedTestArgument(u8), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedStdioWriteText(stub, deniedTestArgument(u8), abi.RocStr.fromSlice(long_test_text, &roc_host)));
-    try expectPermissionDenied(capsExportedStdioWriteBytes(stub, 0, abi.RocListWith(u8, false).empty()));
+    try expectPermissionDenied(capsExportedStdioWriteLine(stub, .{ .stream = .stdout, .text = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
+    try expectPermissionDenied(capsExportedStdioWriteText(stub, .{ .stream = .stderr, .text = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
+    try expectPermissionDenied(capsExportedStdioWriteBytes(stub, .{ .stream = .stderr, .bytes = abi.RocListWith(u8, false).empty() }));
     try expectPermissionDenied(capsExportedUdpBind(stub, deniedTestArgument(abi.HostUdp_bindArg1)));
     const sqlite_options = deniedTestArgument(abi.HostSqlite_openArg2);
     try expectPermissionDenied(hostedSqliteOpen(stub, abiUnionNamed(abi.InMemoryOrOnDisk, "InMemory"), sqlite_options));

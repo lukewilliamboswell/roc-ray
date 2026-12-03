@@ -296,7 +296,7 @@ InputFromHost : {
 ## Internal type for the host boundary, carrying one cycle of observations.
 ##
 ## `window` and `time` travel in their public record types. The adapter
-## reshapes the device sample and decodes the flat recording status. Each
+## reshapes the device sample. Recording status crosses as `Capture.Status`. Each
 ## finished task arrives as an erased thunk that Roc calls to recover its
 ## message before assembling `App.Input`.
 ##
@@ -308,7 +308,7 @@ InputFromHostCycle(msg) : {
 	window : Window.Snapshot,
 	time : Time.Cycle,
 	task_results : List(Host.TaskFinishedTask(msg)),
-	capture : AppTransport.AppRawCaptureStatus,
+	capture : Capture.Status,
 	dropped : List(App.Dropped),
 	dropped_status : Devices.Status,
 }
@@ -317,7 +317,7 @@ app_config_for_host! : () => Try(AppConfig.HostConfig, I64)
 app_config_for_host! = ||
 	match AppConfig.to_host((program.init!.config)(Host.app_args!())) {
 		Ok(config) => Ok(config)
-		Err(error) => stopped!("startup configuration", Str.inspect(error))
+		Err(error) => report_callback_error!("startup configuration", Str.inspect(error))
 	}
 
 ## Reshape sampled input into the public `Devices.Snapshot` record.
@@ -340,13 +340,13 @@ input_from_raw = |raw| {
 }
 
 ## Rebuild a public `App.Input` after unwrapping this cycle's task messages.
-app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, AppTransport.AppRawCaptureStatus, List(msg), List(App.Dropped), Devices.Status -> App.Input(msg)
+app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, Capture.Status, List(msg), List(App.Dropped), Devices.Status -> App.Input(msg)
 app_input_from_raw = |devices, window, time, capture, messages, dropped, dropped_status| {
 	devices: input_from_raw(devices),
 	window,
 	time,
 	messages,
-	capture: AppTransport.capture_status(capture),
+	capture,
 	dropped,
 	dropped_status,
 }
@@ -359,7 +359,7 @@ init_for_host! = |authority|
 	match (program.init!.run!)(App.Io.for_host(authority)) {
 		Ok(model) => Ok(Box.box(model))
 		Err(Exit(code)) => validated_exit!("init!", code)
-		Err(other) => stopped!("init!", Str.inspect(other))
+		Err(other) => report_callback_error!("init!", Str.inspect(other))
 	}
 
 ## Advance the model by one cycle.
@@ -384,7 +384,7 @@ update_for_host! = |boxed_model, { devices, window, time, task_results, capture,
 	match (program.update!)(model, input, App.Io.for_host(authority)) {
 		Ok(next) => Ok(Box.box(next))
 		Err(Exit(code)) => validated_exit!("update!", code)
-		Err(other) => stopped!("update!", Str.inspect(other))
+		Err(other) => report_callback_error!("update!", Str.inspect(other))
 	}
 }
 
@@ -433,7 +433,7 @@ render_for_host! = |boxed_model| {
 	match (program.render!)(model, frame) {
 		Ok({}) => Ok(boxed_model)
 		Err(Exit(code)) => validated_exit!("render!", code)
-		Err(other) => stopped!("render!", Str.inspect(other))
+		Err(other) => report_callback_error!("render!", Str.inspect(other))
 	}
 }
 
@@ -448,12 +448,12 @@ validated_exit! : Str, I64 => Try(a, I64)
 validated_exit! = |callback, code|
 	match I64.to_i32_try(code) {
 		Ok(_) => Err(code)
-		Err(_) => stopped!(callback, Str.inspect(InvalidExitCode(code)))
+		Err(_) => report_callback_error!(callback, Str.inspect(InvalidExitCode(code)))
 	}
 
-stopped! : Str, Str => Try(a, I64)
-stopped! = |callback, error| {
-	Host.app_report_error!(callback, error)
+report_callback_error! : Str, Str => Try(a, I64)
+report_callback_error! = |callback, error| {
+	Host.app_report_error!("roc-ray: ${callback} returned an error: ${error}\n")
 	Err(callback_error_exit_code)
 }
 

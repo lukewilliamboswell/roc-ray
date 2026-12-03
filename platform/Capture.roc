@@ -286,7 +286,6 @@ Capture := [].{
 		OutOfMemory,
 		WriteFailed,
 		EncodeFailed,
-		Unknown,
 	]
 
 	## A 25 FPS half-scale GIF of at most 300 frames, using fixed-step timing

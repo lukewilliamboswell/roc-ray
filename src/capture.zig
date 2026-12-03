@@ -87,17 +87,13 @@ pub const err_target_unavailable: u8 = 13;
 /// The requested point or rectangle is not entirely inside the source.
 pub const err_region_out_of_bounds: u8 = 14;
 
-/// No recording is active.
-pub const status_idle: u8 = 0;
-/// A recording is running and accepting frames.
-pub const status_active: u8 = 1;
-/// A recording stopped early; `Session.failure` holds the reason.
-pub const status_failed: u8 = 2;
-/// A recording ran to its end and its file was written.
-///
-/// Distinct from `status_idle` so automatic finalization at the frame cap is
-/// observable through the next input's capture state.
-pub const status_finished: u8 = 3;
+/// State of a recording, retained until the next start or explicit reset.
+pub const Status = enum {
+    idle,
+    active,
+    failed,
+    finished,
+};
 
 /// Largest in-memory footprint a buffering encoder may reach, in bytes.
 ///
@@ -563,7 +559,7 @@ pub fn plannedFrameCount(max_frames: u64, every_nth: u32) u64 {
 /// latches here, the recording stops accepting frames, and the app keeps
 /// running. Roc observes it on the next `status!` or `stop!`.
 pub const Session = struct {
-    status: u8 = status_idle,
+    status: Status = .idle,
     failure: Failure = err_none,
     format: u8 = format_png,
     timing: u8 = timing_real_time,
@@ -591,7 +587,7 @@ pub const Session = struct {
 
     /// Is this session accepting frames right now?
     pub fn isActive(self: *const Session) bool {
-        return self.status == status_active;
+        return self.status == .active;
     }
 
     /// Validate a request and move to `active`, or return the refusal code.
@@ -600,7 +596,7 @@ pub const Session = struct {
     /// sampled at, needed up front so the memory budget can be checked before
     /// a single frame is allocated.
     pub fn start(self: *Session, request: Request, width: u32, height: u32) u8 {
-        if (self.status == status_active) return err_already_recording;
+        if (self.status == .active) return err_already_recording;
 
         const path_result = validateRelativePath(request.path);
         if (path_result != err_none) return path_result;
@@ -621,7 +617,7 @@ pub const Session = struct {
             if (needed > self.memory_budget_bytes) return err_budget_exceeded;
         }
 
-        self.status = status_active;
+        self.status = .active;
         self.failure = err_none;
         self.format = request.format;
         self.timing = request.timing;
@@ -645,7 +641,7 @@ pub const Session = struct {
     /// Advances the source-frame counter, so call it exactly once per rendered
     /// frame while active.
     pub fn shouldCaptureFrame(self: *Session) bool {
-        if (self.status != status_active) return false;
+        if (self.status != .active) return false;
 
         const index = self.source_frames;
         self.source_frames += 1;
@@ -669,7 +665,7 @@ pub const Session = struct {
 
     /// Seconds per frame to report to Roc, or null to use raylib's real delta.
     pub fn fixedStepSeconds(self: *const Session) ?f32 {
-        if (self.status != status_active) return null;
+        if (self.status != .active) return null;
         if (self.timing != timing_fixed_step) return null;
         if (self.fps <= 0) return null;
         // Divided by the stride: `fps` is the rate the finished file plays at,
@@ -682,8 +678,8 @@ pub const Session = struct {
 
     /// Latch a failure, stop accepting frames, and keep the app running.
     pub fn fail(self: *Session, reason: Failure) void {
-        if (self.status != status_active) return;
-        self.status = status_failed;
+        if (self.status != .active) return;
+        self.status = .failed;
         self.failure = reason;
     }
 
@@ -696,8 +692,8 @@ pub const Session = struct {
     /// A refusal while a recording is running says nothing about that
     /// recording, which is still fine, so it is not latched over it.
     pub fn refuse(self: *Session, reason: Failure) void {
-        if (self.status == status_active) return;
-        self.status = status_failed;
+        if (self.status == .active) return;
+        self.status = .failed;
         self.failure = reason;
     }
 
@@ -706,7 +702,7 @@ pub const Session = struct {
     /// Not `stop`: nothing was recorded and no file exists, so reporting the
     /// session as finished would be a claim about an artifact that is not there.
     pub fn abandon(self: *Session) void {
-        self.status = status_idle;
+        self.status = .idle;
         self.failure = err_none;
     }
 
@@ -716,17 +712,17 @@ pub const Session = struct {
     /// pretending the stop succeeded.
     pub fn stop(self: *Session) u8 {
         switch (self.status) {
-            status_active => {
-                self.status = status_finished;
+            .active => {
+                self.status = .finished;
                 return err_none;
             },
-            status_failed => {
+            .failed => {
                 const reason = self.failure;
-                self.status = status_idle;
+                self.status = .idle;
                 self.failure = err_none;
                 return reason;
             },
-            else => return err_not_recording,
+            .idle, .finished => return err_not_recording,
         }
     }
 };
@@ -1055,12 +1051,12 @@ test "a failure latches, halts capture, and surfaces on stop" {
     try std.testing.expect(session.shouldCaptureFrame());
 
     session.fail(err_write_failed);
-    try std.testing.expectEqual(status_failed, session.status);
+    try std.testing.expectEqual(Status.failed, session.status);
     try std.testing.expect(!session.isActive());
     try std.testing.expect(!session.shouldCaptureFrame());
 
     try std.testing.expectEqual(err_write_failed, session.stop());
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
 }
 
@@ -1071,32 +1067,32 @@ test "a stopped recording is finished rather than idle" {
 
     // The distinction the app needs: this is not the state it was in before it
     // ever recorded anything, and it captures no further frames either.
-    try std.testing.expectEqual(status_finished, session.status);
+    try std.testing.expectEqual(Status.finished, session.status);
     try std.testing.expect(!session.isActive());
     try std.testing.expect(!session.shouldCaptureFrame());
 
     // Stopping again is not stopping anything, and starting again is allowed.
     try std.testing.expectEqual(err_not_recording, session.stop());
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
-    try std.testing.expectEqual(status_active, session.status);
+    try std.testing.expectEqual(Status.active, session.status);
 }
 
 test "failing an idle session changes nothing" {
     var session = Session{};
     session.fail(err_out_of_memory);
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
 }
 
 test "a refused start is reported even though nothing was recording" {
     var session = Session{};
     session.refuse(err_path_escapes);
-    try std.testing.expectEqual(status_failed, session.status);
+    try std.testing.expectEqual(Status.failed, session.status);
     try std.testing.expectEqual(err_path_escapes, session.failure);
 
     // Observing it clears it, and the next start is unaffected.
     try std.testing.expectEqual(err_path_escapes, session.stop());
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
 }
 
@@ -1104,7 +1100,7 @@ test "a refusal never overwrites a running recording's state" {
     var session = Session{};
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
     session.refuse(err_already_recording);
-    try std.testing.expectEqual(status_active, session.status);
+    try std.testing.expectEqual(Status.active, session.status);
     try std.testing.expect(session.isActive());
 }
 
@@ -1115,7 +1111,7 @@ test "reset returns a used session to its startup state" {
     session.fail(err_encode_failed);
 
     session.reset();
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
     try std.testing.expectEqual(@as(u64, 0), session.source_frames);
     try std.testing.expectEqual(@as(u64, 0), session.captured_frames);

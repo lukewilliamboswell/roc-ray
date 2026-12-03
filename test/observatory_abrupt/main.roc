@@ -16,7 +16,7 @@ init! = App.init({ title: "Observatory abrupt probe" }, |_io| Ok(0))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, _io| {
-	Trace.sample_i64!("abrupt cycles", 1, Count)
+	Trace.sample_i64!("abrupt cycles", { value: 1, unit: Count })
 	Ok(model + 1)
 }
 

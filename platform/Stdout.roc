@@ -8,7 +8,7 @@
 ## returns `BufferFull`. Nothing is partially queued. Accepted writes preserve
 ## order and are drained during orderly shutdown, but eventual delivery is not
 ## reported. Ordering against `dbg`, `expect`, and crash output is undefined.
-import Host
+import Stdio
 import Resource
 
 Stdout := [].{
@@ -23,15 +23,15 @@ Stdout := [].{
 	## which no amount of draining will ever fit. `Unavailable` is there being
 	## no queue to write into: the reader on the other end has gone away, which
 	## is an ordinary way for a pipeline to end, or the host is shutting down.
-	WriteError : [PermissionDenied, BufferFull, TooLarge, Unavailable]
+	WriteError : Stdio.WriteError
 
 	## Opaque standard-output authority supplied by App.Io. Every app may write
 	## to standard output; no declaration is needed.
-	Writer :: Resource.Authority.{
+	Writer :: Stdio.Writer.{
 
 		## Private platform construction; no application can manufacture the argument.
 		for_host : Resource.Authority -> Writer
-		for_host = |authority| Writer.(authority)
+		for_host = |authority| Writer.(Stdio.Writer.{ authority, stream: Stdout })
 
 		## Write a string and then a newline.
 		##
@@ -42,13 +42,13 @@ Stdout := [].{
 		## most 256 kibibytes cross per call, counting the string's UTF-8 bytes and
 		## the newline; a longer string is `TooLarge` and nothing is queued.
 		line! : Writer, Str => Try({}, WriteError)
-		line! = |Writer.(authority), text| perform_line!(authority, text)
+		line! = |Writer.(stdio), text| stdio.line!(text)
 
 		## Write a string with no newline after it. Bounded exactly as `line!` is.
 		##
 		## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 		write! : Writer, Str => Try({}, WriteError)
-		write! = |Writer.(authority), text| perform_write!(authority, text)
+		write! = |Writer.(stdio), text| stdio.write!(text)
 
 		## Write bytes that are not necessarily text.
 		##
@@ -58,30 +58,8 @@ Stdout := [].{
 		## newline, no translation. Bounded exactly as `line!` is, counting the length
 		## of the list.
 		write_bytes! : Writer, List(U8) => Try({}, WriteError)
-		write_bytes! = |Writer.(authority), bytes| perform_write_bytes!(authority, bytes)
+		write_bytes! = |Writer.(stdio), bytes| stdio.write_bytes!(bytes)
 
 	}
 
 }
-
-## Re-lift a queued write's closed error union onto the open one this module
-## exposes.
-lifted : Try({}, Host.StdioWriteError) -> Try({}, WriteError)
-lifted = |result|
-	match result {
-		Ok({}) => Ok({})
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(BufferFull) => Err(BufferFull)
-		Err(TooLarge) => Err(TooLarge)
-		Err(Unavailable) => Err(Unavailable)
-	}
-
-## Private authority-taking implementations.
-perform_line! : Resource.Authority, Str => Try({}, Stdout.WriteError)
-perform_line! = |authority, text| lifted(Host.stdio_write_line!(authority, 1, text))
-
-perform_write! : Resource.Authority, Str => Try({}, Stdout.WriteError)
-perform_write! = |authority, text| lifted(Host.stdio_write_text!(authority, 1, text))
-
-perform_write_bytes! : Resource.Authority, List(U8) => Try({}, Stdout.WriteError)
-perform_write_bytes! = |authority, bytes| lifted(Host.stdio_write_bytes!(authority, 1, bytes))

@@ -163,12 +163,15 @@ Keys := [].{
 	## Flatten an exit key to the raylib key code the host passes to
 	## `SetExitKey`. `0` is raylib's `KEY_NULL`, which disables the behaviour.
 	## Shared by startup configuration and the runtime `SetExitKey` command so the
-	## two encodings cannot drift.
-	exit_key_code : ExitKey -> I32
-	exit_key_code = |value|
-		match value {
-			NoExitKey => 0
-			ExitKey(key) => U64.to_i32_wrap(Keys.key_code(key))
+	## Validate an exit key before applying it at startup or during a run.
+	validate_exit_key : ExitKey -> Try(Host.ExitKeySetting, [InvalidExitKey(U64)])
+	validate_exit_key = |setting|
+		match setting {
+			NoExitKey => Ok(NoExitKey)
+			ExitKey(key) => {
+				code = key_code(key)
+				if (code > 0 and code < DeviceState.key_count) Ok(ExitKey(U64.to_i32_wrap(code))) else Err(InvalidExitKey(code))
+			}
 		}
 
 	## Name a code from the backend's packed keyboard table.
@@ -350,26 +353,22 @@ Keys := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_exit_key! : ExitKey => Try({}, [InvalidExitKey(U64)])
 	set_exit_key! = |setting| {
-		match setting {
-			ExitKey(key) if !is_valid_exit_key_code(key_code(key)) => return Err(InvalidExitKey(key_code(key)))
-			_ => {}
-		}
-		Host.keys_set_exit_key!(exit_key_code(setting))
+		validated = validate_exit_key(setting)?
+		Host.keys_set_exit_key!(validated)
 		Ok({})
 	}
 
-	## Whether a raw key code can serve as the application's exit key.
-	is_valid_exit_key_code : U64 -> Bool
-	is_valid_exit_key_code = |raw| raw > 0 and raw < DeviceState.key_count
+	## A named exit key carries its validated native code.
+	expect validate_exit_key(ExitKey(KeyEscape)) == Ok(ExitKey(256))
 
-	## A named key may serve as the exit key.
-	expect is_valid_exit_key_code(key_code(KeyEscape))
+	## A disabled exit key retains a distinct tag.
+	expect validate_exit_key(NoExitKey) == Ok(NoExitKey)
 
-	## Zero is reserved and does not identify an exit key.
-	expect !is_valid_exit_key_code(0)
-
-	## A raw key beyond the table cannot serve as an exit key.
-	expect !is_valid_exit_key_code(DeviceState.key_count)
+	## Code zero cannot be used as an active exit key.
+	expect {
+		key = from_code(0) ?? crash "expected a valid unnamed key"
+		validate_exit_key(ExitKey(key)) == Err(InvalidExitKey(0))
+	}
 
 	## Where keyboard state comes from: the hardware, or a script.
 	##

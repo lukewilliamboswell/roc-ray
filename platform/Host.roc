@@ -331,9 +331,12 @@ Host := [].{
 	store_open! : Resource.Dir, StoreOpen => Try(Resource.Store, StoreOpenError)
 
 	## Mouse interface
-	## Apply the flattened cursor visibility and capture mode.
+	## Cursor visibility and capture modes shared with the app.
+	MouseCursorMode : [Visible, Hidden, Locked]
+
+	## Apply cursor visibility and capture mode.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	mouse_set_cursor_mode! : U8 => Try({}, [NotSupported])
+	mouse_set_cursor_mode! : MouseCursorMode => Try({}, [NotSupported])
 
 	## Set the flattened native cursor shape.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -352,13 +355,22 @@ Host := [].{
 	## Legal in `init!`, `update!`, `render!`, and tasks.
 	trace_end! : U64 => {}
 
-	## Record one signed integer sample with its private unit code.
-	## Legal in `init!`, `update!`, `render!`, and tasks.
-	trace_sample_i64! : Str, I64, U8 => {}
+	## Units attached to Observatory samples.
+	TraceUnit : [Bytes, Count, Nanoseconds, Microseconds, Milliseconds, Ratio]
 
-	## Record one floating-point sample with its private unit code.
+	## Integer sample and its unit.
+	TraceIntegerSampleArgs : { value : I64, unit : TraceUnit }
+
+	## Floating-point sample and its unit.
+	TraceFloatSampleArgs : { value : F64, unit : TraceUnit }
+
+	## Record one signed integer sample.
 	## Legal in `init!`, `update!`, `render!`, and tasks.
-	trace_sample_f64! : Str, F64, U8 => {}
+	trace_sample_i64! : Str, TraceIntegerSampleArgs => {}
+
+	## Record one floating-point sample.
+	## Legal in `init!`, `update!`, `render!`, and tasks.
+	trace_sample_f64! : Str, TraceFloatSampleArgs => {}
 
 	## Time interface
 	## Normalized Unix timestamp. `seconds` uses floor division and `nanosecond`
@@ -718,19 +730,28 @@ Host := [].{
 	## `BufferFull` is one that does not fit right now.
 	StdioWriteError : [PermissionDenied, BufferFull, TooLarge, Unavailable]
 
+	## Destination queue for a write or line.
+	StdioStream : [Stdout, Stderr]
+
+	## Text write and destination.
+	StdioTextArgs : { stream : StdioStream, text : Str }
+
+	## Byte write and destination.
+	StdioBytesArgs : { stream : StdioStream, bytes : List(U8) }
+
 	## Queue UTF-8 atomically.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_text! : Resource.Authority, U8, Str => Try({}, StdioWriteError)
+	stdio_write_text! : Resource.Authority, StdioTextArgs => Try({}, StdioWriteError)
 
 	## Queue UTF-8 and a newline as one reservation.
 	##
 	## Host-side appending avoids a copy and prevents interleaved writes.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_line! : Resource.Authority, U8, Str => Try({}, StdioWriteError)
+	stdio_write_line! : Resource.Authority, StdioTextArgs => Try({}, StdioWriteError)
 
 	## Queue bytes atomically; the same failures as a text write.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_bytes! : Resource.Authority, U8, List(U8) => Try({}, StdioWriteError)
+	stdio_write_bytes! : Resource.Authority, StdioBytesArgs => Try({}, StdioWriteError)
 
 	## Udp interface
 	## Bind a host-order IPv4 word; port `0` requests an assigned port.
@@ -825,10 +846,10 @@ Host := [].{
 	app_read_env! : Resource.Authority, Str => Try(Str, [PermissionDenied, NotFound])
 
 	## Report the error a callback returned, other than `Exit`, before the host
-	## stops: the callback's name and the error as `Str.inspect` renders it.
+	## stops. The adapter supplies the full diagnostic line.
 	## Platform plumbing for the adapters in `main.roc`, not an app effect, so
 	## legal in every phase.
-	app_report_error! : Str, Str => {}
+	app_report_error! : Str => {}
 
 	## Random interface
 	## Draw from operating-system entropy.
@@ -842,9 +863,12 @@ Host := [].{
 	random_i32! : { min : I32, max : I32 } => I32
 
 	## Keys interface
-	## Set the exit-key code; `0` disables it.
+	## Validated native exit-key setting.
+	ExitKeySetting : [NoExitKey, ExitKey(I32)]
+
+	## Set or disable the exit key.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	keys_set_exit_key! : I32 => {}
+	keys_set_exit_key! : ExitKeySetting => {}
 
 	## Window interface
 	## Failures while reading the system clipboard as text.

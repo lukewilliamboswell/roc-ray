@@ -31,7 +31,7 @@ update! = |model, _input, _io| {
 		Ok(updated) => updated
 		Err(_) => model.values
 	}
-	Trace.sample_i64!("benchmark sample", 7, Count)
+	Trace.sample_i64!("benchmark sample", { value: 7, unit: Count })
 	Trace.mark!("benchmark mark")
 	Trace.end!(zone)
 	Ok({ cycle: model.cycle + 1, values })

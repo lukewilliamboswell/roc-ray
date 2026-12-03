@@ -48,7 +48,7 @@ AppConfig := [].{
 			FontFile(font) if !is_valid_font(font) => return Err(InvalidDefaultFont(font))
 			_ => {}
 		}
-		exit_key = exit_key_for_host(cfg.exit_key)?
+		exit_key = Keys.validate_exit_key(cfg.exit_key)?
 		Ok({
 			title: cfg.title,
 			width: cfg.size.width,
@@ -98,16 +98,6 @@ is_valid_font = |font|
 		and !font.path.contains(":")
 		and !font.path.contains("\u(0)")
 		and font.path.split_on("/").all(|component| component != "" and component != "." and component != "..")
-
-exit_key_for_host : App.ExitKey -> Try([NoExitKey, ExitKey(I32)], [InvalidExitKey(U64)])
-exit_key_for_host = |option|
-	match option {
-		NoExitKey => Ok(NoExitKey)
-		ExitKey(key) => {
-			code = Keys.key_code(key)
-			if (Keys.is_valid_exit_key_code(code)) Ok(ExitKey(U64.to_i32_wrap(code))) else Err(InvalidExitKey(code))
-		}
-	}
 
 ## Defaults produce the documented startup values.
 expect {

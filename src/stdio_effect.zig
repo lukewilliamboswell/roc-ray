@@ -41,7 +41,7 @@ pub const stdout_index: u8 = 0;
 /// The ring `Stderr` writes into.
 pub const stderr_index: u8 = 1;
 
-/// Every byte of the payload is queued. Mirrored in `StdioHost.roc`.
+/// Every byte of the payload was queued.
 pub const OK: u8 = 0;
 
 /// There is no drainer: the app has not started, or shutdown has begun. Also

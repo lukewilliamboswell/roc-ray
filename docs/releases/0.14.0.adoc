@@ -117,4 +117,9 @@ Escape to quit.
 | `Draw.FrameSize`, `Draw.TextSize`, `Text.Size`, and `Font.Size` | `Math.Size` | Use the same width and height type for surfaces and text.
 | `Draw.center_in_rect(rect, size)` | Compute the center in layout code or use text alignment. | Choose the appropriate position where the layout is computed.
 | `Draw.ScopeError` | Match `ScopeLimit` and `ScopeUnavailable` where the effect exposes them. | Use each scope's own error row.
+|`Trace.sample_i64!(label, value, unit)` and `Trace.sample_f64!(label, value, unit)` |`Trace.sample_i64!(label, { value, unit })` and `Trace.sample_f64!(label, { value, unit })` |Name the sample fields and pass the unit as a tag.
+|`Capture.FailureReason.Unknown` |A concrete `Capture.FailureReason` |Recording status carries the host's typed failure.
+|`Keys.exit_key_code(setting)` |`Keys.validate_exit_key(setting)` |Validate the key and preserve the disabled setting as a tag.
+|`Keys.is_valid_exit_key_code(code)` |Use `Keys.from_code(code)` and `Keys.validate_exit_key(ExitKey(key))` |Report the invalid code when construction or exit-key validation fails.
+|`Mouse.cursor_mode_code(mode)` |Pass the mode directly to `Mouse.set_cursor_mode!` |The hosted effect takes the same mode tags.
 |===

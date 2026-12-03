@@ -32,8 +32,8 @@ init! = App.init(
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	zone = Trace.begin!("probe update")
-	Trace.sample_i64!("probe items", 7, Count)
-	Trace.sample_f64!("load ratio", 0.5, Ratio)
+	Trace.sample_i64!("probe items", { value: 7, unit: Count })
+	Trace.sample_f64!("load ratio", { value: 0.5, unit: Ratio })
 	Trace.end!(zone)
 	if input.time.cycle_count == 0 {
 		Task.spawn!(

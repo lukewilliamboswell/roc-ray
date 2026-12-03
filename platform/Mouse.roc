@@ -150,10 +150,10 @@ Mouse := [].{
 	## Cursor visibility and capture policy, applied atomically as one tagged
 	## operation by `Mouse.set_cursor_mode!`. A `Locked` choice remains desired
 	## across focus loss and is reasserted by the native host on focus regain.
-	CursorMode : [Visible, Hidden, Locked]
+	CursorMode : Host.MouseCursorMode
 
 	## Flatten a cursor shape to the raylib code the host passes to
-	## `SetMouseCursor`, the way `Keys.exit_key_code` flattens an exit key.
+	## `SetMouseCursor`.
 	##
 	## Apps do not need this: `Mouse.set_cursor!(shape)` takes the shape
 	## itself. The platform uses it to flatten the shape for the host without
@@ -193,22 +193,6 @@ Mouse := [].{
 		List.map(cursors, cursor_code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 	}
 
-	## Flatten a cursor mode to the code the host applies. Apps take the tag
-	## itself; the platform uses this for `Mouse.set_cursor_mode!`.
-	cursor_mode_code : CursorMode -> U8
-	cursor_mode_code = |mode|
-		match mode {
-			Visible => 0
-			Hidden => 1
-			Locked => 2
-		}
-
-	## Visible maps to cursor mode zero.
-	expect Mouse.cursor_mode_code(Visible) == 0
-
-	## Locked maps to its native cursor mode.
-	expect Mouse.cursor_mode_code(Locked) == 2
-
 	## Set the native cursor shape. A host without a cursor reports `NotSupported`.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -225,7 +209,7 @@ Mouse := [].{
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_cursor_mode! : CursorMode => Try({}, [NotSupported])
-	set_cursor_mode! = |mode| match Host.mouse_set_cursor_mode!(cursor_mode_code(mode)) {
+	set_cursor_mode! = |mode| match Host.mouse_set_cursor_mode!(mode) {
 		Ok({}) => Ok({})
 		Err(NotSupported) => Err(NotSupported)
 	}

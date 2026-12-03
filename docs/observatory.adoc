@@ -60,7 +60,7 @@ To see where time goes inside your own code, annotate it with `Trace`:
 zone = Trace.begin!("animation")
 walk = Sprite.step(model.walk, input.time.elapsed_seconds)
 Trace.end!(zone)
-Trace.sample_i64!("particles", U64.to_i64_wrap(List.len(model.particles)), Count)
+Trace.sample_i64!("particles", { value: U64.to_i64_wrap(List.len(model.particles)), unit: Count })
 Trace.mark!("level start")
 ----
 

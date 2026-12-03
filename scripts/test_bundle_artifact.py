@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -100,6 +101,37 @@ def build_example(roc: str, example: Path) -> bool:
     return result.returncode == 0
 
 
+def run_roc_worker(
+    root: Path, bundle: Path, port: int, roc: str, examples: list[Path]
+) -> int:
+    """Keep the verified localhost URL and scratch checkout alive for Roc."""
+    driver = Path(__file__).resolve().with_suffix(".roc")
+    try:
+        # The Python process owns the server and scratch cleanup, including
+        # SIGHUP, which the locked Roc CLI platform cannot catch.
+        with local_bundles.terminating_signals(), tempfile.TemporaryDirectory(
+            prefix="rr-bundle-artifact-"
+        ) as scratch:
+            httpd, bound_port = serve_dir(bundle.parent, port)
+            try:
+                url = f"http://127.0.0.1:{bound_port}/{bundle.name}"
+                print(f"Bundle URL: {url}", flush=True)
+                check_bundle_url(url)
+                command = [
+                    "roc-stable", str(driver), "--", "staged", str(root), scratch,
+                    roc, url, os.environ.get("ROC_BUILD_OPT", "dev"),
+                    *(example.parent.name for example in examples),
+                ]
+                result = subprocess.run(command, check=False)
+                return result.returncode if result.returncode >= 0 else 128 - result.returncode
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+    except (OSError, RuntimeError) as err:
+        print(str(err), file=sys.stderr)
+        return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("bundle_file", help="Downloaded bundle artifact filename")
@@ -108,6 +140,9 @@ def main() -> int:
         type=int,
         default=0,
         help="HTTP port embedded in PR dependency URLs; default: choose a free port",
+    )
+    parser.add_argument(
+        "--roc-worker", action="store_true", help="Use the prepared Roc artifact checker"
     )
     args = parser.parse_args()
 
@@ -129,7 +164,9 @@ def main() -> int:
         expected = root / "roc-src" / "zig-out" / "bin" / ("roc.exe" if IS_WINDOWS else "roc")
         print(f"Could not find Roc executable at {expected} or on PATH", file=sys.stderr)
         return 1
-    print(f"Using Roc executable: {roc} ({roc_version(roc) or 'unknown version'})")
+    print(f"Using Roc executable: {roc} ({roc_version(roc) or 'unknown version'})", flush=args.roc_worker)
+    if args.roc_worker:
+        return run_roc_worker(root, bundle_path, args.port, roc, examples)
 
     httpd, port = serve_dir(bundle_path.parent, args.port)
     bundle_url = f"http://127.0.0.1:{port}/{bundle_path.name}"

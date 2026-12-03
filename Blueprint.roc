@@ -123,6 +123,7 @@ config = [
 	Task("check-libvpx-archives", [Use("scripts"), Run(["scripts/check_libvpx_archives.roc", "--"])]),
 	Task("check-wayland-bundle", [Use("ci"), Run(["python3", "scripts/check_wayland_bundle.py"])]),
 	Task("check-wayland-bundle-roc", [Use("wayland-check"), Run(["python3", "scripts/check_wayland_bundle.py", "--roc-worker"])]),
+	Task("test-bundle-artifact-roc", [Use("tutorial-check"), Run(["python3", "scripts/test_bundle_artifact.py", "--roc-worker"])]),
 	Task("inspect-wayland-bundle", [Use("wayland-check"), Run(["roc-stable", "scripts/check_wayland_bundle.roc", "--", "inspect"])]),
 	Task("pins", [Use("scripts"), Run(["scripts/check_no_pins.roc"])]),
 	Task("glue", [Use("dev"), Run(["scripts/check_glue.roc"])]),

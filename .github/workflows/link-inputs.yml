@@ -161,14 +161,18 @@ jobs:
         run: zig build hosts -Doptimize=ReleaseFast
       - name: Install the exact candidate
         run: |
-          python3 scripts/link_inputs.py install --candidate "$RUNNER_TEMP/candidate" --destination platform --targets-only
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python3 scripts/link_inputs.py install --candidate "$RUNNER_TEMP/candidate" --destination platform --targets-only
+          else
+            blueprint run install-link-input-candidate -- . "$RUNNER_TEMP/candidate" platform --targets-only
+          fi
           printf 'ROC_RAY_LINK_INPUT_CANDIDATE=%s\n' "$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
       - name: Build and run the examples headlessly
         timeout-minutes: 30
         run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
       - name: Build against the Wayland candidate
         if: runner.os == 'Linux'
-        run: blueprint run check-wayland-bundle
+        run: blueprint run check-wayland-bundle-roc
 
   release-candidate:
     name: Attest and expose the candidate

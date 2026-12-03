@@ -246,15 +246,17 @@ def bundle_platform(
     roc: str = "roc",
     *,
     worker: Path | None = None,
+    use_roc: bool = False,
 ) -> str:
     """Bundle the platform into `output_dir` and return its archive filename."""
-    if worker is None:
+    if worker is None and not use_roc:
         return _bundle_with_shell(root, output_dir, package, roc)
 
     from bundle_platform import run_bundle
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(worker), "--root", str(root), "--platform", package, "--output-dir", str(output_dir), "--roc", roc]
+    program = [str(worker)] if worker is not None else ["roc-stable", str(root / "scripts" / "bundle.roc")]
+    command = [*program, "--root", str(root), "--platform", package, "--output-dir", str(output_dir), "--roc", roc]
     try:
         result = run_bundle(root, command, cwd=root, env=_bundle_env(output_dir), capture_output=True)
     except OSError as err:

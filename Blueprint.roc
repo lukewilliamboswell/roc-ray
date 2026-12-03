@@ -111,7 +111,7 @@ config = [
 	Environment("release-metadata", [Extend("scripts"), Expect(["jq"])]),
 	Environment("release-package-profiles", [Expect(["release-package", "roc", "git", "gh", "tar", "zip", "sha256sum"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
-	Environment("wayland-check", [Extend("scripts"), Expect(["python3", "zstd"])]),
+	Environment("wayland-check", [Extend("bundle-platform"), Expect(["zstd"])]),
 	Environment("dependency-tools", [Extend("scripts"), Expect(["sha256sum"])]),
 	Environment("bundle-platform", [Extend("dependency-tools"), Expect(["mv", "python3"])]),
 	Environment("release-inputs", [Extend("dependency-tools"), Expect(["jq"])]),

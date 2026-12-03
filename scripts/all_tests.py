@@ -1762,24 +1762,6 @@ def run_wayland_bundle_test(
 
     print("\nRunning Wayland bundle package test...", flush=roc_worker)
 
-    fixture_archive = root / "vendor/raylib/linux-x64/libraylib.a"
-    wayland_archive = root / "vendor/raylib/linux-x64-wayland/libraylib.a"
-    created_archive = False
-    created_archive_dirs: list[Path] = []
-
-    if bundle_builder is None and not wayland_archive.is_file():
-        if not fixture_archive.is_file():
-            print(f"  Missing Linux raylib fixture archive: {fixture_archive}")
-            return ["wayland bundle fixture"]
-
-        parent = wayland_archive.parent
-        while not parent.exists() and parent != root:
-            created_archive_dirs.append(parent)
-            parent = parent.parent
-        wayland_archive.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(fixture_archive, wayland_archive)
-        created_archive = True
-
     try:
         with local_bundles.serve_packages(
             root, package="wayland", mode="bundle", verbose=verbose, bundle_builder=bundle_builder,
@@ -1835,15 +1817,6 @@ def run_wayland_bundle_test(
     except local_bundles.LocalBundleError as err:
         print(f"  Wayland bundle FAILED: {err}")
         failed.append("wayland bundle")
-    finally:
-        if created_archive:
-            wayland_archive.unlink(missing_ok=True)
-        for created_dir in created_archive_dirs:
-            try:
-                created_dir.rmdir()
-            except OSError:
-                pass
-
     return failed
 
 

@@ -96,6 +96,7 @@ producer_paths = [
 	"platform/targets/x64v1glibc/libc_stub.s",
 	"platform/targets/x64v1glibc/libm_stub.s",
 	"platform/targets/windows-def",
+	"scripts/build_raylib_wayland.py",
 	"scripts/link_input_release.py",
 	".github/workflows/link-inputs.yml",
 ]

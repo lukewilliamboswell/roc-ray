@@ -86,32 +86,23 @@ run! = |{ helper, phase, json }|
 		Err(Interrupted) => Err(HelperInterrupted(phase))
 		Ok(output) =>
 			match output.status {
-				Exited(0) => fields(output.stdout_bytes, [])
+				Exited(0) => decode_fields(output.stdout_bytes)
 				Exited(_) => Err(ConversionError(Str.from_utf8_lossy(output.stderr_bytes).trim_end()))
 				Signaled(signal) => Err(HelperSignaled({ phase, signal }))
 			}
 	}
 
-fields : List(U8), List(Str) -> Try(List(Str), Failure)
-fields = |bytes, found|
-	match bytes {
-		[] => Ok(found)
-		[a, b, c, d, .. as rest] => {
-			length = [a, b, c, d].fold(0.U64, |size, byte| 256 * size + byte.to_u64())
-			if rest.len() < length {
-				return Err(InvalidClassification)
-			}
-			text = Str.from_utf8(rest.take_first(length)).map_err(|_| InvalidClassification)?
-			fields(rest.drop_first(length), found.append(text))
-		}
-		_ => Err(InvalidClassification)
-	}
+decode_fields : List(U8) -> Try(List(Str), Failure)
+decode_fields = |bytes| {
+	text = Str.from_utf8(bytes).map_err(|_| InvalidClassification)?
+	Json.parse(text).map_err(|_| InvalidClassification)
+}
 
 ## A field can carry an embedded NUL, and an empty field remains present.
-expect fields([0, 0, 0, 3, 'a', 0, 'b', 0, 0, 0, 0], []) == Ok(["a\u(0)b", ""])
+expect decode_fields("[\"a\\u0000b\",\"\"]".to_utf8()) == Ok(["a\u(0)b", ""])
 
-## A field with incomplete payload data is invalid.
-expect fields([0, 0, 0, 2, 'a'], []) == Err(InvalidClassification)
+## A malformed response cannot be used as an inline replacement.
+expect decode_fields("[\"truncated".to_utf8()) == Err(InvalidClassification)
 
 describe : Failure -> Str
 describe = |error|

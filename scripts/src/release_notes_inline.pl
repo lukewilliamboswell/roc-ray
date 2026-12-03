@@ -1,7 +1,7 @@
 use strict;
 use warnings;
 use Encode qw(encode_utf8);
-use JSON::PP qw(decode_json);
+use JSON::PP qw(decode_json encode_json);
 
 binmode STDIN;
 binmode STDOUT;
@@ -56,11 +56,7 @@ if ($ARGV[0] eq "classify") {
     die "Unknown release-notes conversion phase\n";
 }
 
-# Return UTF-8 fields with an unsigned big-endian byte length.
-for my $field (@fields) {
-    my $bytes = encode_utf8($field);
-    print pack("N", length($bytes)), $bytes;
-}
+print encode_json(\@fields);
 
 sub quoted {
     my ($text) = @_;

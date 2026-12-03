@@ -88,7 +88,7 @@ init! = App.init_for_args(
 			Ok({}) => {}
 			Err(error) => return Err(InitReportFailed(error))
 		}
-		args = io.args!()
+		args = io.read_args!()
 		if args.contains("--probe-crash") {
 			crash "CRASH_PAYLOAD_VISIBLE"
 		}
@@ -100,7 +100,7 @@ init! = App.init_for_args(
 			"undeclared-http" => undeclared!(denied(io.http().get_utf8!("http://127.0.0.1:1/")))
 			"undeclared-udp" => undeclared!(denied(io.udp().bind!({ ip: "127.0.0.1", port: 0 })))
 			"undeclared-command" => undeclared!(denied(io.commands().run!(Cmd.new("roc-ray-caps-command-must-not-run"))))
-			"undeclared-env" => undeclared!(denied(io.env().read!("PATH")))
+			"undeclared-env" => undeclared!(denied(io.environment().read!("PATH")))
 			"undeclared-clipboard-read" => undeclared!(denied(io.clipboard().read_text!()))
 			"undeclared-clipboard-write" => undeclared!(denied(io.clipboard().set_text!("must never reach the clipboard")))
 			"undeclared-files" => undeclared!(denied(io.files().working_directory_read!()))
@@ -135,7 +135,7 @@ scoped! = |io| {
 		denied(io.http().get_utf8!("http://127.0.0.1:1/"))
 			and denied(io.udp().bind!({ ip: "127.0.0.1", port: 40001 }))
 			and denied(io.commands().run!(Cmd.new("roc-ray-caps-command-must-not-run")))
-			and denied(io.env().read!("PATH"))
+			and denied(io.environment().read!("PATH"))
 			and denied(io.files().open_dir_read!("/etc"))
 	if !outside {
 		return Err(Failed("an out-of-scope effect was admitted"))
@@ -152,7 +152,7 @@ scoped! = |io| {
 	}
 	# Inside the scopes: not refused, whatever else happens.
 	inside =
-		!denied(io.env().read!(declared_variable))
+		!denied(io.environment().read!(declared_variable))
 			and !denied(io.udp().bind!({ ip: "127.0.0.1", port: 40000 }))
 	if !inside {
 		return Err(Failed("an in-scope effect was refused"))

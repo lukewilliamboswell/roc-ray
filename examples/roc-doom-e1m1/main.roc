@@ -94,7 +94,7 @@ init! = App.init(
 		sprite_shader = Shader.from_source!({ vertex_source: "", fragment_source: sprite_fragment_shader }, {})?
 		logical_target = Draw.RenderTexture.load!({ width: 320.I32, height: 200.I32 })?
 		sounds = load_sounds!(store)?
-		title_font = Draw.default_font!()
+		title_font = Draw.read_builtin_font!()
 
 		map = RocDoomMap.e1m1
 		start = map.player_start() ?? crash "validated E1M1 must contain exactly one player start"

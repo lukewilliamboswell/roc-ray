@@ -143,7 +143,7 @@ init! = App.init(
 	{ title: "RocRay Pong", size: { width: 800, height: 600 } },
 	|io| {
 		# Generate and prepare every host resource before the first cycle.
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		# Only scores 0 to win_score can ever be shown, so the whole scoreboard
 		# is prepared here and a frame just picks the glyph it needs.
 		# `0..=win_score` is a range: every number from 0 up to and including
@@ -174,7 +174,7 @@ init! = App.init(
 			# model state that `update!` advances without an effect, so this
 			# whole run reproduces from the one number below. Replace it with
 			# a constant to get the same game every time.
-			rng: Random.seed(U64.to_u32_wrap(io.entropy!())),
+			rng: Random.seed(U64.to_u32_wrap(io.read_entropy!())),
 		}
 
 		Ok({ assets, world: new_match(world_seed) })

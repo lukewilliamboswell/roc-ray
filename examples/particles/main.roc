@@ -179,13 +179,13 @@ init! : App.Init(Model, [PermissionDenied, ResourceLimit, TextureGenerationFaile
 init! = App.init_for_args(
 	particles_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
+		demo = List.contains(io.read_args!(), record_demo_flag)
 		if demo {
 			io.capture().start!(demo_recording)?
 		}
 
 		sprite = Assets.generate_color_texture!({ width: 8, height: 8, color: Color.white })?
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			sprite: sprite,
 			particles: initial_particles,

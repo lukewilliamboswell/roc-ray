@@ -40,6 +40,20 @@ Escape to quit.
 | `with_app_id(id)` | `app_id: AppId(id)` | Literals validate at compile time. For runtime text, use `App.Id.from_str`.
 | `with_permission(permission)`, `with_permissions(list)` | `permissions: [permission]` or `permissions: list` | Enter all declarations in one list.
 | Config getters such as `config.size()` | Direct field access such as `config.size` | The fields expose each configuration choice.
+| `io.suggest_window_size!(size)`, `Window.suggest_size!(size)` returning unit | `Window.suggest_size!(size)` | The window effect returns invalid dimensions and unsupported requests as typed errors.
+| `io.suggest_window_min_size!(size)` | `Window.suggest_min_size!({ width: AtLeast(w), height: AtLeast(h) })` | Each axis can also be `Unconstrained`, and the effect reports refusal.
+| `Window.suggest_min_size!({ width, height })` | Use `AtLeast` or `Unconstrained` for each axis. | A negative minimum is refused.
+| `io.set_target_fps!(fps)`, `Window.set_target_fps!(fps)` | `Window.set_target_fps!(Capped(fps))` or `Window.set_target_fps!(Uncapped)` | The effect reports invalid caps and unsupported pacing.
+| `io.set_exit_key!(key)`, `Keys.set_exit_key!(key)` returning unit | `Keys.set_exit_key!(key)` | Invalid raw key codes return a typed error.
+| `io.set_cursor_mode!(mode)`, `Mouse.set_cursor_mode!(mode)` returning unit | `Mouse.set_cursor_mode!(mode)` returning `Try` | The effect reports when the host has no native cursor.
+| `io.set_cursor!(shape)`, `Mouse.set_cursor!(shape)` returning unit | `Mouse.set_cursor!(shape)` returning `Try` | The effect reports when the host has no native cursor.
+| `io.default_font!()` | `io.load_default_font!()` | Load the configured startup font or return the built-in default.
+| `Draw.default_font!()` | `Draw.read_builtin_font!()` | Read the backend's built-in font independently of startup configuration.
+| `io.args!()` | `io.read_args!()` | Read the application arguments during startup.
+| `io.entropy!()` | `io.read_entropy!()` | Read an operating-system seed during startup.
+| `io.random_i32!(min, max)` | `io.draw_random_i32!({ min, max })` | Named bounds and a typed error for invalid ranges.
+| `io.env()` | `io.environment()` | Select declared environment access.
+| `io.exit!(code)` | `io.exit!(code)` with `I64` and a `Try` result | Use the same width as `Exit(code)` and report an out-of-range process status.
 | `dir.for_host().authority` | Pass the service from `io`, such as `io.http()`. | A directory grants access only beneath its own root.
 |`Draw.GlyphMetrics` |`Font.GlyphMetrics` |Glyph metrics live with the font APIs that use them.
 |`Time.delta_seconds(previous, current)` |`Time.to_seconds(current - previous)` |Convert the elapsed nanoseconds directly.

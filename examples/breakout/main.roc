@@ -73,7 +73,7 @@ init! : App.Init(Model, [PermissionDenied, ResourceLimit, SoundGenerationFailed]
 init! = App.init_for_args(
 	breakout_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
+		demo = List.contains(io.read_args!(), record_demo_flag)
 		if demo {
 			io.capture().start!(demo_recording)?
 		}

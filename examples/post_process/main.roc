@@ -43,7 +43,7 @@ init! = App.init(
 		# packaged app opens `io.files().beside_executable!()`, which needs no
 		# declaration.
 		assets = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		target = Draw.RenderTexture.load!({ width: 800, height: 600 })?
 		shader = Shader.from_store!(assets, { vertex_path: "", fragment_path: "post_process.fs" }, { time: 0 })?
 		title = Text.from("offscreen + shader", font).size(48).prepare!()?

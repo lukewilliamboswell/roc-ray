@@ -92,7 +92,7 @@ init! = App.init(
 		permissions: [ClipboardRead, ClipboardWrite],
 	},
 	|_io| {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			font,
 			chips: {
@@ -175,28 +175,36 @@ update! = |model, input, io| {
 		{ typed: "", clipboard_status: "cleared" }
 	} else if ctrl_held and devices.key_pressed(KeyE) {
 		# The same setting the startup config takes, applied mid-run.
-		Keys.set_exit_key!(ExitKey(KeyEscape))
-		{ typed: buffered, clipboard_status: "Esc now exits again" }
+		status = match Keys.set_exit_key!(ExitKey(KeyEscape)) {
+			Ok({}) => "Esc now exits again"
+			Err(InvalidExitKey(code)) => "exit key ${U64.to_str(code)} is invalid"
+		}
+		{ typed: buffered, clipboard_status: status }
 	} else if ctrl_held and devices.key_pressed(KeyM) {
-		Window.suggest_min_size!({ width: 640, height: 480 })
-		{ typed: buffered, clipboard_status: "window minimum suggested as 640x480" }
+		status = match Window.suggest_min_size!({ width: AtLeast(640), height: AtLeast(480) }) {
+			Ok({}) => "window minimum suggested as 640x480"
+			Err(InvalidMinimumSize(_)) => "window minimum is invalid"
+			Err(NotSupported) => "window minimum is unavailable"
+		}
+		{ typed: buffered, clipboard_status: status }
 	} else {
 		{ typed: buffered, clipboard_status: model.clipboard_status }
 	}
 
+	# Headless runs have no native cursor.
 	if devices.key_pressed(KeyH) {
-		Mouse.set_cursor_mode!(Hidden)
+		Mouse.set_cursor_mode!(Hidden) ?? {}
 	}
 	if devices.key_pressed(KeyJ) {
-		Mouse.set_cursor_mode!(Visible)
+		Mouse.set_cursor_mode!(Visible) ?? {}
 	}
 	if devices.key_pressed(KeyK) {
-		Mouse.set_cursor_mode!(Locked)
+		Mouse.set_cursor_mode!(Locked) ?? {}
 	}
 	if devices.key_pressed(KeyL) {
-		Mouse.set_cursor_mode!(Visible)
+		Mouse.set_cursor_mode!(Visible) ?? {}
 	}
-	Mouse.set_cursor!(if (devices.mouse.button_down(Left)) Crosshair else Arrow)
+	Mouse.set_cursor!(if (devices.mouse.button_down(Left)) Crosshair else Arrow) ?? {}
 
 	# The eyedropper. One point of the frame the player is looking at, read
 	# here rather than in `render!`, where reading the pixels this frame has

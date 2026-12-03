@@ -63,7 +63,7 @@ init! = App.init(
 	{ title: "Model allocation probe", permissions: [EnvVar("ROC_RAY_MODEL_PATTERN")] },
 	|io| {
 		requested =
-			match io.env().read!("ROC_RAY_MODEL_PATTERN") {
+			match io.environment().read!("ROC_RAY_MODEL_PATTERN") {
 				Ok(value) => Ok(value)
 				Err(NotFound) => Ok("set")
 				Err(PermissionDenied) => Err(PermissionDenied)

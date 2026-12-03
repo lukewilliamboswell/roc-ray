@@ -363,7 +363,7 @@ init_for_host! : Host.AppIo => Try(Box(Model), I64)
 init_for_host! = |authority|
 	match (program.init!.run!)(App.Io.for_host(authority)) {
 		Ok(model) => Ok(Box.box(model))
-		Err(Exit(code)) => Err(code)
+		Err(Exit(code)) => validated_exit!("init!", code)
 		Err(other) => stopped!("init!", Str.inspect(other))
 	}
 
@@ -388,7 +388,7 @@ update_for_host! = |boxed_model, { devices, window, time, task_results, capture,
 	model = Box.unbox(boxed_model)
 	match (program.update!)(model, input, App.Io.for_host(authority)) {
 		Ok(next) => Ok(Box.box(next))
-		Err(Exit(code)) => Err(code)
+		Err(Exit(code)) => validated_exit!("update!", code)
 		Err(other) => stopped!("update!", Str.inspect(other))
 	}
 }
@@ -437,7 +437,7 @@ render_for_host! = |boxed_model| {
 	model = Box.unbox(boxed_model)
 	match (program.render!)(model, frame) {
 		Ok({}) => Ok(boxed_model)
-		Err(Exit(code)) => Err(code)
+		Err(Exit(code)) => validated_exit!("render!", code)
 		Err(other) => stopped!("render!", Str.inspect(other))
 	}
 }
@@ -446,10 +446,20 @@ render_for_host! = |boxed_model| {
 ## which callback and what the error was. Without this an app whose `init!`
 ## fails -- a store that would not open, a missing file -- closed with no word
 ## about why.
+callback_error_exit_code : I64
+callback_error_exit_code = -1
+
+validated_exit! : Str, I64 => Try(a, I64)
+validated_exit! = |callback, code|
+	match I64.to_i32_try(code) {
+		Ok(_) => Err(code)
+		Err(_) => stopped!(callback, Str.inspect(InvalidExitCode(code)))
+	}
+
 stopped! : Str, Str => Try(a, I64)
 stopped! = |callback, error| {
 	Host.app_report_error!(callback, error)
-	Err(-1)
+	Err(callback_error_exit_code)
 }
 
 ## Drop the final boxed model at host shutdown.

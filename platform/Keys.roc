@@ -463,9 +463,32 @@ Keys := [].{
 	## chose. The window's close button follows `close_request` and is
 	## unaffected by this.
 	##
+	## A raw code outside the key table, or zero, returns `InvalidExitKey`
+	## with that code. Use `NoExitKey` to disable the exit key.
+	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	set_exit_key! : ExitKey => {}
-	set_exit_key! = |key| Host.keys_set_exit_key!(exit_key_code(key))
+	set_exit_key! : ExitKey => Try({}, [InvalidExitKey(U64)])
+	set_exit_key! = |setting| {
+		match setting {
+			ExitKey(key) if !is_valid_exit_key_code(key_code(key)) => return Err(InvalidExitKey(key_code(key)))
+			_ => {}
+		}
+		Host.keys_set_exit_key!(exit_key_code(setting))
+		Ok({})
+	}
+
+	## Whether a raw key code can serve as the application's exit key.
+	is_valid_exit_key_code : U64 -> Bool
+	is_valid_exit_key_code = |raw| raw > 0 and raw < key_count
+
+	## A named key may serve as the exit key.
+	expect is_valid_exit_key_code(key_code(KeyEscape))
+
+	## Zero is reserved and does not identify an exit key.
+	expect !is_valid_exit_key_code(0)
+
+	## A raw key beyond the table cannot serve as an exit key.
+	expect !is_valid_exit_key_code(key_count)
 
 	## Where keyboard state comes from: the hardware, or a script.
 	##

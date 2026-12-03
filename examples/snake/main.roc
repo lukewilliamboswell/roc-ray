@@ -37,7 +37,7 @@ init! = App.init(
 		frame_pacing: Capped(120),
 	},
 	|io| {
-		rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
+		rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 		Ok({ assets: GameAssets.load!()?, world: Game.new_world(rng), elapsed: 0 })
 	},
 )

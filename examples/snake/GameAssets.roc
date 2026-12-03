@@ -20,7 +20,7 @@ GameAssets := {
 	## Prepares all Snake sounds, fonts, and text before the first frame.
 	load! : () => Try(GameAssets, [ResourceLimit, SoundGenerationFailed])
 	load! = || {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			font,
 			title: Text.from("SNAKE", font).size(30).spacing(6).prepare!()?,

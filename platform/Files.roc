@@ -551,7 +551,7 @@ Files := [].{
 		## as `my-tool data.csv`. The operator naming it is the grant.
 		##
 		## Only a string byte-identical to one of the app's arguments (what
-		## `io.args!()` returns in `init!`) is accepted, and the item is
+		## `io.read_args!()` returns in `init!`) is accepted, and the item is
 		## read-only. Anything else is `PermissionDenied`: the operator did not
 		## name it. A relative argument names an item beneath the directory the
 		## app was launched in, fixed when it is accepted. Legal in `init!`,

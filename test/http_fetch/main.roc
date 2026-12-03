@@ -63,7 +63,7 @@ init! = App.init_for_args(
 			Err(_) => {}
 		},
 	|io| {
-		args = io.args!()
+		args = io.read_args!()
 		expected_error = flag_value(args, "--http-expect-error", "")
 		timeout = if args.contains("--http-no-deadline") {
 			NoDeadline

@@ -94,7 +94,7 @@ init! : App.Init(Model, [])
 init! = App.init_for_args(
 	|_args| { permissions: [UdpLoopback] },
 	|io| {
-		args = io.args!()
+		args = io.read_args!()
 		mode = if (List.contains(args, "--udp-expect-timeout")) ExpectTimeout else RoundTrip
 		match (io.udp().bind!(loopback(0)), io.udp().bind!(loopback(0))) {
 			(Ok(socket_a), Ok(socket_b)) =>

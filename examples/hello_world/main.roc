@@ -46,7 +46,7 @@ init! = App.init(
 		frame_pacing: Capped(120),
 	},
 	|_io| {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			title: Text.from(title_text, font).size(title_size).prepare!()?,
 			help: Text.from("Move the pointer  -  hold to turn red  -  Escape quits", font).size(18).prepare!()?,

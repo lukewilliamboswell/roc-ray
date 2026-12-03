@@ -103,7 +103,7 @@ init! = App.init_for_args(
 		}
 	},
 	|startup| {
-		args = startup.args!()
+		args = startup.read_args!()
 		evidence_active = List.contains(args, "--capture-evidence")
 		if evidence_active {
 			startup.capture().start!(

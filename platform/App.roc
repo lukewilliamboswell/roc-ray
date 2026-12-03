@@ -127,16 +127,8 @@ App := [].{
 	}.{
 
 		## Return the complete structural input for platform-independent libraries.
-		fields : Input(msg) -> {
-			devices : Devices.Snapshot,
-			window : Window.Snapshot,
-			time : Time.Cycle,
-			messages : List(msg),
-			capture : Capture.Status,
-			dropped : List(Dropped),
-			dropped_overflow : Bool,
-		}
-		fields = |input| { devices: input.devices, window: input.window, time: input.time, messages: input.messages, capture: input.capture, dropped: input.dropped, dropped_overflow: input.dropped_overflow }
+		fields : Input(msg) -> _
+		fields = |Input.(sampled)| sampled
 
 		## Build an input by stating every sampled field at once.
 		##
@@ -146,15 +138,7 @@ App := [].{
 		##
 		## Pass a structural record written out here. Use `fields` when reading an
 		## existing input and the `with_*` methods when changing one field.
-		from_fields : {
-			devices : Devices.Snapshot,
-			window : Window.Snapshot,
-			time : Time.Cycle,
-			messages : List(msg),
-			capture : Capture.Status,
-			dropped : List(Dropped),
-			dropped_overflow : Bool,
-		} -> Input(msg)
+		from_fields : _ -> Input(msg)
 		from_fields = |sampled| Input.(sampled)
 
 		## A neutral input for testing an app's pure update logic from an `expect`.
@@ -403,8 +387,8 @@ App := [].{
 		capture = |Io.(authority)| Capture.Writer.for_host(authority)
 
 		## Select environment access.
-		env : Io -> Environment
-		env = |Io.(authority)| Environment.(authority)
+		environment : Io -> Environment
+		environment = |Io.(authority)| Environment.(authority)
 
 		## Stop the application with the given exit code at the end of the
 		## current host cycle.
@@ -417,8 +401,17 @@ App := [].{
 		## `update!` usually stops by returning `Err(Exit(code))`; this is the
 		## spelling for `init!` and for a task. Legal in `init!`, `update!`, and
 		## tasks; refused in `render!`.
-		exit! : Io, I32 => {}
-		exit! = |io, code| app_exit!(io, code)
+		## An exit code outside the signed 32-bit process status range returns
+		## `InvalidExitCode` and leaves the app running.
+		exit! : Io, I64 => Try({}, [InvalidExitCode(I64)])
+		exit! = |_io, code|
+			match I64.to_i32_try(code) {
+				Ok(_) => {
+					Host.app_exit!(code)
+					Ok({})
+				}
+				Err(_) => Err(InvalidExitCode(code))
+			}
 
 		## Return the complete process argument list supplied by the launcher.
 		##
@@ -429,8 +422,8 @@ App := [].{
 		## Legal only in `init!`. Keep what `update!` needs from it in the model.
 		## `App.init_for_args` is the other way to read argv, before the window
 		## exists.
-		args! : Io => List(Str)
-		args! = |io| app_args!(io)
+		read_args! : Io => List(Str)
+		read_args! = |_io| Host.app_args!()
 
 		## Draw one number from the operating system's entropy source.
 		##
@@ -438,7 +431,7 @@ App := [].{
 		## last one by itself, and it is deliberately the app's decision:
 		##
 		## ```roc
-		## seed = Random.seed(U64.to_u32_wrap(io.entropy!()))
+		## seed = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 		## ```
 		##
 		## Keep the returned `Random.State` in the model and draw with pure
@@ -453,67 +446,19 @@ App := [].{
 		## the same "random" number on every run.
 		##
 		## Legal only in `init!`.
-		entropy! : Io => U64
-		entropy! = |io| app_entropy!(io)
+		read_entropy! : Io => U64
+		read_entropy! = |_io| Host.random_entropy!()
 
-		## Get a varying startup number in the inclusive range `[min, max]`.
+		## Draw one varying startup number in the inclusive range `[min, max]`.
+		## `InvalidRange` reports reversed bounds or a range with more than
+		## 2,147,483,647 values. Legal only in `init!`.
 		##
-		## Legal only in `init!`. `entropy!` is the one to seed a generator from:
-		## it draws on the operating system rather than on the backend's own
-		## generator, and it says what it is for. This remains for a one-off value
-		## in a range, such as a jittered start position that nothing else depends
-		## on.
-		random_i32! : Io, I32, I32 => I32
-		random_i32! = |io, min, max| app_random_i32!(io, min, max)
-
-		## Suggest positive initial window dimensions to the window manager.
-		##
-		## Answers `Err(NotSupported)` on a target whose windows cannot be resized.
-		## Call as `io.suggest_window_size!(size)`. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		## A running app resizes itself with `Window.suggest_size!`, which makes
-		## the same host call, and only this spelling can report a refusal.
-		suggest_window_size! : Io, { width : I32, height : I32 } => Try({}, [InvalidSize, NotSupported])
-		suggest_window_size! = |io, size| app_suggest_window_size!(io, size)
-
-		## Suggest the smallest window size the user can drag the window down to.
-		##
-		## Each negative dimension is clamped to `0`, which leaves that axis
-		## unconstrained. The minimum only applies to a resizable window, so pair it
-		## with `resizing: Resizable`. Call as
-		## `io.suggest_window_min_size!(size)`. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		suggest_window_min_size! : Io, { width : I32, height : I32 } => {}
-		suggest_window_min_size! = |io, size| app_suggest_window_min_size!(io, size)
-
-		## Set raylib's CPU-side frame-rate cap.
-		##
-		## Values at or below zero render uncapped. This neither selects a software
-		## renderer nor controls VSync. Call as `io.set_target_fps!(fps)`.
-		## Legal in `init!`, `update!`, and tasks; refused in `render!`. A running app changes the cap with
-		## `Window.set_target_fps!`.
-		set_target_fps! : Io, I32 => {}
-		set_target_fps! = |io, fps| app_set_target_fps!(io, fps)
-
-		## Set which key ends the app, or `NoExitKey` to stop any key from
-		## ending it.
-		##
-		## The exit key ends the app directly, before `update!` sees the press,
-		## whatever `Config.close_request` chose; the window's close button
-		## follows `close_request` and is unaffected by this. Call as
-		## `io.set_exit_key!(NoExitKey)`. Legal in `init!`, `update!`, and
-		## tasks; refused in `render!`.
-		set_exit_key! : Io, ExitKey => {}
-		set_exit_key! = |io, key| app_set_exit_key!(io, key)
-
-		## Apply cursor visibility and capture atomically through one tagged
-		## operation. Legal in `init!`, `update!`, and tasks; refused in `render!`. `Mouse.set_cursor_mode!` is the same
-		## change from `update!` or a task.
-		set_cursor_mode! : Io, Mouse.CursorMode => {}
-		set_cursor_mode! = |io, mode| app_set_cursor_mode!(io, mode)
-
-		## Set the native operating-system cursor shape. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		## `Mouse.set_cursor!` is the same change from `update!` or a task.
-		set_cursor! : Io, Mouse.Cursor => {}
-		set_cursor! = |io, cursor| app_set_cursor!(io, cursor)
+		## Use `read_entropy!` when seeding a generator to retain in the model.
+		draw_random_i32! : Io, RandomRange => Try(I32, [InvalidRange(RandomRange)])
+		draw_random_i32! = |_io, range| {
+			if (!is_valid_random_range(range)) return Err(InvalidRange(range))
+			Ok(Host.random_i32!(range))
+		}
 
 		## Return the configured startup font, or the backend's built-in font when
 		## none was configured. A configured path is resolved from the process
@@ -523,9 +468,23 @@ App := [].{
 		## Reading a configured file needs a declared directory covering its path,
 		## such as `WorkingDirectory(ReadOnly)`; calling this with no
 		## file declaration at all stops the app with a message naming one.
-		default_font! : Io => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
-		default_font! = |io| app_default_font!(io)
+		load_default_font! : Io => Try(Font, DefaultFontError)
+		load_default_font! = |Io.(authority)| match Host.text_startup_default_font!(authority) {
+			Ok(font) => Ok(font)
+			Err(PermissionDenied) => Err(PermissionDenied)
+			Err(AssetPathInvalid) => Err(AssetPathInvalid)
+			Err(AssetNotFound) => Err(AssetNotFound)
+			Err(AssetReadFailed) => Err(AssetReadFailed)
+			Err(FontLoadFailed) => Err(FontLoadFailed)
+			Err(ResourceLimit) => Err(ResourceLimit)
+		}
 	}
+
+	## The inclusive bounds of a one-off startup random draw.
+	RandomRange : { min : I32, max : I32 }
+
+	## Why a configured startup font could not be loaded.
+	DefaultFontError : Host.StartupDefaultFontError
 
 	## Opaque access to startup environment variables.
 	Environment :: Resource.Authority.{
@@ -759,58 +718,18 @@ expect counter_decide(fresh_counter, neutral_input) == Continue(fresh_counter)
 ## Delivered messages are applied in the order the input lists them.
 expect counter_decide(fresh_counter, neutral_input.with_messages([Tick, Tick, Tick])) == Continue({ ticks: 3, quitting: Bool.False })
 
-## Private IO implementations.
-app_exit! : App.Io, I32 => {}
-app_exit! = |_startup, code| Host.app_exit!(code)
+is_valid_random_range : App.RandomRange -> Bool
+is_valid_random_range = |{ min, max }|
+	max >= min and I32.to_i64(max) - I32.to_i64(min) < 2147483647
 
-app_args! : App.Io => List(Str)
-app_args! = |_startup| Host.app_args!()
+## A one-element range is valid.
+expect is_valid_random_range({ min: 42, max: 42 })
 
-app_entropy! : App.Io => U64
-app_entropy! = |_startup| Host.random_entropy!()
+## Reversed bounds are refused.
+expect !is_valid_random_range({ min: 2, max: -2 })
 
-app_random_i32! : App.Io, I32, I32 => I32
-app_random_i32! = |_startup, min, max| Host.random_i32!(min, max)
+## The widest valid range has an inclusive count representable by the backend.
+expect is_valid_random_range({ min: -1, max: 2147483645 })
 
-app_suggest_window_size! : App.Io, { width : I32, height : I32 } => Try({}, [InvalidSize, NotSupported])
-app_suggest_window_size! = |_startup, size|
-	if size.width <= 0 or size.height <= 0 {
-		Err(InvalidSize)
-	} else {
-		match Host.window_suggest_size!(size) {
-			Ok({}) => Ok({})
-			Err(NotSupported) => Err(NotSupported)
-		}
-	}
-
-app_suggest_window_min_size! : App.Io, { width : I32, height : I32 } => {}
-app_suggest_window_min_size! = |_startup, size|
-	Host.window_suggest_min_size!({
-		width: if (size.width > 0) size.width else 0,
-		height: if (size.height > 0) size.height else 0,
-	})
-
-app_set_target_fps! : App.Io, I32 => {}
-app_set_target_fps! = |_startup, fps| Host.window_set_target_fps!(fps)
-
-app_set_exit_key! : App.Io, App.ExitKey => {}
-app_set_exit_key! = |_startup, key| Host.keys_set_exit_key!(Keys.exit_key_code(key))
-
-app_set_cursor_mode! : App.Io, Mouse.CursorMode => {}
-app_set_cursor_mode! = |_startup, mode| Host.mouse_set_cursor_mode!(Mouse.cursor_mode_code(mode))
-
-app_set_cursor! : App.Io, Mouse.Cursor => {}
-app_set_cursor! = |_startup, cursor| Host.mouse_set_cursor!(Mouse.cursor_code(cursor))
-
-app_default_font! : App.Io => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
-app_default_font! = |App.Io.(authority)|
-	# closed error union to open error union
-	match Host.text_startup_default_font!(authority) {
-		Ok(font) => Ok(font)
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(AssetPathInvalid) => Err(AssetPathInvalid)
-		Err(AssetNotFound) => Err(AssetNotFound)
-		Err(AssetReadFailed) => Err(AssetReadFailed)
-		Err(FontLoadFailed) => Err(FontLoadFailed)
-		Err(ResourceLimit) => Err(ResourceLimit)
-	}
+## An inclusive count beyond the backend limit is refused.
+expect !is_valid_random_range({ min: -1, max: 2147483646 })

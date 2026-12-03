@@ -36,7 +36,7 @@ GameAssets := {
 		store = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		characters = Assets.load_texture!(store, "kenney-topdown/characters.png")?
 		tiles = Assets.load_texture!(store, "kenney-topdown/tiles.png")?
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		sounds = load_sounds!(store)?
 		Ok({ characters, tiles, font, sounds, store })
 	}

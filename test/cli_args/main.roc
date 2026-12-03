@@ -21,7 +21,7 @@ config_for_args = |args|
 	}
 
 init! : App.Init(Model, [])
-init! = App.init_for_args(config_for_args, |io| Ok({ args: io.args!() }))
+init! = App.init_for_args(config_for_args, |io| Ok({ args: io.read_args!() }))
 
 Msg : []
 

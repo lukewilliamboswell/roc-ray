@@ -144,12 +144,12 @@ init! : App.Init(Model, [PermissionDenied, ResourceLimit])
 init! = App.init_for_args(
 	responsive_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
+		demo = List.contains(io.read_args!(), record_demo_flag)
 		if demo {
 			io.capture().start!(demo_recording)?
 		}
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			ui: {
 				font,
@@ -362,7 +362,8 @@ update! = |model, input, _io| {
 	hover_display = view.display_bounds.contains(mouse)
 	hover_audio = view.audio_bounds.contains(mouse)
 	hover_controls = view.controls_bounds.contains(mouse)
-	Mouse.set_cursor!(if (hover_display or hover_audio or hover_controls) PointingHand else Arrow)
+	# Headless runs have no native cursor.
+	Mouse.set_cursor!(if (hover_display or hover_audio or hover_controls) PointingHand else Arrow) ?? {}
 
 	from_keyboard = model.selection.from_keyboard(devices)
 	selection = if devices.mouse.button_pressed(Left) and hover_display {

@@ -49,8 +49,8 @@ init! = App.init_for_args(
 		permissions: [UdpLoopback],
 	},
 	|io| {
-		args = io.args!()
-		font = Draw.default_font!()
+		args = io.read_args!()
+		font = Draw.read_builtin_font!()
 		port = flag_port(args, "--udp-port", 0)
 		socket = io.udp().bind!({ ip: "127.0.0.1", port }) ? |_err| BindFailed
 		local = Udp.Socket.local_address(socket)

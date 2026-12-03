@@ -87,8 +87,8 @@ init! = App.init(
 		app_id: AppId("dev.roc-ray.sqlite-scores"),
 	},
 	|io| {
-		rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
-		font = Draw.default_font!()
+		rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
+		font = Draw.read_builtin_font!()
 		title = Text.from("High scores that outlive the process", font).size(26).prepare!()?
 		subtitle = Text.from("the write and the re-read share one task, so the board is told what the database holds", font).size(15).prepare!()?
 		hint = Text.from("SPACE  record a run        R  reset the board        ESC  quit", font).size(14).spacing(2.0).prepare!()?

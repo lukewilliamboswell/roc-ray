@@ -56,7 +56,7 @@ init! = App.init(
 	},
 	|_io|
 		{
-			font = Draw.default_font!()
+			font = Draw.read_builtin_font!()
 			shot_path = "scene-${Time.now!().to_file_stamp()}.png"
 			Ok({
 				title: Text.from("A picture of this frame", font).size(26).prepare!()?,

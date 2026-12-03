@@ -260,9 +260,9 @@ alignment when it changes every frame.
 
 === Fonts
 
-`Draw.default_font!()` returns the backend's built-in font.
+`Draw.read_builtin_font!()` returns the backend's built-in font.
 `default_font: FontFile({ path, size })` loads one font file for the
-whole app at startup, returned by `io.default_font!()` in `init!`; the path
+whole app at startup, returned by `io.load_default_font!()` in `init!`; the path
 must be covered by a file declaration, such as `Directory("assets",
 ReadOnly)`. `Draw.font_from_bytes!` builds a font from bytes the app already
 holds, and `Draw.load_store_font!` loads a TTF or OTF file from an asset

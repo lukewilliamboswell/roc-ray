@@ -119,7 +119,8 @@ const TEXTURE_UPDATE_OUT_OF_BOUNDS: u8 = 3;
 // Value 4 was the obsolete upload-capacity refusal. A structurally valid
 // upload is never refused for host capacity now; keeping the remaining codes
 // stable avoids needless transport churn for the checkable errors.
-const TRY_TAG_OK: u8 = 1;
+// Glue shares the unit-success, single-NotSupported result across these effects.
+const NotSupportedResult = abi.HostMouse_set_cursor_modeResult;
 const MAX_FILE_READ_BYTES: usize = 64 * 1024 * 1024;
 const FILE_READ_BYTE_BUDGET: usize = 512 * 1024 * 1024;
 const HEADLESS_CLIPBOARD_CAPACITY: usize = 4096;
@@ -5344,10 +5345,6 @@ fn makeTempCString(allocator: std.mem.Allocator, stack: *[CSTRING_STACK_CAPACITY
     return .{ .ptr = heap[0..c_len :0].ptr, .heap = heap, .allocator = allocator };
 }
 
-fn positiveI32(value: i32, fallback: i32) i32 {
-    return if (value > 0) value else fallback;
-}
-
 fn startupFrameCap(pacing: abi.AppFramePacing) c_int {
     return switch (pacing.tag) {
         .Capped => pacing.payload_capped(),
@@ -6895,8 +6892,8 @@ fn releaseStartupFontHandle(host: *RocHost) void {
 fn configuredStartupFont(host: *RocHost) abi.HostText_startup_default_fontResult {
     const Result = abi.HostText_startup_default_fontResult;
     const Error = abi.HostText_startup_default_fontErr;
-    enforcePhase("App.Io.default_font!", during_startup);
-    const effect = EffectScope.begin("App.Io.default_font!", if (startup_font_config) |font| font.path.len else 0);
+    enforcePhase("App.Io.load_default_font!", during_startup);
+    const effect = EffectScope.begin("App.Io.load_default_font!", if (startup_font_config) |font| font.path.len else 0);
     defer effect.end();
     const config = startup_font_config orelse return abiTryOk(Result, completeFont(host, defaultFontHandle()));
     if (!isSafeStoreRelativePath(config.path)) return abiTryErr(Result, Error.asset_path_invalid);
@@ -8995,8 +8992,8 @@ fn fontForHandle(handle: *u64) raylib.Font {
 }
 
 fn hostedTextDefaultFontRaw(host: *RocHost) callconv(.c) Font {
-    enforcePhase("Draw.default_font!", during_load);
-    const effect = EffectScope.begin("Draw.default_font!", 0);
+    enforcePhase("Draw.read_builtin_font!", during_load);
+    const effect = EffectScope.begin("Draw.read_builtin_font!", 0);
     defer effect.end();
     return completeFont(host, defaultFontHandle());
 }
@@ -9302,8 +9299,8 @@ var exit_requested: ?i64 = null;
 var active_app_args: []const [*:0]u8 = &.{};
 
 fn hostedArgs(roc_host: *RocHost) callconv(.c) abi.RocList(abi.RocStr) {
-    enforcePhase("App.Io.args!", during_startup);
-    const effect = EffectScope.begin("App.Io.args!", 0);
+    enforcePhase("App.Io.read_args!", during_startup);
+    const effect = EffectScope.begin("App.Io.read_args!", 0);
     defer effect.end();
 
     const result = abi.RocList(abi.RocStr).allocate(active_app_args.len, roc_host);
@@ -9488,11 +9485,11 @@ fn exportedTilemapDrawRaw(args: abi.HostTilemap_drawArgs) callconv(.c) void {
     hostedTilemapDrawRaw(activeHost(), args);
 }
 
-fn hostedExit(code: i32) callconv(.c) void {
+fn hostedExit(code: i64) callconv(.c) void {
     enforcePhase("App.Io.exit!", during_update);
     const effect = EffectScope.begin("App.Io.exit!", 0);
     defer effect.end();
-    exit_requested = @as(i64, code);
+    exit_requested = code;
 }
 
 /// Suggest a new logical window size.
@@ -9501,7 +9498,7 @@ fn hostedExit(code: i32) callconv(.c) void {
 /// window snapshot, and the active frame size during presentation, report the
 /// geometry the backend actually established. The headless semantic backend
 /// honors the hint deterministically.
-fn hostedSuggestWindowSize(args: abi.HostWindow_suggest_sizeArgs) callconv(.c) u8 {
+fn hostedSuggestWindowSize(args: abi.HostWindow_suggest_sizeArgs) callconv(.c) NotSupportedResult {
     enforcePhase("Window.suggest_size!", during_update);
     const effect = EffectScope.begin("Window.suggest_size!", 0);
     defer effect.end();
@@ -9509,28 +9506,48 @@ fn hostedSuggestWindowSize(args: abi.HostWindow_suggest_sizeArgs) callconv(.c) u
     // comptime under `zig test`, which keeps the raylib call out of the test
     // binary's link so the phase guard here is testable at all.
     if (headlessMode()) {
-        headless_screen_width = positiveI32(args.width, headless_screen_width);
-        headless_screen_height = positiveI32(args.height, headless_screen_height);
+        headless_screen_width = args.width;
+        headless_screen_height = args.height;
     } else {
         raylib.suggestWindowSize(args.width, args.height);
     }
-    return TRY_TAG_OK;
+    return .ok;
 }
 
-fn hostedSetTargetFps(fps: i32) callconv(.c) void {
+fn hostedSetTargetFps(pacing: abi.CappedOrUncapped) callconv(.c) NotSupportedResult {
     enforcePhase("Window.set_target_fps!", during_update);
-    const effect = EffectScope.begin("Window.set_target_fps!", 0);
+    var effect = EffectScope.begin("Window.set_target_fps!", 0);
     defer effect.end();
-    if (headlessMode()) return;
-    raylib.setTargetFps(fps);
+    if (headlessMode()) {
+        effect.setOutcome(.refused);
+        return .err;
+    }
+    raylib.setTargetFps(switch (pacing.tag) {
+        .Capped => pacing.payload_capped(),
+        .Uncapped => 0,
+    });
+    return .ok;
 }
 
-fn hostedSuggestWindowMinSize(args: abi.HostWindow_suggest_min_sizeArgs) callconv(.c) void {
+const MinimumDimension = @FieldType(abi.HostWindow_suggest_min_sizeArgs, "width");
+
+fn nativeMinimumDimension(dimension: MinimumDimension) c_int {
+    return switch (dimension.tag) {
+        .AtLeast => dimension.payload_at_least(),
+        .Unconstrained => 0, // raylib leaves this axis unconstrained
+    };
+}
+
+fn hostedSuggestWindowMinSize(args: abi.HostWindow_suggest_min_sizeArgs) callconv(.c) NotSupportedResult {
     enforcePhase("Window.suggest_min_size!", during_update);
-    const effect = EffectScope.begin("Window.suggest_min_size!", 0);
+    var effect = EffectScope.begin("Window.suggest_min_size!", 0);
     defer effect.end();
-    if (headlessMode()) return;
-    raylib.suggestWindowMinSize(nonNegativeCInt(args.width), nonNegativeCInt(args.height));
+    if (headlessMode()) {
+        effect.setOutcome(.refused);
+        return .err;
+    }
+    raylib.suggestWindowMinSize(nativeMinimumDimension(args.width), nativeMinimumDimension(args.height));
+    return .ok;
 }
 
 /// `Window.suggest_position!`: move the window's top-left corner.
@@ -9677,9 +9694,9 @@ fn hostedSetExitKey(key_code: i32) callconv(.c) void {
     enforcePhase("Keys.set_exit_key!", during_update);
     const effect = EffectScope.begin("Keys.set_exit_key!", 0);
     defer effect.end();
-    active_exit_key = nonNegativeCInt(key_code);
-    if (active_headless) return;
-    raylib.setExitKey(nonNegativeCInt(key_code));
+    active_exit_key = key_code;
+    if (headlessMode()) return;
+    raylib.setExitKey(key_code);
 }
 
 /// The key that ends the app, as `App.Config.exit_key` and
@@ -10309,14 +10326,18 @@ fn cursorModeFromCode(code: u8) CursorMode {
     };
 }
 
-fn hostedMouseSetCursorModeRaw(mode_code: u8) callconv(.c) void {
+fn hostedMouseSetCursorModeRaw(mode_code: u8) callconv(.c) NotSupportedResult {
     enforcePhase("Mouse.set_cursor_mode!", during_update);
-    const effect = EffectScope.begin("Mouse.set_cursor_mode!", 0);
+    var effect = EffectScope.begin("Mouse.set_cursor_mode!", 0);
     defer effect.end();
-    if (active_headless) return;
+    if (headlessMode()) {
+        effect.setOutcome(.refused);
+        return .err;
+    }
     const mode = cursorModeFromCode(mode_code);
     active_cursor_focus.desired = mode;
     applyCursorMode(mode);
+    return .ok;
 }
 
 fn mouseCursorFromCode(code: u8) raylib.MouseCursor {
@@ -10324,16 +10345,21 @@ fn mouseCursorFromCode(code: u8) raylib.MouseCursor {
     return @fromBackingInt(@intCast(code));
 }
 
-fn hostedMouseSetCursorRaw(cursor: u8) callconv(.c) void {
+fn hostedMouseSetCursorRaw(cursor: u8) callconv(.c) NotSupportedResult {
     enforcePhase("Mouse.set_cursor!", during_update);
-    const effect = EffectScope.begin("Mouse.set_cursor!", 0);
+    var effect = EffectScope.begin("Mouse.set_cursor!", 0);
     defer effect.end();
-    if (active_headless) return;
+    if (headlessMode()) {
+        effect.setOutcome(.refused);
+        return .err;
+    }
     const next = mouseCursorFromCode(cursor);
     const next_code: u8 = @intCast(@backingInt(next));
-    if (active_mouse_cursor_code == next_code) return;
-    raylib.setMouseCursor(next);
-    active_mouse_cursor_code = next_code;
+    if (active_mouse_cursor_code != next_code) {
+        raylib.setMouseCursor(next);
+        active_mouse_cursor_code = next_code;
+    }
+    return .ok;
 }
 
 test "mouse cursor codes map invalid values to default" {
@@ -10449,7 +10475,7 @@ test "headless clipboard round-trips full text and refuses oversized writes" {
     try std.testing.expectEqualStrings(&full, unchanged.payload_ok().asSlice());
 }
 
-/// `App.Io.entropy!`: one draw from the operating system's entropy.
+/// `App.Io.read_entropy!`: one draw from the operating system's entropy.
 ///
 /// The only thing in this host that makes a run differ from the last one by
 /// itself. It answers with real entropy in headless runs too: an app that must
@@ -10458,20 +10484,20 @@ test "headless clipboard round-trips full text and refuses oversized writes" {
 /// making it. Obtaining it does not block, so this needs none of the parking
 /// machinery a waiting effect has.
 fn hostedEntropy() callconv(.c) u64 {
-    enforcePhase("App.Io.entropy!", during_startup);
-    const effect = EffectScope.begin("App.Io.entropy!", 0);
+    enforcePhase("App.Io.read_entropy!", during_startup);
+    const effect = EffectScope.begin("App.Io.read_entropy!", 0);
     defer effect.end();
     var bytes: [8]u8 = undefined;
     std.Io.random(waitingIo(), &bytes);
     return std.mem.readInt(u64, &bytes, .little);
 }
 
-fn hostedRandomI32(min: i32, max: i32) callconv(.c) i32 {
-    enforcePhase("App.Io.random_i32!", during_startup);
-    const effect = EffectScope.begin("App.Io.random_i32!", 0);
+fn hostedRandomI32(range: abi.HostRandom_i32Args) callconv(.c) i32 {
+    enforcePhase("App.Io.draw_random_i32!", during_startup);
+    const effect = EffectScope.begin("App.Io.draw_random_i32!", 0);
     defer effect.end();
-    if (active_headless) return headlessRandomI32(min, max);
-    return raylib.getRandomValue(min, max);
+    if (headlessMode()) return headlessRandomI32(range.min, range.max);
+    return raylib.getRandomValue(range.min, range.max);
 }
 
 fn storeSound(resource: SoundResource) ?*u64 {
@@ -14149,13 +14175,24 @@ test "window-size suggestions and frame-rate caps are taken during update" {
     defer headless_screen_width = restore_width;
     defer headless_screen_height = restore_height;
 
-    for ([_]Phase{ .startup, .update }) |phase| {
+    const fps = abiUnionPayload(abi.CappedOrUncapped, .Capped, "capped", @as(i32, 45));
+    const width = abiUnionPayload(MinimumDimension, .AtLeast, "at_least", @as(i32, 160));
+    const height = abiUnionNamed(MinimumDimension, "Unconstrained");
+    try std.testing.expectEqual(@as(c_int, 160), nativeMinimumDimension(width));
+    try std.testing.expectEqual(@as(c_int, 0), nativeMinimumDimension(height));
+    const original_exit_key = active_exit_key;
+    defer active_exit_key = original_exit_key;
+    for ([_]Phase{ .startup, .update, .task }) |phase| {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
-        try std.testing.expectEqual(TRY_TAG_OK, hostedSuggestWindowSize(.{ .width = 321, .height = 123 }));
-        hostedSuggestWindowMinSize(.{ .width = 160, .height = 90 });
-        hostedSetTargetFps(45);
+        try std.testing.expectEqual(.ok, hostedSuggestWindowSize(.{ .width = 321, .height = 123 }));
+        try std.testing.expectEqual(.err, hostedSuggestWindowMinSize(.{ .width = width, .height = height }));
+        try std.testing.expectEqual(.err, hostedSetTargetFps(fps));
+        try std.testing.expectEqual(.err, hostedMouseSetCursorRaw(4));
+        try std.testing.expectEqual(.err, hostedMouseSetCursorModeRaw(2));
+        hostedSetExitKey(256);
+        try std.testing.expectEqual(@as(c_int, 256), active_exit_key);
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
         try std.testing.expectEqual(@as(i32, 321), headless_screen_width);
         try std.testing.expectEqual(@as(i32, 123), headless_screen_height);
@@ -14166,7 +14203,7 @@ test "window-size suggestions and frame-rate caps are taken during update" {
     const scope = PhaseScope.enter(.render);
     defer scope.leave();
     last_phase_violation = null;
-    hostedSetTargetFps(45);
+    try std.testing.expectEqual(.err, hostedSetTargetFps(fps));
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.set_target_fps!", violation.operation);
     try std.testing.expect(violation.allowed.eql(during_update));
@@ -16831,7 +16868,7 @@ fn capsExportedAppReadEnvPosix(authority: u64, key_arg: abi.RocStr) callconv(.c)
 /// The built-in font needs nothing. A configured font file is read from the
 /// working directory, so it needs that declared.
 fn capsExportedTextStartupDefaultFontRaw(authority: u64) callconv(.c) abi.HostText_startup_default_fontResult {
-    const name = "App.Io.default_font!";
+    const name = "App.Io.load_default_font!";
     enforcePhase(name, during_startup);
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostText_startup_default_fontResult, name, .{});
     if (startup_font_config) |font| {

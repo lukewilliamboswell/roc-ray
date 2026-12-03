@@ -35,7 +35,7 @@ config : App.Config
 config = { permissions: [EnvVar("API_TOKEN")] }
 
 # In init!:
-token = io.env().read!("API_TOKEN")?
+token = io.environment().read!("API_TOKEN")?
 ----
 
 `read!` returns `NotFound` for an unset variable and `PermissionDenied` for a

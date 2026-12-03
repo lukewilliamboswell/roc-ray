@@ -17,7 +17,7 @@
 ## callback returns `Err`.
 ##
 ## Every effect that takes a `Frame` is legal only in `render!`. Resource
-## constructors `default_font!`, `font_from_bytes!`,
+## constructors `read_builtin_font!`, `font_from_bytes!`,
 ## `RenderTexture.load!` and `Shader.from_source!` allocate host resources from
 ## what the app already has, so they are
 ## legal in `init!`, `update!`, and tasks. The two
@@ -904,8 +904,8 @@ Draw := [].{
 	## Snapshot raylib's built-in font, metrics included.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	default_font! : () => Font
-	default_font! = || Host.text_default_font!()
+	read_builtin_font! : () => Font
+	read_builtin_font! = || Host.text_default_font!()
 
 	## Default text glyph spacing in logical pixels.
 	default_spacing : F32

@@ -51,7 +51,7 @@ init! = App.init(
 		frame_pacing: Capped(120),
 	},
 	|_io| {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			font,
 			title: Text.from("Drop Viewer", font).size(28).prepare!()?,

@@ -132,12 +132,12 @@ init! : App.Init(Model, [PermissionDenied, PixelCountMismatch, ResourceLimit, So
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
+		demo = List.contains(io.read_args!(), record_demo_flag)
 		if demo {
 			io.capture().start!(demo_recording)?
 		}
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		texture = Assets.generate_color_texture!({ width: 16, height: 16, color: Color.white })?
 		Assets.update_texture!(texture, initial_pixels)?
 		Assets.set_texture_filter!(texture, Point)
@@ -345,12 +345,13 @@ update! = |model, input, _io| {
 	}
 
 	mouse = Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
+	# Headless runs have no native cursor.
 	Mouse.set_cursor!(
 		match cell_at(mouse) {
 			Ok(_) => Crosshair
 			Err(_) => Arrow
 		},
-	)
+	) ?? {}
 
 	if model.demo {
 		demo_finished(input.capture)?

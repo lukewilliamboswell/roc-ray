@@ -105,10 +105,7 @@ exit_key_for_host = |option|
 		NoExitKey => Ok(NoExitKey)
 		ExitKey(key) => {
 			code = Keys.key_code(key)
-			match Keys.from_code(code) {
-				Ok(_) if code > 0 => Ok(ExitKey(U64.to_i32_wrap(code)))
-				_ => Err(InvalidExitKey(code))
-			}
+			if (Keys.is_valid_exit_key_code(code)) Ok(ExitKey(U64.to_i32_wrap(code))) else Err(InvalidExitKey(code))
 		}
 	}
 

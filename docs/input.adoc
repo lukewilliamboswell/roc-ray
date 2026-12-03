@@ -73,7 +73,8 @@ and y grows downward, starting from the window's top-left corner.
 
 Change the cursor's shape with `Mouse.set_cursor!` and its mode with
 `Mouse.set_cursor_mode!(Hidden)` or `Mouse.set_cursor_mode!(Locked)`. Both are
-legal in `init!`, `update!`, and tasks.
+legal in `init!`, `update!`, and tasks. A headless run returns
+`NotSupported` for either cursor effect.
 
 == Gamepads
 
@@ -236,13 +237,13 @@ too.
 
 Keep a `Random.State` in the model and take random values from it with pure
 generators, so a run can be reproduced from its seed. Seed it once in `init!`, from
-`io.entropy!()` for a run that should vary, or from a constant for one that
+`io.read_entropy!()` for a run that should vary, or from a constant for one that
 must reproduce:
 
 [source,roc]
 ----
 # In init!:
-rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
+rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 ----
 
 Each call to `Random.step` returns a value and the next state. Keep the
@@ -284,7 +285,9 @@ Window effects are legal in `init!`, `update!`, and tasks:
   `Window.suggest_position!`, and `Window.suggest_monitor!` ask the window
   manager for new geometry. They are named `suggest` because the window
   manager may change or ignore the request; the next input's `window` field
-  shows the actual result.
+  shows the actual result. Size requests return a `Try` that reports invalid
+  dimensions or a host that cannot take the request. A minimum can set each
+  axis independently with `AtLeast(size)` or `Unconstrained`.
 * `Window.set_target_fps!` changes the frame-rate cap; see below.
 * `Window.monitors!()` lists the connected monitors.
 
@@ -300,11 +303,11 @@ the `frame_pacing` field:
   avoids tearing.
 * `Uncapped` runs as fast as the machine allows.
 
-`Window.set_target_fps!(fps)` changes the cap while the app runs, for example
-to slow down while minimized. It sets the same cap as `Capped`, and a value of
-zero or less removes it. It does not turn VSync on or off: if the app started
-with `VSync`, the display still limits the rate, and the app runs at whichever
-of the two is slower.
+Call `Window.set_target_fps!(Capped(fps))` to set a positive cap while running,
+or pass `Uncapped` to remove it. An invalid cap returns `InvalidFrameRate`.
+A headless host returns `NotSupported` because it has no presentation rate.
+If the app started with `VSync`, the display still limits the rate and the app
+runs at the slower of the two rates.
 
 Whatever the pacing, read `elapsed_seconds` rather than assuming a rate.
 

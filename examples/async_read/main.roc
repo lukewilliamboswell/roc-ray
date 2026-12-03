@@ -65,7 +65,7 @@ init! = App.init(
 	},
 	|io| {
 		repo = io.files().working_directory_read!() ? |_| WorkingDirectoryUnavailable
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			repo,
 			small: Waiting,

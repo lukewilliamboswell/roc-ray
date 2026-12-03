@@ -117,7 +117,7 @@ init! = App.init(
 	|io| {
 		io.capture().start!(demo_recording)?
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			frame: 0,
 			pointer: { x: 40, y: 300 },

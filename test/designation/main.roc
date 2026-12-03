@@ -26,7 +26,7 @@ init! = App.init(
 	{},
 	# `args!` is a startup fact, legal only in `init!`, so the argument is
 	# read here and designated from `update!`.
-	|io| Ok({ named_arg: List.last(io.args!()) ?? "", held: "", dropped: Waiting, named: Waiting, refusals: Bool.True }),
+	|io| Ok({ named_arg: List.last(io.read_args!()) ?? "", held: "", dropped: Waiting, named: Waiting, refusals: Bool.True }),
 )
 
 refused : Try(a, [PermissionDenied]) -> Bool

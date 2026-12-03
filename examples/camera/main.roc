@@ -43,7 +43,7 @@ init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
 	{ title: "RocRay Camera World", frame_pacing: Capped(120) },
 	|_io| {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			player: { x: 400, y: 300 },
 			zoom: 1,

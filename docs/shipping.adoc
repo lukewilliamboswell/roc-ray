@@ -96,7 +96,7 @@ config_for = |args| {
 ## The asset directory: the source tree with `--dev`, else beside the executable.
 open_assets! : App.Io => Try(Files.ReadDir, _)
 open_assets! = |io| {
-    if List.contains(io.args!(), dev_flag) {
+    if List.contains(io.read_args!(), dev_flag) {
         io.files().open_dir_read!("assets")
     } else {
         exe_dir = io.files().beside_executable!()?
@@ -143,7 +143,7 @@ roc build main.roc --output=dist/rocket/rocket
 cp -r assets dist/rocket/
 ----
 
-`io.args!()` is legal only in `init!`, which is where the choice is made.
+`io.read_args!()` is legal only in `init!`, which is where the choice is made.
 
 [#shipping-app-id]
 == Saves and the app id

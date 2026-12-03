@@ -63,7 +63,7 @@ init! = App.init(
 	|io| {
 		io.capture().start!(plot_recording)?
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			elapsed: 0,
 			frames: 0,

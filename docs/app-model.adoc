@@ -45,7 +45,7 @@ init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
     { title: "Clicker" },
     |_io| {
-        font = Draw.default_font!()
+        font = Draw.read_builtin_font!()
         title = Text.from("Click anywhere", font).size(32).prepare!()?
         Ok({ title: title, pointer: { x: 400, y: 300 }, clicks: 0 })
     },
@@ -134,7 +134,7 @@ init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
     { title: "Clicker" },
     |_io| {
-        font = Draw.default_font!()
+        font = Draw.read_builtin_font!()
         title = Text.from("Click anywhere", font).size(32).prepare!()?
         Ok({ title: title, pointer: { x: 400, y: 300 }, clicks: 0 })
     },
@@ -205,12 +205,12 @@ frame is drawn.
 A few effects are legal only in `init!`, because they return information that
 is fixed when the app starts:
 
-* `io.args!()` returns the command line, with the host's own `+--host-*+`
+* `io.read_args!()` returns the command line, with the host's own `+--host-*+`
   switches removed. Keep what you need from it in the model.
-* `io.entropy!()` gets a random number from the operating system to seed a random
+* `io.read_entropy!()` gets a random number from the operating system to seed a random
   generator (see xref:input.adoc#input-randomness[Randomness]).
-* `io.default_font!()` returns the font configured with `default_font`.
-* `io.env().read!(name)` reads a declared environment variable.
+* `io.load_default_font!()` returns the font configured with `default_font`.
+* `io.environment().read!(name)` reads a declared environment variable.
 
 == update!: one input in, one model out
 
@@ -440,7 +440,7 @@ phases it is legal in, in its API documentation, using one of a few rules:
 |Takes a screenshot of the next frame |Tasks only, since it waits for a frame that `init!` runs before
 |Starts a task |`update!` and tasks
 |Ends the app with `io.exit!(code)` |`init!`, `update!`, and tasks
-|Reads a startup fact (`io.args!`, `io.entropy!`, `io.default_font!`, `io.env().read!`) |`init!` only
+|Reads a startup fact (`io.read_args!`, `io.read_entropy!`, `io.load_default_font!`, `io.environment().read!`) |`init!` only
 |Reads a value the host already has, in constant time: `Window.scale!`, `Sound.is_playing!`, `Music.is_playing!`, `Music.length!`, `Music.time_played!` |Every callback, `render!` included
 |Diagnostic annotations for xref:observatory.adoc#observatory[Measuring performance with Observatory] |Every callback and tasks
 |===
@@ -454,7 +454,8 @@ table above are allowed because they cannot change what happens next, and
 reading them allocates nothing.
 
 `io.exit!(code)` is for places that cannot return `Err(Exit(code))`, such as
-a task. The app ends after the current cycle finishes.
+a task. A successful request ends the app after the current cycle finishes.
+`InvalidExitCode` returns a code outside the signed 32-bit process status range.
 
 == Further reading
 

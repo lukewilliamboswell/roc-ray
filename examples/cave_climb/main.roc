@@ -182,7 +182,7 @@ init! = App.init(
 			)
 			.build()?
 		level = level_from_tilemap(tilemap)
-		Ok({ font: Draw.default_font!(), tiles, characters, enemies_texture, background, level, world: new_world(level) })
+		Ok({ font: Draw.read_builtin_font!(), tiles, characters, enemies_texture, background, level, world: new_world(level) })
 	},
 )
 

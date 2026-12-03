@@ -50,7 +50,7 @@ config = |args|
 	}
 
 init! : App.Init(Model, [])
-init! = App.init_for_args(config, |io| Ok({ mode: mode_of(io.args!()), requests: [], saving: Bool.False }))
+init! = App.init_for_args(config, |io| Ok({ mode: mode_of(io.read_args!()), requests: [], saving: Bool.False }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, io| {

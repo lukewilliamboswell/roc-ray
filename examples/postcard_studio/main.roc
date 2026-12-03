@@ -111,12 +111,12 @@ init! : App.Init(Model, [PermissionDenied, ResourceLimit, RenderTextureLoadFaile
 init! = App.init_for_args(
 	postcard_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
+		demo = List.contains(io.read_args!(), record_demo_flag)
 		if demo {
 			io.capture().start!(demo_recording)?
 		}
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		idle = Text.from("Ready to export 1440x960", font).size(14).prepare!()?
 		Ok({
 			card: {

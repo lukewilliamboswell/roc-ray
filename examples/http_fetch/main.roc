@@ -77,8 +77,8 @@ init! : App.Init(Model, [ResourceLimit])
 init! = App.init_for_args(
 	startup_config,
 	|io| {
-		font = Draw.default_font!()
-		args = io.args!()
+		font = Draw.read_builtin_font!()
+		args = io.read_args!()
 		Ok({
 			url: chosen_url(args),
 			state: Waiting,

@@ -183,9 +183,11 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	text_default_font! : () => Font
 
-	## Get the default font during startup.
+	StartupDefaultFontError : [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit]
+
+	## Load the configured or built-in font during startup.
 	## Legal only in `init!`.
-	text_startup_default_font! : Resource.Authority => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
+	text_startup_default_font! : Resource.Authority => Try(Font, StartupDefaultFontError)
 
 	## Load a font from encoded bytes.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -322,11 +324,11 @@ Host := [].{
 	## Mouse interface
 	## Apply the flattened cursor visibility and capture mode.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	mouse_set_cursor_mode! : U8 => {}
+	mouse_set_cursor_mode! : U8 => Try({}, [NotSupported])
 
 	## Set the flattened native cursor shape.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	mouse_set_cursor! : U8 => {}
+	mouse_set_cursor! : U8 => Try({}, [NotSupported])
 
 	## Trace interface
 	## Record one instantaneous annotation.
@@ -795,7 +797,7 @@ Host := [].{
 	## Request shutdown at the end of the current host cycle. In `init!`,
 	## the app still runs one host cycle first.
 	## Legal in `init!`, `update!`, and tasks. Refused in `render!`.
-	app_exit! : I32 => {}
+	app_exit! : I64 => {}
 
 	## Launcher arguments without reserved `--host-*` switches.
 	## Legal only in `init!`.
@@ -820,7 +822,7 @@ Host := [].{
 
 	## Draw inclusively from `[min, max]` using the backend generator.
 	## Legal only in `init!`.
-	random_i32! : I32, I32 => I32
+	random_i32! : { min : I32, max : I32 } => I32
 
 	## Keys interface
 	## Set the exit-key code; `0` disables it.
@@ -843,13 +845,18 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	window_suggest_size! : { width : I32, height : I32 } => Try({}, [NotSupported])
 
-	## Set the CPU-side frame cap; nonpositive means uncapped.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_set_target_fps! : I32 => {}
+	WindowFrameCap : [Capped(I32), Uncapped]
 
-	## Suggest a minimum size; zero leaves an axis unconstrained.
+	## Set the CPU-side frame cap where presentation is available.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_suggest_min_size! : { width : I32, height : I32 } => {}
+	window_set_target_fps! : WindowFrameCap => Try({}, [NotSupported])
+
+	WindowMinimumDimension : [Unconstrained, AtLeast(I32)]
+	WindowMinimumSize : { width : WindowMinimumDimension, height : WindowMinimumDimension }
+
+	## Suggest a minimum size where a window manager is available.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	window_suggest_min_size! : WindowMinimumSize => Try({}, [NotSupported])
 
 	## Framebuffer-to-logical scale; invalid factors become `1`.
 	## Legal in any callback, `render!` included.

@@ -11,7 +11,7 @@
 ## Ok({ ..model, rng: generation.state, x: generation.value })
 ## ```
 ##
-## `App.entropy!` is the one thing that makes a run differ from the last one:
+## `App.Io.read_entropy!` is the one thing that makes a run differ from the last one:
 ## seed from it for a run that should vary, and from a constant for one that
 ## must reproduce.
 ##

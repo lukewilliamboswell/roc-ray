@@ -27,6 +27,10 @@ ROOT = Path(__file__).resolve().parent.parent
 ROC_ENV = {**os.environ, "NO_COLOR": "1"}
 CASES = (
     (ROOT / "test/compile_fail/io_manufacture.roc", ("cannot use opaque nominal type", "instance of App.Io")),
+    (
+        ROOT / "test/compile_fail/io_window_size_removed.roc",
+        ("missing method", "suggest_window_size!", "App.Io"),
+    ),
     (ROOT / "test/compile_fail/http_client_manufacture.roc", ("cannot use opaque nominal type", "instance of Http.Client")),
     (ROOT / "test/compile_fail/service_kind_confusion.roc", ("type mismatch", "Http.Client", "Files.Access")),
     (ROOT / "test/compile_fail/files_dir_manufacture.roc", ("cannot use opaque nominal type", "instance of Files.Dir")),

@@ -238,19 +238,26 @@ Mouse := [].{
 	## Locked maps to its native cursor mode.
 	expect Mouse.cursor_mode_code(Locked) == 2
 
-	## Set the native cursor shape.
+	## Set the native cursor shape. A host without a cursor reports `NotSupported`.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	set_cursor! : Cursor => {}
-	set_cursor! = |cursor| Host.mouse_set_cursor!(cursor_code(cursor))
+	set_cursor! : Cursor => Try({}, [NotSupported])
+	set_cursor! = |cursor| match Host.mouse_set_cursor!(cursor_code(cursor)) {
+		Ok({}) => Ok({})
+		Err(NotSupported) => Err(NotSupported)
+	}
 
 	## Set cursor visibility and capture, applied atomically as one operation.
 	## `Locked` is retained across focus loss; the native host reasserts it after
-	## sampling the focus-regain cycle's legitimate mouse delta.
+	## sampling the focus-regain cycle's legitimate mouse delta. A host
+	## without a cursor reports `NotSupported`.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	set_cursor_mode! : CursorMode => {}
-	set_cursor_mode! = |mode| Host.mouse_set_cursor_mode!(cursor_mode_code(mode))
+	set_cursor_mode! : CursorMode => Try({}, [NotSupported])
+	set_cursor_mode! = |mode| match Host.mouse_set_cursor_mode!(cursor_mode_code(mode)) {
+		Ok({}) => Ok({})
+		Err(NotSupported) => Err(NotSupported)
+	}
 }
 
 button_code : Mouse.Button -> U64

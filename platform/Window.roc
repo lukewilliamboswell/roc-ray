@@ -40,38 +40,46 @@ Window := [].{
 		close_requested : Bool,
 	}
 
+	## Logical window dimensions.
+	Size : { width : I32, height : I32 }
+
 	## Suggest a new logical window size to the window manager.
 	##
-	## Non-positive dimensions are ignored. The backend or window manager
-	## controls the resulting geometry: observe the latest accepted size through
-	## a later `Snapshot`.
+	## Non-positive dimensions return `InvalidSize` with the submitted size.
+	## `NotSupported` means the host cannot accept a resize request. Observe
+	## the dimensions that the window manager chose through a later snapshot.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	suggest_size! : { width : I32, height : I32 } => {}
-	suggest_size! = |size|
-		if size.width > 0 and size.height > 0 {
-			match Host.window_suggest_size!(size) {
-				Ok({}) => {}
-				Err(NotSupported) => {}
-			}
-		} else {
-			{}
+	suggest_size! : Size => Try({}, [InvalidSize(Size), NotSupported])
+	suggest_size! = |size| {
+		if (size.width <= 0 or size.height <= 0) return Err(InvalidSize(size))
+		match Host.window_suggest_size!(size) {
+			Ok({}) => Ok({})
+			Err(NotSupported) => Err(NotSupported)
 		}
+	}
+
+	## An unconstrained axis or a positive minimum in logical pixels.
+	MinimumDimension : Host.WindowMinimumDimension
+
+	## The minimum size can constrain the two axes independently.
+	MinimumSize : Host.WindowMinimumSize
 
 	## Suggest the smallest size the window can be dragged down to.
 	##
-	## Each negative dimension is clamped to `0`, leaving that axis
-	## unconstrained. A minimum only binds on a resizable window, so pair it
-	## with `resizing: Resizable`. The window manager may apply
-	## target-specific constraints; `Snapshot` remains the authoritative sample.
+	## A minimum applies to a resizable window. Use `Unconstrained` to leave
+	## an axis open. A non-positive `AtLeast` returns `InvalidMinimumSize`
+	## with the request. `NotSupported` means there is no window manager.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	suggest_min_size! : { width : I32, height : I32 } => {}
-	suggest_min_size! = |size|
-		Host.window_suggest_min_size!({
-			width: if (size.width > 0) size.width else 0,
-			height: if (size.height > 0) size.height else 0,
-		})
+	suggest_min_size! : MinimumSize => Try({}, [InvalidMinimumSize(MinimumSize), NotSupported])
+	suggest_min_size! = |size| {
+		if (!is_valid_minimum(size.width) or !is_valid_minimum(size.height)) return Err(InvalidMinimumSize(size))
+		match Host.window_suggest_min_size!(size) {
+			Ok({}) => Ok({})
+			Err(NotSupported) => Err(NotSupported)
+		}
+	}
 
 	## Why the clipboard held no text for `read_clipboard!`.
 	##
@@ -85,14 +93,27 @@ Window := [].{
 	## for the windowing backend.
 	ClipboardWriteError : [PermissionDenied, TooLarge, Unavailable]
 
-	## Set raylib's CPU-side frame-rate cap.
+	## An uncapped presentation rate or a cap in frames per second.
+	FrameCap : Host.WindowFrameCap
+
+	## Set the host's presentation rate cap.
 	##
-	## Values at or below zero render uncapped. This neither selects a software
-	## renderer nor controls VSync.
+	## A non-positive cap returns `InvalidFrameRate` with the requested rate.
+	## `Uncapped` removes the cap. VSync is chosen at startup.
+	## `NotSupported` means the host has no presentation backend.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	set_target_fps! : I32 => {}
-	set_target_fps! = |fps| Host.window_set_target_fps!(fps)
+	set_target_fps! : FrameCap => Try({}, [InvalidFrameRate(I32), NotSupported])
+	set_target_fps! = |request| {
+		match request {
+			Capped(fps) if fps <= 0 => return Err(InvalidFrameRate(fps))
+			_ => {}
+		}
+		match Host.window_set_target_fps!(request) {
+			Ok({}) => Ok({})
+			Err(NotSupported) => Err(NotSupported)
+		}
+	}
 
 	## How many framebuffer pixels one logical unit is, per axis.
 	##
@@ -187,6 +208,22 @@ Window := [].{
 	}
 
 }
+
+is_valid_minimum : Window.MinimumDimension -> Bool
+is_valid_minimum = |dimension|
+	match dimension {
+		Unconstrained => Bool.True
+		AtLeast(size) => size > 0
+	}
+
+## An unconstrained axis needs no numeric sentinel.
+expect is_valid_minimum(Unconstrained)
+
+## An axis can have a positive minimum.
+expect is_valid_minimum(AtLeast(300))
+
+## Zero is refused as an explicit minimum.
+expect !is_valid_minimum(AtLeast(0))
 
 ## Group the host's flat monitor record into the shape applications read.
 monitor_from_host : Host.WindowMonitorInfo -> Window.Monitor

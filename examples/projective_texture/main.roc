@@ -84,7 +84,7 @@ init! = App.init(
 		})?
 		Assets.set_texture_filter!(texture, Bilinear)
 		quad = Draw.ProjectiveQuad.from_corners(initial_corners)?
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		guide = Text.from("Drag the blue handle to reshape the perspective  -  R resets  -  ESC quits", font).size(18).prepare!()?
 		Ok({ texture, quad, corners: initial_corners, guide, dragging: Bool.False, elapsed: 0 })
 	},
@@ -95,7 +95,8 @@ Msg : []
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	dragged = drag_corner(model, input.devices)
-	Mouse.set_cursor!(dragged.cursor)
+	# Headless runs have no native cursor.
+	Mouse.set_cursor!(dragged.cursor) ?? {}
 	Ok({ ..dragged.model, elapsed: model.elapsed + input.time.elapsed_seconds })
 }
 

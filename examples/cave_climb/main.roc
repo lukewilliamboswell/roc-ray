@@ -134,7 +134,11 @@ asset_root = "assets"
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default.with_title("RocRay Cave Climb").with_frame_pacing(Capped(120)).with_permission(Directory(asset_root, ReadOnly)),
+	{
+		title: "RocRay Cave Climb",
+		frame_pacing: Capped(120),
+		permissions: [Directory(asset_root, ReadOnly)],
+	},
 	|io| {
 		assets = Assets.open!(io.files().open_dir_read!(asset_root)?, IgnoreManifest)?
 		tiles = Assets.load_texture!(assets, "kenney-platformer/spritesheet-tiles-default.png")?

@@ -10,7 +10,7 @@ Model : {
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default, |io| Ok({ db: App.Io.(0) }))
+init! = App.init({}, |io| Ok({ db: App.Io.(0) }))
 
 Msg : []
 

@@ -14,7 +14,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|io| {
 		use_sound(Audio.Music.stub)
 		Ok({})

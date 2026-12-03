@@ -20,7 +20,7 @@ Msg : []
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Paddle"), |_io| Ok({ paddle_x: 340 }))
+init! = App.init({ title: "Paddle" }, |_io| Ok({ paddle_x: 340 }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {

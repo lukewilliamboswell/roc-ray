@@ -7,11 +7,11 @@
 ## is declared in the startup `Config`, and the declaration is the grant:
 ##
 ## ```roc
-## config =
-##     App.default
-##     .with_title("Weather")
-##     .with_permission(HttpOrigin("https://api.example.com"))
-##     .with_permission(EnvVar("WEATHER_TOKEN"))
+## config : App.Config
+## config = {
+##     title: "Weather",
+##     permissions: [HttpOrigin("https://api.example.com"), EnvVar("WEATHER_TOKEN")],
+## }
 ## ```
 ##
 ## There is no launch flag that widens this, so what an app can access is

@@ -23,7 +23,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [NoArgument])
 init! = App.init(
-	App.default,
+	{},
 	# `args!` is a startup fact, legal only in `init!`, so the argument is
 	# read here and designated from `update!`.
 	|io| Ok({ named_arg: List.last(io.args!()) ?? "", held: "", dropped: Waiting, named: Waiting, refusals: Bool.True }),

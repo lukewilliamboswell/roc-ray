@@ -13,7 +13,7 @@ Msg : []
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Hello"), |_io| Ok({ pointer: { x: 400, y: 300 } }))
+init! = App.init({ title: "Hello" }, |_io| Ok({ pointer: { x: 400, y: 300 } }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |_model, input, _io| Ok({ pointer: input.devices.mouse.position() })

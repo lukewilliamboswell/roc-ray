@@ -41,7 +41,7 @@ world_bottom = 1200.F32
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default.with_title("RocRay Camera World").with_frame_pacing(Capped(120)),
+	{ title: "RocRay Camera World", frame_pacing: Capped(120) },
 	|_io| {
 		font = Draw.default_font!()
 		Ok({

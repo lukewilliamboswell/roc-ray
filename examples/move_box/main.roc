@@ -27,7 +27,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default.with_title("RocRay Move Box").with_size({ width: 800, height: 600 }),
+	{ title: "RocRay Move Box", size: { width: 800, height: 600 } },
 	|_io| Ok({ box: { x: 370, y: 270 } }),
 )
 

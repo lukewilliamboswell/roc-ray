@@ -84,9 +84,10 @@ dev_flag = "--dev"
 
 config_for : List(Str) -> App.Config
 config_for = |args| {
-    base = App.default.with_title("Rocket").with_app_id("dev.example.rocket")
+    base : App.Config
+    base = { title: "Rocket", app_id: AppId("dev.example.rocket") }
     if List.contains(args, dev_flag) {
-        base.with_permission(Directory("assets", ReadOnly))
+        { ..base, permissions: [Directory("assets", ReadOnly)] }
     } else {
         base
     }
@@ -147,7 +148,7 @@ cp -r assets dist/rocket/
 [#shipping-app-id]
 == Saves and the app id
 
-`App.default.with_app_id("dev.example.rocket")` names the app, and
+`app_id: AppId("dev.example.rocket")` names the app, and
 `io.files().app_data!()`, `app_config!()`, and `app_cache!()` return
 directories under the user's home named after it. They are created the first
 time the app asks for them and survive reinstalling the game:

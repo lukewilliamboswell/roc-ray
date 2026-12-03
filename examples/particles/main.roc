@@ -106,11 +106,17 @@ demo_recording =
 ## Selects an interactive window or a hidden one that records the demo.
 particles_config : List(Str) -> App.Config
 particles_config = |args| {
-	base = App.default
-		.with_title("RocRay Particles")
-		.with_size({ width: 800, height: 600 })
-		.with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = {
+		title: "RocRay Particles",
+		size: { width: 800, height: 600 },
+		frame_pacing: Capped(120),
+	}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## Where the demo's fountain sits on a given cycle: a slow figure-of-eight

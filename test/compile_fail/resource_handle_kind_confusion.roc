@@ -15,7 +15,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|io| {
 		use_font_handle(Texture.stub.handle)
 		Ok({})

@@ -11,7 +11,7 @@ Model : {
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default, |_io| Ok({ item: Files.Designated.({ path: "/etc/passwd", parent: "/etc", name: "passwd" }) }))
+init! = App.init({}, |_io| Ok({ item: Files.Designated.({ path: "/etc/passwd", parent: "/etc", name: "passwd" }) }))
 
 Msg : []
 

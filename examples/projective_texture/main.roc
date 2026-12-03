@@ -72,7 +72,7 @@ initial_corners = {
 
 init! : App.Init(Model, [ResourceLimit, TextureGenerationFailed, NonFiniteQuad, DegenerateQuad, NonConvexQuad, ProjectiveHorizon])
 init! = App.init(
-	App.default.with_title("RocRay Projective Texture").with_frame_pacing(Capped(120)),
+	{ title: "RocRay Projective Texture", frame_pacing: Capped(120) },
 	|_io| {
 		texture = Assets.generate_checked_texture!({
 			width: 512,

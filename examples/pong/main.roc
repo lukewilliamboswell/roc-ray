@@ -73,7 +73,7 @@ Model : {
 }
 
 ## Gameplay sees intentions, not the keys currently bound to them. There is no
-## quit control: `App.default` already closes the window on Escape.
+## quit control: the default exit key already closes the window on Escape.
 Controls : {
 	move : F32,
 	new_match_pressed : Bool,
@@ -140,7 +140,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit, SoundGenerationFailed])
 init! = App.init(
-	App.default.with_title("RocRay Pong").with_size({ width: 800, height: 600 }),
+	{ title: "RocRay Pong", size: { width: 800, height: 600 } },
 	|io| {
 		# Generate and prepare every host resource before the first cycle.
 		font = Draw.default_font!()

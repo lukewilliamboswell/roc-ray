@@ -13,7 +13,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default,
+	{},
 	|_io| {
 		shader : Shader({ amount : F32 })
 		shader = Shader.stub({ amount: 1.F32 })

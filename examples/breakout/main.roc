@@ -56,8 +56,13 @@ demo_recording =
 ## Selects an interactive window or a hidden one that records the demo.
 breakout_config : List(Str) -> App.Config
 breakout_config = |args| {
-	base = App.default.with_title("RocRay Breakout").with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = { title: "RocRay Breakout", frame_pacing: Capped(120) }
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## Loads presentation assets and creates the first ready-to-launch world.
@@ -125,7 +130,7 @@ play_event! = |assets, event|
 Msg : []
 
 ## Advances the world and plays its events. In recording mode it also exits
-## once the recording is done. Escape needs no code here: `App.default` closes
+## once the recording is done. Escape needs no code here: the default exit key closes
 ## the window when it is pressed.
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {

@@ -42,7 +42,7 @@ typed_codepoints = [73, 78, 80, 85, 84, 95, 80, 65, 89, 76, 79, 65, 68, 95, 83, 
 expect Keys.typing(typed) == typed_codepoints
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("virtual keys"), |_io| Ok({ outcome: Pending }))
+init! = App.init({ title: "virtual keys" }, |_io| Ok({ outcome: Pending }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, program_input, _io| {

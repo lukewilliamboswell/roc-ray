@@ -99,12 +99,13 @@ demo_recording =
 
 ## A hidden window whose captures go into `captures/`.
 startup_config : App.Config
-startup_config = App.default
-	.with_title("RocRay Capture UI Demo")
-	.with_size({ width: 490, height: 380 })
-	.with_frame_pacing(Capped(60))
-	.with_visible(Bool.False)
-	.with_output_dir("captures")
+startup_config = {
+	title: "RocRay Capture UI Demo",
+	size: { width: 490, height: 380 },
+	frame_pacing: Capped(60),
+	visibility: Hidden,
+	output_dir: "captures",
+}
 
 ## A configuration can describe a recording but never starts one; `init!`
 ## starts it. `PermissionDenied` is in the error list only because

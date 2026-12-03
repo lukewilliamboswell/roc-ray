@@ -57,7 +57,12 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit, WorkingDirectoryUnavailable])
 init! = App.init(
-	App.default.with_title("RocRay Async Read").with_size({ width: 880, height: 480 }).with_frame_pacing(Capped(120)).with_permission(WorkingDirectory(ReadOnly)),
+	{
+		title: "RocRay Async Read",
+		size: { width: 880, height: 480 },
+		frame_pacing: Capped(120),
+		permissions: [WorkingDirectory(ReadOnly)],
+	},
 	|io| {
 		repo = io.files().working_directory_read!() ? |_| WorkingDirectoryUnavailable
 		font = Draw.default_font!()

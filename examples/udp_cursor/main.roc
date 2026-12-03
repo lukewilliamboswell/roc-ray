@@ -43,7 +43,11 @@ init! : App.Init(Model, [ResourceLimit, BindFailed])
 init! = App.init_for_args(
 	# Both instances, and a lone instance talking to itself, stay on this
 	# machine, so loopback is all the network this example declares.
-	|_args| App.default.with_title("RocRay UDP Cursor").with_frame_pacing(Capped(60)).with_permission(UdpLoopback),
+	|_args| {
+		title: "RocRay UDP Cursor",
+		frame_pacing: Capped(60),
+		permissions: [UdpLoopback],
+	},
 	|io| {
 		args = io.args!()
 		font = Draw.default_font!()

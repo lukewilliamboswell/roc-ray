@@ -12,7 +12,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|io| {
 		client : Http.Client
 		client = io.files()

@@ -4,7 +4,7 @@
 ##
 ## ```roc
 ## init! = App.init(
-##     App.default,
+##     {},
 ##     |io| {
 ##         bundle = io.files().beside_executable!()?
 ##         store = Assets.open!(bundle.subdir("assets")?, IgnoreManifest)?

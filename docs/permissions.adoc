@@ -27,16 +27,17 @@ declaration at most:
 
 [source,roc]
 ----
-config =
-    App.default
-    .with_title("Asteroids")
-    .with_app_id("dev.example.asteroids")
-    .with_permission(Directory("assets", ReadOnly))
+config : App.Config
+config = {
+    title: "Asteroids",
+    app_id: AppId("dev.example.asteroids"),
+    permissions: [Directory("assets", ReadOnly)],
+}
 ----
 
 Each line does one thing:
 
-* `with_app_id` names the app. With a name, `io.files().app_data!()` gives
+* `app_id` names the app. With a name, `io.files().app_data!()` gives
   the app a private directory for its saves, with no declaration. See
   xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases].
 * `Directory("assets", ReadOnly)` lets the app read the `assets` directory
@@ -63,7 +64,7 @@ These belong to the running app and are always available:
 * captures written beneath the configured output directory (see xref:capture.adoc#capture[Screenshots and recordings]);
 * the read-only directory beside the executable: the app's own files;
 * the app's private data, configuration, and cache directories, once it names
-  itself with `with_app_id` (see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases]);
+  itself with `app_id` (see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases]);
 * in-memory SQLite databases.
 
 A file the user drops on the window, or a path the user passes on the command
@@ -72,7 +73,7 @@ permission.
 xref:files-and-assets.adoc#files-designated[Files the user chooses] shows how to accept one.
 
 One startup setting does need a declaration: a font file named with
-`+App.default.with_default_font(...)+` is read from disk before `init!`, so a
+`default_font: FontFile({ path, size })` is read from disk before `init!`, so a
 file declaration must cover its path, such as `Directory("assets", ReadOnly)`
 for `"assets/ui.ttf"`. The built-in font needs nothing.
 
@@ -82,18 +83,11 @@ Add a `Permission` to the config for each thing the app needs to access:
 
 [source,roc]
 ----
-config =
-    App.default
-    .with_title("Weather")
-    .with_permission(HttpOrigin("https://api.example.com"))
-    .with_permission(EnvVar("WEATHER_TOKEN"))
-----
-
-or several at once:
-
-[source,roc]
-----
-App.default.with_permissions([HttpOrigin("https://api.example.com"), EnvVar("API_TOKEN")])
+config : App.Config
+config = {
+    title: "Weather",
+    permissions: [HttpOrigin("https://api.example.com"), EnvVar("WEATHER_TOKEN")],
+}
 ----
 
 Declarations add up, and declaring the same thing twice is harmless.

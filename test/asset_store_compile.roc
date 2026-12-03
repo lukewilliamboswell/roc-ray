@@ -14,7 +14,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default,
+	{},
 	|io| {
 		bundle = io.files().beside_executable!()?
 		store = Assets.open!(

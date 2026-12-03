@@ -5,7 +5,7 @@
 ## returns rows as a later Message.
 ##
 ## It also shows private storage. The config names the app with
-## `with_app_id`, and `io.files().app_data!()` opens the directory the system
+## `app_id`, and `io.files().app_data!()` opens the directory the system
 ## keeps for it -- `~/.local/share/dev.roc-ray.sqlite-scores` on Linux -- with
 ## no permission to declare, because it is the app's own.
 app [Model, program] { rr: platform "../../platform/main.roc" }
@@ -80,11 +80,12 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay SQLite Scores")
-		.with_size({ width: 880, height: 560 })
-		.with_frame_pacing(Capped(60))
-		.with_app_id("dev.roc-ray.sqlite-scores"),
+	{
+		title: "RocRay SQLite Scores",
+		size: { width: 880, height: 560 },
+		frame_pacing: Capped(60),
+		app_id: AppId("dev.roc-ray.sqlite-scores"),
+	},
 	|io| {
 		rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
 		font = Draw.default_font!()

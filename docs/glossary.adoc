@@ -31,7 +31,7 @@ will hand out. See xref:permissions.adoc#permissions-and-capabilities[Declaratio
 Close request::
 The user asking the window to close, with its close button or the system's
 quit command. By default the app ends at once. With
-`with_close_request(Deliver)`, the request arrives in `update!` as
+`close_request: Deliver`, the request arrives in `update!` as
 `input.window.close_requested`, and the app decides when to end. See
 xref:app-model.adoc#app-model-closing[Closing the window].
 
@@ -54,7 +54,7 @@ end in `!`. Each one is legal only in certain phases.
 
 Exit key::
 The key that ends the app at once, before `update!` sees the press: Escape,
-unless the app chooses another or none with `with_exit_key`. It is not a close
+unless the app chooses another or none with `exit_key`. It is not a close
 request. See xref:app-model.adoc#app-model-closing[Closing the window].
 
 Frame::

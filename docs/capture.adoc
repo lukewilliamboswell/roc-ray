@@ -20,7 +20,8 @@ working directory unless the config says otherwise:
 
 [source,roc]
 ----
-config = App.default.with_output_dir("captures")
+config : App.Config
+config = { output_dir: "captures" }
 ----
 
 Captures are the app's own output, so writing them needs no declaration. In
@@ -92,8 +93,7 @@ _ = io.capture().start!(recording)
 _ = io.capture().stop!()
 ----
 
-`App.default.with_recording(recording)` stores a recording in the config, but
-only as a description: starting it is always an explicit `start!`.
+The `recording: Record(recording)` field describes a recording. Start it explicitly with `start!`.
 
 The outcome arrives in `input.capture` on the following cycles: `Active` with
 the frames recorded so far, then `Finished` with the frame count and file size,
@@ -121,7 +121,7 @@ depends on them can differ between runs. xref:input.adoc#input-time[Time] explai
 
 == Hidden windows
 
-`App.default.with_visible(Bool.False)` opens the window hidden. It still
+`visibility: Hidden` opens the window hidden. It still
 renders on the GPU, so capture works exactly as with a visible window, and an
 app can render a chart or a clip to a file without a window appearing. A
 hidden window still needs a display server; on a machine without one, wrap the

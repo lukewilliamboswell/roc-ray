@@ -29,7 +29,7 @@ tasks. The quickest way to hear something:
 ----
 init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])
 init! = App.init(
-    App.default,
+    {},
     |_io| {
         blip = Audio.gen_tone!({ freq: 440, ms: 120 })?
         Ok({ blip: blip })

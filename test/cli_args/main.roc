@@ -15,9 +15,9 @@ passthrough_flag = "--headless"
 config_for_args : List(Str) -> App.Config
 config_for_args = |args|
 	if List.contains(args, config_flag) {
-		App.default.with_size({ width: 321, height: 123 })
+		{ size: { width: 321, height: 123 } }
 	} else {
-		App.default
+		{}
 	}
 
 init! : App.Init(Model, [])

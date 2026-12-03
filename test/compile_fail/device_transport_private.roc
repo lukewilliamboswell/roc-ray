@@ -9,7 +9,7 @@ Model : { raw : List(Devices.RawEvent) }
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default, |io| Ok({ raw: [] }))
+init! = App.init({}, |io| Ok({ raw: [] }))
 
 Msg : []
 

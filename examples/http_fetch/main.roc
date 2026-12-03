@@ -119,9 +119,14 @@ chosen_url = |args| {
 ## the missing declaration is never reached.
 startup_config : List(Str) -> App.Config
 startup_config = |args| {
-	base = App.default.with_title("RocRay HTTP Fetch").with_size({ width: 900, height: 640 }).with_frame_pacing(Capped(60))
+	base : App.Config
+	base = {
+		title: "RocRay HTTP Fetch",
+		size: { width: 900, height: 640 },
+		frame_pacing: Capped(60),
+	}
 	match Url.parse(chosen_url(args)) {
-		Ok(url) => base.with_permission(HttpOrigin(url))
+		Ok(url) => { ..base, permissions: [HttpOrigin(url)] }
 		Err(_) => base
 	}
 }
@@ -369,8 +374,11 @@ expect chosen_url(["--smoke"]) == ""
 expect chosen_url(["--smoke", "--url", "http://127.0.0.1:8000/fixture"]) == "http://127.0.0.1:8000/fixture"
 
 # The declared origin is the fetched URL's, whichever URL that is.
-expect startup_config(["--url", "http://example.test:8080/data.json"]).permissions() == [HttpOrigin("http://example.test:8080/data.json")]
-expect startup_config(["--url", "not a url"]).permissions().len() == 0
+## A valid request URL grants its origin at startup.
+expect startup_config(["--url", "http://example.test:8080/data.json"]).permissions == [HttpOrigin("http://example.test:8080/data.json")]
+
+## Invalid URL text grants no origin.
+expect startup_config(["--url", "not a url"]).permissions == []
 
 ## Keep a preview line inside the panel. Falling back to the whole line when
 ## the cut lands mid-codepoint is a wider row, never mojibake.

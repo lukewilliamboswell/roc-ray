@@ -15,7 +15,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, Msg)
 init! = App.init(
-	App.default.with_title("Observatory probe").with_permission(WorkingDirectory(ReadWrite)),
+	{ title: "Observatory probe", permissions: [WorkingDirectory(ReadWrite)] },
 	|io| {
 		_init_sentinel = match io.files().working_directory!() {
 			Ok(dir) => dir.write_text!("observatory-init-ran", "init")

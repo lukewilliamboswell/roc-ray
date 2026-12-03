@@ -8,13 +8,15 @@ Model : {}
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default, |io| Ok({}))
+init! = App.init({}, |io| Ok({}))
 
 Msg : []
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, io| {
-	_transport = App.default.to_host()
+	config : App.Config
+	config = {}
+	_transport = config.to_host()
 	Ok(model)
 }
 

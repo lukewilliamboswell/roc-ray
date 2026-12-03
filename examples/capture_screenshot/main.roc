@@ -49,10 +49,11 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay Capture Screenshot")
-		.with_size({ width: 720, height: 420 })
-		.with_output_dir("shots"),
+	{
+		title: "RocRay Capture Screenshot",
+		size: { width: 720, height: 420 },
+		output_dir: "shots",
+	},
 	|_io|
 		{
 			font = Draw.default_font!()

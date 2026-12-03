@@ -372,14 +372,15 @@ message type. No package needs startup authority to decide what it needs.
 
 === Validate before the hot path
 
-Opaque values such as cameras, projective quads, and `App.Config` prevent
-invalid states. Tilemap builders validate bindings and roles before rendering.
+Opaque values such as cameras and projective quads prevent invalid states.
+Tilemap builders validate bindings and roles before rendering.
 Prefer boundary validation that makes pure per-frame operations total and
 cheap.
 
-Startup configuration is one validated choice for frame pacing (`VSync`,
-`Capped(fps)`, or `Uncapped`) plus independent window and cursor settings. Keep
-the Roc representation and the native host's defensive normalization in sync.
+Startup configuration uses a defaulted `App.Config` record. The Roc adapter
+validates dimensions, paths, frame pacing and the other submitted fields
+before the host creates the window. Carry exclusive choices to the host as
+tags and use the validated values directly.
 
 == Examples and documentation
 

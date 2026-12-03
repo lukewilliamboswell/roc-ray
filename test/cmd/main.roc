@@ -27,15 +27,16 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default
-		.with_title("cmd")
+	{
+		title: "cmd",
 		# The shell is stat'd to decide which one this machine has.
-		.with_permissions([
+		permissions: [
 			Directory("/bin", ReadOnly),
 			Command("/bin/sh"),
 			Command("cmd.exe"),
 			Command("roc-ray-definitely-not-a-program"),
-		]),
+		],
+	},
 	|_io| Ok({ started_cycle: 0 }),
 )
 

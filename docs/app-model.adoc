@@ -43,7 +43,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-    App.default.with_title("Clicker"),
+    { title: "Clicker" },
     |_io| {
         font = Draw.default_font!()
         title = Text.from("Click anywhere", font).size(32).prepare!()?
@@ -132,7 +132,7 @@ model:
 ----
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-    App.default.with_title("Clicker"),
+    { title: "Clicker" },
     |_io| {
         font = Draw.default_font!()
         title = Text.from("Click anywhere", font).size(32).prepare!()?
@@ -154,30 +154,30 @@ naming `init!` and the error.
 
 === The startup configuration
 
-`App.default` is an 800 by 600 window titled "RocRay", capped at 240 frames per
-second, that quits when Escape is pressed. Change it with its `with_*`
-methods. A _method_ is a function called with a dot on a value, like
-`App.default.with_title("Clicker")`; see
-https://github.com/roc-lang/roc/blob/main/docs/langref/static-dispatch.md[Static dispatch].
+The default configuration opens an 800 by 600 window titled "RocRay",
+caps the host at 240 frames per second, and quits when Escape is pressed.
+Pass a record to `App.init` and fill in the fields you want to change.
+For example, `{ title: "Clicker" }` changes the window title. Invalid
+values stop startup with a typed error before the app creates its model.
 
 [cols="2,3",options="header"]
 |===
-|Method |Sets
-|`with_title(str)` |The window title
-|`with_size({ width, height })` |The initial window size, in logical units (see xref:input.adoc#input-window[The window])
-|`with_min_size({ width, height })` |A minimum size for a resizable window
-|`with_resizable(bool)`, `with_fullscreen(bool)` |Window behaviour
-|`with_visible(bool)` |Whether the window is shown; a hidden window still renders, which is useful for recording to a file
-|`with_msaa(bool)` |Whether to ask for 4x multisample anti-aliasing, which smooths the edges of shapes and lines drawn to the window (off by default; see xref:drawing.adoc#drawing[Drawing])
-|`with_frame_pacing(pacing)` |How often cycles run: `VSync`, `Capped(fps)`, or `Uncapped`; see xref:input.adoc#input-frame-pacing[Frame pacing]
-|`with_exit_key(key)` |The key that ends the app at once: `ExitKey(key)`, or `NoExitKey` for none (see xref:app-model.adoc#app-model-closing[Closing the window])
-|`with_close_request(mode)` |What closing the window does: `Exit` ends the app (the default); `Deliver` reports the request to `update!` instead (see xref:app-model.adoc#app-model-closing[Closing the window])
-|`with_cursor_mode(mode)` |The initial cursor mode
-|`with_default_font({ path, size })` |A font file loaded once at startup for the whole app. Reading it needs a file declaration covering the path, such as `Directory("assets", ReadOnly)`; see xref:permissions.adoc#permissions[Permissions: what your app can access]
-|`with_output_dir(path)` |Where captures are written; see xref:capture.adoc#capture[Screenshots and recordings]
-|`with_recording(recording)` |A recording to describe at startup; see xref:capture.adoc#capture[Screenshots and recordings]
-|`with_app_id(id)` |The app's name for its private storage; see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases]
-|`with_permission(p)`, `with_permissions(list)` |What the app can access beyond its own resources; see xref:permissions.adoc#permissions[Permissions: what your app can access]
+|Field |Sets
+|`title` |The window title
+|`size: { width, height }` |The initial window size, in logical units (see xref:input.adoc#input-window[The window])
+|`min_size: AtLeast({ width, height })` |A minimum size for a resizable window
+|`resizing: Resizable`, `display: Fullscreen` |Window behaviour
+|`visibility: Hidden` |Whether the window is shown; a hidden window still renders, which is useful for recording to a file
+|`antialiasing: PreferMsaa4x` |Whether to ask for 4x multisample anti-aliasing, which smooths the edges of shapes and lines drawn to the window (off by default; see xref:drawing.adoc#drawing[Drawing])
+|`frame_pacing` |How often cycles run: `VSync`, `Capped(fps)`, or `Uncapped`; see xref:input.adoc#input-frame-pacing[Frame pacing]
+|`exit_key` |The key that ends the app at once: `ExitKey(key)`, or `NoExitKey` for none (see xref:app-model.adoc#app-model-closing[Closing the window])
+|`close_request` |What closing the window does: `Exit` ends the app (the default); `Deliver` reports the request to `update!` instead (see xref:app-model.adoc#app-model-closing[Closing the window])
+|`cursor_mode` |The initial cursor mode
+|`default_font: FontFile({ path, size })` |A font file loaded once at startup for the whole app. Reading it needs a file declaration covering the path, such as `Directory("assets", ReadOnly)`; see xref:permissions.adoc#permissions[Permissions: what your app can access]
+|`output_dir` |Where captures are written; see xref:capture.adoc#capture[Screenshots and recordings]
+|`recording: Record(recording)` |A recording to describe at startup; see xref:capture.adoc#capture[Screenshots and recordings]
+|`app_id: AppId(id)` |The app's name for its private storage; see xref:files-and-assets.adoc#files-and-assets[Files, assets, and databases]
+|`permissions` |What the app can access beyond its own resources; see xref:permissions.adoc#permissions[Permissions: what your app can access]
 |===
 
 A configuration that depends on the command line uses `App.init_for_args`
@@ -187,7 +187,7 @@ argument list to a `Config`, chosen before the window exists:
 [source,roc]
 ----
 init! = App.init_for_args(
-    |args| if List.contains(args, "--record") { App.default.with_visible(Bool.False) } else { App.default },
+    |args| { visibility: if (args.contains("--record")) Hidden else Visible },
     |_io| Ok(initial_model),
 )
 ----
@@ -209,7 +209,7 @@ is fixed when the app starts:
   switches removed. Keep what you need from it in the model.
 * `io.entropy!()` gets a random number from the operating system to seed a random
   generator (see xref:input.adoc#input-randomness[Randomness]).
-* `io.default_font!()` returns the font configured with `with_default_font`.
+* `io.default_font!()` returns the font configured with `default_font`.
 * `io.env().read!(name)` reads a declared environment variable.
 
 == update!: one input in, one model out
@@ -293,8 +293,8 @@ An app ends when `update!` returns `Err(Exit(code))`. The user can also end
 it:
 
 * Pressing the _exit key_ ends the app at once, before `update!` sees the
-  press. `App.default` uses Escape; change it with `with_exit_key(ExitKey(key))`,
-  or turn it off with `with_exit_key(NoExitKey)` when the app needs Escape for
+  press. Escape is the default. Set `exit_key: ExitKey(key)` to change it,
+  or turn it off with `exit_key: NoExitKey` when the app needs Escape for
   itself, such as to open a pause menu.
 * Clicking the window's close button closes the window. By default the app
   ends at once, and `update!` never sees it happen.
@@ -302,7 +302,7 @@ it:
 Ending at once suits most games. But tasks that are still running when the
 app ends are cancelled, so an app with unsaved work needs a chance to finish
 it first. Such an app, for example one that saves the game, can ask to be
-notified instead, with `with_close_request(Deliver)`. The window then
+notified instead, with `close_request: Deliver`. The window then
 stays open, and the next input has `input.window.close_requested` set to
 `Bool.True` for one cycle. A request is never lost. The app decides when to
 end by returning `Err(Exit(code))`:
@@ -336,8 +336,8 @@ instead of exiting.
 
 The exit key is not a close request. It ends the app directly, with or
 without `Deliver`, and so does a press of it scripted in a test (see
-xref:testing.adoc#testing[Testing your app]). With `App.default`, Escape still quits without saving. An app
-that must save on every way out also sets `with_exit_key(NoExitKey)` and
+xref:testing.adoc#testing[Testing your app]). By default, Escape still quits without saving. An app
+that must save on every way out also sets `exit_key: NoExitKey` and
 handles the key it wants in `update!`.
 
 When the app exits, tasks still running are cancelled. That is why the save

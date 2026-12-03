@@ -20,7 +20,7 @@
 ## Start with `App`, then use `Draw`, `Devices`, `Assets`, `Audio`, and `Task`
 ## as needed. Complete examples are available in the repository.
 ##
-## This app opens a window and draws a circle. `App.default` ends it when
+## This app opens a window and draws a circle. The default exit key ends it when
 ## Escape is pressed, so it needs no quit logic of its own:
 ##
 ## ```roc
@@ -37,7 +37,7 @@
 ## program = { init!, update!, render! }
 ##
 ## init! : App.Init(Model, [])
-## init! = App.init(App.default.with_title("Hello"), |_io| Ok({ cycles: 0 }))
+## init! = App.init({ title: "Hello" }, |_io| Ok({ cycles: 0 }))
 ##
 ## update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 ## update! = |model, _input, _io| Ok({ cycles: model.cycles + 1 })
@@ -318,8 +318,12 @@ InputFromHostCycle(msg) : {
 	dropped_overflow : Bool,
 }
 
-app_config_for_host! : () => AppConfig.HostConfig
-app_config_for_host! = || AppConfig.to_host((program.init!.config)(Host.app_args!()))
+app_config_for_host! : () => Try(AppConfig.HostConfig, I64)
+app_config_for_host! = ||
+	match AppConfig.to_host((program.init!.config)(Host.app_args!())) {
+		Ok(config) => Ok(config)
+		Err(error) => stopped!("startup configuration", Str.inspect(error))
+	}
 
 ## Reshape the flat sampled input into the public `Devices.Snapshot` record.
 ##

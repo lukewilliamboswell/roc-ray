@@ -36,14 +36,15 @@ title_size = 38.F32
 
 program = { init!, update!, render! }
 
-## `App.default` already ends the app when you press Escape, so this app never
+## The default exit key already ends the app when you press Escape, so this app never
 ## checks for Escape itself.
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("Hello RocRay")
-		.with_size({ width: 800, height: 600 })
-		.with_frame_pacing(Capped(120)),
+	{
+		title: "Hello RocRay",
+		size: { width: 800, height: 600 },
+		frame_pacing: Capped(120),
+	},
 	|_io| {
 		font = Draw.default_font!()
 		Ok({

@@ -35,7 +35,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default.with_title("RocRay Task Sleep").with_frame_pacing(Capped(60)),
+	{ title: "RocRay Task Sleep", frame_pacing: Capped(60) },
 	|_io| {
 		font = Draw.default_font!()
 		Ok({

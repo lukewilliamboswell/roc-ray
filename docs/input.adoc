@@ -45,7 +45,7 @@ where a key press can come between two typed characters.
 By default, Escape is the _exit key_: it ends the app before `update!` sees
 the press, so you do not check for it yourself. An app that wants Escape for
 something else, such as a pause menu, turns that off with
-`App.default.with_exit_key(NoExitKey)`. The window's close button still ends
+`exit_key: NoExitKey`. The window's close button still ends
 the app; xref:app-model.adoc#app-model-closing[Closing the window] shows how to handle it yourself.
 
 === Typed text
@@ -269,7 +269,7 @@ before mixing it with positions, for example `I32.to_f32(column.value) * 60`.
   so an app that should pause while minimized checks this.
 * `close_requested`, whether the user asked to close it this cycle. It is only
   ever set when the app asked for close requests with
-  `with_close_request(Deliver)`; see xref:app-model.adoc#app-model-closing[Closing the window], which shows how to
+  `close_request: Deliver`; see xref:app-model.adoc#app-model-closing[Closing the window], which shows how to
   save before the app ends.
 
 The size is in _logical units_: the same units as mouse coordinates and
@@ -292,10 +292,10 @@ Window effects are legal in `init!`, `update!`, and tasks:
 === Frame pacing
 
 _Frame pacing_ decides how often cycles run. Choose it at startup with
-`with_frame_pacing`:
+the `frame_pacing` field:
 
-* `Capped(fps)` runs at most `fps` cycles a second. `App.default` uses
-  `Capped(240)`. A value of zero or less means `Uncapped`.
+* `Capped(fps)` runs at most `fps` cycles a second. The default is
+  `Capped(240)`, and a cap must be positive.
 * `VSync` waits for the display's refresh, usually 60 times a second, which
   avoids tearing.
 * `Uncapped` runs as fast as the machine allows.

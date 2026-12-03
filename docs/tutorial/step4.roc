@@ -39,7 +39,7 @@ serve : Ball
 serve = { pos: { x: screen_width / 2, y: 120 }, velocity: { x: 220, y: 260 } }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Paddle"), |_io| Ok({ paddle_x: 340, ball: serve, score: 0 }))
+init! = App.init({ title: "Paddle" }, |_io| Ok({ paddle_x: 340, ball: serve, score: 0 }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {

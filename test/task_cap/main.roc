@@ -21,7 +21,7 @@ Msg : [Done(U64)]
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("task cap"), |_io| Ok({ seen: 0, sum: 0 }))
+init! = App.init({ title: "task cap" }, |_io| Ok({ seen: 0, sum: 0 }))
 
 ## Comfortably past the host's 32 live tasks.
 wanted : U64

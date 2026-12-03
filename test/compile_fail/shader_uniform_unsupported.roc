@@ -14,7 +14,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default,
+	{},
 	|_io| {
 		_shader = Shader.from_source!(
 			{ vertex_source: "", fragment_source: "void main() {}" },

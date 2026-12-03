@@ -47,7 +47,7 @@ serve = { pos: { x: screen_width / 2, y: 120 }, velocity: { x: 220, y: 260 } }
 
 init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])
 init! = App.init(
-	App.default.with_title("Paddle"),
+	{ title: "Paddle" },
 	|_io| {
 		hit_sound = Audio.gen_tone!({ freq: 660, ms: 60 })?
 		miss_sound = Audio.gen_tone!({ freq: 160, ms: 300 })?

@@ -31,7 +31,11 @@ program = { init!, update!, render! }
 ## Loads presentation assets and seeds the first reproducible Snake world.
 init! : App.Init(Model, [ResourceLimit, SoundGenerationFailed])
 init! = App.init(
-	App.default.with_title("RocRay Snake").with_size({ width: 800, height: 600 }).with_frame_pacing(Capped(120)),
+	{
+		title: "RocRay Snake",
+		size: { width: 800, height: 600 },
+		frame_pacing: Capped(120),
+	},
 	|io| {
 		rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
 		Ok({ assets: GameAssets.load!()?, world: Game.new_world(rng), elapsed: 0 })
@@ -68,7 +72,7 @@ play_event! = |assets, event|
 Msg : []
 
 ## Advances pure rules and plays their events. Escape needs no code here:
-## `App.default` ends the app when it is pressed.
+## The default exit key ends the app when it is pressed.
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	controls = read_controls(input.devices)

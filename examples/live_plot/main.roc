@@ -510,15 +510,21 @@ demo_recording =
 ## window or a hidden one that records the demo.
 live_plot_config : List(Str) -> App.Config
 live_plot_config = |args| {
-	base = App.default
-		.with_title("RocRay Live Plot")
-		.with_size({ width: 1240, height: 860 })
-		.with_min_size({ width: 980, height: 640 })
-		.with_resizable(Bool.True)
-		.with_frame_pacing(VSync)
+	base : App.Config
+	base = {
+		title: "RocRay Live Plot",
+		size: { width: 1240, height: 860 },
+		min_size: AtLeast({ width: 980, height: 640 }),
+		resizing: Resizable,
+		frame_pacing: VSync,
 		# The plot walks and reads the directory it was launched from.
-		.with_permission(WorkingDirectory(ReadOnly))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+		permissions: [WorkingDirectory(ReadOnly)],
+	}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## A demo run is over once its recording has been written, or has failed.

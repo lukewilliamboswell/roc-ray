@@ -75,7 +75,7 @@ const FontMetrics = abi.FontMetrics;
 const Color = abi.ColorRgba;
 const AppReadEnvResult = abi.HostApp_read_envResult;
 const TilemapLoadTmxResult = abi.HostTilemap_load_tmxResult;
-const AppConfig = abi.App_config_for_host;
+const AppConfig = abi.App_config_for_hostOk;
 
 // One cycle of observations handed to update. Unions do not cross this
 // boundary, so the recording state arrives as a flat record that Roc decodes.
@@ -125,7 +125,7 @@ const FILE_READ_BYTE_BUDGET: usize = 512 * 1024 * 1024;
 const HEADLESS_CLIPBOARD_CAPACITY: usize = 4096;
 const MAX_CLIPBOARD_READ_BYTES: usize = 64 * 1024;
 
-extern fn app_config_for_host() callconv(.c) AppConfig;
+extern fn app_config_for_host() callconv(.c) abi.App_config_for_hostResult;
 extern fn init_for_host(authority: u64) callconv(.c) RocResult;
 extern fn update_for_host(arg0: RocBox, arg1: InputFromHost, authority: u64) callconv(.c) UpdateResult;
 extern fn render_for_host(arg0: RocBox) callconv(.c) RocResult;
@@ -1983,7 +1983,7 @@ fn requireAppId(operation: []const u8) bool {
     if (active_policy.appId() != null) return true;
     last_missing_app_id = operation;
     if (comptime builtin.is_test) return false;
-    std.debug.panic("roc-ray: {s} was called, but this app has no app id to keep its private storage under. Name the app: App.default.with_app_id(\"dev.example.my-app\").", .{operation});
+    std.debug.panic("roc-ray: {s} was called, but this app has no app id to keep its private storage under. Set the app id to AppId(\"dev.example.my-app\") in its startup config.", .{operation});
 }
 
 /// Split a wall-clock reading into the normalized parts `Time.Timestamp` holds.
@@ -4796,13 +4796,13 @@ var sound_heap: SoundHeap = .{};
 var music_heap: MusicHeap = .{};
 var font_heap: FontHeap = .{};
 const StartupFontConfig = struct {
-    path: []const u8 = &.{},
-    size: i32 = 20,
+    path: []const u8,
+    size: i32,
 };
 
 /// Host-lifetime owner for a configured startup font, when present.
 var startup_font_handle: ?*u64 = null;
-var startup_font_config: StartupFontConfig = .{};
+var startup_font_config: ?StartupFontConfig = null;
 var texture_heap: TextureHeap = .{};
 var render_texture_heap: RenderTextureHeap = .{};
 var shader_heap: ShaderHeap = .{};
@@ -5355,16 +5355,22 @@ fn makeTempCString(allocator: std.mem.Allocator, stack: *[CSTRING_STACK_CAPACITY
     return .{ .ptr = heap[0..c_len :0].ptr, .heap = heap, .allocator = allocator };
 }
 
-fn positiveCInt(value: i32, fallback: c_int) c_int {
-    return if (value > 0) @as(c_int, @intCast(value)) else fallback;
-}
-
 fn positiveI32(value: i32, fallback: i32) i32 {
     return if (value > 0) value else fallback;
 }
 
-fn targetFpsCInt(value: i32) c_int {
-    return if (value >= 0) @as(c_int, @intCast(value)) else 0;
+fn startupFrameCap(pacing: abi.AppFramePacing) c_int {
+    return switch (pacing.tag) {
+        .Capped => pacing.payload_capped(),
+        .Uncapped, .VSync => 0,
+    };
+}
+
+fn startupExitKey(key: abi.ExitKeyOrNoExitKey) c_int {
+    return switch (key.tag) {
+        .ExitKey => key.payload_exit_key(),
+        .NoExitKey => 0, // raylib's KEY_NULL
+    };
 }
 
 fn nonNegativeCInt(value: i32) c_int {
@@ -5388,8 +5394,8 @@ fn resetHeadlessRuntime(app_config: AppConfig) void {
     capture_recording_bytes = 0;
     capture_clock_offset_ns = 0;
     capture_clock_last_real_ns = 0;
-    headless_screen_width = positiveI32(app_config.width, 800);
-    headless_screen_height = positiveI32(app_config.height, 600);
+    headless_screen_width = app_config.width;
+    headless_screen_height = app_config.height;
     headless_random_state = 0x4d595df4;
     headless_clipboard_len = 0;
     headless_clipboard_set = false;
@@ -6901,20 +6907,20 @@ fn configuredStartupFont(host: *RocHost) abi.HostText_startup_default_fontResult
     const Result = abi.HostText_startup_default_fontResult;
     const Error = abi.HostText_startup_default_fontErr;
     enforcePhase("App.Io.default_font!", during_startup);
-    const effect = EffectScope.begin("App.Io.default_font!", startup_font_config.path.len);
+    const effect = EffectScope.begin("App.Io.default_font!", if (startup_font_config) |font| font.path.len else 0);
     defer effect.end();
-    if (startup_font_config.path.len == 0) return abiTryOk(Result, completeFont(host, defaultFontHandle()));
-    if (!isSafeStoreRelativePath(startup_font_config.path)) return abiTryErr(Result, Error.asset_path_invalid);
-    if (startup_font_config.size <= 0) return abiTryErr(Result, Error.font_load_failed);
+    const config = startup_font_config orelse return abiTryOk(Result, completeFont(host, defaultFontHandle()));
+    if (!isSafeStoreRelativePath(config.path)) return abiTryErr(Result, Error.asset_path_invalid);
+    if (config.size <= 0) return abiTryErr(Result, Error.font_load_failed);
 
     if (startup_font_handle) |handle| {
         abi.increfBox(@ptrCast(handle), 1);
         return abiTryOk(Result, completeFont(host, handle));
     }
 
-    const file_type = fontFileTypeFromPath(startup_font_config.path) orelse return abiTryErr(Result, Error.font_load_failed);
+    const file_type = fontFileTypeFromPath(config.path) orelse return abiTryErr(Result, Error.font_load_failed);
     const allocator = allocatorFromHost(host);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(mainThreadIo(), startup_font_config.path, allocator, .limited(MAX_ASSET_FILE_BYTES)) catch |err| {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(mainThreadIo(), config.path, allocator, .limited(MAX_ASSET_FILE_BYTES)) catch |err| {
         return abiTryErr(Result, switch (err) {
             error.FileNotFound => Error.asset_not_found,
             else => Error.asset_read_failed,
@@ -6925,7 +6931,7 @@ fn configuredStartupFont(host: *RocHost) abi.HostText_startup_default_fontResult
     const handle = if (headlessMode())
         storeFont(.headless)
     else blk: {
-        const font = raylib.loadFontFromMemory(file_type, bytes, startup_font_config.size) orelse return abiTryErr(Result, Error.font_load_failed);
+        const font = raylib.loadFontFromMemory(file_type, bytes, config.size) orelse return abiTryErr(Result, Error.font_load_failed);
         break :blk storeFont(.{ .native = font });
     };
     const stored = handle orelse return abiTryErr(Result, Error.resource_limit);
@@ -6952,7 +6958,7 @@ test "configured startup font loads once and returns retained aliases" {
         phase.leave();
         font_heap.deinitAll();
         startup_font_handle = null;
-        startup_font_config = .{};
+        startup_font_config = null;
         active_headless = false;
         active_roc_host = null;
     }
@@ -9687,7 +9693,7 @@ fn hostedSetExitKey(key_code: i32) callconv(.c) void {
     raylib.setExitKey(nonNegativeCInt(key_code));
 }
 
-/// The key that ends the app, as `App.Config.with_exit_key` and
+/// The key that ends the app, as `App.Config.exit_key` and
 /// `Keys.set_exit_key!` last set it; `0` (raylib's `KEY_NULL`) is none.
 var active_exit_key: c_int = 0;
 
@@ -9700,7 +9706,7 @@ var active_exit_key: c_int = 0;
 /// callback, and a headless run has no raylib window at all, so the host
 /// honours the exit key for them here, at the same point: after the
 /// keyboard is derived and before `update!` sees the press. The exit key
-/// always ends the app directly, whatever `with_close_request` says.
+/// always ends the app directly, whatever `close_request` says.
 fn exitKeyPressedBy(source: raylib.InputSource) bool {
     if (source != .virtual) return false;
     if (active_exit_key <= 0 or active_exit_key >= ffi.KEY_COUNT) return false;
@@ -12283,11 +12289,7 @@ fn updateOnce(boxed_model: *RocBox, input: InputFromHost) UpdateResult {
     return update_for_host(takeModel(boxed_model), input, active_io_authority);
 }
 
-/// Apply the startup capture configuration once the window exists.
-///
-/// A recording declared in `App.Config` goes through the same validation as
-/// `Capture.Writer.start!`, so a bad path or an over-budget request is reported the
-/// same way rather than being trusted because it came from config.
+/// Apply the validated startup output directory once the window exists.
 fn configureCapture(app_config: AppConfig) void {
     capture_session.reset();
     resetVirtualInput();
@@ -12304,10 +12306,7 @@ fn configureCapture(app_config: AppConfig) void {
     capture_clock_last_real_ns = 0;
 
     const dir = app_config.output_dir.asSlice();
-    if (!storeCapturePath(&capture_output_dir, &capture_output_dir_len, dir)) {
-        std.log.warn("output directory path too long; capturing into the working directory", .{});
-        capture_output_dir_len = 0;
-    }
+    if (!storeCapturePath(&capture_output_dir, &capture_output_dir_len, dir)) unreachable;
 }
 
 /// Finalize an unfinished recording at shutdown.
@@ -12479,7 +12478,7 @@ fn writeRecordingFrame(image: raylib.CaptureImage) void {
 /// Finalize a recording that has just written its last permitted frame.
 ///
 /// Reaching the frame cap finalizes the file, which is what `Capture.Writer.start!`
-/// and `App.with_recording` both promise. Without this a capped recording stays
+/// and `App.Config.recording` both promise. Without this a capped recording stays
 /// `Active` forever, counts every later frame as dropped, and only reaches disk
 /// when the process exits.
 fn finishRecordingAtFrameCap() void {
@@ -14827,10 +14826,12 @@ fn observatoryTargetProfile(headless: bool) []const u8 {
     return if (headless) "native-headless" else "native-graphical";
 }
 
-fn observatoryPacingName(vsync: bool, target_fps: i32) []const u8 {
-    if (vsync) return "vsync_requested";
-    if (target_fps > 0) return "host_fps_cap";
-    return "uncapped";
+fn observatoryPacingName(pacing: abi.AppFramePacingTag) []const u8 {
+    return switch (pacing) {
+        .VSync => "vsync_requested",
+        .Capped => "host_fps_cap",
+        .Uncapped => "uncapped",
+    };
 }
 
 fn recordObservatoryBackendFacts(app_config: AppConfig, headless: bool) void {
@@ -14846,9 +14847,9 @@ fn recordObservatoryBackendFacts(app_config: AppConfig, headless: bool) void {
         .cycle = 0,
         .timestamp_ns = traceNowNs(),
         .kind = 2,
-        .value_a = @intFromBool(app_config.vsync),
-        .value_b = @intCast(@max(app_config.target_fps, 0)),
-        .name = observatoryPacingName(app_config.vsync, app_config.target_fps),
+        .value_a = @intFromBool(app_config.frame_pacing.tag == .VSync),
+        .value_b = @intCast(startupFrameCap(app_config.frame_pacing)),
+        .name = observatoryPacingName(app_config.frame_pacing.tag),
     });
     _ = session.recordGpu(.{
         .cycle = 0,
@@ -14863,9 +14864,9 @@ test "backend facts distinguish native headless and honest pacing profiles" {
     try std.testing.expectEqualStrings("native-headless", observatoryTargetProfile(true));
     try std.testing.expectEqualStrings("raylib_native", observatoryBackendName(false));
     try std.testing.expectEqualStrings("headless_stub", observatoryBackendName(true));
-    try std.testing.expectEqualStrings("vsync_requested", observatoryPacingName(true, 60));
-    try std.testing.expectEqualStrings("host_fps_cap", observatoryPacingName(false, 60));
-    try std.testing.expectEqualStrings("uncapped", observatoryPacingName(false, 0));
+    try std.testing.expectEqualStrings("vsync_requested", observatoryPacingName(.VSync));
+    try std.testing.expectEqualStrings("host_fps_cap", observatoryPacingName(.Capped));
+    try std.testing.expectEqualStrings("uncapped", observatoryPacingName(.Uncapped));
 }
 
 fn recordStructuralLatency(kind: u8, subject_id: u64, parent_id: u64, started_ns: u64, name: []const u8) void {
@@ -14938,15 +14939,15 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     defer input.deinit();
 
     raylib.setConfigFlags(raylib.windowConfigFlags(
-        app_config.resizable,
-        app_config.fullscreen,
-        app_config.msaa,
-        app_config.vsync,
-        app_config.visible and !options.hidden,
+        app_config.resizing == .resizable,
+        app_config.display == .fullscreen,
+        app_config.antialiasing == .prefer_msaa4x,
+        app_config.frame_pacing.tag == .VSync,
+        app_config.visibility == .visible and !options.hidden,
     ));
     raylib.initWindow(
-        positiveCInt(app_config.width, 800),
-        positiveCInt(app_config.height, 600),
+        app_config.width,
+        app_config.height,
         window_title.ptr,
     );
     defer raylib.closeWindow();
@@ -14960,20 +14961,24 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     // Both of these need a live window: InitWindow zeroes raylib's CORE state
     // and writes exitKey = KEY_ESCAPE, so an earlier SetExitKey is discarded,
     // and SetWindowMinSize needs the window handle.
-    raylib.suggestWindowMinSize(
-        nonNegativeCInt(app_config.min_width),
-        nonNegativeCInt(app_config.min_height),
-    );
-    raylib.setExitKey(nonNegativeCInt(app_config.exit_key_code));
-    active_exit_key = nonNegativeCInt(app_config.exit_key_code);
+    if (app_config.min_size.tag == .AtLeast) {
+        const minimum = app_config.min_size.payload_at_least();
+        raylib.suggestWindowMinSize(minimum.width, minimum.height);
+    }
+    active_exit_key = startupExitKey(app_config.exit_key);
+    raylib.setExitKey(active_exit_key);
     // Under `Deliver` the close button reports to `update!` instead of ending
     // the loop. The exit key is unaffected: raylib raises the close flag for
     // it directly, so it still ends the loop below.
-    if (app_config.deliver_close_request and !raylib.deliverCloseRequests()) {
+    if (app_config.close_request == .deliver and !raylib.deliverCloseRequests()) {
         std.log.warn("no GLFW window to watch for close requests; the close button will end the app", .{});
     }
-    raylib.setTargetFps(targetFpsCInt(app_config.target_fps));
-    const configured_cursor_mode = cursorModeFromCode(app_config.cursor_mode);
+    raylib.setTargetFps(startupFrameCap(app_config.frame_pacing));
+    const configured_cursor_mode: CursorMode = switch (app_config.cursor_mode) {
+        .visible => .visible,
+        .hidden => .hidden,
+        .locked => .locked,
+    };
     active_cursor_focus = .{ .desired = configured_cursor_mode, .was_focused = false };
     applyCursorMode(configured_cursor_mode);
     active_mouse_cursor_code = 255;
@@ -15053,7 +15058,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         // ends the loop here, before this cycle's input, exactly where a real
         // click would have ended it; under `Deliver` it rides the input.
         const scripted_close = scriptedCloseRequest(options.close_script, cycle_count);
-        if (scripted_close and !app_config.deliver_close_request) break;
+        if (scripted_close and app_config.close_request == .exit) break;
         observatory_cycle = cycle_count;
         observatory_draw_calls = 0;
         observatory_cycle_counts = .{};
@@ -15236,7 +15241,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     const frames = options.headless_frames;
     beginAppLifetime();
     resetHeadlessRuntime(app_config);
-    active_exit_key = nonNegativeCInt(app_config.exit_key_code);
+    active_exit_key = startupExitKey(app_config.exit_key);
     defer deinitResources();
     // A failed or early-exiting run must not poison the next app lifetime.
     defer file_bytes_delivery_reservations.clearAfterWorkStops();
@@ -15299,7 +15304,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         // request there is: under `Exit` it ends the run before this cycle's
         // input, and under `Deliver` it rides the input.
         const close_requested = scriptedCloseRequest(options.close_script, cycle_count);
-        if (close_requested and !app_config.deliver_close_request) break;
+        if (close_requested and app_config.close_request == .exit) break;
         observatory_cycle = cycle_count;
         observatory_draw_calls = 0;
         observatory_cycle_counts = .{};
@@ -15533,8 +15538,12 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
     // still before `InitWindow`, so a texture load here would fail for its own
     // reasons rather than because the phase guard caught it.
     const config_phase = PhaseScope.enter(.startup);
-    var app_config = app_config_for_host();
+    const configured = app_config_for_host();
     config_phase.leave();
+    const app_config = switch (configured.tag) {
+        .Ok => configured.payload_ok(),
+        .Err => return 1, // The Roc adapter has already reported the typed error.
+    };
 
     // What the app may reach is what its config declares. A malformed
     // declaration is a mistake in the app's source, found before `init!`
@@ -15546,18 +15555,25 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
         return 1;
     };
     defer std.heap.smp_allocator.destroy(startup_policy);
-    if (policyFromConfig(app_config, startup_policy)) |problem| {
+    policyFromConfig(&app_config, startup_policy) catch |err| {
         app_config.decref(&roc_host);
-        std.debug.print("roc-ray: the app's startup config is invalid: {s}.\n", .{problem});
+        const description = switch (err) {
+            error.InvalidOutputDirectory => "the capture output directory must be relative, contain no '..', and no NUL",
+            else => |permission_error| permissions.describe(@errorCast(permission_error)),
+        };
+        std.debug.print("roc-ray: the app's startup config is invalid: {s} ({s}).\n", .{ @errorName(err), description });
         return 1;
-    }
+    };
     beginIoLifetime(startup_policy);
     defer endIoLifetime();
-    startup_font_config = .{
-        .path = app_config.default_font_path.asSlice(),
-        .size = app_config.default_font_size,
+    startup_font_config = switch (app_config.default_font.tag) {
+        .BuiltIn => null,
+        .FontFile => font_file: {
+            const font: *const abi.BuiltInOrFontFileFontFile = @ptrCast(@alignCast(&app_config.default_font.payload));
+            break :font_file .{ .path = font.path.asSlice(), .size = font.size };
+        },
     };
-    defer startup_font_config = .{};
+    defer startup_font_config = null;
     // The config's Roc strings stay borrowed by startup configuration until
     // the selected host lifetime finishes; `decref` then releases all of them.
     var app_config_released = false;
@@ -16513,7 +16529,7 @@ fn payloadIn(comptime T: type, value: anytype) *const T {
     return @ptrCast(@alignCast(&value.payload));
 }
 
-fn declarationFromConfig(declaration: *const abi.App_config_for_hostPermissions) permissions.Declaration {
+fn declarationFromConfig(declaration: *const abi.App_config_for_hostOkPermissions) permissions.Declaration {
     return switch (declaration.tag) {
         .HttpOrigin => .{ .http_origin = payloadIn(abi.RocStr, declaration).asSlice() },
         .HttpAny => .http_any,
@@ -16550,16 +16566,11 @@ fn directoryMode(mode: abi.ReadOnlyOrReadWrite) permissions.Mode {
 ///
 /// A malformed declaration is a programmer error in the app's source, found
 /// before `init!` runs, so the caller refuses to start and names the entry.
-fn policyFromConfig(config: AppConfig, policy: *permissions.Policy) ?[]const u8 {
+fn policyFromConfig(config: *const AppConfig, policy: *permissions.Policy) (permissions.ValidationError || error{InvalidOutputDirectory})!void {
     policy.* = .{};
-    policy.setAppId(config.app_id.asSlice()) catch |err| return permissions.describe(err);
-    for (config.permissions.items()) |*declaration| {
-        policy.add(declarationFromConfig(declaration)) catch |err| return permissions.describe(err);
-    }
-    if (!capture.isSafeOutputDir(config.output_dir.asSlice())) {
-        return "the capture output directory must be relative, contain no '..', and no NUL";
-    }
-    return null;
+    if (config.app_id.tag == .AppId) try policy.setAppId(config.app_id.payload_app_id().asSlice());
+    for (config.permissions.items()) |*declaration| try policy.add(declarationFromConfig(declaration));
+    if (!capture.isSafeOutputDir(config.output_dir.asSlice())) return error.InvalidOutputDirectory;
 }
 
 /// Hosted calls consume their arguments even when admission is refused.
@@ -16837,13 +16848,13 @@ fn capsExportedAppReadEnvPosix(authority: u64, key_arg: abi.RocStr) callconv(.c)
 fn capsExportedTextStartupDefaultFontRaw(authority: u64) callconv(.c) abi.HostText_startup_default_fontResult {
     const name = "App.Io.default_font!";
     enforcePhase(name, during_startup);
-    const path = startup_font_config.path;
-    // A path that is not plainly relative is `AssetPathInvalid` whatever the
-    // declarations say, so it is answered by the loader, not refused here.
-    if (authorityIsLive(authority) and path.len != 0 and !isSafeStoreRelativePath(path)) return exportedTextStartupDefaultFontRaw();
-    const admitted = authorityIsLive(authority) and
-        (path.len == 0 or admitPathEffect(name, authority, path, false));
-    if (!admitted) return refuseEffect(abi.HostText_startup_default_fontResult, name, .{});
+    if (!authorityIsLive(authority)) return refuseEffect(abi.HostText_startup_default_fontResult, name, .{});
+    if (startup_font_config) |font| {
+        // The loader reports a malformed path before checking its grant.
+        if (isSafeStoreRelativePath(font.path) and !admitPathEffect(name, authority, font.path, false)) {
+            return refuseEffect(abi.HostText_startup_default_fontResult, name, .{});
+        }
+    }
     return exportedTextStartupDefaultFontRaw();
 }
 
@@ -16950,7 +16961,7 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     beginIoLifetime(&everything);
     defer endIoLifetime();
     const previous_font = startup_font_config;
-    startup_font_config.path = "denied-font.ttf";
+    startup_font_config = .{ .path = "denied-font.ttf", .size = 20 };
     defer startup_font_config = previous_font;
     const phase = PhaseScope.enter(.startup);
     defer phase.leave();
@@ -17016,7 +17027,7 @@ test "a target outside every declared scope is refused with PermissionDenied and
     beginIoLifetime(&policy);
     defer endIoLifetime();
     const previous_font = startup_font_config;
-    startup_font_config.path = "../outside-font.ttf";
+    startup_font_config = .{ .path = "../outside-font.ttf", .size = 20 };
     defer startup_font_config = previous_font;
     last_undeclared_use = null;
     const phase = PhaseScope.enter(.startup);
@@ -17127,8 +17138,8 @@ fn sliceWithin(slice: []const u8, container: anytype) bool {
 }
 
 /// One transported declaration holding `text` in the payload's first `RocStr`.
-fn testDeclaration(comptime tag: @FieldType(abi.App_config_for_hostPermissions, "tag"), text: []const u8, roc_host: *RocHost) abi.App_config_for_hostPermissions {
-    var declaration = std.mem.zeroes(abi.App_config_for_hostPermissions);
+fn testDeclaration(comptime tag: @FieldType(abi.App_config_for_hostOkPermissions, "tag"), text: []const u8, roc_host: *RocHost) abi.App_config_for_hostOkPermissions {
+    var declaration = std.mem.zeroes(abi.App_config_for_hostOkPermissions);
     declaration.tag = tag;
     @as(*abi.RocStr, @ptrCast(@alignCast(&declaration.payload))).* = abi.RocStr.fromSlice(text, roc_host);
     return declaration;
@@ -17142,7 +17153,7 @@ test "short strings in tag payloads are read in place, in every build mode" {
     defer active_roc_host = previous_host;
 
     // Every string below is short enough to live inside its `RocStr`.
-    var declarations = [_]abi.App_config_for_hostPermissions{
+    var declarations = [_]abi.App_config_for_hostOkPermissions{
         testDeclaration(.HttpOrigin, "http://a.test", &roc_host),
         testDeclaration(.Command, "git", &roc_host),
         testDeclaration(.EnvVar, "HOME", &roc_host),
@@ -17171,10 +17182,13 @@ test "short strings in tag payloads are read in place, in every build mode" {
 
     // And the policy built from them holds the text they said.
     var config = deniedTestArgument(AppConfig);
-    config.permissions = abi.RocList(abi.App_config_for_hostPermissions).fromSlice(&declarations, &roc_host);
+    config.app_id = abiUnionNamed(abi.AppIdOrNoAppId, "NoAppId");
+    config.output_dir = abi.RocStr.fromSlice(".", &roc_host);
+    defer config.output_dir.decref(&roc_host);
+    config.permissions = abi.RocList(abi.App_config_for_hostOkPermissions).fromSlice(&declarations, &roc_host);
     defer config.permissions.decref(&roc_host);
     var policy: permissions.Policy = .{};
-    try std.testing.expect(policyFromConfig(config, &policy) == null);
+    try policyFromConfig(&config, &policy);
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitCommand("git"));
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitEnv("HOME"));
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitPath("saves/slot1", true));
@@ -17196,21 +17210,27 @@ test "short strings in tag payloads are read in place, in every build mode" {
 test "startup refuses an invalid declaration or an escaping output directory" {
     var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
     var roc_host = abi.makeRocHost(&roc_env);
-    var declaration = std.mem.zeroes(abi.App_config_for_hostPermissions);
+    var declaration = std.mem.zeroes(abi.App_config_for_hostOkPermissions);
     declaration.tag = .HttpOrigin;
     const origin = abi.RocStr.fromSlice("https://example.com/with/a/path", &roc_host);
     @as(*abi.RocStr, @ptrCast(@alignCast(&declaration.payload))).* = origin;
     defer origin.decref(&roc_host);
-    var declarations = [_]abi.App_config_for_hostPermissions{declaration};
+    var declarations = [_]abi.App_config_for_hostOkPermissions{declaration};
     var config = deniedTestArgument(AppConfig);
-    config.permissions = abi.RocList(abi.App_config_for_hostPermissions).fromSlice(&declarations, &roc_host);
+    config.app_id = abiUnionNamed(abi.AppIdOrNoAppId, "NoAppId");
+    config.output_dir = abi.RocStr.fromSlice(".", &roc_host);
+    defer config.output_dir.decref(&roc_host);
+    config.permissions = abi.RocList(abi.App_config_for_hostOkPermissions).fromSlice(&declarations, &roc_host);
     defer config.permissions.decref(&roc_host);
     var policy: permissions.Policy = .{};
-    try std.testing.expect(policyFromConfig(config, &policy) != null);
+    try std.testing.expectError(error.InvalidOrigin, policyFromConfig(&config, &policy));
 
     var valid = deniedTestArgument(AppConfig);
-    try std.testing.expect(policyFromConfig(valid, &policy) == null);
+    valid.app_id = abiUnionNamed(abi.AppIdOrNoAppId, "NoAppId");
+    valid.output_dir = abi.RocStr.fromSlice(".", &roc_host);
+    try policyFromConfig(&valid, &policy);
+    valid.output_dir.decref(&roc_host);
     valid.output_dir = abi.RocStr.fromSlice("../outside", &roc_host);
     defer valid.output_dir.decref(&roc_host);
-    try std.testing.expect(policyFromConfig(valid, &policy) != null);
+    try std.testing.expectError(error.InvalidOutputDirectory, policyFromConfig(&valid, &policy));
 }

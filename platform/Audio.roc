@@ -6,7 +6,7 @@
 ##
 ## ```roc
 ## init! = App.init(
-##     App.default,
+##     {},
 ##     |_io| Ok({ blip: Audio.gen_tone!({ freq: 440, ms: 120 })? }),
 ## )
 ## ```

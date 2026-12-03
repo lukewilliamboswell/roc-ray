@@ -80,11 +80,17 @@ demo_recording =
 ## window or a hidden one that records the demo.
 top_down_config : List(Str) -> App.Config
 top_down_config = |args| {
-	base = App.default
-		.with_title("RocRay Spark Run")
-		.with_frame_pacing(Capped(120))
-		.with_permission(Directory(GameAssets.assets_dir, ReadOnly))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = {
+		title: "RocRay Spark Run",
+		frame_pacing: Capped(120),
+		permissions: [Directory(GameAssets.assets_dir, ReadOnly)],
+	}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## A demo run is over once its recording has been written, or has failed.
@@ -187,7 +193,7 @@ play_event! = |assets, level, previous_world, world, event| {
 Msg : []
 
 ## Advances pure gameplay and performs its events. In recording mode it also
-## exits once the recording is done. Escape needs no code here: `App.default`
+## exits once the recording is done. Escape needs no code here: the default exit key
 ## closes the window when it is pressed.
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {

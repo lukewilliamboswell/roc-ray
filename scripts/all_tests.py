@@ -624,7 +624,7 @@ UNDECLARED_PROBES = {
     "clipboard-read": ["declares no permission", "ClipboardRead"],
     "clipboard-write": ["declares no permission", "ClipboardWrite"],
     "files": ["declares no permission", "WorkingDirectory"],
-    "app-id": ["no app id", "with_app_id"],
+    "app-id": ["no app id", "AppId"],
 }
 
 
@@ -668,9 +668,14 @@ def run_capability_probe(root: Path, packages: local_bundles.ServedPackages, ver
                 f"got exit {result.returncode}: {stderr[-400:]}"
             )
 
-    for name in ("invalid-directory", "escaping-output"):
+    invalid_startup_configs = {
+        "invalid-directory": "InvalidDirectory",
+        "escaping-output": "InvalidOutputDirectory",
+        "invalid-size": "InvalidSize",
+    }
+    for name, expected_error in invalid_startup_configs.items():
         result, _ = probe(name, f"--probe={name}")
-        if result.returncode != 1 or "startup config is invalid" not in result.stderr:
+        if result.returncode != 1 or expected_error not in result.stderr or "CAPABILITY_PROBE_INIT" in result.stdout:
             failures.append(f"capability probe {name}: startup was not refused: {result.returncode} {result.stderr[-400:]}")
 
     # An error init! returns stops the app and says which callback and what.

@@ -104,7 +104,7 @@ A scripted press of the exit key ends the app, as a real one does, so
 `+--host-close=CYCLE+` acts as if the user clicked the window's close button on
 that cycle, and `+--host-close=30,90+` on each cycle listed. It works in
 headless and hidden runs, so a test can check that an app using
-`with_close_request(Deliver)` saves and exits as it should (see
+`close_request: Deliver` saves and exits as it should (see
 xref:app-model.adoc#app-model-closing[Closing the window]):
 
 [source,sh]

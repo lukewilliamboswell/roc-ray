@@ -180,8 +180,8 @@ Use these as focused references, not starter projects.
   tasks of the same kind may be running at once.
 * Keep game logic in pure functions so `roc test` can check them without calling
   effectful `update!`.
-* Let `App.default` handle Escape. An app that needs Escape for itself sets
-  `with_exit_key(NoExitKey)` and says why, as Input Inspector does.
+* Use the default exit key for Escape. An app that needs Escape for itself sets
+  `exit_key: NoExitKey` and says why, as Input Inspector does.
 * Keep capture, scripted input, and headless runs out of ordinary
   interaction: an example never saves, records, or quits by itself during an
   interactive run.
@@ -229,7 +229,7 @@ and published examples runner use the same working directory.
 |`input_inspector` |`ClipboardRead`, `ClipboardWrite` |Copies and pastes text
 |`http_fetch` |`HttpOrigin(url)` for the one URL it fetches |Fetches that URL, and nothing else
 |`udp_cursor` |`UdpLoopback` |Sends and receives datagrams on this machine only
-|`sqlite_scores` |No permission; names itself with `with_app_id("dev.roc-ray.sqlite-scores")` |Keeps its database in its own private data directory, which needs no declaration
+|`sqlite_scores` |No permission; names itself with `app_id: AppId("dev.roc-ray.sqlite-scores")` |Keeps its database in its own private data directory, which needs no declaration
 |===
 
 Every other example declares nothing. Printing, drawing, audio, sounds and

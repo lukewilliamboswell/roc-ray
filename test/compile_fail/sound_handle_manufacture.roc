@@ -15,7 +15,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|io| {
 		handle = Box.box(0)
 		Ok({ sound: Audio.Sound.(handle) })

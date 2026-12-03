@@ -48,10 +48,11 @@ program = { init!, update!, render! }
 ## them stops the app with a message that names it.
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default
-		.with_title("RocRay Sprite and Sound")
-		.with_size({ width: 800, height: 600 })
-		.with_permission(Directory(assets_dir, ReadOnly)),
+	{
+		title: "RocRay Sprite and Sound",
+		size: { width: 800, height: 600 },
+		permissions: [Directory(assets_dir, ReadOnly)],
+	},
 	|io| {
 		store = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		blob = Assets.load_texture!(store, "blob.png")?

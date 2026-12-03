@@ -12,7 +12,7 @@ Msg : [Unused]
 program = { init!, update!, render! }
 
 init! : App.Init(Model, Msg)
-init! = App.init(App.default.with_title("Observatory abrupt probe"), |_io| Ok(0))
+init! = App.init({ title: "Observatory abrupt probe" }, |_io| Ok(0))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, _io| {

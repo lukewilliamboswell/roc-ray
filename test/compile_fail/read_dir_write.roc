@@ -11,7 +11,7 @@ program = { init!, update!, render! }
 ## A read-only handle has no way to write: the write does not type-check.
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|_io| {
 		_ = Files.ReadDir.stub.write_text!("notes.txt", "never written")
 		Ok({})

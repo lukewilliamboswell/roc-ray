@@ -45,10 +45,11 @@ canvas = Math.rect(40, 120, window_width - 80, window_height - 200)
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay Drop Viewer")
-		.with_size({ width: 900, height: 620 })
-		.with_frame_pacing(Capped(120)),
+	{
+		title: "RocRay Drop Viewer",
+		size: { width: 900, height: 620 },
+		frame_pacing: Capped(120),
+	},
 	|_io| {
 		font = Draw.default_font!()
 		Ok({

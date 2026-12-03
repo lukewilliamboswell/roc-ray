@@ -60,7 +60,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [PermissionDenied])
 init! = App.init(
-	App.default.with_title("Model allocation probe").with_permission(EnvVar("ROC_RAY_MODEL_PATTERN")),
+	{ title: "Model allocation probe", permissions: [EnvVar("ROC_RAY_MODEL_PATTERN")] },
 	|io| {
 		requested =
 			match io.env().read!("ROC_RAY_MODEL_PATTERN") {

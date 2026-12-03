@@ -81,15 +81,16 @@ Paste : Try(Str, [PermissionDenied, Unavailable, TooLarge, Busy])
 
 init! : App.Init(Model, [ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay Input Inspector")
-		.with_size({ width: 820, height: 700 })
-		.with_resizable(Bool.True)
+	{
+		title: "RocRay Input Inspector",
+		size: { width: 820, height: 700 },
+		resizing: Resizable,
 		# Without this raylib closes the window on Escape, so the Esc indicator
 		# below could never light up. Q exits instead.
-		.with_exit_key(NoExitKey)
-		.with_frame_pacing(Capped(120))
-		.with_permissions([ClipboardRead, ClipboardWrite]),
+		exit_key: NoExitKey,
+		frame_pacing: Capped(120),
+		permissions: [ClipboardRead, ClipboardWrite],
+	},
 	|_io| {
 		font = Draw.default_font!()
 		Ok({

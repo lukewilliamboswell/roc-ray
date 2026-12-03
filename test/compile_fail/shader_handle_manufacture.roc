@@ -16,7 +16,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default,
+	{},
 	|_io| {
 		handle = Box.box(0)
 		Ok({ shader: Shader.({ resource: handle, uniforms: {} }) })

@@ -33,7 +33,11 @@ assets_dir = "assets"
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default.with_title("RocRay Post Process").with_size({ width: 800, height: 600 }).with_permission(Directory(assets_dir, ReadOnly)),
+	{
+		title: "RocRay Post Process",
+		size: { width: 800, height: 600 },
+		permissions: [Directory(assets_dir, ReadOnly)],
+	},
 	|io| {
 		# This source-tree example opens the asset directory it declared. A
 		# packaged app opens `io.files().beside_executable!()`, which needs no

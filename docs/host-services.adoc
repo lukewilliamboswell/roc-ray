@@ -31,7 +31,8 @@ defined.
 
 [source,roc]
 ----
-config = App.default.with_permission(EnvVar("API_TOKEN"))
+config : App.Config
+config = { permissions: [EnvVar("API_TOKEN")] }
 
 # In init!:
 token = io.env().read!("API_TOKEN")?
@@ -47,7 +48,8 @@ Build a command, then run it from a task:
 
 [source,roc]
 ----
-config = App.default.with_permission(Command("ffmpeg"))
+config : App.Config
+config = { permissions: [Command("ffmpeg")] }
 
 encode! = |commands, input_path| {
     cmd = Cmd.new("ffmpeg")
@@ -89,7 +91,8 @@ declaration can narrow what it does.
 
 [source,roc]
 ----
-config = App.default.with_permissions([ClipboardRead, ClipboardWrite])
+config : App.Config
+config = { permissions: [ClipboardRead, ClipboardWrite] }
 
 # In update!:
 pasted = io.clipboard().read_text!()

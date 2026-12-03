@@ -70,12 +70,18 @@ demo_recording =
 ## one that records the demo into the gallery.
 postcard_config : List(Str) -> App.Config
 postcard_config = |args| {
+	base : App.Config
 	base =
-		App.default
-			.with_title("RocRay Postcard Studio")
-			.with_size({ width: 720, height: 480 })
-			.with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base.with_output_dir("postcards")
+		{
+			title: "RocRay Postcard Studio",
+			size: { width: 720, height: 480 },
+			frame_pacing: Capped(120),
+		}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else { ..base, output_dir: "postcards" }
 }
 
 ## The demo's colourway on a given cycle: each of the three in turn.

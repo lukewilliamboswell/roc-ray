@@ -22,7 +22,7 @@ Msg : []
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Primer"), |_io| Ok({ score: 0 }))
+init! = App.init({ title: "Primer" }, |_io| Ok({ score: 0 }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, _io| Ok(model)
@@ -155,13 +155,18 @@ tens_digit = {
 expect tens_digit == 4
 
 # tag::methods[]
-config = App.default.with_title("Paddle").with_size({ width: 800, height: 600 })
+config : App.Config
+config = { title: "Paddle", size: { width: 800, height: 600 } }
 
 score_text = (42.U64).to_str()
 
 same_text = U64.to_str(42)
 # end::methods[]
-expect score_text == same_text and config.title() == "Paddle"
+## A method call and a qualified call format the same score.
+expect score_text == same_text
+
+## A configuration literal preserves the supplied title.
+expect config.title == "Paddle"
 
 # tag::try[]
 Sounds : { hit : Audio.Sound, miss : Audio.Sound }

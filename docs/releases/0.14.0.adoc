@@ -22,7 +22,24 @@ Escape to quit.
 [cols="1,1,2",options="header"]
 |===
 |Old spelling |New spelling |Why
-|No MSAA setting | `App.default.with_msaa(Bool.True)` |Request four-sample anti-aliasing at window creation.
+| `App.default` | `{}` as the configuration argument | Defaults are filled from the `App.Config` record.
+| `with_title(title)` | `title: title` | Set the title in the configuration record.
+| `with_size({ width, height })` | `size: { width, height }` | Invalid dimensions produce a startup error.
+| `with_min_size({ width, height })` | `min_size: AtLeast({ width, height })` | Use `Unconstrained` for no minimum.
+| `with_frame_pacing(pacing)` | `frame_pacing: pacing` | A positive cap, `VSync`, or `Uncapped` crosses as the same choice.
+| `with_exit_key(exit_key)` | `exit_key: exit_key` | Use `NoExitKey` to disable the exit key.
+| `with_close_request(Deliver)` | `close_request: Deliver` | The host delivers window close requests to the app.
+| `with_cursor_mode(mode)` | `cursor_mode: mode` | Startup uses the selected cursor mode.
+| `with_resizable(Bool.True)` | `resizing: Resizable` | The other choice is `Fixed`.
+| `with_fullscreen(Bool.True)` | `display: Fullscreen` | The other choice is `Windowed`.
+| `with_msaa(Bool.True)` | `antialiasing: PreferMsaa4x` | Request four-sample anti-aliasing at window creation.
+| `with_visible(Bool.False)` | `visibility: Hidden` | The other choice is `Visible`.
+| `with_output_dir(path)` | `output_dir: path` | Use `.` for the working directory.
+| `with_recording(recording)`, `without_recording()` | `recording: Record(recording)` or `NoRecording` | Recording starts with an explicit effect.
+| `with_default_font({ path, size })` | `default_font: FontFile({ path, size })` | The other choice is `BuiltIn`.
+| `with_app_id(id)` | `app_id: AppId(id)` | Literals validate at compile time. For runtime text, use `App.Id.from_str`.
+| `with_permission(permission)`, `with_permissions(list)` | `permissions: [permission]` or `permissions: list` | Enter all declarations in one list.
+| Config getters such as `config.size()` | Direct field access such as `config.size` | The fields expose each configuration choice.
 | `dir.for_host().authority` | Pass the service from `io`, such as `io.http()`. | A directory grants access only beneath its own root.
 |`Draw.GlyphMetrics` |`Font.GlyphMetrics` |Glyph metrics live with the font APIs that use them.
 |`Time.delta_seconds(previous, current)` |`Time.to_seconds(current - previous)` |Convert the elapsed nanoseconds directly.

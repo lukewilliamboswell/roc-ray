@@ -115,9 +115,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-    App.default
-        .with_title("My Game")
-        .with_permission(Directory("assets", ReadOnly)),
+    { title: "My Game", permissions: [Directory("assets", ReadOnly)] },
     |io| {
         dir = io.files().open_dir_read!("assets")?
         store = Assets.open!(dir, IgnoreManifest)?
@@ -139,7 +137,7 @@ render! = |model, frame| {
 
 Step by step:
 
-. `with_permission(Directory("assets", ReadOnly))` declares that the app may
+. `permissions: [Directory("assets", ReadOnly)]` declares that the app may
   read the `assets` directory. A RocRay app cannot access files it has not
   declared; xref:permissions.adoc#permissions[Permissions: what your app can access] explains why.
 . `io.files().open_dir_read!("assets")` opens that directory. The path is
@@ -263,7 +261,7 @@ alignment when it changes every frame.
 === Fonts
 
 `Draw.default_font!()` returns the backend's built-in font.
-`App.default.with_default_font({ path, size })` loads one font file for the
+`default_font: FontFile({ path, size })` loads one font file for the
 whole app at startup, returned by `io.default_font!()` in `init!`; the path
 must be covered by a file declaration, such as `Directory("assets",
 ReadOnly)`. `Draw.font_from_bytes!` builds a font from bytes the app already
@@ -352,9 +350,10 @@ validates those names and types once. A graphical target reports
 `UniformReflectionUnavailable` rather than accepting an unvalidated schema if
 its OpenGL uniform-reflection functions are unavailable.
 
-A render texture has one sample per pixel. `App.default.with_msaa(Bool.True)`
-smooths edges drawn to the window but not edges drawn into a render texture,
-so a scene drawn offscreen keeps hard edges when it is drawn to the window.
+A render texture has one sample per pixel. Setting
+`antialiasing: PreferMsaa4x` asks the driver to smooth geometry drawn
+directly to the window. A scene drawn offscreen keeps its rendered edges
+when presented on the window.
 
 `shader.with_uniforms(record)` is pure and accepts only the shader's original
 closed record shape and field types. `frame.with_shader!` uploads that complete

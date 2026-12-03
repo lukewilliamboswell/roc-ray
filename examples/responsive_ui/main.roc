@@ -103,14 +103,20 @@ demo_recording =
 ## Selects an interactive window or a hidden one that records the demo.
 responsive_config : List(Str) -> App.Config
 responsive_config = |args| {
+	base : App.Config
 	base =
-		App.default
-			.with_title("RocRay Responsive Settings")
-			.with_size({ width: 960, height: 640 })
-			.with_resizable(Bool.True)
-			.with_min_size({ width: 480, height: 400 })
-			.with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+		{
+			title: "RocRay Responsive Settings",
+			size: { width: 960, height: 640 },
+			resizing: Resizable,
+			min_size: AtLeast({ width: 480, height: 400 }),
+			frame_pacing: Capped(120),
+		}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## The keys the demo presses, by cycle: down, down, then back up, so the

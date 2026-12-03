@@ -27,11 +27,11 @@ Window := [].{
 	## `close_requested` is an interval event. It is `Bool.True` on the one
 	## cycle after the user clicked the window's close button (or the system
 	## asked the app to quit), and only when the app chose
-	## `App.Config.with_close_request(Deliver)`; under the default `Exit` the
+	## `close_request: Deliver`; under the default `Exit` the
 	## host closes the window itself and `update!` never sees the request.
 	## Several requests between two cycles arrive as one, and a request is
 	## never lost: the next input includes it. The exit key is separate -- it
-	## closes the app directly -- so set `with_exit_key(NoExitKey)` as well if
+	## closes the app directly -- so set `exit_key: NoExitKey` as well if
 	## the app must see every way out.
 	Snapshot : {
 		size : { width : I32, height : I32 },
@@ -62,7 +62,7 @@ Window := [].{
 	##
 	## Each negative dimension is clamped to `0`, leaving that axis
 	## unconstrained. A minimum only binds on a resizable window, so pair it
-	## with `App.default.with_resizable(Bool.True)`. The window manager may apply
+	## with `resizing: Resizable`. The window manager may apply
 	## target-specific constraints; `Snapshot` remains the authoritative sample.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -198,9 +198,20 @@ monitor_from_host = |info| {
 	refresh_hz: info.refresh_hz,
 }
 
+## A monitor keeps its logical size and position from the host.
 expect {
 	monitor = monitor_from_host({ index: 1, name: "HDMI-1", width: 2560, height: 1440, x: 1920, y: 0, refresh_hz: 144 })
-	monitor.size == { width: 2560, height: 1440 } and monitor.position == { x: 1920, y: 0 }
+	actual =
+		\\width: ${I32.to_str(monitor.size.width)}
+		\\height: ${I32.to_str(monitor.size.height)}
+		\\x: ${I32.to_str(monitor.position.x)}
+		\\y: ${I32.to_str(monitor.position.y)}
+	expected =
+		\\width: 2560
+		\\height: 1440
+		\\x: 1920
+		\\y: 0
+	actual == expected
 }
 
 ## Private authority-taking implementations.

@@ -457,10 +457,10 @@ Keys := [].{
 
 	## Set which key ends the app.
 	##
-	## `NoExitKey` stops any key from ending it; `App.default` starts with
+	## `NoExitKey` stops any key from ending it; `App.Config` defaults to
 	## `ExitKey(KeyEscape)`. The exit key ends the app directly, before
-	## `update!` sees the press, whatever `App.Config.with_close_request`
-	## chose. The window's close button follows `with_close_request` and is
+	## `update!` sees the press, whatever `App.Config.close_request`
+	## chose. The window's close button follows `close_request` and is
 	## unaffected by this.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.

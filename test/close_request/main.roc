@@ -44,9 +44,9 @@ mode_of = |args| {
 config : List(Str) -> App.Config
 config = |args|
 	if mode_of(args) == "deliver" {
-		App.default.with_title("close request").with_close_request(Deliver)
+		{ title: "close request", close_request: Deliver }
 	} else {
-		App.default.with_title("close request")
+		{ title: "close request" }
 	}
 
 init! : App.Init(Model, [])

@@ -13,7 +13,7 @@ program = { init!, update!, render! }
 
 ## A directory's internal bridge cannot supply another service's authority.
 init! : App.Init(Model, [])
-init! = App.init(App.default, |_io| Ok(Http.Client.for_host(Files.ReadDir.stub.for_host())))
+init! = App.init({}, |_io| Ok(Http.Client.for_host(Files.ReadDir.stub.for_host())))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, _io| Ok(model)

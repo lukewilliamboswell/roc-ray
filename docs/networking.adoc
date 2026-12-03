@@ -11,7 +11,8 @@ Declare the origin the app sends requests to, then send from a task:
 
 [source,roc]
 ----
-config = App.default.with_permission(HttpOrigin("https://api.example.com"))
+config : App.Config
+config = { permissions: [HttpOrigin("https://api.example.com")] }
 ----
 
 [source,roc]

@@ -1,11 +1,4 @@
-## Internal host transport for validated startup configuration.
-##
-## `App` owns the application-facing `Config` and its methods. This module
-## holds only the flattening to the native ABI record, and is deliberately
-## omitted from the platform's `exposes` list so an app cannot import it.
-##
-## It reads a Config through `App`'s public methods rather than its fields:
-## a `::` nominal is opaque outside the module that declares it.
+## Validate startup configuration and prepare its private native transport.
 import App
 import Host
 import Keys
@@ -17,165 +10,267 @@ AppHostConfig : {
 	title : Str,
 	width : I32,
 	height : I32,
-	min_width : I32,
-	min_height : I32,
-	target_fps : I32,
-	resizable : Bool,
-	fullscreen : Bool,
-	msaa : Bool,
-	vsync : Bool,
-	cursor_mode : U8,
-	exit_key_code : I32,
-	deliver_close_request : Bool,
-	visible : Bool,
+	min_size : [Unconstrained, AtLeast(App.Dimensions)],
+	frame_pacing : App.FramePacing,
+	resizing : [Fixed, Resizable],
+	display : [Windowed, Fullscreen],
+	antialiasing : [NoAntialiasing, PreferMsaa4x],
+	cursor_mode : Mouse.CursorMode,
+	exit_key : [NoExitKey, ExitKey(I32)],
+	close_request : App.CloseRequest,
+	visibility : [Visible, Hidden],
 	output_dir : Str,
-	default_font_path : Str,
-	default_font_size : I32,
-	app_id : Str,
+	default_font : [BuiltIn, FontFile({ path : Str, size : I32 })],
+	app_id : [NoAppId, AppId(Str)],
 	permissions : List(Host.PermissionDeclaration),
 }
 
 AppConfig := [].{
 
-	## Flatten validated choices to the stable native ABI record. This is a
-	## module function, not a Config method, and AppConfig is not exposed.
+	## Validated values handed to the host before it opens the window.
 	HostConfig : AppHostConfig
 
-	to_host : App.Config -> HostConfig
+	## Refuse malformed configuration without repairing the application value.
+	to_host : App.Config -> Try(HostConfig, App.ConfigError)
 	to_host = |cfg| {
-		pacing = host_pacing(cfg.frame_pacing())
-		size = cfg.size()
-		min_size = cfg.min_size()
-		default_font = cfg.default_font()
-		{
-			title: cfg.title(),
-			width: size.width,
-			height: size.height,
-			min_width: min_size.width,
-			min_height: min_size.height,
-			target_fps: pacing.target_fps,
-			resizable: cfg.resizable(),
-			fullscreen: cfg.fullscreen(),
-			msaa: cfg.msaa(),
-			vsync: pacing.vsync,
-			cursor_mode: Mouse.cursor_mode_code(cfg.cursor_mode()),
-			exit_key_code: Keys.exit_key_code(cfg.exit_key()),
-			deliver_close_request: cfg.close_request() == Deliver,
-			visible: cfg.visible(),
-			output_dir: cfg.output_dir(),
-			default_font_path: default_font.path,
-			default_font_size: default_font.size,
-			app_id: cfg.app_id(),
-			permissions: cfg.permissions().map(permission_for_host),
+		if (cfg.title.contains("\u(0)")) return Err(InvalidTitle(cfg.title))
+		if (!has_positive_size(cfg.size)) return Err(InvalidSize(cfg.size))
+		match cfg.min_size {
+			AtLeast(size) if !has_positive_size(size) => return Err(InvalidMinimumSize(size))
+			_ => {}
 		}
+		match cfg.frame_pacing {
+			Capped(fps) if fps <= 0 => return Err(InvalidFrameRate(fps))
+			_ => {}
+		}
+		if (!is_safe_output_dir(cfg.output_dir)) return Err(InvalidOutputDirectory(cfg.output_dir))
+		match cfg.default_font {
+			FontFile(font) if !is_valid_font(font) => return Err(InvalidDefaultFont(font))
+			_ => {}
+		}
+		exit_key = exit_key_for_host(cfg.exit_key)?
+		Ok({
+			title: cfg.title,
+			width: cfg.size.width,
+			height: cfg.size.height,
+			min_size: cfg.min_size,
+			frame_pacing: cfg.frame_pacing,
+			resizing: cfg.resizing,
+			display: cfg.display,
+			antialiasing: cfg.antialiasing,
+			cursor_mode: cfg.cursor_mode,
+			exit_key,
+			close_request: cfg.close_request,
+			visibility: cfg.visibility,
+			output_dir: cfg.output_dir,
+			default_font: cfg.default_font,
+			app_id: match cfg.app_id {
+				NoAppId => NoAppId
+				AppId(id) => AppId(id.to_str())
+			},
+			permissions: cfg.permissions.map(permission_for_host),
+		})
 	}
 }
 
-host_pacing : App.FramePacing -> { target_fps : I32, vsync : Bool }
-host_pacing = |value|
-	match value {
-		VSync => { target_fps: 0, vsync: Bool.True }
-		Capped(fps) => { target_fps: fps, vsync: Bool.False }
-		Uncapped => { target_fps: 0, vsync: Bool.False }
+has_positive_size : App.Dimensions -> Bool
+has_positive_size = |size| size.width > 0 and size.height > 0
+
+## The host capture buffer holds at most 1024 bytes, as in `src/capture.zig`.
+is_safe_output_dir : Str -> Bool
+is_safe_output_dir = |value| {
+	components = value.replace_each("\\", "/").split_on("/")
+	value == "."
+		or (value.count_utf8_bytes() <= 1024
+			and !value.starts_with("/")
+			and !value.starts_with("\\")
+			and !value.starts_with("~")
+			and !value.contains(":")
+			and !value.contains("\u(0)")
+			and components.all(|component| component != "..")
+			and components.any(|component| component != "" and component != "."))
+}
+
+is_valid_font : { path : Str, size : I32 } -> Bool
+is_valid_font = |font|
+	font.size > 0
+		and !font.path.contains("\\")
+		and !font.path.contains(":")
+		and !font.path.contains("\u(0)")
+		and font.path.split_on("/").all(|component| component != "" and component != "." and component != "..")
+
+exit_key_for_host : App.ExitKey -> Try([NoExitKey, ExitKey(I32)], [InvalidExitKey(U64)])
+exit_key_for_host = |option|
+	match option {
+		NoExitKey => Ok(NoExitKey)
+		ExitKey(key) => {
+			code = Keys.key_code(key)
+			match Keys.from_code(code) {
+				Ok(_) if code > 0 => Ok(ExitKey(U64.to_i32_wrap(code)))
+				_ => Err(InvalidExitKey(code))
+			}
+		}
 	}
 
-## The startup title, size and pacing reach the host.
+## Defaults produce the documented startup values.
 expect {
-	cfg = App.default.with_title("Test").with_size({ width: 320, height: 240 })
-	host = AppConfig.to_host(cfg)
+	host = AppConfig.to_host({})?
 	actual =
 		\\title: ${Str.inspect(host.title)}
 		\\width: ${Str.inspect(host.width)}
 		\\height: ${Str.inspect(host.height)}
-		\\target fps: ${Str.inspect(host.target_fps)}
-		\\vsync: ${Str.inspect(host.vsync)}
-		\\cursor mode: ${Str.inspect(host.cursor_mode)}
+		\\minimum: ${Str.inspect(host.min_size)}
+		\\frame pacing: ${Str.inspect(host.frame_pacing)}
+		\\resizing: ${Str.inspect(host.resizing)}
+		\\display: ${Str.inspect(host.display)}
+		\\antialiasing: ${Str.inspect(host.antialiasing)}
+		\\cursor: ${Str.inspect(host.cursor_mode)}
+		\\exit key: ${Str.inspect(host.exit_key)}
+		\\close request: ${Str.inspect(host.close_request)}
+		\\visibility: ${Str.inspect(host.visibility)}
+		\\output directory: ${Str.inspect(host.output_dir)}
+		\\font: ${Str.inspect(host.default_font)}
+		\\app id: ${Str.inspect(host.app_id)}
+		\\permissions: ${Str.inspect(host.permissions)}
 	expected =
-		\\title: "Test"
-		\\width: 320
-		\\height: 240
-		\\target fps: 240
-		\\vsync: False
-		\\cursor mode: 0
+		\\title: "RocRay"
+		\\width: 800
+		\\height: 600
+		\\minimum: Unconstrained
+		\\frame pacing: Capped(240)
+		\\resizing: Fixed
+		\\display: Windowed
+		\\antialiasing: NoAntialiasing
+		\\cursor: Visible
+		\\exit key: ExitKey(256)
+		\\close request: Exit
+		\\visibility: Visible
+		\\output directory: "."
+		\\font: BuiltIn
+		\\app id: NoAppId
+		\\permissions: []
 	actual == expected
 }
 
-## The locked cursor mode uses its native code.
-expect AppConfig.to_host(App.default.with_cursor_mode(Locked)).cursor_mode == 2
-
-## A capped frame rate changes only the host frame limit.
-expect AppConfig.to_host(App.default.with_frame_pacing(Capped(120))) == { ..AppConfig.to_host(App.default), target_fps: 120 }
-
-## Resizable and fullscreen requests survive startup conversion.
+## VSync crosses the boundary as a tag.
 expect {
-	host = AppConfig.to_host(App.default.with_resizable(Bool.True).with_fullscreen(Bool.True))
+	host = AppConfig.to_host({ frame_pacing: VSync })?
+	host.frame_pacing == VSync
+}
+
+## Uncapped crosses the boundary as a tag.
+expect {
+	host = AppConfig.to_host({ frame_pacing: Uncapped })?
+	host.frame_pacing == Uncapped
+}
+
+## A positive frame cap crosses with its value.
+expect {
+	host = AppConfig.to_host({ frame_pacing: Capped(120) })?
+	host.frame_pacing == Capped(120)
+}
+
+## Explicit window choices and minimum dimensions stay distinct.
+expect {
+	host = AppConfig.to_host({
+		min_size: AtLeast({ width: 320, height: 240 }),
+		resizing: Resizable,
+		display: Fullscreen,
+		antialiasing: PreferMsaa4x,
+		cursor_mode: Locked,
+		close_request: Deliver,
+		visibility: Hidden,
+	})?
 	actual =
-		\\resizable: ${Str.inspect(host.resizable)}
-		\\fullscreen: ${Str.inspect(host.fullscreen)}
+		\\minimum matches: ${Str.inspect(host.min_size == AtLeast({ width: 320, height: 240 }))}
+		\\resizing: ${Str.inspect(host.resizing)}
+		\\display: ${Str.inspect(host.display)}
+		\\antialiasing: ${Str.inspect(host.antialiasing)}
+		\\cursor: ${Str.inspect(host.cursor_mode)}
+		\\close: ${Str.inspect(host.close_request)}
+		\\visibility: ${Str.inspect(host.visibility)}
 	expected =
-		\\resizable: True
-		\\fullscreen: True
+		\\minimum matches: True
+		\\resizing: Resizable
+		\\display: Fullscreen
+		\\antialiasing: PreferMsaa4x
+		\\cursor: Locked
+		\\close: Deliver
+		\\visibility: Hidden
 	actual == expected
 }
 
-## Multisampling defaults to disabled.
-expect !(AppConfig.to_host(App.default).msaa)
-
-## The host receives an explicit multisampling request.
-expect AppConfig.to_host(App.default.with_msaa(Bool.True)).msaa
-
-## Invalid startup dimensions currently use the default size.
-expect AppConfig.to_host(App.default.with_size({ width: 0, height: -5 })) == AppConfig.to_host(App.default)
-
-## A negative minimum height is unconstrained.
+## A disabled exit key crosses as a tag.
 expect {
-	host = AppConfig.to_host(App.default.with_min_size({ width: 640, height: -1 }))
-	actual =
-		\\minimum width: ${Str.inspect(host.min_width)}
-		\\minimum height: ${Str.inspect(host.min_height)}
-	expected =
-		\\minimum width: 640
-		\\minimum height: 0
-	actual == expected
+	host = AppConfig.to_host({ exit_key: NoExitKey })?
+	host.exit_key == NoExitKey
 }
 
-## Escape is the default exit key.
-expect AppConfig.to_host(App.default).exit_key_code == 256
-
-## A disabled exit key uses native code zero.
-expect AppConfig.to_host(App.default.with_exit_key(NoExitKey)).exit_key_code == 0
-
-## Key Q uses its native exit-key code.
-expect AppConfig.to_host(App.default.with_exit_key(ExitKey(KeyQ))).exit_key_code == 81
-
-## The default close request ends the application.
-expect !(AppConfig.to_host(App.default).deliver_close_request)
-
-## Explicit delivery makes close requests reach the application.
-expect AppConfig.to_host(App.default.with_close_request(Deliver)).deliver_close_request
-
-## The window starts visible by default.
-expect AppConfig.to_host(App.default).visible
-
-## An explicitly hidden window starts hidden.
-expect !(AppConfig.to_host(App.default.with_visible(Bool.False)).visible)
-
-## Capture output defaults to the current directory.
-expect AppConfig.to_host(App.default).output_dir == "."
-
-## A custom capture output directory reaches the host.
-expect AppConfig.to_host(App.default.with_output_dir("captures")).output_dir == "captures"
-
-## The configured default font path and size reach the host.
+## App identifiers cross with their validated spelling.
 expect {
-	host = AppConfig.to_host(App.default.with_default_font({ path: "assets/body.ttf", size: 32 }))
-	actual =
-		\\font path: ${Str.inspect(host.default_font_path)}
-		\\font size: ${Str.inspect(host.default_font_size)}
-	expected =
-		\\font path: "assets/body.ttf"
-		\\font size: 32
-	actual == expected
+	host = AppConfig.to_host({ app_id: AppId("dev.example.game") })?
+	host.app_id == AppId("dev.example.game")
+}
+
+## A title with a NUL is refused rather than truncated.
+expect {
+	title = "A\u(0)B"
+	AppConfig.to_host(
+		{ title: title },
+	).map_ok(|_| {}) == Err(InvalidTitle(title))
+}
+
+## Invalid initial dimensions are reported with their original values.
+expect {
+	size = { width: 0, height: -5 }
+	AppConfig.to_host(
+		{ size: size },
+	).map_ok(|_| {}) == Err(InvalidSize(size))
+}
+
+## A zero minimum dimension cannot stand for an unconstrained axis.
+expect {
+	size = { width: 640, height: 0 }
+	AppConfig.to_host({ min_size: AtLeast(size) }).map_ok(|_| {}) == Err(InvalidMinimumSize(size))
+}
+
+## A zero frame cap is refused rather than changed to Uncapped.
+expect AppConfig.to_host({ frame_pacing: Capped(0) }).map_ok(|_| {}) == Err(InvalidFrameRate(0))
+
+## A negative frame cap is also refused.
+expect AppConfig.to_host({ frame_pacing: Capped(-5) }).map_ok(|_| {}) == Err(InvalidFrameRate(-5))
+
+## A raw zero cannot stand for a disabled exit key.
+expect AppConfig.to_host({ exit_key: ExitKey(Raw(0)) }).map_ok(|_| {}) == Err(InvalidExitKey(0))
+
+## A raw key beyond the snapshot range is refused.
+expect AppConfig.to_host({ exit_key: ExitKey(Raw(1000)) }).map_ok(|_| {}) == Err(InvalidExitKey(1000))
+
+## A capture directory cannot escape its working directory.
+expect AppConfig.to_host({ output_dir: "../outside" }).map_ok(|_| {}) == Err(InvalidOutputDirectory("../outside"))
+
+## The working directory has one explicit spelling.
+expect AppConfig.to_host({ output_dir: "" }).map_ok(|_| {}) == Err(InvalidOutputDirectory(""))
+
+## A spelling consisting of only dots and separators is refused.
+expect AppConfig.to_host({ output_dir: "./" }).map_ok(|_| {}) == Err(InvalidOutputDirectory("./"))
+
+## A nested capture directory keeps its relative spelling.
+expect {
+	host = AppConfig.to_host({ output_dir: "./captures/" })?
+	host.output_dir == "./captures/"
+}
+
+## A default font file needs a relative path and a positive size.
+expect {
+	font = { path: "assets/body.ttf", size: 0 }
+	AppConfig.to_host({ default_font: FontFile(font) }).map_ok(|_| {}) == Err(InvalidDefaultFont(font))
+}
+
+## A default font file cannot escape the working directory.
+expect {
+	font = { path: "assets/../body.ttf", size: 20 }
+	AppConfig.to_host({ default_font: FontFile(font) }).map_ok(|_| {}) == Err(InvalidDefaultFont(font))
 }
 
 ## One declaration as the host validates it: the same tag, with an

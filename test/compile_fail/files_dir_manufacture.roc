@@ -11,7 +11,7 @@ Model : {
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default, |_io| Ok({ dir: Files.Dir.({ root: "/", prefix: "" }) }))
+init! = App.init({}, |_io| Ok({ dir: Files.Dir.({ root: "/", prefix: "" }) }))
 
 Msg : []
 

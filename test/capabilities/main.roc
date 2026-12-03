@@ -1,6 +1,7 @@
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
+import rr.Stdout
 import rr.Assets
 import rr.Cmd
 import rr.Capture
@@ -49,18 +50,20 @@ config : List(Str) -> App.Config
 config = |args|
 	match mode(args) {
 		"scoped" =>
-			App.default
-				.with_permissions([
+			{
+				permissions: [
 					HttpOrigin(declared_origin),
 					UdpBind(40000),
 					Command("git"),
 					EnvVar(declared_variable),
 					WorkingDirectory(ReadWrite),
-				])
+				],
+			}
 
-		"invalid-directory" => App.default.with_permission(Directory("../outside", ReadOnly))
-		"escaping-output" => App.default.with_output_dir("../outside")
-		_ => App.default
+		"invalid-directory" => { permissions: [Directory("../outside", ReadOnly)] }
+		"escaping-output" => { output_dir: "../outside" }
+		"invalid-size" => { size: { width: 0, height: -5 } }
+		_ => {}
 	}
 
 denied : Try(a, [PermissionDenied, ..]) -> Bool
@@ -77,10 +80,14 @@ invalid = |result| match result {
 	_ => Bool.False
 }
 
-init! : App.Init(Model, [Failed(Str)])
+init! : App.Init(Model, [Failed(Str), InitReportFailed(Stdout.WriteError)])
 init! = App.init_for_args(
 	config,
 	|io| {
+		match io.stdout().line!("CAPABILITY_PROBE_INIT") {
+			Ok({}) => {}
+			Err(error) => return Err(InitReportFailed(error))
+		}
 		args = io.args!()
 		if args.contains("--probe-crash") {
 			crash "CRASH_PAYLOAD_VISIBLE"

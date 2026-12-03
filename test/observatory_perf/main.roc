@@ -18,7 +18,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, Msg)
 init! = App.init(
-	App.default.with_title("Observatory performance probe"),
+	{ title: "Observatory performance probe" },
 	|_io|
 		Ok({ cycle: 0, values: List.repeat(0, 64) }),
 )

@@ -57,8 +57,8 @@ init! = App.init_for_args(
 	# anywhere else is refused.
 	|args|
 		match Url.parse(flag_value(args, "--http-url", "")) {
-			Ok(url) => App.default.with_permission(HttpOrigin(url))
-			Err(_) => App.default
+			Ok(url) => { permissions: [HttpOrigin(url)] }
+			Err(_) => {}
 		},
 	|io| {
 		args = io.args!()

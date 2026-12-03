@@ -19,7 +19,11 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
 init! = App.init(
-	App.default.with_title("Doom input evidence").with_visible(Bool.False).with_frame_pacing(Uncapped),
+	{
+		title: "Doom input evidence",
+		visibility: Hidden,
+		frame_pacing: Uncapped,
+	},
 	|_startup| {
 		map = RocDoomMap.e1m1
 		start = map.player_start() ?? crash "validated E1M1 player start missing"

@@ -78,12 +78,13 @@ assets_dir = "assets"
 
 init! : App.Init(Model, _)
 init! = App.init(
-	App.default
-		.with_title("RocDOOM E1M1")
-		.with_size({ width: 1280, height: 720 })
-		.with_frame_pacing(VSync)
-		.with_cursor_mode(Locked)
-		.with_permission(Directory(assets_dir, ReadOnly)),
+	{
+		title: "RocDOOM E1M1",
+		size: { width: 1280, height: 720 },
+		frame_pacing: VSync,
+		cursor_mode: Locked,
+		permissions: [Directory(assets_dir, ReadOnly)],
+	},
 	|io| {
 		store = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		world_atlas = Assets.load_texture!(store, "freedoom/generated/e1m1/world_atlas.png")?

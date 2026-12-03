@@ -25,7 +25,7 @@ Msg : []
 program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
-init! = App.init(App.default.with_title("E1M1 replay author").with_visible(Bool.False), |_host| Ok({ run: author(initial({}), 0), printed: Bool.False }))
+init! = App.init({ title: "E1M1 replay author", visibility: Hidden }, |_host| Ok({ run: author(initial({}), 0), printed: Bool.False }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, _input, io| {

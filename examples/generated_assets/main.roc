@@ -78,8 +78,13 @@ demo_recording =
 ## Selects an interactive window or a hidden one that records the demo.
 generated_assets_config : List(Str) -> App.Config
 generated_assets_config = |args| {
-	base = App.default.with_title("RocRay Pixel Workshop").with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = { title: "RocRay Pixel Workshop", frame_pacing: Capped(120) }
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "examples/gallery",
+	} else base
 }
 
 ## A demo run is over once its recording has been written, or has failed.

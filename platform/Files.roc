@@ -5,7 +5,7 @@
 ##
 ## ```roc
 ## init! = App.init(
-##     App.default.with_app_id("dev.example.notes"),
+##     { app_id: AppId("dev.example.notes") },
 ##     |io| {
 ##         saves = io.files().app_data!()?
 ##         Ok({ saves: saves })
@@ -24,7 +24,7 @@
 ## Where a handle can come from:
 ##
 ## - `app_data!`, `app_config!`, `app_cache!`: the app's private storage under
-##   the user's home, created on first use. Needs `App.Config.with_app_id`.
+##   the user's home, created on first use. Needs `App.Config.app_id`.
 ## - `beside_executable!`: the directory the executable is in, read-only -- the
 ##   app's own bundle.
 ## - `working_directory!` and `working_directory_read!`: the launch directory,
@@ -452,7 +452,7 @@ Files := [].{
 
 		## The app's private data directory, created on first use: saves,
 		## databases, anything the app keeps for itself. Needs
-		## `App.Config.with_app_id`; without one the app stops, naming it.
+		## `App.Config.app_id`; without one the app stops, naming it.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.

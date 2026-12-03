@@ -31,7 +31,7 @@ ChildMsg : [Loaded(Str), Ticked(U64)]
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("task delivery"), |_io| Ok({ received: 0, count: 0 }))
+init! = App.init({ title: "task delivery" }, |_io| Ok({ received: 0, count: 0 }))
 
 ## What each spawned task is expected to answer, and the distinct power of two
 ## that stands for it. Eight tasks, so a correct run sums to 255 with a count of

@@ -73,25 +73,30 @@ init! = App.init_for_args(
 		long_evidence = List.contains(args, "--long-evidence")
 		cursor_mode : Mouse.CursorMode
 		cursor_mode = if (evidence) Visible else Locked
-		config = App.default
-			.with_title("RocRay: Freedoom E1M1")
-			.with_size(if (evidence) { width: 320, height: 200 } else { width: 1280, height: 720 })
-			.with_frame_pacing(if (evidence) Uncapped else VSync)
-			.with_visible(!(evidence))
-			.with_output_dir("examples/roc-doom-e1m1/evidence")
-			.with_cursor_mode(cursor_mode)
-			.with_permission(Directory(assets_dir, ReadOnly))
+		config : App.Config
+		config = {
+			title: "RocRay: Freedoom E1M1",
+			size: if (evidence) { width: 320, height: 200 } else { width: 1280, height: 720 },
+			frame_pacing: if (evidence) Uncapped else VSync,
+			visibility: if (!(evidence)) Visible else Hidden,
+			output_dir: "examples/roc-doom-e1m1/evidence",
+			cursor_mode: cursor_mode,
+			permissions: [Directory(assets_dir, ReadOnly)],
+		}
 		if evidence {
-			config.with_recording(
-				Capture.default
-					.with_path(if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
-					.with_format(WebM)
-					.with_fps(35)
-					.with_max_frames(0)
-					.with_scale(Full)
-					.with_timing(FixedStep)
-					.with_cursor(NoCursor),
-			)
+			{
+				..config,
+				recording: Record(
+					Capture.default
+						.with_path(if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
+						.with_format(WebM)
+						.with_fps(35)
+						.with_max_frames(0)
+						.with_scale(Full)
+						.with_timing(FixedStep)
+						.with_cursor(NoCursor),
+				),
+			}
 		} else {
 			config
 		}

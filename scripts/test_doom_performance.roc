@@ -7,11 +7,11 @@ import cli.Cmd
 import cli.Env
 import cli.Monotonic
 import cli.OsStr
-import cli.Path
 import cli.Stderr
 import cli.System
 import src/DoomPerformance
 import src/Run
+import src/ScriptLocation
 
 usage = "usage: test_doom_performance.roc [--frames COUNT] [--skip-build]"
 
@@ -56,9 +56,7 @@ frames = |text, rest, options| {
 
 run! : Options => Try(I32, Str)
 run! = |options| {
-	program = Env.program_name!() ? |_| "could not locate the performance script"
-	script = Path.from_os_str(program).canonicalize!() ? describe_path
-	scripts = script.parent() ? |_| "could not locate the scripts directory"
+	scripts = ScriptLocation.directory!("test_doom_performance.roc") ? |_| "could not locate the scripts directory"
 	root = scripts.parent() ? |_| "could not locate the repository root"
 	app_dir = root.join("examples").join("roc-doom-e1m1")
 	binary = app_dir.join(
@@ -100,8 +98,6 @@ exit_status = |status| match status {
 
 describe_command : [CmdErr(Cmd.Err), Interrupted] -> Str
 describe_command = |error| Str.inspect(error)
-
-describe_path = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
 
 ## The gate needs two startup rows and at least one later row for the idle measurement.
 expect parse(["--frames=2"], { frames: 120, skip_build: False }) == Err("--frames must be an integer of at least 3")

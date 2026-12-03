@@ -4,12 +4,12 @@ app [main!] {
 }
 
 import cli.Cmd
-import cli.Env
 import cli.OsStr
 import cli.Path
 import cli.Stdout
 import src/DoomVisual
 import src/Run
+import src/ScriptLocation
 
 usage = "usage: test_doom_visual.roc [--build] [--frames COUNT] [--long] [--keep]\n       test_doom_visual.roc --verify DIRECTORY LOG [--long]"
 
@@ -63,9 +63,7 @@ run! = |invocation| match invocation {
 		Ok(0)
 	}
 	Capture(options) => {
-		program = Env.program_name!() ? |_| "could not locate the visual evidence script"
-		script = Path.from_os_str(program).canonicalize!() ? path_error
-		scripts = script.parent() ? |_| "could not locate the scripts directory"
+		scripts = ScriptLocation.directory!("test_doom_visual.roc") ? |_| "could not locate the scripts directory"
 		root = scripts.parent() ? |_| "could not locate the repository root"
 		app_dir = root.join("examples").join("roc-doom-e1m1")
 		output = app_dir.join("evidence")

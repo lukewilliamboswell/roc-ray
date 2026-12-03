@@ -139,7 +139,7 @@ jobs:
             "$archive_dir/libvpx.a" \
             "$archive_dir/libsqlite3.a"
       - name: Final-link and run the RocRay headless suite
-        run: python3 scripts/all_tests.py --skip-platform-build --skip-windowed
+        run: blueprint run test-driver-roc -- --skip-platform-build --skip-windowed --platform-mode=bundle
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'lukewilliamboswell/roc-ray'

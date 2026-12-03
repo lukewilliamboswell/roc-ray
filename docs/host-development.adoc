@@ -275,6 +275,21 @@ key under either close policy. The capture model checks windowed recording
 admission, frame selection, caps, failures, retry, and sink ownership. The
 teardown model checks the order in which the windowed and headless hosts stop
 workers, release resources, and finish Observatory recording.
+
+== Check host threads and failure paths
+
+[source,sh]
+----
+zig build test-tsan
+zig build test-fault-injection
+----
+
+The ThreadSanitizer target runs the native host and Observatory Zig tests on
+Linux and macOS. It instruments the host, including stdio and Observatory
+writer code, and the zio runtime used by blocking effects. The tests use the
+locked SQLite archive as shipped. The fault-injection target runs task
+allocation failures, a closed stdio destination, and a failure after the
+Observatory writer has committed its first transaction.
 `ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
 can inspect delivery through `App.Input.messages`.
 

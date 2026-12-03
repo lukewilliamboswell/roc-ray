@@ -240,42 +240,96 @@ pub fn build(b: *std.Build) void {
     const native_roc_target = detectNativeRocTarget(native_target.result);
 
     if (native_roc_target) |roc_target| {
-        const native_tests = b.addTest(.{
+        const fault_injection_step = b.step(
+            "test-fault-injection",
+            "Exercise task allocation, stdio destination, and Observatory writer failures",
+        );
+        const sanitizer_step = switch (native_target.result.os.tag) {
+            .linux, .macos => b.step("test-tsan", "Run the native host and Observatory tests under ThreadSanitizer"),
+            else => null,
+        };
+
+        // Both suites use a real SQLite connection from the locked archive.
+        // The thread sanitizer instruments Zig host and worker code.
+        const locked_sqlite3 = b.path(b.pathJoin(&.{ "platform", "targets", roc_target.targetDir(), roc_target.sqlite3Filename() }));
+        for ([_]?*std.Build.Step{ test_step, sanitizer_step }) |step| {
+            const check_step = step orelse continue;
+            const sanitize_thread: ?bool = if (check_step == test_step) null else true;
+            const native_tests = b.addTest(.{
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("src/host_native.zig"),
+                    .target = native_target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                    .sanitize_thread = sanitize_thread,
+                }),
+            });
+            native_tests.root_module.addImport("raylib_c", raylibCModule(b, native_target, optimize));
+            addBuildMetadata(b, native_tests.root_module, roc_compiler);
+            const zio = zioModule(b, native_target, optimize);
+            zio.sanitize_thread = sanitize_thread;
+            native_tests.root_module.addImport("zio", zio);
+            native_tests.root_module.addObjectFile(locked_sqlite3);
+            native_tests.step.dependOn(&install_link_inputs.step);
+            const run_native_tests = b.addRunArtifact(native_tests);
+            check_step.dependOn(&run_native_tests.step);
+
+            // Observatory uses a separate writer thread and a real capture file.
+            const observatory_tests = b.addTest(.{
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("src/observatory.zig"),
+                    .target = native_target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                    .sanitize_thread = sanitize_thread,
+                }),
+            });
+            observatory_tests.root_module.addObjectFile(locked_sqlite3);
+            observatory_tests.step.dependOn(&install_link_inputs.step);
+            const run_observatory_tests = b.addRunArtifact(observatory_tests);
+            check_step.dependOn(&run_observatory_tests.step);
+        }
+
+        const fault_tasks = b.addTest(.{
             .root_module = b.createModule(.{
-                .root_source_file = b.path("src/host_native.zig"),
+                .root_source_file = b.path("src/tasks.zig"),
                 .target = native_target,
                 .optimize = optimize,
+                .link_libc = true,
             }),
+            .filters = &.{
+                "queue allocation failure occurs before admitting a closure",
+                "coroutine allocation failure unwinds before task admission begins",
+                "result allocation failures occur in both buffers before admitting a task",
+                "admitted tasks start and stage after an allocator stops allocating",
+            },
         });
-        native_tests.root_module.addImport("raylib_c", raylibCModule(b, native_target, optimize));
-        addBuildMetadata(b, native_tests.root_module, roc_compiler);
-        native_tests.root_module.link_libc = true;
-        native_tests.root_module.addImport("zio", zioModule(b, native_target, optimize));
-        // The sqlite tests in src/sqlite_effect.zig run against a real
-        // in-memory database rather than a stand-in: a heap test built on
-        // zeroed memory makes every incref and decref a no-op and so cannot
-        // fail when a refcount is wrong.
-        // Linked against the exact locked archive the platform ships.
-        const locked_sqlite3 = b.path(b.pathJoin(&.{ "platform", "targets", roc_target.targetDir(), roc_target.sqlite3Filename() }));
-        native_tests.root_module.addObjectFile(locked_sqlite3);
-        native_tests.step.dependOn(&install_link_inputs.step);
-        const run_native_tests = b.addRunArtifact(native_tests);
-        test_step.dependOn(&run_native_tests.step);
+        fault_tasks.root_module.addImport("zio", zioModule(b, native_target, optimize));
+        fault_injection_step.dependOn(&b.addRunArtifact(fault_tasks).step);
 
-        // Observatory owns a separate SQLite connection on its writer thread,
-        // and its focused tests exercise a real finalized `.rrstats` file.
-        const observatory_tests = b.addTest(.{
+        const fault_stdio = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/stdio_effect.zig"),
+                .target = native_target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+            .filters = &.{"a stream whose reader has gone away is unavailable from then on"},
+        });
+        fault_injection_step.dependOn(&b.addRunArtifact(fault_stdio).step);
+
+        const fault_observatory = b.addTest(.{
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/observatory.zig"),
                 .target = native_target,
                 .optimize = optimize,
                 .link_libc = true,
             }),
+            .filters = &.{"post-start writer failure refuses recording without stopping the application"},
         });
-        observatory_tests.root_module.addObjectFile(locked_sqlite3);
-        observatory_tests.step.dependOn(&install_link_inputs.step);
-        const run_observatory_tests = b.addRunArtifact(observatory_tests);
-        test_step.dependOn(&run_observatory_tests.step);
+        fault_observatory.root_module.addObjectFile(locked_sqlite3);
+        fault_observatory.step.dependOn(&install_link_inputs.step);
+        fault_injection_step.dependOn(&b.addRunArtifact(fault_observatory).step);
 
         // SIMD/C parity for the vendored libvpx. This has to run *on* the
         // target -- it is the only check that a NEON or SSE2 kernel actually

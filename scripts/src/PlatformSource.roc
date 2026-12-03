@@ -6,8 +6,10 @@ package
 		cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 	}
 
+import cli.File
 import cli.IOErr
 import cli.Path
+import cli.System
 
 PlatformSource := [].{
 	Interfaces : [FromTargets, Override(Path)]
@@ -17,10 +19,11 @@ PlatformSource := [].{
 		FileCopyFailed({ operation : Str, source : Path, destination : Path, error : IOErr }),
 		InvalidFilename(Path),
 		InvalidInterfaces(Path),
+		TargetLinkCycle(Path),
+		OverlappingTargets({ source : Path, destination : Path }),
 	]
 
-	## Copy only the platform's Roc modules. Link the native inputs so they
-	## keep their original layout and remain available to the staged compiler.
+	## Copy the Roc modules and stage the native inputs in their original layout.
 	stage! : { root : Path, destination : Path, interfaces : Interfaces } => Try({}, Error)
 	stage! = |{ root, destination, interfaces }| {
 		absolute_root = root.absolute!() ? path_error
@@ -29,15 +32,19 @@ PlatformSource := [].{
 		copy_modules!({ source: source_dir, destination }, PlatformRoot, KeepEntrypoints)?
 		input_dir = source_dir.join("targets")
 		staged = destination.join("targets")
+		mode = match System.target!().os() {
+			Windows(_) => CopyTargets
+			_ => LinkTargets
+		}
 		match interfaces {
 			FromTargets => {
 				present = exists_following_links!(staged)?
 				if !present {
-					link_or_copy!(input_dir, staged, Directory)?
+					stage_target!(input_dir, staged, Directory, mode)?
 				}
 				Ok({})
 			}
-			Override(candidate) => stage_targets!({ input_dir, staged, candidate })
+			Override(candidate) => stage_targets!({ input_dir, staged, candidate, mode })
 		}
 	}
 
@@ -53,12 +60,16 @@ PlatformSource := [].{
 				"${operation} ${source.display()} to ${destination.display()}: ${cause.to_str()}"
 			InvalidFilename(path) => "cannot read a platform filename at ${path.display()}"
 			InvalidInterfaces(path) => "invalid macOS interface tree: ${path.display()}"
+			TargetLinkCycle(path) => "symbolic link cycle in platform targets at ${path.display()}"
+			OverlappingTargets({ source, destination }) => "platform target source ${source.display()} overlaps destination ${destination.display()}"
 		}
 }
 
 TreeLevel : [PlatformRoot, Subdirectory]
 
 ModuleEntry : [Skip, WalkDirectory, CopyModule]
+
+TargetStage : [LinkTargets, CopyTargets]
 
 entry_for_modules : { name : Str, kind : [IsFile, IsDir, IsSymLink, IsOther], level : TreeLevel } -> ModuleEntry
 entry_for_modules = |{ name, kind, level }|
@@ -90,8 +101,8 @@ copy_modules! = |{ source, destination }, level, entries| {
 	Ok({})
 }
 
-stage_targets! : { input_dir : Path, staged : Path, candidate : Path } => Try({}, PlatformSource.Error)
-stage_targets! = |{ input_dir, staged, candidate }| {
+stage_targets! : { input_dir : Path, staged : Path, candidate : Path, mode : TargetStage } => Try({}, PlatformSource.Error)
+stage_targets! = |{ input_dir, staged, candidate, mode }| {
 	absolute = candidate.absolute!() ? path_error
 	resolved = resolve_interface_location!(absolute)?
 	system_library = resolved.join("usr").join("lib").join("libSystem.tbd")
@@ -105,7 +116,7 @@ stage_targets! = |{ input_dir, staged, candidate }| {
 		name = filename(entry)?
 		source = interface_source({ name, entry, override: resolved })
 		kind = target_kind!(source)?
-		link_or_copy!(source, staged.join(name), kind)?
+		stage_target!(source, staged.join(name), kind, mode)?
 	}
 	Ok({})
 }
@@ -166,6 +177,64 @@ link_or_copy! = |source, destination, kind|
 			}
 		}
 	}
+
+stage_target! : Path, Path, [File, Directory], TargetStage => Try({}, PlatformSource.Error)
+stage_target! = |source, destination, kind, mode| match mode {
+	LinkTargets => link_or_copy!(source, destination, kind)
+	CopyTargets => {
+		# Windows can report that it created a link that the compiler cannot
+		# traverse. Stage an ordinary tree and stream the original file bytes.
+		parent = destination.parent() ? |_| InvalidFilename(destination)
+		directory = parent.canonicalize!() ? path_error
+		name = filename(destination)?
+		copy_target_tree!(source, directory.join(name), [])
+	}
+}
+
+copy_target_tree! : Path, Path, List(Path) => Try({}, PlatformSource.Error)
+copy_target_tree! = |source, destination, ancestors| {
+	resolved = source.canonicalize!() ? path_error
+	if ancestors.contains(resolved) {
+		return Err(TargetLinkCycle(source))
+	}
+	if within(resolved, destination) or within(destination, resolved) {
+		return Err(OverlappingTargets({ source: resolved, destination }))
+	}
+	match (resolved.type!() ? path_error) {
+		IsDir => {
+			destination.create_dir!() ? path_error
+			parents = ancestors.append(resolved)
+			for child in (resolved.list!() ? path_error) {
+				name = filename(child)?
+				copy_target_tree!(child, destination.join(name), parents)?
+			}
+			Ok({})
+		}
+		IsFile => {
+			reader = File.open_reader!(resolved) ? path_error
+			File.with_writer!(destination, RequireNew, {}, |writer| writer.write_stream!(reader.chunks()))
+				.map_err(
+					|error| match error {
+						PathErr(cause, path) => path_error(PathErr(cause, path))
+						FileErr(cause) => PathError({ path: destination, cause })
+						SourceErr(FileErr(cause)) => PathError({ path: resolved, cause })
+					},
+				)
+		}
+		_ => Err(PathError({ path: source, cause: Unsupported }))
+	}
+}
+
+within : Path, Path -> Bool
+within = |root, path| {
+	if root == path {
+		return Bool.True
+	}
+	match path.parent() {
+		Ok(parent) if parent != path => within(root, parent)
+		_ => Bool.False
+	}
+}
 
 filename : Path -> Try(Str, PlatformSource.Error)
 filename = |path| {

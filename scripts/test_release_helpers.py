@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 import sys
 import tempfile
@@ -239,6 +240,36 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertEqual([], failures)
             self.assertEqual([suite, suite], compiler_directories)
             self.assertFalse((suite / "assets/ball.png").exists())
+
+    def test_windows_archive_worker_uses_checkout_and_caller_compiler_path(self) -> None:
+        import local_bundles
+        import test_examples_archive as runner
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "examples.zip"
+            with zipfile.ZipFile(archive, "w") as zipped:
+                spec = zipfile.ZipInfo("examples/spec.json")
+                spec.external_attr = (stat.S_IFREG | 0o644) << 16
+                zipped.writestr(spec, "{}")
+            bundle = root / "default-test.tar.zst"
+            bundle.write_bytes(b"bundle")
+            compiler = "./tools with spaces/fixture-roc.exe"
+            with (
+                unittest.mock.patch.object(runner, "IS_WINDOWS", True),
+                unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
+                unittest.mock.patch.object(local_bundles, "run_staged_worker") as run_worker,
+            ):
+                run_worker.return_value = subprocess.CompletedProcess([], 0)
+                self.assertEqual(0, runner.run_roc_worker(archive, bundle, compiler, port=0))
+
+            admission, staged = run_worker.call_args_list
+            worker = str(Path("scripts/test_examples_archive.roc"))
+            self.assertEqual(["roc-stable", worker, "--", "admit"], admission.args[0][:4])
+            self.assertEqual(["roc-stable", worker, "--", "staged"], staged.args[0][:4])
+            self.assertEqual(SCRIPTS.parent, admission.kwargs["cwd"])
+            self.assertEqual(SCRIPTS.parent, staged.kwargs["cwd"])
+            self.assertEqual(os.path.abspath(compiler), staged.args[0][-1])
 
     def test_other_app_roots_are_rewritten_too(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

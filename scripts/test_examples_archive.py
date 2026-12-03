@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_bundle_artifact import check_bundle_url, serve_dir  # noqa: E402
 from roc_options import compiler_args
-from local_bundles import run_staged_worker, terminating_signals
+from local_bundles import run_staged_roc_script, terminating_signals
 
 IS_WINDOWS = platform.system() == "Windows"
 COMPILE_TIMEOUT = 300
@@ -41,12 +41,19 @@ CASE_TIMEOUT = 10
 
 def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
     """Keep archive extraction, the localhost server and signal cleanup in Python."""
-    worker = ["roc-stable", str(Path(__file__).resolve().with_suffix(".roc")), "--"]
+    worker = Path(__file__).resolve().with_suffix(".roc")
+    cwd = Path.cwd()
+    if IS_WINDOWS:
+        # Resolve the caller's compiler before changing to the worker checkout.
+        compiler = shutil.which(roc)
+        if compiler is not None or os.path.dirname(roc):
+            roc = os.path.abspath(compiler or roc)
+        cwd = worker.parent.parent
     try:
         with terminating_signals(), tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
             work = Path(temporary)
             root = extract(archive, work / "suite")
-            admission = run_staged_worker([*worker, "admit", str(root), bundle.name])
+            admission = run_staged_roc_script(worker, "admit", str(root), bundle.name, cwd=cwd)
             if admission.returncode != 0:
                 return admission.returncode
             served = work / "served"
@@ -56,9 +63,9 @@ def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
             try:
                 local_url = f"http://127.0.0.1:{local_port}/{bundle.name}"
                 check_bundle_url(local_url)
-                result = run_staged_worker(
-                    [*worker, "staged", str(root), bundle.name, local_url,
-                     str(work / "bin"), str(work / "roc-cache"), roc],
+                result = run_staged_roc_script(
+                    worker, "staged", str(root), bundle.name, local_url,
+                    str(work / "bin"), str(work / "roc-cache"), roc, cwd=cwd,
                 )
                 return result.returncode if result.returncode >= 0 else 128 - result.returncode
             finally:

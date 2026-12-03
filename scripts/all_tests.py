@@ -94,6 +94,7 @@ import tempfile
 import tarfile
 import time
 from functools import partial
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1735,17 +1736,19 @@ def _read_tar_zst(bundle_path: Path) -> tarfile.TarFile:
     return tarfile.open(fileobj=io.BytesIO(zstd_proc.stdout), mode="r:")
 
 
-def _run_wayland_worker(root: Path, *args: str) -> bool:
-    command = ["roc-stable", str(root / "scripts" / "check_wayland_bundle.roc"), "--", *args]
+def _run_wayland_worker(root: Path, *args: str, worker: Path | None = None) -> bool:
+    prefix = [str(worker)] if worker else ["roc-stable", str(root / "scripts" / "check_wayland_bundle.roc"), "--"]
     try:
-        return subprocess.run(command, cwd=root, check=False).returncode == 0
+        return local_bundles.run_staged_worker([*prefix, *args], cwd=root).returncode == 0
     except OSError as err:
         print(f"  Wayland bundle worker FAILED: {err}")
         return False
 
 
 def run_wayland_bundle_test(
-    root: Path, example: Path, verbose: bool, *, roc_worker: bool = False
+    root: Path, example: Path, verbose: bool, *, roc_worker: bool = False,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    tooling_env: dict[str, str] | None = None,
 ) -> list[str]:
     """Build and inspect the Wayland platform package bundle.
 
@@ -1763,7 +1766,7 @@ def run_wayland_bundle_test(
     created_archive = False
     created_archive_dirs: list[Path] = []
 
-    if not wayland_archive.is_file():
+    if bundle_builder is None and not wayland_archive.is_file():
         if not fixture_archive.is_file():
             print(f"  Missing Linux raylib fixture archive: {fixture_archive}")
             return ["wayland bundle fixture"]
@@ -1778,13 +1781,19 @@ def run_wayland_bundle_test(
 
     try:
         with local_bundles.serve_packages(
-            root, package="wayland", mode="bundle", verbose=verbose
+            root, package="wayland", mode="bundle", verbose=verbose, bundle_builder=bundle_builder,
         ) as packages:
             bundle_path = packages.served_dir / Path(packages.platform_url or "").name
             print(f"  Bundled Wayland platform: {bundle_path.name}", flush=roc_worker)
 
+            worker = None
             if roc_worker:
-                if not _run_wayland_worker(root, "inspect", str(bundle_path)):
+                if tooling_env is not None:
+                    worker = packages.scratch_dir / "check_wayland_bundle"
+                    source = root / "scripts" / "check_wayland_bundle.roc"
+                    if not _build_roc_worker(source, worker, verbose, tooling_env):
+                        return ["build Roc Wayland bundle worker"]
+                if not _run_wayland_worker(root, "inspect", str(bundle_path), worker=worker):
                     return ["wayland bundle inventory"]
             else:
                 failed.extend(_inspect_wayland_bundle(bundle_path))
@@ -1805,6 +1814,7 @@ def run_wayland_bundle_test(
                     ROC_BUILD_ARGS[0].removeprefix("--opt="),
                     str(COMMAND_TIMEOUT_SECONDS),
                     "verbose" if verbose else "quiet",
+                    worker=worker,
                 )
                 return [] if ok else [f"wayland bundle {command} {name}"]
             build_args = ROC_BUILD_ARGS if command == "build" else []
@@ -2044,7 +2054,9 @@ def _run_roc_lanes(
                     ok = run_worker("examples", str(manifest), *compile_settings) and ok
 
             if compiler:
-                ok = not _run_wayland_lane(args, root, examples, roc_worker=True) and ok
+                ok = not _run_wayland_lane(
+                    args, root, examples, roc_worker=True, bundle_builder=build_bundle if full else None,
+                ) and ok
         except (OSError, subprocess.TimeoutExpired, local_bundles.LocalBundleError) as err:
             print(f"FAILED: {err}", file=sys.stderr)
             return 1
@@ -2226,7 +2238,8 @@ def main() -> int:
 
 
 def _run_wayland_lane(
-    args: argparse.Namespace, root: Path, examples: list[Path], *, roc_worker: bool = False
+    args: argparse.Namespace, root: Path, examples: list[Path], *, roc_worker: bool = False,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
 ) -> list[str]:
     # The default package is covered above; the Wayland package is a separate
     # artifact with a different target list, so it gets its own check.
@@ -2237,7 +2250,10 @@ def _run_wayland_lane(
     elif IS_WINDOWS:
         print("\nSkipping Wayland bundle test (requires bash for bundle.sh; not run on Windows)")
     else:
-        return run_wayland_bundle_test(root, examples[0], args.verbose, roc_worker=roc_worker)
+        return run_wayland_bundle_test(
+            root, examples[0], args.verbose, roc_worker=roc_worker, bundle_builder=bundle_builder,
+            tooling_env=args.roc_runtime_tooling_env if bundle_builder is not None else None,
+        )
     return []
 
 

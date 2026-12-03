@@ -58,7 +58,7 @@ STALE_SCRATCH_SECONDS = 24 * 60 * 60
 PACKAGE_LIMIT_ARGS = ["--max-transitive-mb=512"]
 
 # The platform reference in an app header: `app [..] { rr: platform "<ref>" }`.
-# Deliberately broader than the release-flow regex in release_helpers.py so that
+# This accepts more than the release package's two supported header forms so that
 # an already-rewritten header (a localhost URL from an outer CI step, say) is
 # still recognized and re-pointed rather than silently left alone.
 PLATFORM_REF_RE = re.compile(r'platform\s+"[^"]*"')

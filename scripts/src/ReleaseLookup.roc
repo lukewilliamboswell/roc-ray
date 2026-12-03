@@ -164,3 +164,24 @@ expect ReleaseLookup.prior_default("[[{\"tag_name\":\"0.1.0\",\"assets\":[{\"nam
 ## Empty and malformed listings have different outcomes.
 expect [ReleaseLookup.prior_default("[]"), ReleaseLookup.prior_default("{}"), ReleaseLookup.require_url("https://line\rbreak.tar.zst")]
 	== [Ok(""), Err(InvalidListing), Err(InvalidUrl("https://line\rbreak.tar.zst"))]
+
+## Prefixed Default assets take precedence over other profiles.
+expect {
+	assets = [
+		{ name: "wayland-a.tar.zst", browser_download_url: "https://here/wayland-a.tar.zst" },
+		{ name: "default-a.tar.zst", browser_download_url: "https://here/default-a.tar.zst" },
+	]
+	ReleaseLookup.prior_default(Json.to_str([[{ tag_name: "1.0.0", assets }]]).concat("\n")) == Ok("https://here/default-a.tar.zst")
+}
+
+## Older releases can declare the default in the dedicated notes section.
+expect {
+	body = "### Default bundle\napp [main!] { pf: platform \"https://here/first.tar.zst\" }\n### Wayland bundle\n"
+	ReleaseLookup.prior_default(Json.to_str([[{ tag_name: "0.9.0", body }]])) == Ok("https://here/first.tar.zst")
+}
+
+## When no platform release exists there is no previous Default bundle.
+expect {
+	listing = [[{ tag_name: "types-0.9.0" }, { tag_name: "deps-macos-interfaces-1-20260923.1" }]]
+	ReleaseLookup.prior_default(Json.to_str(listing)) == Ok("")
+}

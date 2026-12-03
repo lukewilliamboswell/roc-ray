@@ -3,9 +3,6 @@
 
 from __future__ import annotations
 
-import importlib.util
-import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -17,17 +14,29 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 
-import setup_roc_release
+SCRIPTS = Path(__file__).resolve().parent
+ROC_STABLE = shutil.which("roc-stable")
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "release_helpers", Path(__file__).with_name("release_helpers.py")
-)
-assert SPEC and SPEC.loader
-helpers = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = helpers
-SPEC.loader.exec_module(helpers)
-markdown = sys.modules["release_notes_markdown"]
+def run_roc(script: str, *arguments: str, cwd: Path | None = None, env=None):
+    if ROC_STABLE is None:
+        raise RuntimeError("the release command tests require roc-stable")
+    return subprocess.run(
+        [ROC_STABLE, str(SCRIPTS / script), *arguments],
+        cwd=cwd, env=env, capture_output=True, text=True,
+    )
+
+
+class ReleaseCommandTests(unittest.TestCase):
+    def command(self, script, args, *, error=None, cwd=None, env=None):
+        result = run_roc(script, *args, cwd=cwd, env=env)
+        if error is None:
+            self.assertEqual(0, result.returncode, result.stderr)
+        else:
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn(error, result.stderr)
+        return result.stdout
+
 
 BUNDLE_URL = "https://github.com/lukewilliamboswell/roc-ray/releases/download/0.9.0/roc-ray-0.9.0.tar.zst"
 NEXT_URL = "https://github.com/lukewilliamboswell/roc-ray/releases/download/0.10.0/roc-ray-0.10.0.tar.zst"
@@ -47,15 +56,6 @@ def git(root: Path, *arguments: str) -> None:
 
 
 class PackageExamplesTests(unittest.TestCase):
-    def run_cli(self, *arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("release_helpers.py")), *arguments],
-            text=True,
-            capture_output=True,
-            check=False,
-            cwd=cwd,
-        )
-
     def make_repo(self, root: Path) -> Path:
         """A miniature repository with two examples, an asset, and junk to exclude."""
         (root / "platform").mkdir()
@@ -96,8 +96,8 @@ class PackageExamplesTests(unittest.TestCase):
         return examples
 
     def package(self, root: Path, output: Path, url: str = NEXT_URL, tag: str = "0.10.0"):
-        return self.run_cli(
-            "package-examples",
+        return run_roc(
+            "package_examples.roc",
             "--bundle-url",
             url,
             "--tag",
@@ -117,8 +117,8 @@ class PackageExamplesTests(unittest.TestCase):
 
             # The helper reads the working tree it is run from, so the scratch
             # repository stands in for a release checkout.
-            result = self.run_cli(
-                "package-examples",
+            result = run_roc(
+                "package_examples.roc",
                 "--bundle-url",
                 NEXT_URL,
                 "--tag",
@@ -273,8 +273,8 @@ class PackageExamplesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.make_repo(root)
-            result = self.run_cli(
-                "package-examples",
+            result = run_roc(
+                "package_examples.roc",
                 "--bundle-url",
                 NEXT_URL,
                 "--tag",
@@ -337,8 +337,8 @@ class PackageExamplesTests(unittest.TestCase):
                 encoding="utf-8",
             )
             output = root / f"{ARCHIVE}.zip"
-            result = self.run_cli(
-                "package-examples",
+            result = run_roc(
+                "package_examples.roc",
                 "--release-version",
                 "0.10.0",
                 "--release-bundles",
@@ -355,57 +355,23 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertIn(f'platform "{NEXT_URL}"', pong)
 
 
-class ResolveDefaultBundleUrlTests(unittest.TestCase):
-    def test_prefixed_assets_identify_default_without_release_notes(self) -> None:
-        url = "https://example.com/default-abc.tar.zst"
-        release = {"assets": [
-            {"name": "wayland-def.tar.zst", "browser_download_url": "https://example.com/wayland-def.tar.zst"},
-            {"name": "default-abc.tar.zst", "browser_download_url": url},
-        ]}
-        self.assertEqual(url, helpers.default_url_from_release(release))
+class ReleaseBundleUrlTests(ReleaseCommandTests):
+    def test_provided_previous_default_url_is_used_without_lookup(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "previous.txt"
+            self.command("release_bundle_metadata.roc", [
+                "resolve-previous", "--provided-url", NEXT_URL, "--output-file", str(output),
+            ], env=os.environ | {"GITHUB_REPOSITORY": ""})
+            self.assertEqual(f"{NEXT_URL}\n", output.read_text(encoding="utf-8"))
 
-    def test_legacy_release_notes_still_identify_default(self) -> None:
-        release = {"body": f'### Default bundle\napp [main!] {{ pf: platform "{BUNDLE_URL}" }}\n### Wayland bundle\n'}
-        self.assertEqual(BUNDLE_URL, helpers.default_url_from_release(release))
-
-    def test_multiple_default_assets_are_ambiguous(self) -> None:
-        release = {"assets": [
-            {"name": "default-abc.tar.zst", "browser_download_url": "https://example.com/default-abc.tar.zst"},
-            {"name": "default-def.tar.zst", "browser_download_url": "https://example.com/default-def.tar.zst"},
-        ]}
-        with self.assertRaisesRegex(RuntimeError, "multiple default"):
-            helpers.default_url_from_release(release)
-
-    def test_explicit_url_wins(self) -> None:
-        self.assertEqual(
-            NEXT_URL, helpers.resolve_default_bundle_url(NEXT_URL, "", "", "")
-        )
-
-    def test_missing_version_is_reported(self) -> None:
-        # CI exports RELEASE_VERSION, which the helper falls back to; clear it
-        # so the test sees the same environment everywhere.
-        with unittest.mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(RuntimeError):
-                helpers.resolve_default_bundle_url("", "", "bundles.json", "owner/repo")
+    def test_package_requires_a_version_for_release_metadata(self) -> None:
+        result = run_roc("package_examples.roc", "--release-bundles", "bundles.json",
+                         "--repo", "owner/repo", env=os.environ | {"RELEASE_VERSION": ""})
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("release tag is required", result.stderr)
 
 
-class LatestPlatformReleaseTests(unittest.TestCase):
-    def test_skips_dependency_releases_and_keeps_prereleases(self) -> None:
-        releases = [
-            {"tag_name": "link-inputs-sha256-30c1", "published_at": "2026-09-28T00:46:01Z"},
-            {"tag_name": "deps-macos-interfaces-1-20260923.1", "published_at": "2026-09-23T08:56:14Z"},
-            {"tag_name": "0.10.0-rc6", "prerelease": True, "published_at": "2026-09-19T10:44:51Z"},
-            {"tag_name": "types-0.9.0", "published_at": "2026-08-26T01:07:54Z"},
-            {"tag_name": "0.9.0", "published_at": "2026-08-01T00:00:00Z"},
-            {"tag_name": "0.11.0", "draft": True, "published_at": None},
-        ]
-        self.assertEqual(helpers.latest_platform_release(releases)["tag_name"], "0.10.0-rc6")
-
-    def test_no_platform_release(self) -> None:
-        self.assertIsNone(helpers.latest_platform_release([{"tag_name": "types-0.9.0"}]))
-
-
-class AssemblePagesTests(unittest.TestCase):
+class AssemblePagesTests(ReleaseCommandTests):
     def test_manual_at_root_api_beneath_and_old_links_answered(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -416,8 +382,10 @@ class AssemblePagesTests(unittest.TestCase):
             (root / "api" / "App" / "index.html").write_text("app", encoding="utf-8")
             (root / "site").mkdir()
             (root / "site" / "0.9.0").mkdir()
-            args = argparse.Namespace(manual=str(root / "manual"), api=str(root / "api"), repo="owner/repo", output=str(root / "site"))
-            helpers.cmd_assemble_pages(args)
+            self.command("assemble_pages.roc", [
+                "--manual", str(root / "manual"), "--api", str(root / "api"),
+                "--repo", "owner/repo", "--output", str(root / "site"),
+            ])
             site = root / "site"
             self.assertEqual((site / "index.html").read_text(encoding="utf-8"), "manual")
             self.assertEqual((site / "api" / "App" / "index.html").read_text(encoding="utf-8"), "app")
@@ -428,13 +396,15 @@ class AssemblePagesTests(unittest.TestCase):
     def test_missing_input_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            args = argparse.Namespace(manual=str(root / "none"), api=str(root / "none"), repo="o/r", output=str(root / "site"))
-            with self.assertRaises(RuntimeError):
-                helpers.cmd_assemble_pages(args)
+            self.command("assemble_pages.roc", [
+                "--manual", str(root / "none"), "--api", str(root / "none"),
+                "--repo", "o/r", "--output", str(root / "site"),
+            ], error="manual")
+            self.assertFalse((root / "site").exists())
 
 
-class PackageDocsTests(unittest.TestCase):
-    def make_inputs(self, root: Path) -> argparse.Namespace:
+class PackageDocsTests(ReleaseCommandTests):
+    def make_inputs(self, root: Path) -> list[str]:
         (root / "site" / "images").mkdir(parents=True)
         (root / "site" / "index.html").write_text("manual", encoding="utf-8")
         (root / "site" / "images" / "a.png").write_bytes(b"png")
@@ -442,15 +412,16 @@ class PackageDocsTests(unittest.TestCase):
         (root / "api" / "index.html").write_text("api", encoding="utf-8")
         (root / "api" / "App" / "index.html").write_text("app", encoding="utf-8")
         (root / "roc-ray.pdf").write_bytes(b"%PDF-2.0")
-        return argparse.Namespace(
-            release_version="0.11.0", manual=str(root / "site"), api=str(root / "api"),
-            pdf=str(root / "roc-ray.pdf"), output_dir=str(root / "out"),
-        )
+        return [
+            "--release-version", "0.11.0", "--manual", str(root / "site"),
+            "--api", str(root / "api"), "--pdf", str(root / "roc-ray.pdf"),
+            "--output-dir", str(root / "out"),
+        ]
 
     def test_one_site_archive_and_one_pdf(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            helpers.cmd_package_docs(self.make_inputs(root))
+            self.command("package_docs.roc", self.make_inputs(root))
             out = root / "out"
             self.assertEqual(sorted(path.name for path in out.iterdir()), ["roc-ray-0.11.0.pdf", "roc-ray-docs-0.11.0.zip"])
             self.assertEqual((out / "roc-ray-0.11.0.pdf").read_bytes(), b"%PDF-2.0")
@@ -467,139 +438,51 @@ class PackageDocsTests(unittest.TestCase):
             root = Path(temporary)
             args = self.make_inputs(root)
             (root / "roc-ray.pdf").unlink()
-            with self.assertRaisesRegex(RuntimeError, "no manual PDF"):
-                helpers.cmd_package_docs(args)
+            self.command("package_docs.roc", args, error="no manual PDF")
+            self.assertFalse((root / "out").exists())
 
     def test_missing_api_reference_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = self.make_inputs(root)
             shutil.rmtree(root / "api")
-            with self.assertRaisesRegex(RuntimeError, "API reference"):
-                helpers.cmd_package_docs(args)
+            self.command("package_docs.roc", args, error="API reference")
+            self.assertFalse((root / "out").exists())
 
 
-class ZipTreeTests(unittest.TestCase):
-    def test_files_sit_under_one_prefix_in_a_stable_order(self) -> None:
+    def test_an_empty_manual_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "site" / "b").mkdir(parents=True)
-            (root / "site" / "index.html").write_text("<p>hi</p>", encoding="utf-8")
-            (root / "site" / "b" / "a.css").write_text("p{}", encoding="utf-8")
-            output = root / "out.zip"
-            helpers.zip_tree(root / "site", output, "manual-0.10.0")
-            with zipfile.ZipFile(output) as archive:
-                self.assertEqual(archive.namelist(), ["manual-0.10.0/b/a.css", "manual-0.10.0/index.html"])
-
-    def test_an_empty_tree_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            args = self.make_inputs(root)
+            shutil.rmtree(root / "site")
             (root / "site").mkdir()
-            with self.assertRaises(RuntimeError):
-                helpers.zip_tree(root / "site", root / "out.zip", "manual")
+            self.command("package_docs.roc", args, error="index.html")
+            self.assertFalse((root / "out").exists())
 
 
-class CompilerVersionTests(unittest.TestCase):
-    def test_tested_compiler_prefers_the_resolved_tag(self) -> None:
-        self.assertEqual("nightly-2026-10-24-0123456", helpers.tested_compiler(" nightly-2026-10-24-0123456 "))
-
-    def test_tested_compiler_asks_roc_on_path(self) -> None:
-        completed = subprocess.CompletedProcess(
-            ["roc", "version"], 0, stdout="Roc compiler version nightly-2026-10-24-0123456\n", stderr=""
-        )
-        with unittest.mock.patch.object(helpers.subprocess, "run", return_value=completed):
-            self.assertEqual("nightly-2026-10-24-0123456", helpers.tested_compiler(""))
-
-    def test_tested_compiler_without_roc_fails(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "--roc-version"):
-            helpers.tested_compiler("", roc="definitely-not-a-roc-binary")
-
-    def test_stable_compiler_reads_blueprint(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "Blueprint.roc").write_text(
-                'Programs([Fetch("roc-stable", Recipes.roc_nightly("nightly-2026-10-23-18478ff"))]),\n',
-                encoding="utf-8",
-            )
-            self.assertEqual("nightly-2026-10-23-18478ff", helpers.stable_compiler("", root))
-            self.assertEqual("given", helpers.stable_compiler("given", root))
-            (root / "Blueprint.roc").write_text("config = []\n", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "roc-stable"):
-                helpers.stable_compiler("", root)
-
-    def test_stable_compiler_matches_this_repository(self) -> None:
-        root = Path(__file__).resolve().parent.parent
-        self.assertTrue(helpers.stable_compiler("", root).startswith("nightly-"))
-
-
-class NumberedCompilerTests(unittest.TestCase):
-    def test_rejects_unpinned_version(self) -> None:
-        with self.assertRaisesRegex(ValueError, "expected a numbered Roc release"):
-            setup_roc_release.install("latest", Path("."), Path("path"), Path("env"))
-
-    def test_verifies_windows_archive_before_exposing_compiler_and_cache(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            name = "roc-windows_x86_64-0.1.0"
-            archive = root / f"{name}.zip"
-            with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.writestr(f"{name}/roc.exe", b"compiler fixture")
-                bundle.writestr(f"{name}/LICENSE", "license fixture")
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            github_path = root / "github-path"
-            github_env = root / "github-env"
-            release = {
-                "tag_name": "0.1.0",
-                "immutable": True,
-                "draft": False,
-                "prerelease": False,
-                "assets": [{"name": archive.name, "digest": "sha256:" + "0" * 64}],
-            }
-
-            def download(args, *, check):
-                self.assertTrue(check)
-                self.assertEqual(["gh", "release", "download", "0.1.0"], args[:4])
-                self.assertEqual(archive.name, args[args.index("--pattern") + 1])
-                shutil.copy2(archive, Path(args[args.index("--dir") + 1]) / archive.name)
-
-            with (
-                unittest.mock.patch.dict(os.environ, {"RUNNER_OS": "Windows", "RUNNER_ARCH": "X64"}),
-                unittest.mock.patch.object(
-                    setup_roc_release.subprocess, "check_output", side_effect=lambda _: json.dumps(release).encode()
-                ),
-                unittest.mock.patch.object(setup_roc_release.subprocess, "run", side_effect=download),
-            ):
-                with self.assertRaisesRegex(ValueError, "expected sha256"):
-                    setup_roc_release.install("0.1.0", root, github_path, github_env)
-                self.assertFalse(github_path.exists())
-                self.assertFalse(github_env.exists())
-                release["assets"][0]["digest"] = f"sha256:{digest}"
-                setup_roc_release.install("0.1.0", root, github_path, github_env)
-
-            compiler = Path(github_path.read_text().strip())
-            self.assertEqual(b"compiler fixture", (compiler / "roc.exe").read_bytes())
-            self.assertEqual("license fixture", (compiler / "LICENSE").read_text())
-            cache = Path(github_env.read_text().strip().removeprefix("ROC_CACHE_DIR="))
-            self.assertEqual(compiler.parent, cache.parent)
-            self.assertEqual([], list(cache.iterdir()))
-
-
-class ReleaseNotesTests(unittest.TestCase):
-    def make_notes(self, root: Path, version: str) -> str:
+class ReleaseNotesTests(ReleaseCommandTests):
+    def make_notes(self, root: Path, version: str, *,
+                   nightly="nightly-2026-10-24-0123456", stable="nightly-2026-10-23-18478ff",
+                   error=None, env=None) -> str:
         bundles = root / "bundles.json"
         bundles.write_text(json.dumps([
             {"name": "default", "artifact_file": f"roc-ray-{version}.tar.zst"},
             {"name": "wayland", "artifact_file": f"roc-ray-wayland-{version}.tar.zst"},
         ]), encoding="utf-8")
         output = root / "release.md"
-        args = argparse.Namespace(
-            release_version=version, release_bundles=str(bundles), output_file=str(output),
-            docs_url="https://example.com/docs/", notes_dir=str(root / "notes"),
-            roc_version="nightly-2026-10-24-0123456", roc_stable_version="nightly-2026-10-23-18478ff",
-            roc_release_version="0.1.0",
-        )
-        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}):
-            helpers.cmd_make_release_notes(args)
+        args = [
+            "--release-version", version, "--release-bundles", str(bundles),
+            "--output-file", str(output), "--docs-url", "https://example.com/docs/",
+            "--notes-dir", str(root / "notes"), "--roc-version", nightly,
+            "--roc-stable-version", stable, "--roc-release-version", "0.1.0",
+        ]
+        environment = (os.environ if env is None else env) | {"GITHUB_REPOSITORY": "owner/repo"}
+        previous = output.read_bytes() if output.exists() else None
+        self.command("make_release_notes.roc", args, error=error, cwd=root, env=environment)
+        if error is not None:
+            current = output.read_bytes() if output.exists() else None
+            self.assertEqual(previous, current)
+            return ""
         return output.read_text(encoding="utf-8")
 
     def test_uses_versioned_notes_and_keeps_generated_links(self) -> None:
@@ -630,8 +513,7 @@ class ReleaseNotesTests(unittest.TestCase):
             root = Path(temporary)
             (root / "notes").mkdir()
             (root / "notes" / "0.10.0.md").write_text("  \n", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "release notes are empty"):
-                self.make_notes(root, "0.10.0")
+            self.make_notes(root, "0.10.0", error="release notes are empty")
 
     def test_asciidoc_notes_are_converted_to_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -650,21 +532,59 @@ class ReleaseNotesTests(unittest.TestCase):
             (root / "notes").mkdir()
             (root / "notes" / "0.10.0.adoc").write_text("= A\n", encoding="utf-8")
             (root / "notes" / "0.10.0.md").write_text("# A\n", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "keep one"):
-                self.make_notes(root, "0.10.0")
+            self.make_notes(root, "0.10.0", error="keep one")
 
     def test_unsupported_asciidoc_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "notes").mkdir()
             (root / "notes" / "0.10.0.adoc").write_text("= A\n\nimage::shot.png[]\n", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "unsupported"):
-                self.make_notes(root, "0.10.0")
+            self.make_notes(root, "0.10.0", error="unsupported")
 
 
-class AsciiDocToMarkdownTests(unittest.TestCase):
-    def convert(self, source: str) -> str:
-        return markdown.convert(source)
+    def test_nightly_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            title = "nightly-2026-10-24-0123456"
+            body = self.make_notes(root, "0.10.0", nightly=f" {title} ", env=os.environ | {"PATH": ""})
+            self.assertIn(f"Built with Roc `{title}`", body)
+
+            version = subprocess.check_output(["roc", "version"], text=True).strip().removeprefix("Roc compiler version ")
+            body = self.make_notes(root, "0.10.0", nightly="")
+            self.assertIn(f"Built with Roc `{version}`", body)
+
+    def test_nightly_without_roc_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            self.make_notes(Path(temporary), "0.10.0", nightly="", error="--roc-version",
+                            env=os.environ | {"PATH": ""})
+
+    def test_stable_reads_blueprint(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            blueprint = root / "Blueprint.roc"
+            pin = "nightly-2026-10-23-18478ff"
+            blueprint.write_text(f'Programs([Fetch("roc-stable", Recipes.roc_nightly("{pin}"))])\n')
+            body = self.make_notes(root, "0.10.0", stable="")
+            self.assertIn(f"`roc-stable` `{pin}`", body)
+            self.assertIn("`roc-stable` `given`", self.make_notes(root, "0.10.0", stable="given"))
+
+            blueprint.write_text("config = []\n")
+            self.make_notes(root, "0.10.0", stable="", error="roc-stable")
+
+    def test_stable_reads_this_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(SCRIPTS.parent / "Blueprint.roc", root / "Blueprint.roc")
+            body = self.make_notes(root, "0.10.0", stable="")
+            self.assertRegex(body, r"`roc-stable` `(nightly-[^`]+|[0-9]+\.[0-9]+\.[0-9]+)`")
+
+
+class AsciiDocToMarkdownTests(ReleaseCommandTests):
+    def convert(self, source: str, *, error=None) -> str:
+        with tempfile.TemporaryDirectory() as temporary:
+            notes = Path(temporary) / "notes.adoc"
+            notes.write_text(source, encoding="utf-8")
+            return self.command("release_notes_markdown.roc", [str(notes)], error=error)
 
     def test_titles_lists_and_continuations(self) -> None:
         source = "\n".join([
@@ -728,8 +648,7 @@ class AsciiDocToMarkdownTests(unittest.TestCase):
         )
 
     def test_xref_without_text_fails(self) -> None:
-        with self.assertRaises(markdown.ConversionError):
-            self.convert("See xref:releases.adoc#fixes[].\n")
+        self.convert("See xref:releases.adoc#fixes[].\n", error="line 1")
 
     def test_code_spans_are_left_alone(self) -> None:
         self.assertEqual(self.convert("Use `+*_from_bytes!*+` and `gen_*`.\n"), "Use `*_from_bytes!*` and `gen_*`.\n")
@@ -737,15 +656,14 @@ class AsciiDocToMarkdownTests(unittest.TestCase):
     def test_unsupported_constructs_fail(self) -> None:
         for source in ("include::other.adoc[]\n", ":toc: left\n", "....\nx\n....\n", "See <<only-id>>.\n"):
             with self.subTest(source=source):
-                with self.assertRaises(markdown.ConversionError):
-                    self.convert(source)
+                self.convert(source, error="line ")
 
     def test_published_notes_convert(self) -> None:
         notes = sorted(Path(__file__).resolve().parents[1].joinpath("docs", "releases").glob("*.*.*.adoc"))
         self.assertTrue(notes, "no release notes found")
         for path in notes:
             with self.subTest(path=path.name):
-                self.assertTrue(markdown.convert_file(path).startswith("# "))
+                self.assertTrue(self.command("release_notes_markdown.roc", [str(path)]).startswith("# "))
 
 
 if __name__ == "__main__":

@@ -165,12 +165,12 @@ pub fn build(b: *std.Build) void {
     asset_manifest_tests.setCwd(b.path("."));
     test_step.dependOn(&asset_manifest_tests.step);
 
-    const release_helper_tests = b.addSystemCommand(&.{
+    const numbered_compiler_tests = b.addSystemCommand(&.{
         "python3",
-        "scripts/test_release_helpers.py",
+        "scripts/test_setup_roc_release.py",
     });
-    release_helper_tests.setCwd(b.path("."));
-    test_step.dependOn(&release_helper_tests.step);
+    numbered_compiler_tests.setCwd(b.path("."));
+    test_step.dependOn(&numbered_compiler_tests.step);
 
     const compiler_option_tests = b.addSystemCommand(&.{ "python3", "scripts/test_roc_options.py" });
     compiler_option_tests.setCwd(b.path("."));
@@ -453,6 +453,21 @@ pub fn build(b: *std.Build) void {
         });
         observatory_benchmark_tests.setCwd(b.path("."));
         test_step.dependOn(&observatory_benchmark_tests.step);
+
+        const release_helper_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_release_helpers.py",
+        });
+        release_helper_tests.setCwd(b.path("."));
+        test_step.dependOn(&release_helper_tests.step);
+
+        const release_lookup_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/src/ReleaseLookup.roc",
+        });
+        release_lookup_tests.setCwd(b.path("."));
+        test_step.dependOn(&release_lookup_tests.step);
 
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{

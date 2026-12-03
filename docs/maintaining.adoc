@@ -231,8 +231,8 @@ Besides the bundles, every GitHub release includes:
 * `roc-ray-docs-<version>.zip`: this manual as a static site, with the PDF
   beside it and the `roc docs` API reference under `api/`.
 
-`scripts/release_helpers.py package-examples` builds the examples archive, and
-the workflow's build job dry-runs it on every pull request. The `build-docs`
+The workflow's build job assembles the examples archive with the shared
+`release-package` tool and dry-runs it on every pull request. The `build-docs`
 job builds the documentation and `package-docs` packages it, on every pull
 request as well as for a release. Pages serves only the current release's
 documentation; the release assets keep each release's own copy.
@@ -264,7 +264,7 @@ it garbled. Check a draft with:
 
 [source,bash]
 ----
-python3 scripts/release_helpers.py preview-release-notes docs/releases/<version>.adoc
+blueprint run render-release-notes -- docs/releases/<version>.adoc
 ----
 
 [#maintaining-docs]

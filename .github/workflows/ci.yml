@@ -200,19 +200,7 @@ jobs:
 
       - name: Test Wayland bundle package
         if: runner.os == 'Linux'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          import scripts.all_tests as tests
-
-          root = Path(".").resolve()
-          failures = tests.run_wayland_bundle_test(root, root / "examples/hello_world/main.roc", False)
-          if failures:
-              for failure in failures:
-                  print(f"FAILED: {failure}")
-              raise SystemExit(1)
-          PY
+        run: blueprint run check-wayland-bundle
 
       # Every example exactly as it is checked in, the way a contributor runs
       # it: the working tree's platform by path, and a warning fails. The
@@ -222,15 +210,7 @@ jobs:
       - name: Check the examples as written
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          python3 - <<'PY_CHECK'
-          from pathlib import Path
-          import subprocess
-          from scripts.roc_options import compiler_args
-
-          for app in sorted(Path("examples").glob("*/main.roc")):
-              subprocess.run(["roc", "check", *compiler_args("roc", "check", app), str(app)], check=True)
-          PY_CHECK
+        run: blueprint run check-examples-as-written
 
       # all_tests.py bundles the complete platform and serves
       # it on a loopback port, and builds copies of the examples that point at

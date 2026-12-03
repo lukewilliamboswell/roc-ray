@@ -43,7 +43,7 @@ models_tools = Programs([Fetch("node", models_node), Fetch("java", models_java)]
 
 config = [
 	Name("roc-ray"),
-	Systems(["x86_64-linux", "aarch64-darwin"]),
+	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin"]),
 	Packages("nix", From(NixPackages("github:NixOS/nixpkgs/nixos-unstable"))),
 	Environment(
 		"scripts",
@@ -83,7 +83,15 @@ config = [
 	Environment(
 		"docs",
 		[
-			Programs([Fetch("roc-docs", Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.10.1/roc-docs-{system}"))]),
+			Programs([
+				Fetch(
+					"roc-docs",
+					|system| match system {
+						"x86_64-darwin" => Unavailable
+						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.10.1/roc-docs-{system}")(system)
+					},
+				),
+			]),
 			Expect(["sh", "realpath"]),
 		],
 	),
@@ -95,11 +103,14 @@ config = [
 		],
 	),
 	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
+	Environment("ci", [Expect(["python3", "roc"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
 	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),
 	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
+	Task("check-examples-as-written", [Use("ci"), Run(["python3", "scripts/check_examples_as_written.py"])]),
+	Task("check-wayland-bundle", [Use("ci"), Run(["python3", "scripts/check_wayland_bundle.py"])]),
 	Task("pins", [Use("scripts"), Run(["scripts/check_no_pins.roc"])]),
 	Task("glue", [Use("dev"), Run(["scripts/check_glue.roc"])]),
 	Task("glue-update", [Use("dev"), Run(["scripts/check_glue.roc", "--", "--update"])]),

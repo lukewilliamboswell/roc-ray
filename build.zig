@@ -166,7 +166,6 @@ pub fn build(b: *std.Build) void {
         "-m",
         "unittest",
         "scripts/test_dependency_artifacts.py",
-        "scripts/test_prepare_dependencies.py",
         "scripts/test_link_inputs.py",
     });
     dependency_input_tests.setCwd(b.path("."));
@@ -209,6 +208,15 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&effect_scope_audit_tests.step);
 
     const native_roc_target = detectNativeRocTarget(native_target.result);
+
+    if (native_roc_target != null or run_roc_tests) {
+        const prepare_dependencies_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_prepare_dependencies.py",
+        });
+        prepare_dependencies_tests.setCwd(b.path("."));
+        test_step.dependOn(&prepare_dependencies_tests.step);
+    }
 
     if (native_roc_target) |roc_target| {
         const fault_injection_step = b.step(

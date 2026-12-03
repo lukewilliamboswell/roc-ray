@@ -4,6 +4,7 @@ app [main!] {
 }
 
 import cli.Env
+import cli.IOErr
 import cli.OsStr
 import cli.Path
 import cli.Stderr
@@ -25,6 +26,9 @@ usage = Str.join_with(
 		"  PERF_FREQ       samples per second (default: 99)",
 		"  PERCENT_LIMIT   perf report percentage cutoff (default: 5)",
 		"",
+		"Resolve relative source paths from the checkout and relative paths in",
+		"ROC, PERF and PERF_OUT from the invoking directory.",
+		"",
 		"Example:",
 		"  scripts/profile_roc_build.roc examples/cave_climb/main.roc 20",
 	],
@@ -38,6 +42,7 @@ Settings : { roc : Str, perf : Str, output : Str, event : Str, frequency : Str, 
 Failure : [
 	CommandFailed(Run.Error),
 	CouldNotFind({ program : Str, tool : [Perf, Roc] }),
+	CouldNotResolve({ name : Str, path : Path, cause : IOErr }),
 	ScriptRootUnavailable,
 	InvalidSetting(Str),
 ]
@@ -86,14 +91,29 @@ setting! = |{ name, fallback }|
 	}
 
 settings! : Request => Try(Settings, Failure)
-settings! = |profile_request| Ok({
-	roc: setting!({ name: "ROC", fallback: "roc" })?,
-	perf: setting!({ name: "PERF", fallback: "perf" })?,
-	output: setting!({ name: "PERF_OUT", fallback: output_path(profile_request.source) })?,
-	event: setting!({ name: "PERF_EVENT", fallback: "cycles:u" })?,
-	frequency: setting!({ name: "PERF_FREQ", fallback: "99" })?,
-	cutoff: setting!({ name: "PERCENT_LIMIT", fallback: "5" })?,
-})
+settings! = |profile_request| {
+	output = setting!({ name: "PERF_OUT", fallback: output_path(profile_request.source) })?
+	Ok({
+		roc: executable_setting!({ name: "ROC", fallback: "roc" })?,
+		perf: executable_setting!({ name: "PERF", fallback: "perf" })?,
+		output: absolute_setting!("PERF_OUT", output)?,
+		event: setting!({ name: "PERF_EVENT", fallback: "cycles:u" })?,
+		frequency: setting!({ name: "PERF_FREQ", fallback: "99" })?,
+		cutoff: setting!({ name: "PERCENT_LIMIT", fallback: "5" })?,
+	})
+}
+
+executable_setting! : { name : Str, fallback : Str } => Try(Str, Failure)
+executable_setting! = |parameter| {
+	program = setting!(parameter)?
+	if (program.contains("/")) absolute_setting!(parameter.name, program) else Ok(program)
+}
+
+absolute_setting! : Str, Str => Try(Str, Failure)
+absolute_setting! = |name, value| {
+	path = Path.utf8(value).absolute!() ? |PathErr(cause, failed_path)| CouldNotResolve({ name, path: failed_path, cause })
+	Ok(path.display())
+}
 
 script_root! : () => Try(Path, Failure)
 script_root! = || {
@@ -207,6 +227,7 @@ describe = |error|
 				Perf => "Could not find perf executable: ${program}"
 				Roc => "Could not find Roc compiler: ${program}"
 			}
+		CouldNotResolve({ name, path, cause }) => "Could not resolve ${name} path ${path.display()}. ${cause.to_str()}"
 		ScriptRootUnavailable => "Could not locate the repository for the Roc build."
 		InvalidSetting(name) => "Could not read ${name} as text."
 	}

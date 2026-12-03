@@ -181,7 +181,6 @@ pub fn build(b: *std.Build) void {
         "-m",
         "unittest",
         "scripts/test_dependency_artifacts.py",
-        "scripts/test_macos_archive_audit.py",
         "scripts/test_macos_interfaces.py",
         "scripts/test_prepare_dependencies.py",
         "scripts/test_link_inputs.py",
@@ -439,6 +438,14 @@ pub fn build(b: *std.Build) void {
     }
 
     if (run_roc_tests) {
+        const macos_archive_audit_tests = b.addSystemCommand(&.{
+            "roc-stable",
+            "test",
+            "scripts/src/MacosArchiveAudit.roc",
+        });
+        macos_archive_audit_tests.setCwd(b.path("."));
+        test_step.dependOn(&macos_archive_audit_tests.step);
+
         const observatory_analysis_tests = b.addSystemCommand(&.{
             "python3",
             "scripts/test_analyze_observatory.py",

@@ -43,11 +43,10 @@ carry an authoritative declaration or ABI source from public Apple documentation
 Apple OSS, or a pinned public compiler/runtime implementation. Catalog validation
 rejects raylib or community bindings as the sole evidence for an interface.
 
-`scripts/audit_macos_archives.py` inventories unresolved references in the
-project-built host, raylib, GIF, VP8, and SQLite archives. The inventory is intentionally broader than the final
-application: static archives contain members that may be discarded by the final
-link, and dynamically looked-up Objective-C names may not appear as linker
-references. Audit output is evidence for what needs investigation, never an
+`blueprint run audit-macos-archives` inventories unresolved references in the
+project-built host, raylib, GIF, VP8, and SQLite archives. The final link can
+discard archive members, and the inventory can miss dynamically looked-up
+Objective-C names. Audit output is evidence for what needs investigation, never an
 automatic input to `interfaces.json`.
 The validation workflow additionally checks that every reference in each
 architecture's conservative archive inventory is classified as a reviewed system
@@ -71,16 +70,17 @@ implementations at runtime.
 ## Reviewing a catalog change
 
 1. Build RocRay's macOS archives solely from RocRay and its reviewed open-source inputs.
-2. Inventory unresolved references with `audit_macos_archives.py` using the
-   Xcode toolchain's `llvm-nm`, recording its identity in the audit output.
+2. Inventory unresolved references with `blueprint run audit-macos-archives --`.
+   Pass `--llvm-nm "$(xcrun --find llvm-nm)"` and the five archive paths in
+   host, raylib, GIF, VP8, and SQLite order. The audit records the reader version.
 3. Compare the inventory with the catalog. For each proposed addition, establish
    its exact declaration and owning library from permitted public or open-source
    evidence. Record precise URLs and pinned revisions.
 4. Review the change to `interfaces.json` manually. Catalog entries do not come
    from symbol prefixes, linker diagnostics, installed SDK contents, or
    the audit inventory.
-5. Generate candidate interfaces offline and run the generator and archive-audit
-   tests.
+5. Generate candidate interfaces offline and run the generator tests and
+   `blueprint run test-macos-archive-audit`.
 6. Final-link every maintained RocRay application with the selected host and
    candidate interfaces, then run the headless suite on both supported macOS
    architectures. Graphical validation remains a real-Mac check because hosted

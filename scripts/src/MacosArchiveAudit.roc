@@ -225,13 +225,13 @@ expect {
 		external: result.references.get("_external"),
 		optional: result.references.get("_optional"),
 		provided: ordered(result.definitions),
-		count: result.record.symbol_records_by_kind.to_list().len(),
+		kinds: result.record.symbol_records_by_kind,
 		diagnostics: result.record.reader_diagnostics,
 	} == {
 		external: Ok(Set.empty().insert("first.o")),
 		optional: Ok(Set.empty().insert("second.o")),
 		provided: ["_provided"],
-		count: 3,
+		kinds: Dict.from_list([("T", 1), ("U", 1), ("w", 1)]),
 		diagnostics: ["first warning", "", "last warning"],
 	}
 }
@@ -256,8 +256,10 @@ expect {
 	symbols = names.map(|name| { name, references: [] })
 	result = MacosArchiveAudit.classify(symbols, Set.empty().insert("_system_api").insert("_objc_msgSend"))?
 	result.application_callbacks == application_callbacks
+		and result.application_callbacks.len() == 6
 		and result.objc_selector_stubs_resolved_via_objc_msgSend == ["_objc_msgSend$setTitle:"]
 		and result.catalogued_system_interfaces == 1
+		and result.uncovered_external_symbols.is_empty()
 }
 
 ## An unreviewed external remains in the closure failure report.

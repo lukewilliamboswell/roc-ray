@@ -146,6 +146,7 @@ config = [
 	Task("extract-doom-wad", [Use("doom-wad"), Run(["scripts/extract_doom_wad.roc"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
+	Task("test-macos-archive-audit", [Use("script-runtime"), Run(["roc-stable", "test", "scripts/src/MacosArchiveAudit.roc"])]),
 	Task("build-macos-interfaces", [Use("dependency-archive"), Run(["scripts/build_macos_interfaces.roc"])]),
 	Task("release-macos-interfaces", [Use("macos-interface-publisher"), Run(["scripts/release_macos_interfaces.roc"])]),
 	Task("compose-link-input-release", [Use("link-input-composer"), Run(["scripts/link_input_release.roc"])]),

@@ -4,14 +4,12 @@ on:
   pull_request:
     paths:
       - dependencies/macos-interfaces/**
-      - scripts/audit_macos_archives.py
       - scripts/build_macos_interfaces.py
       - scripts/build_macos_stubs.py
       - scripts/dependency_archive.py
       - scripts/dependency_artifacts.py
       - scripts/release_macos_interfaces.py
       - scripts/test_dependency_artifacts.py
-      - scripts/test_macos_archive_audit.py
       - scripts/test_macos_interfaces.py
       - scripts/audit_macos_archives.roc
       - scripts/build_macos_interfaces.roc
@@ -69,9 +67,11 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: 0.17.1
-      - name: Test catalog, archive, audit, and admission contracts
-        run: python3 -m unittest scripts/test_dependency_artifacts.py scripts/test_macos_archive_audit.py scripts/test_macos_interfaces.py
+      - name: Test catalog, archive, and admission contracts
+        run: python3 -m unittest scripts/test_dependency_artifacts.py scripts/test_macos_interfaces.py
       - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - name: Test the macOS archive audit
+        run: blueprint run test-macos-archive-audit
       - id: candidate
         name: Generate the release candidate twice
         run: |

@@ -304,14 +304,16 @@ Assets := [].{
 	set_texture_wrap! : Texture, TextureWrap => {}
 	set_texture_wrap! = |texture, wrap| Host.texture_set_wrap!(texture, wrap_code(wrap))
 
+	## Bilinear filtering uses the host's linear filter code.
 	expect filter_code(Bilinear) == 1
+
+	## Mirror clamp uses the host's mirror clamp code.
 	expect wrap_code(MirrorClamp) == 3
 
 }
 
-store_open_args : Files.ReadDir, Assets.ManifestPolicy -> Host.StoreOpen
-store_open_args = |dir, policy| {
-	handle = dir.for_host()
+store_open_args : Assets.ManifestPolicy -> Host.StoreOpen
+store_open_args = |policy| {
 	manifest = match policy {
 		IgnoreManifest => { required: Bool.False, asset_set: "", schema: 0, content_version: 0, content_hash_mode: 0, content_hash: "" }
 		RequireManifest(expected) => {
@@ -323,14 +325,45 @@ store_open_args = |dir, policy| {
 		}
 	}
 	{
-		root: handle.root,
-		path: handle.path,
 		manifest_required: manifest.required,
 		asset_set: manifest.asset_set,
 		schema: manifest.schema,
 		content_version: manifest.content_version,
 		content_hash_mode: manifest.content_hash_mode,
 		content_hash: manifest.content_hash,
+	}
+}
+
+## An ignored manifest sends only the inactive manifest fields.
+expect store_open_args(IgnoreManifest) == {
+	manifest_required: Bool.False,
+	asset_set: "",
+	schema: 0,
+	content_version: 0,
+	content_hash_mode: 0,
+	content_hash: "",
+}
+
+## A required manifest preserves its identity and accepts any content hash.
+expect store_open_args(RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: AnyContent })) == {
+	manifest_required: Bool.True,
+	asset_set: "tiles",
+	schema: 2,
+	content_version: 3,
+	content_hash_mode: 0,
+	content_hash: "",
+}
+
+## An exact manifest requirement sends the requested SHA-256.
+expect {
+	hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	store_open_args(RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: Sha256(hash) })) == {
+		manifest_required: Bool.True,
+		asset_set: "tiles",
+		schema: 2,
+		content_version: 3,
+		content_hash_mode: 1,
+		content_hash: hash,
 	}
 }
 
@@ -367,7 +400,7 @@ wrap_code = |wrap|
 ## Private implementation: the handle's authority opens the store.
 perform_open! : Files.ReadDir, Assets.ManifestPolicy => Try(Assets.Store, [PermissionDenied, PathInvalid, RootNotFound, RootNotDirectory, RootUnreadable, InvalidExpectedContentHash, ManifestMissing, ManifestUnreadable, ManifestMalformed, AssetSetMismatch, SchemaMismatch, ContentVersionMismatch, ContentHashMismatch, ResourceLimit])
 perform_open! = |dir, manifest|
-	match Host.store_open!(dir.for_host().authority, store_open_args(dir, manifest)) {
+	match Host.store_open!(dir.for_host(), store_open_args(manifest)) {
 		Ok(store) => Ok(Assets.Store.(store))
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(PathInvalid) => Err(PathInvalid)

@@ -539,7 +539,7 @@ Sqlite := [].{
 		## is `PathInvalid`, as for a `Files` read. Legal in `init!`, where it blocks startup, and in
 		## tasks, where it parks the task; refused in `update!` and `render!`.
 		open! : Service, Files.Dir, Str => Try(Db, OpenErr)
-		open! = |Service.(authority), dir, path| perform_open!(authority, dir.for_host(), path, Sqlite.default_config)
+		open! = |Service.(authority), dir, path| perform_open!(authority, OnDisk({ dir: dir.for_host(), path }), Sqlite.default_config)
 
 		## Open a database beneath a writable directory with explicit limits and
 		## access mode.
@@ -547,7 +547,7 @@ Sqlite := [].{
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
 		open_with! : Service, Files.Dir, Str, Config => Try(Db, OpenErr)
-		open_with! = |Service.(authority), dir, path, config| perform_open!(authority, dir.for_host(), path, config)
+		open_with! = |Service.(authority), dir, path, config| perform_open!(authority, OnDisk({ dir: dir.for_host(), path }), config)
 
 		## Open a database beneath a writable directory with a named path and
 		## defaulted options.
@@ -556,7 +556,7 @@ Sqlite := [].{
 		## the task; refused in `update!` and `render!`.
 		open_configured! : Service, Files.Dir, OpenRequest => Try(Db, OpenErr)
 		open_configured! = |Service.(authority), dir, { path, mode, busy_timeout_ms, max_result_bytes }|
-			perform_open!(authority, dir.for_host(), path, { mode, busy_timeout_ms, max_result_bytes })
+			perform_open!(authority, OnDisk({ dir: dir.for_host(), path }), { mode, busy_timeout_ms, max_result_bytes })
 
 		## Open an existing database read-only beneath any directory handle.
 		## The connection is locked down so it cannot be turned into a writer.
@@ -564,7 +564,7 @@ Sqlite := [].{
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
 		open_read! : Service, Files.ReadDir, Str => Try(Db, OpenErr)
-		open_read! = |Service.(authority), dir, path| perform_open!(authority, dir.for_host(), path, { ..Sqlite.default_config, mode: ReadOnly })
+		open_read! = |Service.(authority), dir, path| perform_open!(authority, OnDisk({ dir: dir.for_host(), path }), { ..Sqlite.default_config, mode: ReadOnly })
 
 		## Open a read-only database with explicit connection limits.
 		##
@@ -572,14 +572,14 @@ Sqlite := [].{
 		## the task; refused in `update!` and `render!`.
 		open_read_with! : Service, Files.ReadDir, OpenReadRequest => Try(Db, OpenErr)
 		open_read_with! = |Service.(authority), dir, { path, busy_timeout_ms, max_result_bytes }|
-			perform_open!(authority, dir.for_host(), path, { mode: ReadOnly, busy_timeout_ms, max_result_bytes })
+			perform_open!(authority, OnDisk({ dir: dir.for_host(), path }), { mode: ReadOnly, busy_timeout_ms, max_result_bytes })
 
 		## Open a private in-memory database, gone when its last reference is.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
 		open_memory! : Service => Try(Db, OpenErr)
-		open_memory! = |Service.(authority)| perform_open!(authority, { authority, root: "", path: "" }, memory_path, Sqlite.default_config)
+		open_memory! = |Service.(authority)| perform_open!(authority, InMemory, Sqlite.default_config)
 
 		## Create a private in-memory database with explicit connection limits.
 		##
@@ -589,8 +589,7 @@ Sqlite := [].{
 		open_memory_with! = |Service.(authority), { busy_timeout_ms, max_result_bytes }|
 			perform_open!(
 				authority,
-				{ authority, root: "", path: "" },
-				memory_path,
+				InMemory,
 				{ mode: ReadWriteCreate, busy_timeout_ms, max_result_bytes },
 			)
 	}
@@ -612,7 +611,13 @@ mode_code = |mode|
 		ReadOnly => 2
 	}
 
+## Create mode uses SQLite's read-write-create code.
 expect mode_code(ReadWriteCreate) == 0
+
+## Write mode uses SQLite's read-write code.
+expect mode_code(ReadWrite) == 1
+
+## Read-only mode uses SQLite's read-only code.
 expect mode_code(ReadOnly) == 2
 
 ## Column type codes, as SQLite numbers them. Mirrored in
@@ -642,8 +647,13 @@ kind_of = |value|
 		Bytes(_) => Bytes
 	}
 
+## A null value reports the null kind.
 expect kind_of(Null) == Null
+
+## An integer value reports the integer kind.
 expect kind_of(Integer(1)) == Integer
+
+## A byte list reports the bytes kind.
 expect kind_of(Bytes([1, 2])) == Bytes
 
 in_bounds : Try(a, b) -> Try(a, [IntOutOfBounds])
@@ -653,7 +663,10 @@ in_bounds = |result|
 		Err(_) => Err(IntOutOfBounds)
 	}
 
+## A representable integer conversion keeps its value.
 expect in_bounds(Ok(1)) == Ok(1)
+
+## An out-of-bounds integer conversion reports the range error.
 expect in_bounds(I64.to_u8_try(-1)) == Err(IntOutOfBounds)
 
 ## Rebuild the tag union from the host's code and message.
@@ -702,15 +715,28 @@ errcode_from_i64 = |code|
 		other => Unknown(other)
 	}
 
+## SQLite's general error code decodes to Error.
 expect errcode_from_i64(1) == Error
+
+## SQLite's busy result decodes to Busy.
 expect errcode_from_i64(5) == Busy
+
+## SQLite's constraint result decodes to Constraint.
 expect errcode_from_i64(19) == Constraint
+
+## SQLite's misuse result decodes to Misuse.
 expect errcode_from_i64(21) == Misuse
+
+## SQLite's completion result decodes to Done.
 expect errcode_from_i64(101) == Done
+
+## An unknown SQLite code keeps its original value.
 expect errcode_from_i64(77) == Unknown(77)
 
 ## 2067 is SQLITE_CONSTRAINT_UNIQUE: primary code 19 with detail 8 above it.
 expect sqlite_err({ code: 2067, message: "unique" }) == SqliteErr(Constraint, "unique")
+
+## A busy SQLite error preserves its diagnostic text.
 expect sqlite_err({ code: 5, message: "busy" }) == SqliteErr(Busy, "busy")
 
 ## Flatten one binding for the host. Only the field `kind` names is read, so
@@ -725,9 +751,16 @@ binding_wire = |{ name, value }|
 		Bytes(blob) => { name, kind: cell_blob, integer: 0, real: 0, text: "", blob }
 	}
 
+## An integer binding uses the integer cell code.
 expect binding_wire({ name: ":a", value: Integer(7) }).kind == cell_integer
+
+## An integer binding preserves its value.
 expect binding_wire({ name: ":a", value: Integer(7) }).integer == 7
+
+## A null binding uses the null cell code.
 expect binding_wire({ name: ":a", value: Null }).kind == cell_null
+
+## A string binding preserves its text.
 expect binding_wire({ name: ":a", value: String("hi") }).text == "hi"
 
 ## Turn a finished query into rows, or into the reason there are none.
@@ -874,8 +907,13 @@ index_of_nul = |bytes, at|
 			}
 	}
 
+## An empty name buffer has no column names.
 expect decode_names([], 0, []) == []
+
+## A name ends at the first NUL.
 expect decode_names(['i', 'd', 0], 0, []) == ["id"]
+
+## Multiple names preserve their column order.
 expect decode_names(['i', 'd', 0, 'n', 0], 0, []) == ["id", "n"]
 
 ## A name with no terminator ends the list rather than being guessed at. The
@@ -883,10 +921,19 @@ expect decode_names(['i', 'd', 0, 'n', 0], 0, []) == ["id", "n"]
 ## that were whole is what keeps this total.
 expect decode_names(['i', 'd', 0, 'n'], 0, []) == ["id"]
 
+## The integer cell decodes without reading payload bytes.
 expect decode_cell({ kind: 1, integer: 42, real: 0, start: 0, len: 0 }, []) == Integer(42)
+
+## The real cell preserves its floating-point value.
 expect decode_cell({ kind: 2, integer: 0, real: 1.5, start: 0, len: 0 }, []) == Real(1.5)
+
+## The null cell decodes to Null.
 expect decode_cell({ kind: 5, integer: 0, real: 0, start: 0, len: 0 }, []) == Null
+
+## A text cell reads only its payload slice.
 expect decode_cell({ kind: 3, integer: 0, real: 0, start: 1, len: 2 }, ['x', 'h', 'i']) == String("hi")
+
+## A bytes cell preserves non-UTF-8 payload bytes.
 expect decode_cell({ kind: 4, integer: 0, real: 0, start: 0, len: 2 }, [7, 8, 9]) == Bytes([7, 8])
 
 ## An unknown kind byte decodes as `Null` rather than crashing. The host only
@@ -894,46 +941,56 @@ expect decode_cell({ kind: 4, integer: 0, real: 0, start: 0, len: 2 }, [7, 8, 9]
 ## because a total function is cheaper than a guarantee.
 expect decode_cell({ kind: 99, integer: 0, real: 0, start: 0, len: 0 }, []) == Null
 
+## An integer column is accessible by name.
 expect Sqlite.Row.i64(Sqlite.Row.for_tests(["id", "name"], [Integer(3), String("ok")]), "id") == Ok(3)
 
+## A text column is accessible by name.
 expect Sqlite.Row.str(Sqlite.Row.for_tests(["id", "name"], [Integer(3), String("ok")]), "name") == Ok("ok")
 
+## A mismatched column type reports its actual kind.
 expect Sqlite.Row.str(Sqlite.Row.for_tests(["id"], [Integer(3)]), "id") == Err(UnexpectedType(Integer))
 
+## A missing name is reported with the requested name.
 expect Sqlite.Row.i64(Sqlite.Row.for_tests(["id"], [Integer(3)]), "missing") == Err(NoSuchField("missing"))
 
+## An integer below U8's range is rejected.
 expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(-1)]), "id") == Err(IntOutOfBounds)
 
+## An integer above U8's range is rejected.
 expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(300)]), "id") == Err(IntOutOfBounds)
 
+## An integer in U8's range is converted.
 expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(200)]), "id") == Ok(200)
 
+## A nullable text column reports a null value.
 expect Sqlite.Row.nullable_str(Sqlite.Row.for_tests(["n"], [Null]), "n") == Ok(Null)
 
+## A nullable text column wraps a present value.
 expect Sqlite.Row.nullable_str(Sqlite.Row.for_tests(["n"], [String("x")]), "n") == Ok(NotNull("x"))
 
+## A nullable real column wraps a present value.
 expect Sqlite.Row.nullable_f64(Sqlite.Row.for_tests(["n"], [Real(2.5)]), "n") == Ok(NotNull(2.5))
 
+## A byte column preserves its bytes.
 expect Sqlite.Row.bytes(Sqlite.Row.for_tests(["b"], [Bytes([1, 2])]), "b") == Ok([1, 2])
 
+## The row preserves its column names in order.
 expect Sqlite.Row.names(Sqlite.Row.for_tests(["a", "b"], [Integer(1), Integer(2)])) == ["a", "b"]
 
+## The row preserves its column values in order.
 expect Sqlite.Row.values(Sqlite.Row.for_tests(["a"], [Integer(1)])) == [Integer(1)]
 
-## SQLite's name for a private in-memory database. Only `open_memory!` sends
-## it, with no root; the host refuses it from anywhere else.
-memory_path = ":memory:"
-
 ## Private authority-taking implementation.
-perform_open! : Resource.Authority, { authority : Resource.Authority, root : Str, path : Str }, Str, Sqlite.Config => Try(Sqlite.Db, Sqlite.OpenErr)
-perform_open! = |authority, handle, path, config| {
+perform_open! : Resource.Authority, Host.SqliteOpenTarget, Sqlite.Config => Try(Sqlite.Db, Sqlite.OpenErr)
+perform_open! = |authority, target, config| {
 	result = Host.sqlite_open!(
 		authority,
-		handle.root,
-		joined_path(handle.path, path),
-		mode_code(config.mode),
-		config.busy_timeout_ms,
-		config.max_result_bytes,
+		target,
+		{
+			mode: mode_code(config.mode),
+			busy_timeout_ms: config.busy_timeout_ms,
+			max_result_bytes: config.max_result_bytes,
+		},
 	)
 	# closed error union to open error union
 	match result {
@@ -944,6 +1001,3 @@ perform_open! = |authority, handle, path, config| {
 		Err(SqliteErr(failure)) => Err(sqlite_err(failure))
 	}
 }
-
-joined_path : Str, Str -> Str
-joined_path = |prefix, path| if (prefix == "") path else "${prefix}/${path}"

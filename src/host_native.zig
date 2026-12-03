@@ -3247,20 +3247,32 @@ fn sqliteExecution(phase: Phase) sqlite_effect.Execution {
 
 const sqlite_open_phase_name = "Sqlite.Service.open!, open_with!, open_configured!, open_read!, open_read_with!, open_memory!, or open_memory_with!";
 
+/// An on-disk database requires both the SQLite service and the scoped directory.
 fn hostedSqliteOpen(
-    root_arg: abi.RocStr,
-    path_arg: abi.RocStr,
-    mode: u8,
-    busy_timeout_ms: u64,
-    max_result_bytes: u64,
+    authority: u64,
+    target_arg: abi.InMemoryOrOnDisk,
+    config: abi.HostSqlite_openArg2,
 ) callconv(.c) abi.HostSqlite_openResult {
     const Result = abi.HostSqlite_openResult;
+    const name = "Sqlite.Service.open!";
     enforcePhase(sqlite_open_phase_name, during_wait);
-    var effect = EffectScope.begin("Sqlite.Service.open!", path_arg.asSlice().len);
-    defer effect.end();
+    if (!authorityIsLive(authority)) return refuseEffect(Result, name, .{target_arg});
+
+    const disk = if (target_arg.tag == .OnDisk) target_arg.payload_on_disk() else null;
+    const target: sqlite_effect.OpenTarget = if (disk) |*file| disk_target: {
+        if (!authorityIsLive(file.dir.authority)) return refuseEffect(Result, name, .{target_arg});
+        break :disk_target .{ .disk = .{
+            .root = file.dir.root.asSlice(),
+            .prefix = file.dir.prefix.asSlice(),
+            .path = file.path.asSlice(),
+        } };
+    } else .memory;
     const roc_host = activeHost();
-    defer root_arg.decref(roc_host);
-    defer path_arg.decref(roc_host);
+    defer target_arg.decref(roc_host);
+
+    const path_len = if (disk) |*file| file.path.asSlice().len else 0;
+    var effect = EffectScope.begin(name, path_len);
+    defer effect.end();
 
     const scope = WaitScope.enter();
     defer scope.leave();
@@ -3270,11 +3282,10 @@ fn hostedSqliteOpen(
     const result = sqlite_effect.open(
         roc_host,
         sqliteExecution(scope.resumed),
-        root_arg,
-        path_arg,
-        mode,
-        busy_timeout_ms,
-        max_result_bytes,
+        target,
+        config.mode,
+        config.busy_timeout_ms,
+        config.max_result_bytes,
     );
     effect.setWorkerElapsed(worker_started);
     if (result.err != 0) {
@@ -7106,6 +7117,7 @@ fn storeOpenError(error_value: anyerror) abi.HostStore_openErr {
         error.NotGranted => .permission_denied,
         error.FileNotFound => .root_not_found,
         error.NotDir => .root_not_directory,
+        error.OutOfMemory => .resource_limit,
         error.AccessDenied => .root_unreadable,
         else => .root_unreadable,
     };
@@ -7141,7 +7153,9 @@ fn openStoreDirectoryBlocking(allocator: std.mem.Allocator, root: []const u8, pa
 }
 
 fn openStoreDirectoryWaiting(allocator: std.mem.Allocator, root: []const u8, path: []const u8) StoreDirOpen {
-    return runBeneath("store open", openStoreDirectoryBlocking, .{ allocator, root, path });
+    const owned = std.mem.concat(allocator, u8, &.{ root, path }) catch |err| return .{ .failed = err };
+    defer allocator.free(owned);
+    return runBeneath("store open", openStoreDirectoryBlocking, .{ allocator, owned[0..root.len], owned[root.len..] });
 }
 
 fn readDirFileBlocking(allocator: std.mem.Allocator, dir: std.Io.Dir, path: []const u8, limit: usize) StoreDirRead {
@@ -7389,20 +7403,25 @@ test "asset store owns its directory capability through typed ARC" {
 
 /// Store-open arguments for a root named relative to the test's working
 /// directory, resolved to the absolute root a `Files.ReadDir` carries.
-fn testStoreOpenArgs(host: *RocHost, root: []const u8, manifest_required: bool, content_hash_mode: u8, content_hash: []const u8) abi.HostStore_openArg1 {
+fn testStoreOpenArgs(host: *RocHost, root: []const u8, manifest_required: bool, content_hash_mode: u8, content_hash: []const u8) abi.HostStore_openArgs {
     const cwd = std.process.currentPathAlloc(std.testing.io, std.testing.allocator) catch @panic("test cwd");
     defer std.testing.allocator.free(cwd);
     const absolute = std.fs.path.join(std.testing.allocator, &.{ cwd, root }) catch @panic("test path");
     defer std.testing.allocator.free(absolute);
     return .{
-        .asset_set = abi.RocStr.fromSlice("test-assets", host),
-        .content_hash = abi.RocStr.fromSlice(content_hash, host),
-        .root = abi.RocStr.fromSlice(absolute, host),
-        .path = abi.RocStr.empty(),
-        .content_version = 1,
-        .schema = 1,
-        .content_hash_mode = content_hash_mode,
-        .manifest_required = manifest_required,
+        .arg0 = .{
+            .authority = active_io_authority,
+            .root = abi.RocStr.fromSlice(absolute, host),
+            .prefix = abi.RocStr.empty(),
+        },
+        .arg1 = .{
+            .asset_set = abi.RocStr.fromSlice("test-assets", host),
+            .content_hash = abi.RocStr.fromSlice(content_hash, host),
+            .content_version = 1,
+            .schema = 1,
+            .content_hash_mode = content_hash_mode,
+            .manifest_required = manifest_required,
+        },
     };
 }
 
@@ -7588,17 +7607,17 @@ test "embedded texture and font bytes are consumed exactly once" {
 /// Opening a directory and reading a manifest are both filesystem work, so
 /// this waits: it parks a task and blocks `init!`. The validation that follows
 /// is pure and runs on the frame thread once the read has come back.
-fn hostedStoreOpenRaw(host: *RocHost, args: abi.HostStore_openArg1) callconv(.c) abi.HostStore_openResult {
+fn hostedStoreOpenRaw(host: *RocHost, request: abi.HostStore_openArgs) abi.HostStore_openResult {
     const Result = abi.HostStore_openResult;
     const Error = abi.HostStore_openErr;
     enforcePhase("Assets.open!", during_wait);
     const effect = EffectScope.begin("Assets.open!", 0);
     defer effect.end();
-    defer args.root.decref(host);
-    defer args.path.decref(host);
-    defer args.asset_set.decref(host);
-    defer args.content_hash.decref(host);
-    const root_path = args.root.asSlice();
+    const directory = request.arg0;
+    const args = request.arg1;
+    defer directory.decref(host);
+    defer args.decref(host);
+    const root_path = directory.root.asSlice();
     const allocator = allocatorFromHost(host);
     switch (expectedManifestHash(args)) {
         .invalid => {
@@ -7607,7 +7626,7 @@ fn hostedStoreOpenRaw(host: *RocHost, args: abi.HostStore_openArg1) callconv(.c)
         },
         else => {},
     }
-    var root = switch (openStoreDirectoryWaiting(allocator, root_path, args.path.asSlice())) {
+    var root = switch (openStoreDirectoryWaiting(allocator, root_path, directory.prefix.asSlice())) {
         .failed => |err| {
             const open_error = storeOpenError(err);
             reportStoreOpenFailure(open_error, root_path, null);
@@ -7627,10 +7646,6 @@ fn hostedStoreOpenRaw(host: *RocHost, args: abi.HostStore_openArg1) callconv(.c)
     };
     root_transferred = true;
     return abiTryOk(Result, stored);
-}
-
-fn exportedStoreOpenRaw(args: abi.HostStore_openArg1) callconv(.c) abi.HostStore_openResult {
-    return hostedStoreOpenRaw(activeHost(), args);
 }
 
 const StoreRead = union(enum) { bytes: []u8, path_invalid, not_found, failed };
@@ -11038,7 +11053,7 @@ comptime {
         @export(&exportedRocExpectFailed, .{ .name = "roc_expect_failed" });
         @export(&exportedRocCrashed, .{ .name = "roc_crashed" });
 
-        @export(&capsHostedSqliteOpen, .{ .name = "roc_sqlite_open" });
+        @export(&hostedSqliteOpen, .{ .name = "roc_sqlite_open" });
         @export(&hostedSqliteClose, .{ .name = "roc_sqlite_close" });
         @export(&hostedSqlitePrepare, .{ .name = "roc_sqlite_prepare" });
         @export(&hostedSqliteRunStmt, .{ .name = "roc_sqlite_run_stmt" });
@@ -16730,25 +16745,14 @@ fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) 
     return exportedUdpBind(args);
 }
 
-/// Capability boundary for sqlite_open!; the implementation below it is trusted host code.
-///
-/// The directory handle a database is opened beneath carries its authority,
-/// and the in-memory database needs none.
-fn capsHostedSqliteOpen(authority: u64, root_arg: abi.RocStr, path_arg: abi.RocStr, mode: u8, busy_timeout_ms: u64, max_result_bytes: u64) callconv(.c) abi.HostSqlite_openResult {
-    const name = "Sqlite.Service.open!";
-    enforcePhase(sqlite_open_phase_name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostSqlite_openResult, name, .{ root_arg, path_arg, mode, busy_timeout_ms, max_result_bytes });
-    return hostedSqliteOpen(root_arg, path_arg, mode, busy_timeout_ms, max_result_bytes);
-}
-
 /// Capability boundary for store_open!; the implementation below it is trusted host code.
 ///
 /// A store is opened from a `Files.ReadDir`, which carries its authority.
-fn capsExportedStoreOpenRaw(authority: u64, args: abi.HostStore_openArg1) callconv(.c) abi.HostStore_openResult {
+fn capsExportedStoreOpenRaw(dir: abi.ResourceDir, args: abi.HostStore_openArg1) callconv(.c) abi.HostStore_openResult {
     const name = "Assets.open!";
     enforcePhase(name, during_wait);
-    if (!authorityIsLive(authority)) return refuseEffect(abi.HostStore_openResult, name, .{args});
-    return exportedStoreOpenRaw(args);
+    if (!authorityIsLive(dir.authority)) return refuseEffect(abi.HostStore_openResult, name, .{ dir, args });
+    return hostedStoreOpenRaw(activeHost(), .{ .arg0 = dir, .arg1 = args });
 }
 
 /// Capability boundary for window_read_clipboard!; the implementation below it is trusted host code.
@@ -16965,8 +16969,21 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     try expectPermissionDenied(capsExportedStdioWriteText(stub, deniedTestArgument(u8), abi.RocStr.fromSlice(long_test_text, &roc_host)));
     try expectPermissionDenied(capsExportedStdioWriteBytes(stub, 0, abi.RocListWith(u8, false).empty()));
     try expectPermissionDenied(capsExportedUdpBind(stub, deniedTestArgument(abi.HostUdp_bindArg1)));
-    try expectPermissionDenied(capsHostedSqliteOpen(stub, abi.RocStr.fromSlice(long_test_text, &roc_host), abi.RocStr.fromSlice(long_test_text, &roc_host), deniedTestArgument(u8), deniedTestArgument(u64), deniedTestArgument(u64)));
-    try expectPermissionDenied(capsExportedStoreOpenRaw(stub, deniedTestArgument(abi.HostStore_openArg1)));
+    const sqlite_options = deniedTestArgument(abi.HostSqlite_openArg2);
+    try expectPermissionDenied(hostedSqliteOpen(stub, abiUnionNamed(abi.InMemoryOrOnDisk, "InMemory"), sqlite_options));
+    const denied_directory: abi.ResourceDir = .{
+        .authority = stub,
+        .root = abi.RocStr.fromSlice(long_test_text, &roc_host),
+        .prefix = abi.RocStr.fromSlice(long_test_text, &roc_host),
+    };
+    const sqlite_target = abiUnionPayload(abi.InMemoryOrOnDisk, .OnDisk, "on_disk", abi.InMemoryOrOnDiskOnDisk{
+        .dir = denied_directory,
+        .path = abi.RocStr.fromSlice(long_test_text, &roc_host),
+    });
+    try expectPermissionDenied(hostedSqliteOpen(active_io_authority, sqlite_target, sqlite_options));
+    var store_args = deniedTestArgument(abi.HostStore_openArg1);
+    store_args.asset_set = abi.RocStr.fromSlice(long_test_text, &roc_host);
+    try expectPermissionDenied(capsExportedStoreOpenRaw(deniedTestArgument(abi.ResourceDir), store_args));
     try expectPermissionDenied(capsExportedReadClipboard(stub));
     try expectPermissionDenied(capsExportedSetClipboardText(stub, abi.RocStr.fromSlice(long_test_text, &roc_host)));
     {

@@ -301,8 +301,8 @@ Files := [].{
 
 		## Internal bridge for platform operations that open things beneath a
 		## handle, such as an asset store or a database.
-		for_host : ReadDir -> { authority : Resource.Authority, root : Str, path : Str }
-		for_host = |ReadDir.(handle)| { authority: handle.authority, root: handle.root, path: handle.prefix }
+		for_host : ReadDir -> Resource.Dir
+		for_host = |ReadDir.(handle)| Resource.Dir.for_host(handle)
 	}
 
 	## A directory the app may read and write beneath, and nothing else.
@@ -386,8 +386,8 @@ Files := [].{
 
 		## Internal bridge for platform operations that open things beneath a
 		## handle, such as a database.
-		for_host : Dir -> { authority : Resource.Authority, root : Str, path : Str }
-		for_host = |Dir.(handle)| { authority: handle.authority, root: handle.root, path: handle.prefix }
+		for_host : Dir -> Resource.Dir
+		for_host = |Dir.(handle)| Resource.Dir.for_host(handle)
 	}
 
 	## One file or directory the user chose for the app: dropped on its window,
@@ -608,15 +608,34 @@ is_safe_relative = |path|
 		Str.split_on(path, "/").all(|part| part != "" and part != "." and part != "..")
 	}
 
+## An ordinary nested file path is relative.
 expect is_safe_relative("saves/slot1.json")
+
+## Parent traversal is refused.
 expect !is_safe_relative("../up")
+
+## A dot component is refused.
 expect !is_safe_relative("a/./b")
+
+## An absolute path is refused.
 expect !is_safe_relative("/etc")
+
+## An empty path component is refused.
 expect !is_safe_relative("a//b")
+
+## An empty path is refused for subdirectories.
 expect !is_safe_relative("")
+
+## A drive-qualified path is refused.
 expect !is_safe_relative("C:x")
+
+## An empty prefix keeps the relative path.
 expect joined("", "a") == "a"
+
+## An empty relative path keeps the prefix.
 expect joined("a", "") == "a"
+
+## A nested path is joined beneath its prefix.
 expect joined("a", "b/c") == "a/b/c"
 
 designate! : Resource.Authority, Host.FilesDesignation => Try(Files.Designated, [PermissionDenied])
@@ -736,8 +755,13 @@ index_of_nul = |bytes, at|
 			}
 	}
 
+## An empty listing decodes to no entries.
 expect decode_listing([]) == []
+
+## A file listing preserves the entry's name and kind.
 expect decode_listing([1, 'a', 0]) == [{ name: "a", kind: File }]
+
+## A listing preserves directories, files, and their order.
 expect decode_listing([2, 's', 'r', 'c', 0, 1, 'a', '.', 't', 0]) == [
 	{ name: "src", kind: Dir },
 	{ name: "a.t", kind: File },

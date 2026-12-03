@@ -33,6 +33,10 @@ CASES = (
     (ROOT / "test/compile_fail/designated_manufacture.roc", ("cannot use opaque nominal type", "instance of Files.Designated")),
     (ROOT / "test/compile_fail/read_dir_write.roc", ("missing method", "write_text!")),
     (
+        ROOT / "test/compile_fail/directory_service_authority.roc",
+        ("type mismatch", "Resource.Dir", "Resource.Authority"),
+    ),
+    (
         ROOT / "test" / "compile_fail" / "host_module.roc",
         ("package module is private", "`rr.Host`"),
     ),

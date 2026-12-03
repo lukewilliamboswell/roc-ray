@@ -10,6 +10,13 @@ Resource := [].{
 		stub = Authority.(0)
 	}
 
+	## A scoped directory for hosted operations. Its grant and paths stay opaque
+	## to consumers of the public directory types.
+	Dir :: { authority : Authority, root : Str, prefix : Str }.{
+		for_host : { authority : Authority, root : Str, prefix : Str } -> Dir
+		for_host = |handle| Dir.(handle)
+	}
+
 	Handle(_resource) :: Box(U64).{
 		is_eq : Handle(_resource), Handle(_resource) -> Bool
 		is_eq = |Handle.(a), Handle.(b)| Box.unbox(a) == Box.unbox(b)

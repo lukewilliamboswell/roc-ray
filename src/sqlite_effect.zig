@@ -780,9 +780,19 @@ fn stopIfShuttingDown(_: ?*anyopaque) callconv(.c) c_int {
     return @intFromBool(shutting_down.load(.acquire));
 }
 
+/// The frame thread borrows this target until `open` copies its paths.
+pub const OpenTarget = union(enum) {
+    memory,
+    disk: struct { root: []const u8, prefix: []const u8, path: []const u8 },
+};
+
 const OpenJob = struct {
-    root: []const u8,
-    path: []const u8,
+    const Target = union(enum) {
+        memory,
+        disk: struct { root: []const u8, path: []const u8 },
+    };
+
+    target: Target,
     mode: u8,
     busy_timeout_ms: c_int,
     result: *Result,
@@ -826,16 +836,17 @@ const OpenJob = struct {
     }
 
     fn resolve(self: *const OpenJob, allocator: std.mem.Allocator) ![:0]u8 {
-        if (self.root.len == 0 and std.mem.eql(u8, self.path, memory_path)) {
-            return allocator.dupeSentinel(u8, memory_path, 0);
-        }
+        const file = switch (self.target) {
+            .memory => return allocator.dupeSentinel(u8, memory_path, 0),
+            .disk => |file| file,
+        };
         var threaded: std.Io.Threaded = .init(allocator, .{});
         defer threaded.deinit();
         const io = threaded.io();
-        const dir = try confined_path.openRoot(io, self.root, false);
+        const dir = try confined_path.openRoot(io, file.root, false);
         defer dir.close(io);
         const create = self.mode == MODE_READ_WRITE_CREATE;
-        const resolved = try confined_path.checkedPath(io, self.root, dir, self.path, create, allocator);
+        const resolved = try confined_path.checkedPath(io, file.root, dir, file.path, create, allocator);
         defer allocator.free(resolved);
         return allocator.dupeSentinel(u8, resolved, 0);
     }
@@ -849,8 +860,7 @@ fn openFailure(roc_host: *RocHost, code: i64, message: []const u8) OpenOutcome {
 pub fn open(
     roc_host: *RocHost,
     execution: Execution,
-    root_arg: abi.RocStr,
-    path_arg: abi.RocStr,
+    target: OpenTarget,
     mode: u8,
     busy_timeout_ms: u64,
     max_result_bytes: u64,
@@ -868,18 +878,30 @@ pub fn open(
     defer pending_opens -= 1;
 
     const allocator = workerAllocator();
-    const root = allocator.dupe(u8, root_arg.asSlice()) catch
-        return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database directory");
-    defer allocator.free(root);
-    const path = allocator.dupe(u8, path_arg.asSlice()) catch
-        return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database path");
-    defer allocator.free(path);
+    const owned: OpenJob.Target = switch (target) {
+        .memory => .memory,
+        .disk => |file| copied: {
+            const root = allocator.dupe(u8, file.root) catch
+                return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database directory");
+            const path = (if (file.prefix.len == 0)
+                allocator.dupe(u8, file.path)
+            else
+                std.mem.concat(allocator, u8, &.{ file.prefix, "/", file.path })) catch {
+                allocator.free(root);
+                return openFailure(roc_host, SQLITE_BUSY, "not enough memory to copy this database path");
+            };
+            break :copied .{ .disk = .{ .root = root, .path = path } };
+        },
+    };
+    defer if (owned == .disk) {
+        allocator.free(owned.disk.root);
+        allocator.free(owned.disk.path);
+    };
 
     var result = Result.init(allocator);
     defer result.deinit();
     var job = OpenJob{
-        .root = root,
-        .path = path,
+        .target = owned,
         .mode = mode,
         .busy_timeout_ms = @intCast(busy_timeout_ms),
         .result = &result,

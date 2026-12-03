@@ -1735,69 +1735,105 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_3a568cb37b91deaf
-pub const __AnonStruct_3a568cb37b91deaf = if (@sizeOf(usize) == 4) extern struct {
-    asset_set: RocStr,
-    content_hash: RocStr,
-    path: RocStr,
+/// Element type for Resource.Dir
+pub const ResourceDir = if (@sizeOf(usize) == 4) extern struct {
+    authority: u64,
+    prefix: RocStr,
     root: RocStr,
-    content_version: u32,
-    schema: u32,
-    content_hash_mode: u8,
-    manifest_required: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.asset_set.decref(roc_host);
-        value.content_hash.decref(roc_host);
-        value.path.decref(roc_host);
+        value.prefix.decref(roc_host);
         value.root.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.asset_set.incref(amount);
-        value.content_hash.incref(amount);
-        value.path.incref(amount);
+        value.prefix.incref(amount);
         value.root.incref(amount);
     }
 } else extern struct {
-    asset_set: RocStr,
-    content_hash: RocStr,
-    path: RocStr,
+    authority: u64,
+    prefix: RocStr,
     root: RocStr,
-    content_version: u32,
-    schema: u32,
-    content_hash_mode: u8,
-    manifest_required: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.asset_set.decref(roc_host);
-        value.content_hash.decref(roc_host);
-        value.path.decref(roc_host);
+        value.prefix.decref(roc_host);
         value.root.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.asset_set.incref(amount);
-        value.content_hash.incref(amount);
-        value.path.incref(amount);
+        value.prefix.incref(amount);
         value.root.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_3a568cb37b91deaf) != 112) @compileError("__AnonStruct_3a568cb37b91deaf size mismatch");
-        if (@alignOf(__AnonStruct_3a568cb37b91deaf) != 8) @compileError("__AnonStruct_3a568cb37b91deaf alignment mismatch");
+        if (@sizeOf(ResourceDir) != 56) @compileError("ResourceDir size mismatch");
+        if (@alignOf(ResourceDir) != 8) @compileError("ResourceDir alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_3a568cb37b91deaf) != 60) @compileError("__AnonStruct_3a568cb37b91deaf size mismatch");
-        if (@alignOf(__AnonStruct_3a568cb37b91deaf) != 4) @compileError("__AnonStruct_3a568cb37b91deaf alignment mismatch");
+        if (@sizeOf(ResourceDir) != 32) @compileError("ResourceDir size mismatch");
+        if (@alignOf(ResourceDir) != 8) @compileError("ResourceDir alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_5155956ba3c0a03c
+pub const __AnonStruct_5155956ba3c0a03c = if (@sizeOf(usize) == 4) extern struct {
+    asset_set: RocStr,
+    content_hash: RocStr,
+    content_version: u32,
+    schema: u32,
+    content_hash_mode: u8,
+    manifest_required: bool,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.asset_set.decref(roc_host);
+        value.content_hash.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.asset_set.incref(amount);
+        value.content_hash.incref(amount);
+    }
+} else extern struct {
+    asset_set: RocStr,
+    content_hash: RocStr,
+    content_version: u32,
+    schema: u32,
+    content_hash_mode: u8,
+    manifest_required: bool,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.asset_set.decref(roc_host);
+        value.content_hash.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.asset_set.incref(amount);
+        value.content_hash.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_5155956ba3c0a03c) != 64) @compileError("__AnonStruct_5155956ba3c0a03c size mismatch");
+        if (@alignOf(__AnonStruct_5155956ba3c0a03c) != 8) @compileError("__AnonStruct_5155956ba3c0a03c alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_5155956ba3c0a03c) != 36) @compileError("__AnonStruct_5155956ba3c0a03c size mismatch");
+        if (@alignOf(__AnonStruct_5155956ba3c0a03c) != 4) @compileError("__AnonStruct_5155956ba3c0a03c alignment mismatch");
     }
 }
 
@@ -3344,6 +3380,100 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(__AnonStruct_22cf486058afc711) != 24) @compileError("__AnonStruct_22cf486058afc711 size mismatch");
         if (@alignOf(__AnonStruct_22cf486058afc711) != 8) @compileError("__AnonStruct_22cf486058afc711 alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_40f46e51507c4901
+pub const __AnonStruct_40f46e51507c4901 = if (@sizeOf(usize) == 4) extern struct {
+    dir: ResourceDir,
+    path: RocStr,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.dir.decref(roc_host);
+        value.path.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.dir.incref(amount);
+        value.path.incref(amount);
+    }
+} else extern struct {
+    dir: ResourceDir,
+    path: RocStr,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.dir.decref(roc_host);
+        value.path.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.dir.incref(amount);
+        value.path.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_40f46e51507c4901) != 80) @compileError("__AnonStruct_40f46e51507c4901 size mismatch");
+        if (@alignOf(__AnonStruct_40f46e51507c4901) != 8) @compileError("__AnonStruct_40f46e51507c4901 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_40f46e51507c4901) != 48) @compileError("__AnonStruct_40f46e51507c4901 size mismatch");
+        if (@alignOf(__AnonStruct_40f46e51507c4901) != 8) @compileError("__AnonStruct_40f46e51507c4901 alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_f66cdf2b6ec697ff
+pub const __AnonStruct_f66cdf2b6ec697ff = if (@sizeOf(usize) == 4) extern struct {
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    mode: u8,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+} else extern struct {
+    busy_timeout_ms: u64,
+    max_result_bytes: u64,
+    mode: u8,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_f66cdf2b6ec697ff) != 24) @compileError("__AnonStruct_f66cdf2b6ec697ff size mismatch");
+        if (@alignOf(__AnonStruct_f66cdf2b6ec697ff) != 8) @compileError("__AnonStruct_f66cdf2b6ec697ff alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_f66cdf2b6ec697ff) != 24) @compileError("__AnonStruct_f66cdf2b6ec697ff size mismatch");
+        if (@alignOf(__AnonStruct_f66cdf2b6ec697ff) != 8) @compileError("__AnonStruct_f66cdf2b6ec697ff alignment mismatch");
     }
 }
 
@@ -10559,6 +10689,65 @@ comptime {
     }
 }
 
+/// Tag discriminant for InMemoryOrOnDisk.
+pub const InMemoryOrOnDiskTag = enum(u8) {
+    InMemory = 0,
+    OnDisk = 1,
+};
+
+/// Payload union for InMemoryOrOnDisk.
+pub const InMemoryOrOnDiskPayload = extern union {
+    in_memory: [0]u8,
+    on_disk: __AnonStruct_40f46e51507c4901,
+};
+
+/// Tag union: InMemoryOrOnDisk
+pub const InMemoryOrOnDisk = if (@sizeOf(usize) == 4) extern struct {
+    payload: [48]u8 align(8),
+    tag: InMemoryOrOnDiskTag,
+    pub fn payload_on_disk(self: *const @This()) __AnonStruct_40f46e51507c4901 {
+        const ptr: *const __AnonStruct_40f46e51507c4901 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefInMemoryOrOnDisk(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfInMemoryOrOnDisk(self, amount);
+    }
+} else extern struct {
+    payload: InMemoryOrOnDiskPayload,
+    tag: InMemoryOrOnDiskTag,
+    pub fn payload_on_disk(self: *const @This()) __AnonStruct_40f46e51507c4901 {
+        return self.payload.on_disk;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefInMemoryOrOnDisk(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfInMemoryOrOnDisk(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(InMemoryOrOnDisk) != 88) @compileError("InMemoryOrOnDisk size mismatch");
+        if (@alignOf(InMemoryOrOnDisk) != 8) @compileError("InMemoryOrOnDisk alignment mismatch");
+        if (@offsetOf(InMemoryOrOnDisk, "tag") != 80) @compileError("InMemoryOrOnDisk tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(InMemoryOrOnDisk) != 56) @compileError("InMemoryOrOnDisk size mismatch");
+        if (@alignOf(InMemoryOrOnDisk) != 8) @compileError("InMemoryOrOnDisk alignment mismatch");
+        if (@offsetOf(InMemoryOrOnDisk, "tag") != 48) @compileError("InMemoryOrOnDisk tag offset mismatch");
+    }
+}
+
 /// Tag discriminant for Try.
 pub const HostSqlite_closeResultTag = enum(u8) {
     Err = 0,
@@ -14919,15 +15108,12 @@ pub const HostSqlite_exec_scriptArgs = extern struct {
 };
 
 /// Arguments for Host.sqlite_open!
-/// Roc signature: Resource.Authority, Str, Str, U8, U64, U64 => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
+/// Roc signature: Resource.Authority, [InMemory, OnDisk({ dir : Resource.Dir, path : Str })], { busy_timeout_ms : U64, max_result_bytes : U64, mode : U8 } => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
 /// Refcounted fields are owned by the hosted function.
 pub const HostSqlite_openArgs = extern struct {
     arg0: u64,
-    arg1: RocStr,
-    arg2: RocStr,
-    arg3: u8,
-    arg4: u64,
-    arg5: u64,
+    arg1: InMemoryOrOnDisk,
+    arg2: __AnonStruct_f66cdf2b6ec697ff,
 };
 
 /// Arguments for Host.sqlite_prepare!
@@ -14983,11 +15169,11 @@ pub const HostStdio_write_textArgs = extern struct {
 };
 
 /// Arguments for Host.store_open!
-/// Roc signature: Resource.Authority, { asset_set : Str, content_hash : Str, content_hash_mode : U8, content_version : U32, manifest_required : Bool, path : Str, root : Str, schema : U32 } => Try(Resource.Handle([StoreResource]), [AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, PathInvalid, PermissionDenied, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch])
+/// Roc signature: Resource.Dir, { asset_set : Str, content_hash : Str, content_hash_mode : U8, content_version : U32, manifest_required : Bool, schema : U32 } => Try(Resource.Handle([StoreResource]), [AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, PathInvalid, PermissionDenied, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch])
 /// Refcounted fields are owned by the hosted function.
 pub const HostStore_openArgs = extern struct {
-    arg0: u64,
-    arg1: __AnonStruct_3a568cb37b91deaf,
+    arg0: ResourceDir,
+    arg1: __AnonStruct_5155956ba3c0a03c,
 };
 
 /// Arguments for Host.task_sleep!
@@ -16116,6 +16302,8 @@ pub const HostSqlite_exec_scriptResult = HostSqlite_closeResult;
 pub const HostSqlite_exec_scriptResultPayload = HostSqlite_closeResultPayload;
 pub const HostSqlite_exec_scriptResultTag = HostSqlite_closeResultTag;
 pub const HostSqlite_exec_scriptErr = __AnonStruct_22cf486058afc711;
+pub const InMemoryOrOnDiskOnDisk = __AnonStruct_40f46e51507c4901;
+pub const HostSqlite_openArg2 = __AnonStruct_f66cdf2b6ec697ff;
 pub const HostSqlite_openErr = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections;
 pub const HostSqlite_openErrPayload = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsPayload;
 pub const HostSqlite_openErrTag = PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsTag;
@@ -16153,7 +16341,7 @@ pub const HostStdio_write_textResult = HostStdio_write_bytesResult;
 pub const HostStdio_write_textResultPayload = HostStdio_write_bytesResultPayload;
 pub const HostStdio_write_textResultTag = HostStdio_write_bytesResultTag;
 pub const HostStdio_write_textErr = BufferFullOrPermissionDeniedOrTooLargeOrUnavailable;
-pub const HostStore_openArg1 = __AnonStruct_3a568cb37b91deaf;
+pub const HostStore_openArg1 = __AnonStruct_5155956ba3c0a03c;
 pub const HostStore_openErr = AssetSetMismatchOrContentHashMismatchOrContentVersionMismatchOrInvalidExpectedContentHashOrManifestMalformedOrManifestMissingOrManifestUnreadableOrPathInvalidOrPermissionDeniedOrResourceLimitOrRootNotDirectoryOrRootNotFoundOrRootUnreadableOrSchemaMismatch;
 pub const FontMetrics = __AnonStruct_2bfb89334ad27c35;
 pub const FontMetricsGlyphs = __AnonStruct_a31979034eec4b2e;
@@ -16776,8 +16964,14 @@ pub const HostStore_openResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_3a568cb37b91deafRelease = struct {
-    pub fn release(value: __AnonStruct_3a568cb37b91deaf, roc_host: *RocHost) void {
+pub const ResourceDirRelease = struct {
+    pub fn release(value: ResourceDir, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_5155956ba3c0a03cRelease = struct {
+    pub fn release(value: __AnonStruct_5155956ba3c0a03c, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -17740,6 +17934,42 @@ pub const PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsRelease = 
 
 pub const __AnonStruct_22cf486058afc711Release = struct {
     pub fn release(value: __AnonStruct_22cf486058afc711, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefInMemoryOrOnDisk(value: InMemoryOrOnDisk, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .InMemory => {},
+        .OnDisk => {
+            value.payload_on_disk().decref(roc_host);
+        },
+    }
+}
+
+fn increfInMemoryOrOnDisk(value: InMemoryOrOnDisk, amount: isize) void {
+    switch (value.tag) {
+        .InMemory => {},
+        .OnDisk => {
+            value.payload_on_disk().incref(amount);
+        },
+    }
+}
+
+pub const InMemoryOrOnDiskRelease = struct {
+    pub fn release(value: InMemoryOrOnDisk, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_40f46e51507c4901Release = struct {
+    pub fn release(value: __AnonStruct_40f46e51507c4901, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_f66cdf2b6ec697ffRelease = struct {
+    pub fn release(value: __AnonStruct_f66cdf2b6ec697ff, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -18725,7 +18955,8 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocList(__AnonStruct_a3e1a06b0ef2a409)) return RocListRelease(RocList(__AnonStruct_a3e1a06b0ef2a409), __AnonStruct_a3e1a06b0ef2a409Release);
     if (T == __AnonStruct_a3e1a06b0ef2a409) return __AnonStruct_a3e1a06b0ef2a409Release;
     if (T == HostStore_openResult) return HostStore_openResultRelease;
-    if (T == __AnonStruct_3a568cb37b91deaf) return __AnonStruct_3a568cb37b91deafRelease;
+    if (T == ResourceDir) return ResourceDirRelease;
+    if (T == __AnonStruct_5155956ba3c0a03c) return __AnonStruct_5155956ba3c0a03cRelease;
     if (T == RocErasedCallable) return RocErasedCallableRelease;
     if (T == HostAudio_gen_soundResult) return HostAudio_gen_soundResultRelease;
     if (T == HostAudio_load_soundResult) return HostAudio_load_soundResultRelease;
@@ -18783,6 +19014,8 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == HostSqlite_openResult) return HostSqlite_openResultRelease;
     if (T == PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnections) return PathInvalidOrPermissionDeniedOrSqliteErrOrTooManyConnectionsRelease;
     if (T == __AnonStruct_22cf486058afc711) return __AnonStruct_22cf486058afc711Release;
+    if (T == InMemoryOrOnDisk) return InMemoryOrOnDiskRelease;
+    if (T == __AnonStruct_40f46e51507c4901) return __AnonStruct_40f46e51507c4901Release;
     if (T == HostSqlite_closeResult) return HostSqlite_closeResultRelease;
     if (T == HostSqlite_prepareResult) return HostSqlite_prepareResultRelease;
     if (T == MultipleStatementsOrSqliteErrOrTooManyStatements) return MultipleStatementsOrSqliteErrOrTooManyStatementsRelease;
@@ -19502,13 +19735,13 @@ pub extern fn roc_sqlite_close(arg0: *u64) callconv(.c) HostSqlite_closeResult;
 pub extern fn roc_sqlite_exec_script(arg0: *u64, arg1: RocStr) callconv(.c) HostSqlite_closeResult;
 
 /// Hosted symbol for Host.sqlite_open!
-/// Roc signature: Resource.Authority, Str, Str, U8, U64, U64 => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
+/// Roc signature: Resource.Authority, [InMemory, OnDisk({ dir : Resource.Dir, path : Str })], { busy_timeout_ms : U64, max_result_bytes : U64, mode : U8 } => Try(Resource.Handle([SqliteDbResource]), [PathInvalid, PermissionDenied, SqliteErr({ code : I64, message : Str }), TooManyConnections])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg1.decref(roc_host);
 ///     arg2.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_sqlite_open(arg0: u64, arg1: RocStr, arg2: RocStr, arg3: u8, arg4: u64, arg5: u64) callconv(.c) HostSqlite_openResult;
+pub extern fn roc_sqlite_open(arg0: u64, arg1: InMemoryOrOnDisk, arg2: __AnonStruct_f66cdf2b6ec697ff) callconv(.c) HostSqlite_openResult;
 
 /// Hosted symbol for Host.sqlite_prepare!
 /// Roc signature: Resource.Handle([SqliteDbResource]), Str => Try(Resource.Handle([SqliteStmtResource]), [MultipleStatements, SqliteErr({ code : I64, message : Str }), TooManyStatements])
@@ -19560,12 +19793,13 @@ pub extern fn roc_stdio_write_line(arg0: u64, arg1: u8, arg2: RocStr) callconv(.
 pub extern fn roc_stdio_write_text(arg0: u64, arg1: u8, arg2: RocStr) callconv(.c) HostStdio_write_bytesResult;
 
 /// Hosted symbol for Host.store_open!
-/// Roc signature: Resource.Authority, { asset_set : Str, content_hash : Str, content_hash_mode : U8, content_version : U32, manifest_required : Bool, path : Str, root : Str, schema : U32 } => Try(Resource.Handle([StoreResource]), [AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, PathInvalid, PermissionDenied, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch])
+/// Roc signature: Resource.Dir, { asset_set : Str, content_hash : Str, content_hash_mode : U8, content_version : U32, manifest_required : Bool, schema : U32 } => Try(Resource.Handle([StoreResource]), [AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, PathInvalid, PermissionDenied, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
+///     arg0.decref(roc_host);
 ///     arg1.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_store_open_raw(arg0: u64, arg1: __AnonStruct_3a568cb37b91deaf) callconv(.c) HostStore_openResult;
+pub extern fn roc_store_open_raw(arg0: ResourceDir, arg1: __AnonStruct_5155956ba3c0a03c) callconv(.c) HostStore_openResult;
 
 /// Hosted symbol for Host.task_sleep!
 /// Roc signature: U64 => {}

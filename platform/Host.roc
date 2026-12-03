@@ -307,8 +307,6 @@ Host := [].{
 
 	## Parameters for opening a confined asset store.
 	StoreOpen : {
-		root : Str,
-		path : Str,
 		manifest_required : Bool,
 		asset_set : Str,
 		schema : U32,
@@ -322,7 +320,7 @@ Host := [].{
 
 	## Open a confined asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	store_open! : Resource.Authority, StoreOpen => Try(Resource.Store, StoreOpenError)
+	store_open! : Resource.Dir, StoreOpen => Try(Resource.Store, StoreOpenError)
 
 	## Mouse interface
 	## Apply the flattened cursor visibility and capture mode.
@@ -1048,10 +1046,17 @@ Host := [].{
 		last_insert_rowid : I64,
 	}
 
-	## Open or create a database. `mode` is `0` read/write/create, `1`
-	## read/write, `2` read-only.
+	## The directory and its confined relative database path, or a private
+	## in-memory database.
+	SqliteOpenTarget : [InMemory, OnDisk({ dir : Resource.Dir, path : Str })]
+
+	## Connection options. `mode` is `0` read/write/create, `1` read/write,
+	## `2` read-only.
+	SqliteOpen : { mode : U8, busy_timeout_ms : U64, max_result_bytes : U64 }
+
+	## Open or create a database.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_open! : Resource.Authority, Str, Str, U8, U64, U64 => Try(Resource.Db, SqliteOpenError)
+	sqlite_open! : Resource.Authority, SqliteOpenTarget, SqliteOpen => Try(Resource.Db, SqliteOpenError)
 
 	## Close early; final handle release remains the fallback.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.

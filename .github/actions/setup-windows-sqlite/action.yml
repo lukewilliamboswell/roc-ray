@@ -1,0 +1,28 @@
+name: Install SQLite CLI for Windows
+description: Install the digest-verified Windows x64 SQLite CLI and add it to PATH.
+runs:
+  using: composite
+  steps:
+    - name: Install the verified CLI
+      shell: bash
+      run: |
+        runner_temp="$(cygpath -u "$RUNNER_TEMP")"
+        directory="$(mktemp -d "$runner_temp/roc-ray-sqlite-XXXXXXXX")"
+        trap 'rm -rf -- "$directory"' EXIT
+        (
+          cd "$directory"
+          curl -fsSL -o sqlite-tools.zip https://sqlite.org/2026/sqlite-tools-win-x64-3540100.zip
+          expected=e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987
+          actual="$(python3 -c 'from hashlib import sha3_256; from pathlib import Path; print(sha3_256(Path("sqlite-tools.zip").read_bytes()).hexdigest())')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "SQLite tools SHA3-256 mismatch: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          7z e -y sqlite-tools.zip sqlite3.exe
+          test -f sqlite3.exe
+          rm -- sqlite-tools.zip
+        )
+        native_directory="$(cygpath -w "$directory")"
+        github_path="$(cygpath -u "$GITHUB_PATH")"
+        printf '%s\n' "$native_directory" >> "$github_path"
+        trap - EXIT

@@ -88,13 +88,13 @@ jobs:
 
       # Xvfb provides the display; the X11 dev packages are what raylib links
       # against, and mesa's software rasteriser is what gives xvfb a GL context.
-      - name: Install X11 and GL dependencies
+      - name: Install X11, GL and SQLite dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libx11-dev libxcursor-dev libxext-dev \
             libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev \
-            libgl1-mesa-dev libglx-mesa0 mesa-utils
+            libgl1-mesa-dev libglx-mesa0 mesa-utils sqlite3
 
       # Xvfb's software GLX can grant zero samples when the app asks for four.
       # The smoke checks the driver outcome and still exercises both readbacks.
@@ -139,6 +139,10 @@ jobs:
           release-version: "0.1.0"
           zig: "false"
 
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        uses: ./.github/actions/setup-windows-sqlite
+
       - name: Check multisampled screenshot and recording
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -148,16 +152,16 @@ jobs:
         run: |
           zig build
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a python3 scripts/check_msaa_capture.py
+            xvfb-run -a blueprint run check-msaa-capture-roc
           else
-            python3 scripts/check_msaa_capture.py
+            python3 scripts/check_msaa_capture.py --roc-verifier
           fi
 
       - name: Install Wayland capture dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y weston libdecor-0-plugin-1-gtk \
-            libegl1 libegl-mesa0 libgl1-mesa-dri python3-pil sqlite3
+            libegl1 libegl-mesa0 libgl1-mesa-dri python3-pil
 
       # Weston's X11 backend publishes a Wayland seat. Pixman composites its
       # Xvfb window while the Wayland app uses Mesa EGL for its own framebuffer.
@@ -302,27 +306,7 @@ jobs:
 
       - name: Install SQLite CLI for Windows
         if: runner.os == 'Windows' && runner.arch == 'X64'
-        run: |
-          runner_temp="$(cygpath -u "$RUNNER_TEMP")"
-          directory="$(mktemp -d "$runner_temp/roc-ray-sqlite-XXXXXXXX")"
-          trap 'rm -rf -- "$directory"' EXIT
-          (
-            cd "$directory"
-            curl -fsSL -o sqlite-tools.zip https://sqlite.org/2026/sqlite-tools-win-x64-3540100.zip
-            expected=e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987
-            actual="$(python3 -c 'from hashlib import sha3_256; from pathlib import Path; print(sha3_256(Path("sqlite-tools.zip").read_bytes()).hexdigest())')"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "SQLite tools SHA3-256 mismatch: expected $expected, got $actual" >&2
-              exit 1
-            fi
-            7z e -y sqlite-tools.zip sqlite3.exe
-            test -f sqlite3.exe
-            rm -- sqlite-tools.zip
-          )
-          native_directory="$(cygpath -w "$directory")"
-          github_path="$(cygpath -u "$GITHUB_PATH")"
-          printf '%s\n' "$native_directory" >> "$github_path"
-          trap - EXIT
+        uses: ./.github/actions/setup-windows-sqlite
 
       # Headless mode exists so every platform can build and run its examples
       # without a display, so run it on every platform. Linking is also what

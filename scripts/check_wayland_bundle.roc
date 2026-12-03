@@ -47,14 +47,19 @@ main! = |args| {
 
 inspect! : Path => Try(Bool, Str)
 inspect! = |bundle| {
-	output = match Cmd.new("zstd").args(["-dc", bundle.to_os_str()]).output_limit(NoLimit).run!() {
+	name = bundle.filename().map_ok(Path.display) ?? bundle.display()
+	# The tar reader allows 64 MiB of member data and up to 2,048 headers.
+	# Leave room for their block padding without buffering arbitrary output.
+	archive_limit = 70 * 1024 * 1024
+	output = match Cmd.new("zstd").args(["-dc", "--", bundle.to_os_str()]).timeout(Duration.seconds(60)).output_limit(MaxBytes(archive_limit)).run!() {
 		Ok(ran) => ran
 		Err(CmdErr(Cmd.Err.StartFailed(NotFound, _))) =>
 			return Err("zstd executable not found; cannot inspect bundle contents")
+		Err(CmdErr(Cmd.Err.OutputLimitExceeded(_))) =>
+			return Err("uncompressed Wayland archive exceeds 70 MiB: ${name}")
 		Err(CmdErr(cause)) => return Err(cause.to_str())
 		Err(Interrupted) => return Err("Wayland bundle inspection was interrupted")
 	}
-	name = bundle.filename().map_ok(Path.display) ?? bundle.display()
 	if output.status != Exited(0) {
 		return Err("failed to decompress ${name}: ${Str.from_utf8_lossy(output.stderr_bytes)}")
 	}

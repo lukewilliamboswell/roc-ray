@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 import subprocess
@@ -553,6 +554,79 @@ class ExamplesArchiveWorkerTests(unittest.TestCase):
             self.assertEqual(2, result.stdout.count("compiler stdout"))
             self.assertEqual(2, result.stdout.count("compiler stderr"))
             self.assertEqual([], list((root / "bin").iterdir()))
+
+
+class PrepareDependenciesWorkerTests(ReleaseCommandTests):
+    def test_installs_exact_interface_inventory_and_replaces_old_tree(self) -> None:
+        self.check_interface_install(inventory_matches=True)
+
+    def test_rejects_locked_archive_with_inconsistent_embedded_inventory(self) -> None:
+        self.check_interface_install(inventory_matches=False)
+
+    def check_interface_install(self, *, inventory_matches: bool) -> None:
+        from test_dependency_artifacts import archive
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            output = root / "installed interfaces"
+            output.mkdir()
+            (output / "old").write_bytes(b"previous interface tree")
+            files = {
+                "interfaces.json": b'{"schema_version":1}\n',
+                "manifest.json": b"{}\n",
+                "PROVENANCE.md": b"reviewed\n",
+                "usr/lib/libSystem.tbd": b"--- !tapi-tbd\n",
+            }
+            members = {f"targets/macos-sysroot/{name}": data for name, data in files.items()}
+            inventory = {
+                name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                for name, data in members.items()
+            }
+            if not inventory_matches:
+                del inventory["targets/macos-sysroot/interfaces.json"]
+            manifest = {
+                "schema_version": 1, "name": "macos-interfaces", "target": "macos-sysroot",
+                "catalog_sha256": hashlib.sha256(files["interfaces.json"]).hexdigest(),
+                "files": inventory,
+            }
+
+            cache = root / "dependency cache"
+            cache.mkdir()
+            packed = root / "fixture.tar"
+            archive(packed, manifest, members)
+            packed_bytes = packed.read_bytes()
+            digest = hashlib.sha256(packed_bytes).hexdigest()
+            cached = cache / f"{digest}.tar"
+            packed.rename(cached)
+            lock = root / "dependencies.lock.json"
+            lock.write_text(json.dumps({
+                "schema_version": 1,
+                "artifacts": {
+                    "macos-interfaces-macos-sysroot": {
+                        "name": "macos-interfaces", "target": "macos-sysroot",
+                        "repository": "fixture/project", "release": "fixture",
+                        "asset": "fixture.tar", "sha256": digest, "size": len(packed_bytes),
+                        "source_sha": "a" * 40, "source_ref": "refs/heads/main",
+                        "signer_workflow": "fixture/project/.github/workflows/interfaces.yml",
+                        "input_fingerprint": "b" * 64,
+                    }
+                },
+            }), encoding="utf-8")
+
+            error = None if inventory_matches else "dependency file inventory differs from archive"
+            self.command(
+                "prepare_dependencies.roc",
+                ["--lock", str(lock), "--cache", str(cache), "--output", str(output)],
+                cwd=root, error=error,
+            )
+            installed = {
+                path.relative_to(output).as_posix(): path.read_bytes()
+                for path in output.rglob("*") if path.is_file()
+            }
+            self.assertEqual(files if inventory_matches else {"old": b"previous interface tree"}, installed)
+            self.assertEqual([], list(root.glob(".macos-interfaces-install-*")))
+            self.assertEqual([cached], list(cache.iterdir()))
+            self.assertEqual(packed_bytes, cached.read_bytes())
 
 
 class ReleaseBundleUrlTests(ReleaseCommandTests):

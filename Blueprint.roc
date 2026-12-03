@@ -134,6 +134,7 @@ config = [
 	Task("verify-release-attestations", [Use("release-attestations"), Run(["scripts/verify_release_attestations.roc"])]),
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
+	Task("assemble-pages", [Use("scripts"), Run(["scripts/assemble_pages.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),

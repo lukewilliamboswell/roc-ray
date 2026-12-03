@@ -69,6 +69,15 @@ python3 scripts/verify_release_attestations.py dependencies.lock.json \
     --cache ~/.cache/roc-ray/dependencies
 ----
 
+To verify and extract an already downloaded archive into a new directory, pass
+its path and the destination to the Blueprint task.
+
+[source,bash]
+----
+blueprint run verify-dependency-archive -- dependencies.lock.json \
+    macos-interfaces-macos-sysroot "$archive" --output "$destination"
+----
+
 == Vendored C libraries
 
 Screenshots go through raylib's own PNG writer, but GIF and video need encoders

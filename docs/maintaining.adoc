@@ -175,14 +175,14 @@ Build the default release bundle:
 
 [source,bash]
 ----
-scripts/bundle.sh
+blueprint run bundle-platform-roc
 ----
 
 Build the Linux x64 native Wayland bundle:
 
 [source,bash]
 ----
-scripts/bundle.sh --platform wayland
+blueprint run bundle-platform-roc -- --platform wayland
 ----
 
 The output filenames are `default-<hash>.tar.zst` and
@@ -193,14 +193,13 @@ Both bundles take the host archives that `zig build` writes under
 `platform/targets/`, and install their other linker inputs from the locked
 release into a fresh staging directory. The default package takes the
 `x64mac`, `arm64mac`, `x64v1glibc-x11`, and `x64win` profiles, and the Wayland
-package takes `x64v1glibc-wayland`. So a local checkout can build a complete
-bundle, which is what `scripts/all_tests.py` relies on. The linker-input
-producer builds the Wayland raylib archive from a pinned source revision
-before releasing it with the profile.
+package takes `x64v1glibc-wayland`. The linker-input producer builds the
+Wayland raylib archive from a pinned source revision before releasing it
+with the profile.
 
-`bundle.sh` includes all platform modules, including the private `Resource`
-module, with their relative paths preserved. Local tests and release
-builds use the same bundling path.
+The bundle task preserves the relative paths of all platform modules,
+including the private `Resource` module. The Release workflow uses the
+same task.
 
 == Releases
 

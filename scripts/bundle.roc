@@ -13,6 +13,7 @@ import cli.System
 import src/LinkInputInstall
 import src/PlatformSource
 import src/Run
+import src/ScriptLocation
 
 Package : [Default, Wayland]
 
@@ -359,9 +360,7 @@ by_bytes = |left, right|
 
 root! : () => Try(Path, Str)
 root! = || {
-	program = Env.program_name!() ? |_| "could not locate the bundle script"
-	file = Path.from_os_str(program).canonicalize!() ? path_error
-	directory = file.parent() ? |_| "could not locate the scripts directory"
+	directory = ScriptLocation.directory!("bundle.roc") ? |_| "could not locate the scripts directory"
 	directory.parent().map_err(|_| "could not locate the repository")
 }
 

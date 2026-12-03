@@ -251,10 +251,10 @@ temporary copies of each app at a bundle of the working tree; the checked-in
 files are never rewritten. A release's examples zip differs from `examples/`
 only in the platform URL.
 
-Every development app stage resolves the platform over localhost. `scripts/bundle.sh`
-bundles the platform API and native inputs into a scratch directory,
-`scripts/local_bundles.py` serves that directory over HTTP, and each app is
-copied to a scratch directory with its header pointed at the served bundle.
+For a bundled development check, the test driver packages the platform API
+and native inputs in a scratch directory. `scripts/local_bundles.py` serves
+that directory over localhost. The driver copies each app to scratch and
+points its header at the served bundle.
 Examples are checked and built in the same dependency shape they ship in.
 No tracked file is rewritten, including when a run is interrupted.
 

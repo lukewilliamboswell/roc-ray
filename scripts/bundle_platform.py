@@ -27,7 +27,8 @@ def run_bundle(
 def main(arguments) -> int:
     root = Path(__file__).resolve().parent.parent
     try:
-        result = run_bundle(root, ["roc-stable", str(root / "scripts/bundle.roc"), *arguments]).returncode
+        worker = ["roc-stable", str(root / "scripts/bundle.roc"), "--root", str(root)]
+        result = run_bundle(root, [*worker, *arguments]).returncode
         return result if result >= 0 else 128 - result
     except OSError as error:
         print(f"error: {error}", file=sys.stderr)

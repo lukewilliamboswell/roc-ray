@@ -19,7 +19,9 @@ Cave := [].{
 		}
 	}
 
-	GameState := [Playing, Won, GameOver]
+	GameState := [Playing, Won, GameOver].{
+		is_eq : _
+	}
 
 	LaserSegment := { start : Physics.Point, end : Physics.Point }.{
 		distance_to : LaserSegment, Physics.Point -> F32
@@ -35,19 +37,16 @@ Cave := [].{
 		}
 	}
 
-	LaserState := { active : Bool, segments : List(LaserSegment) }.{
-		inactive : LaserState
-		inactive = { active: Bool.False, segments: [] }
-	}
+	LaserState : [LaserOff, LaserOn(List(LaserSegment))]
 
 	LaserTrace : {
 		segments : List(LaserSegment),
 		killed : List(U64),
-		hit_player : Bool,
+		shooter : [Untouched, HitShooter],
 	}
 
 	HookProjectile : {
-		pos : Physics.Point,
+		position : Physics.Point,
 		velocity : Physics.Vector,
 		age : F32,
 	}
@@ -58,7 +57,7 @@ Cave := [].{
 
 	Mirror := {
 		id : U64,
-		pos : Physics.Point,
+		position : Physics.Point,
 		length : F32,
 		base_turn : F32,
 		spin : F32,
@@ -75,7 +74,7 @@ Cave := [].{
 		segment : Mirror, F32 -> LaserSegment
 		segment = |mirror, phase| {
 			offset = mirror.axis(phase).scale(mirror.length * 0.5)
-			{ start: mirror.pos.add(offset.scale(-1)), end: mirror.pos.add(offset) }
+			{ start: mirror.position.add(offset.scale(-1)), end: mirror.position.add(offset) }
 		}
 	}
 
@@ -85,24 +84,23 @@ Cave := [].{
 
 	ToolInput : {
 		aim : Physics.Point,
-		laser_down : Bool,
-		hook_down : Bool,
-		hook_pressed : Bool,
+		laser : [Fire, HoldFire],
+		hook : [Launch, Hold, Release],
 	}
 
-	Gem := { id : U64, pos : Physics.Point, taken : Bool }.{
-		is_available_at : Gem, Physics.Point, F32 -> Bool
-		is_available_at = |gem, point, radius| !(gem.taken) and gem.pos.distance(point) <= radius
+	Gem := { id : U64, position : Physics.Point, state : [Available, Collected] }.{
+		is_available_at : Gem, { point : Physics.Point, radius : F32 } -> Bool
+		is_available_at = |gem, probe| gem.state == Available and gem.position.distance(probe.point) <= probe.radius
 	}
 
-	Danger := { pos : Physics.Point, radius : F32 }.{
-		touches : Danger, Physics.Point, F32 -> Bool
-		touches = |danger, point, point_radius| danger.pos.distance(point) <= danger.radius + point_radius
+	Danger := { position : Physics.Point, radius : F32 }.{
+		is_touching : Danger, { point : Physics.Point, radius : F32 } -> Bool
+		is_touching = |danger, probe| danger.position.distance(probe.point) <= danger.radius + probe.radius
 	}
 
-	Enemy := { id : U64, pos : Physics.Point, radius : F32, alive : Bool }.{
+	Enemy := { id : U64, position : Physics.Point, radius : F32, state : [Alive, Defeated] }.{
 		is_hit_at : Enemy, Physics.Point -> Bool
-		is_hit_at = |enemy, point| enemy.alive and enemy.pos.distance(point) <= enemy.radius
+		is_hit_at = |enemy, point| enemy.state == Alive and enemy.position.distance(point) <= enemy.radius
 	}
 
 	Level : {
@@ -118,21 +116,21 @@ Cave := [].{
 	}
 
 	Player := {
-		pos : Physics.Point,
+		position : Physics.Point,
 		velocity : Physics.Vector,
-		grounded : Bool,
+		contact : [Grounded, Airborne],
 		facing : F32,
 		animation : Sprite.Animation,
-		invuln : F32,
+		invulnerable_for : F32,
 	}.{
 		new : Physics.Point -> Player
-		new = |pos| {
-			pos,
+		new = |position| {
+			position,
 			velocity: Physics.zero,
-			grounded: Bool.False,
+			contact: Airborne,
 			facing: 1,
 			animation: Sprite.animation({ frame_count: 2, fps: 8 }),
-			invuln: 0,
+			invulnerable_for: 0,
 		}
 	}
 
@@ -188,8 +186,13 @@ sin_turn = |turn| {
 unit_from_turn : F32 -> Physics.Vector
 unit_from_turn = |turn| Physics.vector(sin_turn(turn + 0.25), sin_turn(turn), 0).normalize()
 
+## Turns wrap after a full circle.
 expect wrap_turn(1.25) == 0.25
+
+## The zero-turn direction points right.
 expect unit_from_turn(0).components() == { x: 1, y: 0, z: 0 }
+
+## Distance is measured to the closest point along the beam.
 expect {
 	segment : Cave.LaserSegment
 	segment = { start: Physics.point_xy(0, 0), end: Physics.point_xy(10, 0) }

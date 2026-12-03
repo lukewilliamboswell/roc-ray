@@ -51,7 +51,7 @@ jobs:
       # an unsupported construct fails the build.
       - id: docs
         name: Build HTML, PDF and Markdown
-        uses: lukewilliamboswell/roc-automation/actions/build-docs@6c796f299012707d2e9bad23fd6449ed93f1f475
+        uses: lukewilliamboswell/roc-automation/actions/build-docs@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
         with:
           renderer-binary: ${{ steps.renderer.outputs.path }}
           pdf-filename: roc-ray.pdf

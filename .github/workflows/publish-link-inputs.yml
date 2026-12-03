@@ -40,7 +40,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Publish exact PR-produced bytes and adopt their lock
-        uses: lukewilliamboswell/roc-automation/actions/publish-build-inputs@6c796f299012707d2e9bad23fd6449ed93f1f475
+        uses: lukewilliamboswell/roc-automation/actions/publish-build-inputs@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
         with:
           pull-request: ${{ inputs.pull-request }}
           producer-run: ${{ inputs.producer-run }}

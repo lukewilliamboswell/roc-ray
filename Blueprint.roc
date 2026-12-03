@@ -88,7 +88,7 @@ config = [
 					"roc-docs",
 					|system| match system {
 						"x86_64-darwin" => Unavailable
-						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.10.1/roc-docs-{system}")(system)
+						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.12.1/roc-docs-{system}")(system)
 					},
 				),
 			]),

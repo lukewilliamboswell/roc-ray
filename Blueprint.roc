@@ -16,6 +16,30 @@
 app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0-rc.1/FwWWY6PczB7QsUoWKgaLTuBGGajLjfA4MhaLD36sJxrN.tar.zst" }
 
 import pf.Recipes
+import pf.Config
+import pf.System
+
+models_node : System -> Config.Download
+models_node = |system| {
+	archive = match system {
+		"x86_64-linux" => "node-v24.23.0-linux-x64"
+		"aarch64-darwin" => "node-v24.23.0-darwin-arm64"
+		_ => return Unavailable
+	}
+	Archive("https://nodejs.org/dist/v24.23.0/${archive}.tar.gz", TarGz, "${archive}/bin/node")
+}
+
+models_java : System -> Config.Download
+models_java = |system| {
+	version = "21.0.13.1+2"
+	match system {
+		"x86_64-linux" => Archive("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${version}/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz", TarGz, "jdk-${version}/bin/java")
+		"aarch64-darwin" => Archive("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${version}/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz", TarGz, "jdk-${version}/Contents/Home/bin/java")
+		_ => Unavailable
+	}
+}
+
+models_tools = Programs([Fetch("node", models_node), Fetch("java", models_java)])
 
 config = [
 	Name("roc-ray"),
@@ -63,9 +87,19 @@ config = [
 			Expect(["sh", "realpath"]),
 		],
 	),
+	Environment(
+		"models",
+		[
+			models_tools,
+			Expect(["sh"]),
+		],
+	),
+	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
 	Shell("default", [Use("dev")]),
-	# The pin check, the scripts' tests, checks and formatting, and `zig build lint`.
-	Task("check", [Use("dev"), Run(["scripts/check_all.roc"])]),
+	# Repository checks plus type-checking, tests and simulation for every model.
+	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
+	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),
+	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
 	Task("pins", [Use("scripts"), Run(["scripts/check_no_pins.roc"])]),
 	Task("glue", [Use("dev"), Run(["scripts/check_glue.roc"])]),
 	Task("glue-update", [Use("dev"), Run(["scripts/check_glue.roc", "--", "--update"])]),

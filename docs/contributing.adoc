@@ -152,6 +152,7 @@ git config core.hooksPath .githooks
 |`examples/` |Complete apps and focused, reusable patterns
 |`scripts/` |Local development, profiling, ABI, bundle, docs, and release helpers
 |`test/` |Probe apps and `test/compile_fail/`, which checks that internal platform details stay private
+|`models/` |Quint models and standalone checks for host behavior
 |`docs/` |This manual, in AsciiDoc, and its theme
 |`docs/releases/` |Release notes, one file per release
 |`dependencies/` |Reviewed recipes and records for the platform's linker inputs
@@ -170,7 +171,8 @@ zig build lint
 which fails when any Roc file outside `scripts/` names a compiler (a `roc:`
 header field), when a `.roc-version` file exists, or when a script under
 `scripts/` does not start with the `roc-stable` shebang, and after the tests,
-checks and formatting of the Roc scripts.
+checks and formatting of the Roc scripts. It also checks and simulates the
+xref:host-development.adoc#host-models[host models].
 
 Run the main test suite:
 

@@ -219,6 +219,41 @@ test stub or an identity from an earlier lifetime is refused.
 A recording in `App.Config` is a description. Start it explicitly with
 `io.capture().start!(recording)`; configuration does not authorize output.
 
+[#host-models]
+== Check host models
+
+Use the models in `models/` to check host invariants over sequences of
+transitions. Each `.qnt` file has a matching module name, deterministic witness
+tests, and an `allInvariants` predicate. The
+xref:architecture.adoc#architecture[architecture] defines the contract.
+
+[source,sh]
+----
+blueprint run models-check
+blueprint run models-verify
+----
+
+The first command type-checks the models, runs witness tests, and checks the
+invariants over sampled executions. `blueprint run check` runs it as part of
+the ordinary repository checks. The second command enumerates reachable
+states with TLC and has its own CI job. Both commands use the Node distribution
+and JDK 21 selected in `Blueprint.lock`, and install Quint from the npm lockfile.
+
+Quint downloads its Rust evaluator and the Apalache distribution used by TLC
+into `~/.quint` on first use. Those downloads are an exception to the locked
+toolchain and are outside Blueprint's digest checks.
+
+The task lifecycle model uses two live slots and four task IDs to exercise
+queueing, start order, message delivery, and shutdown. The native scheduler
+accepts further explicit application spawns. The model abstracts callback
+phases, parked stacks, worker cleanup, and Roc value ownership. Its invariants
+check safety over the modeled transitions. Eventual delivery depends on
+continued host cycles and completion of waiting effects.
+
+Use a trace from the model to choose a sequence for a native test or headless probe.
+`ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
+can inspect delivery through `App.Input.messages`.
+
 == Performance work
 
 Profile a Roc compiler build on Linux:

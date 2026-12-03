@@ -1,5 +1,7 @@
 ## Inventory all external archive references before dead stripping. An
 ## undefined record is a linkage observation, not evidence of API ownership.
+import MacosInterfaces
+
 MacosArchiveAudit := [].{
 	Reference : { archive : U64, member : Str }
 	Symbol : { name : Str, references : List(Reference) }
@@ -85,7 +87,7 @@ MacosArchiveAudit := [].{
 		}
 		external = $references.to_list()
 			.keep_if(|(name, _)| !$definitions.contains(name))
-			.sort_with(|(left, _), (right, _)| by_text(left, right))
+			.sort_with(|(left, _), (right, _)| MacosInterfaces.by_name(left, right))
 			.map(|(name, references)| { name, references })
 		{
 			schema_version: 1,
@@ -208,19 +210,7 @@ hex = |value|
 	!value.is_empty() and value.to_utf8().all(|byte| (byte >= '0' and byte <= '9') or (byte >= 'a' and byte <= 'f') or (byte >= 'A' and byte <= 'F'))
 
 ordered : Set(Str) -> List(Str)
-ordered = |names| List.from_iter(names.iter()).sort_with(by_text)
-
-by_text : Str, Str -> [Before, Same, After]
-by_text = |left, right| by_bytes(left.to_utf8(), right.to_utf8())
-
-by_bytes : List(U8), List(U8) -> [Before, Same, After]
-by_bytes = |left, right|
-	match (left, right) {
-		([], []) => Same
-		([], _) => Before
-		(_, []) => After
-		([x, .. as rest_left], [y, .. as rest_right]) => if (x < y) Before else if (x > y) After else by_bytes(rest_left, rest_right)
-	}
+ordered = |names| List.from_iter(names.iter()).sort_with(MacosInterfaces.by_name)
 
 ## A valid record keeps its archive member and the letter denoting symbol strength.
 expect {

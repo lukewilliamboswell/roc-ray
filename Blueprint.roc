@@ -116,6 +116,7 @@ config = [
 	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
+	Task("build-macos-interfaces", [Use("scripts"), Run(["scripts/build_macos_interfaces.roc"])]),
 	Task("check-libvpx-archives", [Use("scripts"), Run(["scripts/check_libvpx_archives.roc", "--"])]),
 	Task("check-wayland-bundle", [Use("ci"), Run(["python3", "scripts/check_wayland_bundle.py"])]),
 	Task("pins", [Use("scripts"), Run(["scripts/check_no_pins.roc"])]),

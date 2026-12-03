@@ -1,13 +1,24 @@
 ## Validate the reviewed macOS interface evidence before using its symbol names.
+import MacosInterfaces
+
 MacosInterfaceCatalog := [].{
+	LibraryInterface : { path : Str, install_name : Str, reexports : List(Str), symbols : List(Str) }
+
 	symbols : Str -> Try(Set(Str), Str)
 	symbols = |json| {
+		interfaces = read(json)?
+		Ok(interfaces.fold(Set.empty(), |found, library| library.symbols.fold(found, |seen, name| seen.insert(name))))
+	}
+
+	## Project-authored linker interfaces from the same evidence used by audit.
+	read : Str -> Try(List(LibraryInterface), Str)
+	read = |json| {
 		parsed : Try(Catalog, _)
 		parsed = Json.parse(json)
 		unsupported = "unsupported macOS interface catalog"
 		catalog = parsed ? |_| unsupported
 		if !has_fields(catalog, ["schema_version", "target", "selection", "libraries"], [])
-			or text(catalog, "target") != "x86_64-macos+arm64-macos"
+			or text(catalog, "target") != MacosInterfaces.target
 			or text(catalog, "selection").is_empty()
 			or !schema_one(catalog)
 			{
@@ -16,19 +27,27 @@ MacosInterfaceCatalog := [].{
 		libraries = items(catalog, "libraries") ? |_| unsupported
 		var $paths = Set.empty()
 		var $symbols = Set.empty()
+		var $interfaces = []
 		for library in libraries {
 			path = validate_library(library, $paths)?
 			$paths = $paths.insert(path)
 			entries = items(library, "symbols") ? |_| "invalid macOS library evidence schema"
+			var $names = []
 			for entry in entries {
 				name = validate_symbol(entry, $symbols)?
 				$symbols = $symbols.insert(name)
+				$names = $names.append(name)
 			}
+			reexports = match library.get("reexports") {
+				Ok(Strings(list)) => list
+				_ => []
+			}
+			$interfaces = $interfaces.append({ path, install_name: text(library, "install_name"), reexports, symbols: $names })
 		}
 		if !$paths.contains("usr/lib/libSystem.tbd") {
 			return Err("macOS interface catalog requires libSystem")
 		}
-		Ok($symbols)
+		Ok($interfaces)
 	}
 }
 

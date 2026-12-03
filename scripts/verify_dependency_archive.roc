@@ -1,6 +1,7 @@
 #!/usr/bin/env roc-stable
 app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 }
 
 import cli.Env
@@ -9,16 +10,16 @@ import cli.IOErr
 import cli.OsStr
 import cli.Path
 import cli.System
+import src/DependencyArchive
+import src/DependencyCache
 import src/DependencyManifest
-import src/DependencyTar
 import src/Run
 
-MemberLocation : { offset : U64, size : U64 }
-
-VerifiedArchive : { bytes : List(U8), members : Dict(Str, MemberLocation) }
+ArchiveSource : [LocalArchive(Path), ReleaseCache(Path)]
 
 ## Verify a local dependency archive against its reviewed lock. With --output,
-## publish the exact verified contents at a new directory.
+## publish the exact verified contents at a new directory. The materialize
+## task can fetch the reviewed archive on a cache miss.
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |arguments| {
 	args = match arguments {
@@ -26,16 +27,22 @@ main! = |arguments| {
 		_ => arguments
 	}
 	match args {
-		[lock, artifact, archive] => run!({ lock, artifact, archive }, Err(NoOutput))
+		[lock, artifact, archive] =>
+			run!({ lock, artifact, source: LocalArchive(Path.from_os_str(archive)) }, Err(NoOutput))
 		[lock, artifact, archive, flag, output] if flag == OsStr.from_str("--output") =>
-			run!({ lock, artifact, archive }, Ok(Path.from_os_str(output)))
-		_ => Run.fail!({ message: "usage: scripts/verify_dependency_archive.roc LOCK ARTIFACT ARCHIVE [--output DIRECTORY]", code: 2 })
+			run!({ lock, artifact, source: LocalArchive(Path.from_os_str(archive)) }, Ok(Path.from_os_str(output)))
+		[mode, lock, artifact, cache, output] if mode == OsStr.from_str("--materialize") =>
+			run!({ lock, artifact, source: ReleaseCache(Path.from_os_str(cache)) }, Ok(Path.from_os_str(output)))
+		_ => Run.fail!({
+			message: "usage: scripts/verify_dependency_archive.roc LOCK ARTIFACT ARCHIVE [--output DIRECTORY]\n       scripts/verify_dependency_archive.roc --materialize LOCK ARTIFACT CACHE DIRECTORY",
+			code: 2,
+		})
 	}
 }
 
-run! : { lock : OsStr, artifact : OsStr, archive : OsStr }, Try(Path, [NoOutput]) => Try({}, [Exit(I32)])
-run! = |{ lock, artifact, archive }, output| {
-	result = verify_and_extract!(Path.from_os_str(lock), artifact.display(), Path.from_os_str(archive), output)
+run! : { lock : OsStr, artifact : OsStr, source : ArchiveSource }, Try(Path, [NoOutput]) => Try({}, [Exit(I32)])
+run! = |{ lock, artifact, source }, output| {
+	result = verify_and_extract!(Path.from_os_str(lock), artifact.display(), source, output)
 	match result {
 		Ok(message) => {
 			match Run.say!(message) {
@@ -47,8 +54,8 @@ run! = |{ lock, artifact, archive }, output| {
 	}
 }
 
-verify_and_extract! : Path, Str, Path, Try(Path, [NoOutput]) => Try(Str, Str)
-verify_and_extract! = |lock, identity, archive, output| {
+verify_and_extract! : Path, Str, ArchiveSource, Try(Path, [NoOutput]) => Try(Str, Str)
+verify_and_extract! = |lock, identity, source, output| {
 	destination = match output {
 		Ok(path) => {
 			absolute = path.absolute!() ? describe_path_error
@@ -57,7 +64,7 @@ verify_and_extract! = |lock, identity, archive, output| {
 		}
 		Err(NoOutput) => Err(NoOutput)
 	}
-	verified = verify!(lock, identity, archive)?
+	verified = verify!(lock, identity, source)?
 	match destination {
 		Ok(path) => {
 			extract!(verified, path)?
@@ -67,43 +74,30 @@ verify_and_extract! = |lock, identity, archive, output| {
 	}
 }
 
-verify! : Path, Str, Path => Try(VerifiedArchive, Str)
-verify! = |lock, identity, archive| {
+verify! : Path, Str, ArchiveSource => Try(DependencyArchive.Checked, Str)
+verify! = |lock, identity, source| {
 	lock_text = lock.read_utf8!() ? |PathErr(cause, _)| Str.concat("could not read dependency lock. ", cause.to_str())
-	entry = DependencyManifest.read_lock(lock_text, identity)?
+	entry = DependencyManifest.read_release(lock_text, identity)?
 
-	# Hash and publish from the same buffer. Reopening the source archive
-	# after verification could read a different cache file.
-	bytes = archive_bytes!(archive, entry.size)?
-	actual = sha256!(bytes)?
-	if actual != entry.sha256 {
-		return Err("dependency archive differs from locked digest or size")
-	}
-
-	members = DependencyTar.inventory(bytes) ? describe_archive_error
-	manifest = match members.get("dependency.json") {
-		Ok(member) if member.size <= 1048576 => member
-		_ => return Err("missing or oversized dependency manifest")
-	}
-	manifest_text = Str.from_utf8(member_bytes(bytes, manifest)) ? |_| "invalid dependency manifest"
-	files = DependencyManifest.read_manifest(manifest_text, entry, members)?
-	for (name, file) in files.to_list() {
-		member = members.get(name) ? |_| "dependency file inventory differs from archive"
-		digest = sha256!(member_bytes(bytes, member))?
-		if digest != file.sha256 {
-			return Err("dependency file digest mismatch")
+	# Use the exact verified bytes for the manifest and eventual output.
+	bytes = match source {
+		LocalArchive(path) => DependencyCache.read_verified!(path, entry.locked)?
+		ReleaseCache(cache) => {
+			verified = DependencyCache.fetch!(cache, entry)?
+			verified.bytes
 		}
 	}
-	Ok({ bytes, members })
+
+	DependencyArchive.verify_contents!(bytes, entry.locked)
 }
 
-extract! : VerifiedArchive, Path => Try({}, Str)
+extract! : DependencyArchive.Checked, Path => Try({}, Str)
 extract! = |verified, destination| {
 	is_windows = match System.target!().os() {
 		Windows(_) => True
 		_ => False
 	}
-	names = verified.members.to_list().map(|(name, _)| name)
+	names = DependencyArchive.names(verified)
 	directories = plan_directories(names, is_windows)?
 	parent = destination.parent() ? |_| "dependency extraction destination needs a parent directory"
 	parent.create_all!() ? describe_path_error
@@ -118,17 +112,16 @@ extract! = |verified, destination| {
 	}
 }
 
-write_and_publish! : VerifiedArchive, List(Str), Path, Path => Try({}, Str)
-write_and_publish! = |{ bytes, members }, directories, pending, destination| {
+write_and_publish! : DependencyArchive.Checked, List(Str), Path, Path => Try({}, Str)
+write_and_publish! = |verified, directories, pending, destination| {
 	pending.create_dir!() ? describe_path_error
 	for name in directories {
 		# Create each distinct lexical directory exclusively so filesystem aliases
 		# cannot silently combine separate directory names.
 		pending.join(name).create_dir!() ? describe_path_error
 	}
-	for (name, member) in members.to_list() {
+	for (name, body) in DependencyArchive.files(verified) {
 		path = pending.join(name)
-		body = member_bytes(bytes, member)
 		File.with_writer!(path, RequireNew, {}, |writer| writer.write_bytes!(body)) ? |error|
 			match error {
 				PathErr(cause, failed_path) => describe_path_error(PathErr(cause, failed_path))
@@ -200,47 +193,12 @@ valid_windows_component = |name| {
 	port == upper or !["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"].contains(port)
 }
 
-member_bytes : List(U8), MemberLocation -> List(U8)
-member_bytes = |bytes, { offset, size }| bytes.drop_first(offset).take_first(size)
-
 describe_path_error : [PathErr(IOErr, Path)] -> Str
 describe_path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
 
 cleanup_error : Str, [PathErr(IOErr, Path)] -> Str
 cleanup_error = |message, PathErr(cause, path)|
 	"${message} Could not remove dependency staging directory ${path.display()}: ${cause.to_str()}"
-
-archive_bytes! : Path, U64 => Try(List(U8), Str)
-archive_bytes! = |archive, size| {
-	invalid = "dependency archive differs from locked digest or size"
-	if archive.is_file!() != Ok(True) or archive.size_in_bytes!() != Ok(size) {
-		return Err(invalid)
-	}
-	reader = File.open_reader!(archive) ? |_| invalid
-	bytes = reader.read_exactly!(size) ? |_| invalid
-	match reader.read_up_to!(1) {
-		Err(EndOfInput) => Ok(bytes)
-		_ => Err(invalid)
-	}
-}
-
-sha256! : List(U8) => Try(Str, Str)
-sha256! = |bytes| {
-	program = { program: "sha256sum", args: [] }
-	output = Run.capture_input!(program, bytes) ? Run.describe
-	match output.split_on(" ").first() {
-		Ok(hash) if hash.to_utf8().len() == 64 => Ok(hash)
-		_ => Err("could not read SHA-256 digest from sha256sum")
-	}
-}
-
-describe_archive_error : DependencyTar.ArchiveError -> Str
-describe_archive_error = |error|
-	match error {
-		UnsafeMember => "unsafe or duplicate dependency archive member"
-		InvalidHeader => "invalid dependency archive header"
-		ExtractionLimits => "dependency archive exceeds extraction limits"
-	}
 
 ## Each lexical parent is created once, ahead of all of its descendants.
 expect plan_directories(["targets/test/one/a", "dependency.json", "targets/test/b", "targets/test/one/c"], False)

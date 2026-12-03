@@ -2,15 +2,18 @@
 ## the regular archive members. Archive and member bytes are hashed by the caller.
 DependencyManifest := [].{
 	Locked : { name : Str, target : Str, size : U64, sha256 : Str }
-	Release : { identity : Str, locked : Locked, repository : Str, signer_workflow : Str, source_sha : Str, source_ref : Str }
+	Release : { identity : Str, locked : Locked, repository : Str, release : Str, asset : Str, signer_workflow : Str, source_sha : Str, source_ref : Str }
 	FileRecord : { size : U64, sha256 : Str }
 
 	## Select one dependency only after validating every entry in the lock.
 	read_lock : Str, Str -> Try(Locked, Str)
-	read_lock = |text, identity| {
+	read_lock = |text, identity| read_release(text, identity).map_ok(|entry| entry.locked)
+
+	## Select the reviewed download and provenance record for one dependency.
+	read_release : Str, Str -> Try(Release, Str)
+	read_release = |text, identity| {
 		entries = read_entries(text)?
-		entry = entries.find_first(|candidate| candidate.identity == identity) ? |_| "dependency artifact is absent from the lock"
-		Ok(entry.locked)
+		entries.find_first(|candidate| candidate.identity == identity).map_err(|_| "dependency artifact is absent from the lock")
 	}
 
 	## Validate the whole lock before any archive is fetched or attested.
@@ -65,13 +68,17 @@ DependencyManifest := [].{
 			invalid = "invalid dependency file record"
 			size = number(record, "size", invalid)?
 			sha256 = string(record, "sha256", invalid)?
-			if !name.starts_with(prefix) or record.len() != 2 or size != member.size or !is_hex(sha256, 64) {
+			if !name.starts_with(prefix) or record.len() != 2 or size != member.size or !valid_sha256(sha256) {
 				return Err(invalid)
 			}
 			$records = $records.insert(name, { size, sha256 })
 		}
 		Ok($records)
 	}
+
+	## A SHA-256 digest in the canonical form used by the lock and cache path.
+	valid_sha256 : Str -> Bool
+	valid_sha256 = |text| is_hex(text, 64)
 
 	## The maximum archive length allowed by the lock.
 	max_archive_bytes : U64
@@ -130,6 +137,8 @@ validate_entry = |identity, fields| {
 	}
 	name = string(fields, "name", invalid)?
 	target = string(fields, "target", invalid)?
+	release = string(fields, "release", invalid)?
+	asset = string(fields, "asset", invalid)?
 	repository = string(fields, "repository", "invalid dependency repository")?
 	match repository.split_on("/") {
 		[owner, project] if repository_segment(owner) and repository_segment(project) => {}
@@ -138,7 +147,7 @@ validate_entry = |identity, fields| {
 	digest_error = "invalid dependency digest"
 	sha256 = string(fields, "sha256", digest_error)?
 	fingerprint = string(fields, "input_fingerprint", digest_error)?
-	if !is_hex(sha256, 64) or !is_hex(fingerprint, 64) {
+	if !DependencyManifest.valid_sha256(sha256) or !DependencyManifest.valid_sha256(fingerprint) {
 		return Err(digest_error)
 	}
 	source_error = "invalid dependency source commit"
@@ -161,7 +170,7 @@ validate_entry = |identity, fields| {
 	if !workflow.starts_with(Str.concat(repository, "/.github/workflows/")) {
 		return Err(workflow_error)
 	}
-	Ok({ identity, locked: { name, target, sha256, size }, repository, signer_workflow: workflow, source_sha, source_ref })
+	Ok({ identity, locked: { name, target, sha256, size }, repository, release, asset, signer_workflow: workflow, source_sha, source_ref })
 }
 
 string : Dict(Str, Field), Str, Str -> Try(Str, Str)
@@ -187,7 +196,7 @@ is_identifier = |text|
 
 repository_segment : Str -> Bool
 repository_segment = |text|
-	!text.is_empty() and text.to_utf8().all(|byte| alphanumeric(byte) or byte == '.' or byte == '-' or byte == '_')
+	!text.is_empty() and text != "." and text != ".." and text.to_utf8().all(|byte| alphanumeric(byte) or byte == '.' or byte == '-' or byte == '_')
 
 alphanumeric : U8 -> Bool
 alphanumeric = |byte| (byte >= 'A' and byte <= 'Z') or (byte >= 'a' and byte <= 'z') or (byte >= '0' and byte <= '9')
@@ -229,3 +238,6 @@ expect {
 		_ => False
 	}
 }
+
+## A repository locator cannot normalize away either of its path segments.
+expect [".", "..", "owner", "roc-ray"].map(repository_segment) == [False, False, True, True]

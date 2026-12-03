@@ -78,6 +78,15 @@ blueprint run verify-dependency-archive -- dependencies.lock.json \
     macos-interfaces-macos-sysroot "$archive" --output "$destination"
 ----
 
+To use the reviewed lock to download a missing archive, then verify and extract
+it, pass the cache directory to the materialize task.
+
+[source,bash]
+----
+blueprint run materialize-dependency-archive -- dependencies.lock.json \
+    macos-interfaces-macos-sysroot "$cache" "$destination"
+----
+
 == Vendored C libraries
 
 Screenshots go through raylib's own PNG writer, but GIF and video need encoders

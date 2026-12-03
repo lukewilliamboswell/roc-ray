@@ -1,12 +1,13 @@
 #!/usr/bin/env roc-stable
 app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 }
 
 import cli.Cmd
-import cli.Env
 import cli.OsStr
 import cli.Path
+import src/DependencyCache
 import src/DependencyManifest
 import src/Run
 
@@ -44,20 +45,9 @@ verify! : Path, Path => Try({}, Str)
 verify! = |lock, cache| {
 	text = lock.read_utf8!() ? |PathErr(cause, _)| "could not read dependency lock ${lock.display()}. ${cause.to_str()}"
 	entries = DependencyManifest.read_entries(text)?
-	program = Env.program_name!() ? |_| "could not locate the dependency fetch helper"
-	directory = Path.from_os_str(program).parent() ? |_| "could not locate the dependency fetch helper"
-	helper = directory.join("dependency_artifacts.py")
 	for entry in entries {
-		# Fetch checks the digest and size before publishing the archive. Send the
-		# same lock bytes so fetch and provenance use the same reviewed record.
-		fetch_args = [helper.to_os_str()]
-			.concat(["--lock", "-", "--artifact", entry.identity, "--fetch-only", "--cache"].map(OsStr.from_str))
-			.append(cache.to_os_str())
-		fetch = Cmd.new("python3").args(fetch_args).stdin(Bytes(text.to_utf8()))
-		fetched = fetch.stdout(Inherit).stderr(Inherit).run!()
-		require_success("dependency fetch for ${entry.identity}", fetched)?
-
-		archive = cache.join("${entry.locked.sha256}.tar")
+		verified = DependencyCache.fetch!(cache, entry)?
+		archive = verified.path
 		provenance = [
 			"--repo",
 			entry.repository,

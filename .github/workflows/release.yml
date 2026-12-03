@@ -470,7 +470,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
             blueprint run test-bundle-artifact-roc -- "${args[@]}"
           else
-            python3 scripts/test_bundle_artifact.py --roc-worker "${args[@]}"
+            python3 scripts/test_bundle_artifact.py "${args[@]}"
           fi
 
       - name: Download the examples archive
@@ -493,7 +493,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
             blueprint run test-examples-archive-roc -- "${args[@]}"
           else
-            python3 scripts/test_examples_archive.py --roc-worker "${args[@]}"
+            python3 scripts/test_examples_archive.py "${args[@]}"
           fi
 
   required:

@@ -8,7 +8,6 @@ import functools
 import http.server
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -21,22 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import local_bundles  # noqa: E402  (needs the sys.path entry above)
-from roc_options import compiler_args
 
 
 IS_WINDOWS = platform.system() == "Windows"
-LOCAL_PLATFORM_REF = '"../../platform/main.roc"'
-RELEASE_PLATFORM_REF_RE = re.compile(
-    r'"https://github\.com/lukewilliamboswell/roc-ray/releases/download/[^"]+\.tar\.zst"'
-)
-
-
-def rewrite_platform_ref(source: str, replacement: str) -> tuple[str, bool]:
-    if LOCAL_PLATFORM_REF in source:
-        return source.replace(LOCAL_PLATFORM_REF, replacement), True
-
-    rewritten, count = RELEASE_PLATFORM_REF_RE.subn(replacement, source)
-    return rewritten, count > 0
 
 
 def serve_dir(directory: Path, port: int = 0) -> tuple[http.server.ThreadingHTTPServer, int]:
@@ -91,16 +77,6 @@ def find_roc(root: Path) -> str | None:
     return path_roc
 
 
-def build_example(roc: str, example: Path) -> bool:
-    print(f"Building: {example}", flush=True)
-    build_opt = os.environ.get("ROC_BUILD_OPT", "dev")
-    result = subprocess.run(
-        [roc, "build", f"--opt={build_opt}", *compiler_args(roc, "build", example), "main.roc", *local_bundles.PACKAGE_LIMIT_ARGS],
-        cwd=example.parent,
-    )
-    return result.returncode == 0
-
-
 def run_roc_worker(
     root: Path, bundle: Path, port: int, roc: str, examples: list[Path]
 ) -> int:
@@ -141,9 +117,6 @@ def main() -> int:
         default=0,
         help="HTTP port embedded in PR dependency URLs; default: choose a free port",
     )
-    parser.add_argument(
-        "--roc-worker", action="store_true", help="Use the prepared Roc artifact checker"
-    )
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -164,45 +137,8 @@ def main() -> int:
         expected = root / "roc-src" / "zig-out" / "bin" / ("roc.exe" if IS_WINDOWS else "roc")
         print(f"Could not find Roc executable at {expected} or on PATH", file=sys.stderr)
         return 1
-    print(f"Using Roc executable: {roc} ({roc_version(roc) or 'unknown version'})", flush=args.roc_worker)
-    if args.roc_worker:
-        return run_roc_worker(root, bundle_path, args.port, roc, examples)
-
-    httpd, port = serve_dir(bundle_path.parent, args.port)
-    bundle_url = f"http://127.0.0.1:{port}/{bundle_path.name}"
-    print(f"Bundle URL: {bundle_url}")
-    check_bundle_url(bundle_url)
-
-    originals: dict[Path, str] = {}
-    failures: list[str] = []
-    try:
-        for example in examples:
-            original = example.read_text()
-            originals[example] = original
-
-            rewritten, did_rewrite = rewrite_platform_ref(original, f'"{bundle_url}"')
-            if not did_rewrite:
-                print(f"Skipping rewrite for {example}: no platform reference")
-                continue
-
-            example.write_text(rewritten)
-
-        for example in examples:
-            if not build_example(roc, example):
-                failures.append(example.parent.name)
-    finally:
-        for example, original in originals.items():
-            example.write_text(original)
-        httpd.shutdown()
-
-    if failures:
-        print("Bundle test failed:")
-        for failure in failures:
-            print(f"  - {failure}")
-        return 1
-
-    print("Bundle test passed")
-    return 0
+    print(f"Using Roc executable: {roc} ({roc_version(roc) or 'unknown version'})", flush=True)
+    return run_roc_worker(root, bundle_path, args.port, roc, examples)
 
 
 if __name__ == "__main__":

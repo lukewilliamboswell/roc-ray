@@ -246,7 +246,7 @@ blueprint run package-examples -- --tag "$version" --bundle-url "$default_url"
 On Linux and macOS, check the archive against the corresponding local Default
 bundle with the Blueprint task. The task serves the bundle on loopback and
 starts the suite with empty package and compiler caches. The Windows release
-job uses `python3 scripts/test_examples_archive.py --roc-worker` with the same
+job uses `python3 scripts/test_examples_archive.py` with the same
 archive and bundle arguments.
 
 [source,bash]

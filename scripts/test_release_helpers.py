@@ -207,6 +207,7 @@ class PackageExamplesTests(unittest.TestCase):
             app["build_args"] = ["--specialize=yes"]
             app["cases"][0].update(
                 args=["case"], stdin="input", stdout="89504e472062616c6c input case fixture\n",
+                stderr="fixture diagnostic\n", exit_code=7,
             )
             recorded["apps"] = [app]
             spec_path.write_text(json.dumps(recorded), encoding="utf-8")
@@ -220,7 +221,10 @@ class PackageExamplesTests(unittest.TestCase):
                 "from pathlib import Path\n"
                 "import sys\n"
                 "sys.stdout.reconfigure(newline='\\n')\n"
+                "sys.stderr.reconfigure(newline='\\n')\n"
                 "print(Path('assets/ball.png').read_bytes().hex(), sys.stdin.read(), *sys.argv[1:])\n"
+                "print('fixture diagnostic', file=sys.stderr)\n"
+                "raise SystemExit(7)\n"
             )
             compiler = (
                 "import json, os, sys\n"
@@ -235,46 +239,36 @@ class PackageExamplesTests(unittest.TestCase):
             )
             replacement = "http://127.0.0.1/bundle.tar.zst"
             bundle = NEXT_URL.rsplit("/", 1)[1]
-            for driver in ("roc", "legacy"):
-                with self.subTest(driver=driver):
-                    suite = runner.extract(output, root / driver)
-                    bin_dir = root / f"{driver}-bin"
-                    cache = root / f"{driver}-cache"
-                    for verb in ("check", "build"):
-                        (suite / verb).write_text(compiler, encoding="utf-8")
+            suite = runner.extract(output, root / "suite")
+            bin_dir = root / "bin"
+            cache = root / "cache"
+            for verb in ("check", "build"):
+                (suite / verb).write_text(compiler, encoding="utf-8")
 
-                    if driver == "roc":
-                        result = run_roc(
-                            "test_examples_archive.roc", "--", "staged", str(suite), bundle,
-                            replacement, str(bin_dir), str(cache), sys.executable,
-                        )
-                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                        self.assertIn("headless: ok", result.stdout)
-                        self.assertIn("The 0.10.0 examples archive passes as published.", result.stdout)
-                        self.assertEqual([], list(bin_dir.iterdir()))
-                    else:
-                        spec = json.loads((suite / "spec.json").read_text(encoding="utf-8"))
-                        failures = runner.run_suite(
-                            sys.executable, suite, spec, NEXT_URL, replacement,
-                            bin_dir, dict(os.environ, ROC_CACHE_DIR=str(cache), XDG_CACHE_HOME=str(cache)),
-                        )
-                        self.assertEqual([], failures)
+            result = run_roc(
+                "test_examples_archive.roc", "--", "staged", str(suite), bundle,
+                replacement, str(bin_dir), str(cache), sys.executable,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn("headless: ok", result.stdout)
+            self.assertIn("The 0.10.0 examples archive passes as published.", result.stdout)
+            self.assertEqual([], list(bin_dir.iterdir()))
 
-                    executable = bin_dir / ("pong.exe" if runner.IS_WINDOWS else "pong")
-                    source = "examples/pong/main.roc"
-                    replace_args = ["--replace-dep", NEXT_URL, replacement]
-                    self.assertEqual(
-                        [str(suite), str(cache), str(cache), [source, *replace_args]],
-                        json.loads((suite / "check.json").read_text(encoding="utf-8")),
-                    )
-                    self.assertEqual(
-                        [
-                            str(suite), str(cache), str(cache),
-                            [source, "--specialize=yes", "--opt=dev", f"--output={executable}", *replace_args],
-                        ],
-                        json.loads((suite / "build.json").read_text(encoding="utf-8")),
-                    )
-                    self.assertFalse((suite / "assets/ball.png").exists())
+            executable = bin_dir / ("pong.exe" if runner.IS_WINDOWS else "pong")
+            source = "examples/pong/main.roc"
+            replace_args = ["--replace-dep", NEXT_URL, replacement]
+            self.assertEqual(
+                [str(suite), str(cache), str(cache), [source, *replace_args]],
+                json.loads((suite / "check.json").read_text(encoding="utf-8")),
+            )
+            self.assertEqual(
+                [
+                    str(suite), str(cache), str(cache),
+                    [source, "--specialize=yes", "--opt=dev", f"--output={executable}", *replace_args],
+                ],
+                json.loads((suite / "build.json").read_text(encoding="utf-8")),
+            )
+            self.assertFalse((suite / "assets/ball.png").exists())
 
     def test_windows_archive_worker_uses_checkout_and_caller_compiler_path(self) -> None:
         import local_bundles
@@ -301,8 +295,12 @@ class PackageExamplesTests(unittest.TestCase):
                 unittest.mock.patch.object(runner, "IS_WINDOWS", True),
                 unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
                 unittest.mock.patch.object(local_bundles, "run_staged_worker", side_effect=verify_stage) as run_worker,
+                unittest.mock.patch.object(sys, "argv", [
+                    str(runner.__file__), "--archive", str(archive), "--bundle", str(bundle),
+                    "--roc", compiler, "--port", "0",
+                ]),
             ):
-                self.assertEqual(0, runner.run_roc_worker(archive, bundle, compiler, port=0))
+                self.assertEqual(0, runner.main())
 
             admission, staged = run_worker.call_args_list
             worker = str(Path("scripts/test_examples_archive.roc"))
@@ -311,6 +309,28 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertEqual(SCRIPTS.parent, admission.kwargs["cwd"])
             self.assertEqual(SCRIPTS.parent, staged.kwargs["cwd"])
             self.assertEqual(os.path.abspath(compiler), staged.args[0][-1])
+
+    def test_archive_cli_refuses_a_symlink_before_starting_the_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "examples.zip"
+            with zipfile.ZipFile(archive, "w") as zipped:
+                link = zipfile.ZipInfo("examples/spec.json")
+                link.create_system = 3
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zipped.writestr(link, "outside.json")
+
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "test_examples_archive.py"), "--archive", str(archive),
+                 "--bundle", str(root / "not-needed.tar.zst")], capture_output=True, text=True,
+            )
+
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertEqual(
+                "error: examples/spec.json is not a regular file or directory in examples.zip\n",
+                result.stderr,
+            )
+            self.assertEqual("", result.stdout)
 
     def test_other_app_roots_are_rewritten_too(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

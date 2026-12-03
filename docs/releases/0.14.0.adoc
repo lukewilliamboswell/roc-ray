@@ -104,4 +104,17 @@ Escape to quit.
 |`Keys.set_text!(Keys.typing(text))` |`Keys.set_text!(text)` |Script UTF-8 text directly.
 |`Devices.none.with_events` with any event count |The same builder bounded to 256 events |Matches the host capacity and reports `Overflowed` when it discards the tail.
 |`Gamepad.Button.Unknown` |A named gamepad button |The placeholder had no native button.
+| `Draw.circle!(frame, config)` and other free frame effects | `frame.circle!(config)` and the corresponding frame methods | Each effect lives on the render-scoped frame.
+| `frame.size!()` | `frame.read_size!()` | Read the active drawing surface size.
+| `Draw.font_from_bytes!(config)` | `Draw.decode_font!(config)` | Decode the font bytes the app already holds.
+| `Draw.texture_at(texture, position)`, `Draw.texture_draw(texture)`, and `TextureDrawBuilder` | `frame.texture!({ texture, placement: At(position) })` | Specify source, placement, scale, origin, rotation, and tint in one record.
+| `Sprite.from_texture(texture)` and sprite transform methods | Pass the texture and its transform to `frame.texture!` | Keep `Sprite.sheet_frame` and `Sprite.Animation` for choosing source regions.
+| `frame.texture_instances!(texture, instances)` | `frame.texture_instances!({ texture, instances })` | Name the shared texture and the list it draws.
+| `Draw.filled_and_outlined(fill, outline, thickness)` | `Draw.filled_and_outlined({ fill, outline, thickness })` | Name each color by its role.
+| `frame.debug_text!(config)` and `Draw.DebugText` | `frame.text_at!(config)` and `Draw.SimpleText` | Use the single built-in-font text draw.
+| `pos` in text and FPS drawing records | `position` | Use the same field name for draw positions.
+| `Draw.Vector2` | `Math.Vec2` | Use the shared vector type.
+| `Draw.FrameSize`, `Draw.TextSize`, `Text.Size`, and `Font.Size` | `Math.Size` | Use the same width and height type for surfaces and text.
+| `Draw.center_in_rect(rect, size)` | Compute the center in layout code or use text alignment. | Choose the appropriate position where the layout is computed.
+| `Draw.ScopeError` | Match `ScopeLimit` and `ScopeUnavailable` where the effect exposes them. | Use each scope's own error row.
 |===

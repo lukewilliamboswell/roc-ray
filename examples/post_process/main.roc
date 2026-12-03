@@ -70,11 +70,11 @@ render! = |model, frame| {
 		|target_frame| {
 			# `size!` follows the target, not the window: inside this scope it
 			# is the 800x600 framebuffer these coordinates are relative to.
-			offscreen = target_frame.size!()
+			offscreen = target_frame.read_size!()
 			center = { x: offscreen.width * 0.5, y: offscreen.height * 0.62 }
 			target_frame.rectangle_gradient_v!({ x: 0, y: 0, width: offscreen.width, height: offscreen.height, color_top: Color.from_hex_rgb(0x1a1140), color_bottom: Color.from_hex_rgb(0x060716) })
-			model.title.draw!(target_frame, { pos: { x: center.x, y: 96 }, color: Color.ray_white, align: (Middle, Center) })
-			model.hint.draw!(target_frame, { pos: { x: center.x, y: 152 }, color: Color.from_hex_rgb(0x9d8fd0), align: (Middle, Center) })
+			model.title.draw!(target_frame, { position: { x: center.x, y: 96 }, color: Color.ray_white, align: (Middle, Center) })
+			model.hint.draw!(target_frame, { position: { x: center.x, y: 152 }, color: Color.from_hex_rgb(0x9d8fd0), align: (Middle, Center) })
 			target_frame.with_blend_mode!(
 				Draw.additive_blend,
 				|blend_frame| {
@@ -92,14 +92,12 @@ render! = |model, frame| {
 
 	# Out here the same call answers for the window, which is what the offscreen
 	# pass is being stretched across.
-	window = frame.size!()
+	window = frame.read_size!()
+	target_draw : Draw.TextureDraw
 	target_draw = {
 		texture: model.target.texture(),
-		source: model.target.source(),
-		dest: Math.rect(0, 0, window.width, window.height),
-		origin: Math.zero,
-		rotation: 0,
-		tint: Color.white,
+		source: Region(model.target.source()),
+		placement: Into(Math.rect(0, 0, window.width, window.height)),
 	}
 
 	frame.clear!(Color.black)

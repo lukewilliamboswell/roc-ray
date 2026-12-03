@@ -1666,30 +1666,34 @@ pub fn updateTextureRegion(texture: Texture, area: struct { x: i32, y: i32, widt
     }, converted.ptr);
 }
 
-/// Set a texture's scaling filter from the Roc enum code.
-pub fn setTextureFilter(texture: Texture, code: u8) void {
-    const filter: c_int = switch (code) {
-        0 => rl.TEXTURE_FILTER_POINT,
-        1 => rl.TEXTURE_FILTER_BILINEAR,
-        2 => rl.TEXTURE_FILTER_TRILINEAR,
-        3 => rl.TEXTURE_FILTER_ANISOTROPIC_4X,
-        4 => rl.TEXTURE_FILTER_ANISOTROPIC_8X,
-        5 => rl.TEXTURE_FILTER_ANISOTROPIC_16X,
-        else => return,
+/// Texture filtering tag shared with the platform's hosted declaration.
+pub const TextureFilter = @FieldType(abi.HostTexture_set_filterArgs, "arg1");
+
+/// Set a texture's scaling filter.
+pub fn setTextureFilter(texture: Texture, filter: TextureFilter) void {
+    const native: c_int = switch (filter) {
+        .point => rl.TEXTURE_FILTER_POINT,
+        .bilinear => rl.TEXTURE_FILTER_BILINEAR,
+        .trilinear => rl.TEXTURE_FILTER_TRILINEAR,
+        .anisotropic4x => rl.TEXTURE_FILTER_ANISOTROPIC_4X,
+        .anisotropic8x => rl.TEXTURE_FILTER_ANISOTROPIC_8X,
+        .anisotropic16x => rl.TEXTURE_FILTER_ANISOTROPIC_16X,
     };
-    rl.SetTextureFilter(texture, filter);
+    rl.SetTextureFilter(texture, native);
 }
 
-/// Set a texture's coordinate wrapping mode from the Roc enum code.
-pub fn setTextureWrap(texture: Texture, code: u8) void {
-    const wrap: c_int = switch (code) {
-        0 => rl.TEXTURE_WRAP_REPEAT,
-        1 => rl.TEXTURE_WRAP_CLAMP,
-        2 => rl.TEXTURE_WRAP_MIRROR_REPEAT,
-        3 => rl.TEXTURE_WRAP_MIRROR_CLAMP,
-        else => return,
+/// Texture wrapping tag shared with the platform's hosted declaration.
+pub const TextureWrap = @FieldType(abi.HostTexture_set_wrapArgs, "arg1");
+
+/// Set a texture's coordinate wrapping mode.
+pub fn setTextureWrap(texture: Texture, wrap: TextureWrap) void {
+    const native: c_int = switch (wrap) {
+        .repeat => rl.TEXTURE_WRAP_REPEAT,
+        .clamp => rl.TEXTURE_WRAP_CLAMP,
+        .mirror_repeat => rl.TEXTURE_WRAP_MIRROR_REPEAT,
+        .mirror_clamp => rl.TEXTURE_WRAP_MIRROR_CLAMP,
     };
-    rl.SetTextureWrap(texture, wrap);
+    rl.SetTextureWrap(texture, native);
 }
 
 /// Create a framebuffer-backed texture for offscreen 2D rendering.
@@ -2429,7 +2433,7 @@ pub fn drawCircleGradient(args: anytype) void {
 pub fn drawFps(args: anytype) void {
     var buf: [32:0]u8 = undefined;
     const text = std.mem.printSentinel(&buf, "FPS: {d}", .{rl.GetFPS()}, 0) catch return;
-    rl.DrawTextEx(defaultFont(), text.ptr, toVector2(args.pos), args.size, 1, colorToRl(args.color));
+    rl.DrawTextEx(defaultFont(), text.ptr, toVector2(args.position), args.size, 1, colorToRl(args.color));
 }
 
 /// Begin drawing frame.
@@ -2517,9 +2521,20 @@ pub fn endShaderMode() void {
     rl.EndShaderMode();
 }
 
+/// Blend-mode tag shared with the platform's hosted declaration.
+pub const BlendMode = @FieldType(abi.HostDraw_begin_blendArgs, "arg0");
+
 /// Apply one of raylib's built-in blend equations.
-pub fn beginBlendMode(mode: c_int) void {
-    rl.BeginBlendMode(mode);
+pub fn beginBlendMode(mode: BlendMode) void {
+    const native: c_int = switch (mode) {
+        .alpha => rl.BLEND_ALPHA,
+        .additive => rl.BLEND_ADDITIVE,
+        .multiplied => rl.BLEND_MULTIPLIED,
+        .add_colors => rl.BLEND_ADD_COLORS,
+        .subtract_colors => rl.BLEND_SUBTRACT_COLORS,
+        .alpha_premultiply => rl.BLEND_ALPHA_PREMULTIPLY,
+    };
+    rl.BeginBlendMode(native);
 }
 
 /// Restore normal alpha blending.

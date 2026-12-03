@@ -314,23 +314,23 @@ update! = |model, input, _io| {
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 	frame.circle_gradient!({ center: { x: size.width * 0.5, y: -40 }, radius: size.height, color_inner: Color.from_hex_rgba(0x3a5f9c33), color_outer: Color.from_hex_rgba(0x00000000) })
 
-	model.title.draw!(frame, { pos: { x: 44, y: 36 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 44, y: 72 }, color: muted })
+	model.title.draw!(frame, { position: { x: 44, y: 36 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 44, y: 72 }, color: muted })
 
 	width = size.width - 88
-	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 388, radius: 0.05, segments: 8, style: Draw.filled_and_outlined(panel, card_edge, 1) })
-	frame.text_at!({ pos: { x: 68, y: 126 }, text: "#", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 104, y: 126 }, text: "RUNNER", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 268, y: 126 }, text: "SCORE", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 596, y: 126 }, text: "RECORDED", size: 13, color: faint })
+	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 388, radius: 0.05, segments: 8, style: Draw.filled_and_outlined({ fill: panel, outline: card_edge, thickness: 1 }) })
+	frame.text_at!({ position: { x: 68, y: 126 }, text: "#", size: 13, color: faint })
+	frame.text_at!({ position: { x: 104, y: 126 }, text: "RUNNER", size: 13, color: faint })
+	frame.text_at!({ position: { x: 268, y: 126 }, text: "SCORE", size: 13, color: faint })
+	frame.text_at!({ position: { x: 596, y: 126 }, text: "RECORDED", size: 13, color: faint })
 	frame.line!({ start: { x: 44, y: 152 }, end: { x: 44 + width, y: 152 }, stroke: Stroke({ color: card_edge, thickness: 1 }) })
 
 	if List.is_empty(model.rows) {
-		frame.text_at!({ pos: { x: 68, y: 190 }, text: "No runs yet -- press SPACE to record one", size: 18, color: muted })
+		frame.text_at!({ position: { x: 68, y: 190 }, text: "No runs yet -- press SPACE to record one", size: 18, color: muted })
 	} else {
 		best = List.fold(model.rows, 1, |top, entry| I64.max(top, entry.score))
 		for (index, entry) in model.rows.iter().with_index() {
@@ -339,7 +339,7 @@ render! = |model, frame| {
 	}
 
 	draw_status!(frame, model.status, model.elapsed, size.height - 46)
-	model.hint.draw!(frame, { pos: { x: 44, y: size.height - 40 }, color: faint })
+	model.hint.draw!(frame, { position: { x: 44, y: size.height - 40 }, color: faint })
 	Ok({})
 }
 
@@ -353,16 +353,16 @@ draw_entry! = |frame, index, entry, best, width| {
 	}
 	medal = if (index == 0) gold else if (index < 3) silver else faint
 	frame.circle!({ center: { x: 74, y: y + 9 }, radius: 11, style: Draw.filled(Color.with_alpha(medal, 40)) })
-	frame.text_at!({ pos: { x: if (index < 9) 70 else 66, y: y }, text: U64.to_str(index + 1), size: 16, color: medal })
-	frame.text_at!({ pos: { x: 104, y: y }, text: entry.name, size: 19, color: ink })
+	frame.text_at!({ position: { x: if (index < 9) 70 else 66, y: y }, text: U64.to_str(index + 1), size: 16, color: medal })
+	frame.text_at!({ position: { x: 104, y: y }, text: entry.name, size: 19, color: ink })
 
 	# The bar is the row's score against the board's best, so the shape of the
 	# board is readable before any of the numbers are.
 	share = I64.to_f32(entry.score) / I64.to_f32(I64.max(best, 1))
 	frame.rectangle!({ x: 348, y: y + 6, width: 220, height: 6, style: Draw.filled(Color.from_hex_rgba(0xffffff0c)) })
 	frame.rectangle!({ x: 348, y: y + 6, width: 220 * share, height: 6, style: Draw.filled(Color.with_alpha(accent_ok, 190)) })
-	frame.text_at!({ pos: { x: 268, y: y }, text: I64.to_str(entry.score), size: 19, color: accent_ok })
-	frame.text_at!({ pos: { x: 596, y: y + 1 }, text: Time.Timestamp.to_iso_8601(entry.played_at), size: 15, color: faint })
+	frame.text_at!({ position: { x: 268, y: y }, text: I64.to_str(entry.score), size: 19, color: accent_ok })
+	frame.text_at!({ position: { x: 596, y: y + 1 }, text: Time.Timestamp.to_iso_8601(entry.played_at), size: 15, color: faint })
 }
 
 ## The status line, with a comet while a task is in flight and a resting dot
@@ -387,7 +387,7 @@ draw_status! = |frame, status, elapsed, y| {
 
 		_ => frame.circle!({ center: center, radius: 5, style: Draw.filled(color) })
 	}
-	frame.text_at!({ pos: { x: center.x + 20, y: center.y - 9 }, text: status_line(status), size: 16, color: color })
+	frame.text_at!({ position: { x: center.x + 20, y: center.y - 9 }, text: status_line(status), size: 16, color: color })
 }
 
 ## Half the indicator's width, so the status line has the same left margin as

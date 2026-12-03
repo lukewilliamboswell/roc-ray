@@ -251,13 +251,13 @@ render! = |model, frame| {
 		winner_index = if (world.left.score >= win_score) 0 else 1
 		winner_color = if (winner_index == 0) left_neon else right_neon
 		match List.get(assets.win_lines, winner_index) {
-			Ok(line) => line.draw!(frame, { pos: { x: screen_w * 0.5, y: 268 }, color: winner_color, align: (Middle, Center) })
+			Ok(line) => line.draw!(frame, { position: { x: screen_w * 0.5, y: 268 }, color: winner_color, align: (Middle, Center) })
 			Err(_) => {}
 		}
-		assets.restart_line.draw!(frame, { pos: { x: screen_w * 0.5, y: 326 }, color: hint_color, align: (Middle, Center) })
+		assets.restart_line.draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: hint_color, align: (Middle, Center) })
 	} else {}
 
-	assets.hint.draw!(frame, { pos: { x: screen_w * 0.5, y: screen_h - 26 }, color: hint_color, align: (Middle, Center) })
+	assets.hint.draw!(frame, { position: { x: screen_w * 0.5, y: screen_h - 26 }, color: hint_color, align: (Middle, Center) })
 
 	Ok({})
 }
@@ -321,7 +321,7 @@ draw_scores! : Draw.Frame, Assets, World => {}
 draw_scores! = |frame, assets, world| {
 	draw_score! = |score, x, color|
 		match List.get(assets.digits, score) {
-			Ok(glyph) => glyph.draw!(frame, { pos: { x: x, y: 30 }, color: color, align: (Top, Center) })
+			Ok(glyph) => glyph.draw!(frame, { position: { x: x, y: 30 }, color: color, align: (Top, Center) })
 			Err(_) => {}
 		}
 

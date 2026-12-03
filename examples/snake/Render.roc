@@ -33,9 +33,9 @@ draw_background! = |frame| frame.rectangle_gradient_v!({ x: 0, y: 0, width: 800,
 ## Draws the title, score, and keyboard controls around the board.
 draw_hud! : Draw.Frame, GameAssets, Game.World => {}
 draw_hud! = |frame, assets, world| {
-	assets.title.draw!(frame, { pos: { x: Board.origin.x, y: 26 }, color: snake_head })
-	Text.from("SCORE ${U64.to_str(world.score)}", assets.font).size(24).draw!(frame, { pos: { x: 800 - Board.origin.x, y: 30 }, color: hud_color, align: (Top, Right) })
-	assets.hint.draw!(frame, { pos: { x: 400, y: 580 }, color: hint_color, align: (Middle, Center) })
+	assets.title.draw!(frame, { position: { x: Board.origin.x, y: 26 }, color: snake_head })
+	Text.from("SCORE ${U64.to_str(world.score)}", assets.font).size(24).draw!(frame, { position: { x: 800 - Board.origin.x, y: 30 }, color: hud_color, align: (Top, Right) })
+	assets.hint.draw!(frame, { position: { x: 400, y: 580 }, color: hint_color, align: (Middle, Center) })
 }
 
 ## Draws the bordered playfield and its faint cell lattice.
@@ -43,7 +43,7 @@ draw_board! : Draw.Frame => {}
 draw_board! = |frame| {
 	board_w = I32.to_f32(Board.columns) * Board.cell_size
 	board_h = I32.to_f32(Board.rows) * Board.cell_size
-	frame.rounded_rectangle!({ x: Board.origin.x - 8, y: Board.origin.y - 8, width: board_w + 16, height: board_h + 16, radius: 0.06, segments: 8, style: Draw.filled_and_outlined(board_fill, Color.from_hex_rgb(0x2a3566), 2) })
+	frame.rounded_rectangle!({ x: Board.origin.x - 8, y: Board.origin.y - 8, width: board_w + 16, height: board_h + 16, radius: 0.06, segments: 8, style: Draw.filled_and_outlined({ fill: board_fill, outline: Color.from_hex_rgb(0x2a3566), thickness: 2 }) })
 	for index in 0.U64..=Board.columns_count {
 		column = Board.origin.x + U64.to_f32(index) * Board.cell_size
 		frame.line!({ start: { x: column, y: Board.origin.y }, end: { x: column, y: Board.origin.y + board_h }, stroke: Draw.stroke(grid_line, 1) })
@@ -58,7 +58,7 @@ draw_board! = |frame| {
 draw_cell! : Draw.Frame, Board.Cell, Color.Rgba, Color.Rgba => {}
 draw_cell! = |frame, cell, fill, outline| {
 	rect = Board.cell_rect(cell)
-	frame.rounded_rectangle!({ x: rect.x + 2, y: rect.y + 2, width: rect.width - 4, height: rect.height - 4, radius: 0.35, segments: 6, style: Draw.filled_and_outlined(fill, outline, 1) })
+	frame.rounded_rectangle!({ x: rect.x + 2, y: rect.y + 2, width: rect.width - 4, height: rect.height - 4, radius: 0.35, segments: 6, style: Draw.filled_and_outlined({ fill: fill, outline: outline, thickness: 1 }) })
 }
 
 ## Blends the snake color from its bright head toward its blue tail.
@@ -113,9 +113,9 @@ draw_game_over! = |frame, assets, world, elapsed|
 		GameOver => {
 			board_w = I32.to_f32(Board.columns) * Board.cell_size
 			frame.rectangle!({ x: Board.origin.x - 8, y: 236, width: board_w + 16, height: 140, style: Draw.filled(Color.with_alpha(field_bottom, 225)) })
-			assets.over_title.draw!(frame, { pos: { x: 400, y: 282 }, color: food_neon, align: (Middle, Center) })
+			assets.over_title.draw!(frame, { position: { x: 400, y: 282 }, color: food_neon, align: (Middle, Center) })
 			prompt_alpha = F32.to_u8_wrap(150 + 105 * pulse(elapsed))
-			assets.over_hint.draw!(frame, { pos: { x: 400, y: 336 }, color: Color.with_alpha(hint_color, prompt_alpha), align: (Middle, Center) })
+			assets.over_hint.draw!(frame, { position: { x: 400, y: 336 }, color: Color.with_alpha(hint_color, prompt_alpha), align: (Middle, Center) })
 		}
 	}
 

@@ -224,11 +224,11 @@ render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit, ScopeUnavailable]
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x101010))
 	frame.with_render_texture!(model.logical_target, |logical| draw_logical!(model, logical))?
-	size = frame.size!()
+	size = frame.read_size!()
 	scale = F32.min(size.width / logical_width, size.height / logical_height)
 	width = logical_width * scale
 	height = logical_height * scale
-	frame.texture!({ texture: model.logical_target.texture(), source: model.logical_target.source(), dest: { x: (size.width - width) * 0.5, y: (size.height - height) * 0.5, width, height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: model.logical_target.texture(), source: Region(model.logical_target.source()), placement: Into({ x: (size.width - width) * 0.5, y: (size.height - height) * 0.5, width, height }) })
 	Ok({})
 }
 
@@ -292,10 +292,10 @@ draw_geometry_debug! = |frame, model, state, enabled| if enabled {
 		Ok(hit) => {
 			frame.rectangle!({ x: 2, y: 2, width: 316, height: 58, style: Draw.filled(Color.with_alpha(Color.black, 220)) })
 			for entry in List.map_with_index(hit.lines, |line, index| { line, index }) {
-				frame.text_at!({ pos: { x: 5, y: 4 + U64.to_f32(entry.index) * 8 }, text: entry.line, size: 7, color: if (entry.index == 1) Color.from_hex_rgb(0xff00ff) else Color.ray_white })
+				frame.text_at!({ position: { x: 5, y: 4 + U64.to_f32(entry.index) * 8 }, text: entry.line, size: 7, color: if (entry.index == 1) Color.from_hex_rgb(0xff00ff) else Color.ray_white })
 			}
 		}
-		Err(_) => frame.text_at!({ pos: { x: 5, y: 5 }, text: "GEOMETRY DEBUG: crosshair ray hit no linedef", size: 7, color: Color.from_hex_rgb(0xff00ff) })
+		Err(_) => frame.text_at!({ position: { x: 5, y: 5 }, text: "GEOMETRY DEBUG: crosshair ray hit no linedef", size: 7, color: Color.from_hex_rgb(0xff00ff) })
 	}
 } else {}
 
@@ -371,11 +371,11 @@ draw_weapon! = |frame, atlas, world| {
 	if playing {
 		match RocDoomPresentation.weapon(world.doom.player.weapon, world.weapon.phase) {
 			Ok(view) => {
-				size = frame.size!()
+				size = frame.read_size!()
 				width = U64.to_f32(view.rect.width) * weapon_scale
 				height = U64.to_f32(view.rect.height) * weapon_scale
 				bob = world.doom.player.sim.state.view
-				frame.texture!({ texture: atlas, source: atlas_rect(view.rect), dest: { x: size.width * 0.5 - width * 0.5 + weapon_offset_x + bob.weapon_x, y: size.height - height - hud_height + bob.weapon_y + bob.weapon_kick, width, height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+				frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(view.rect)), placement: Into({ x: size.width * 0.5 - width * 0.5 + weapon_offset_x + bob.weapon_x, y: size.height - height - hud_height + bob.weapon_y + bob.weapon_kick, width, height }) })
 			}
 			Err(_) => {}
 		}
@@ -384,7 +384,7 @@ draw_weapon! = |frame, atlas, world| {
 
 draw_hud! = |frame, atlas, world, flashes| {
 	player = world.doom.player
-	size = frame.size!()
+	size = frame.read_size!()
 	ammo = match player.weapon {
 		Pistol => player.ammo.bullets
 		Shotgun => player.ammo.shells
@@ -394,7 +394,7 @@ draw_hud! = |frame, atlas, world, flashes| {
 		Chainsaw => 0
 	}
 	bar = RocDoomPresentation.hud(StatusBar) ?? crash "generated status bar sprite missing"
-	frame.texture!({ texture: atlas, source: atlas_rect(bar), dest: { x: 0, y: size.height - hud_height, width: 320, height: hud_height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(bar)), placement: Into({ x: 0, y: size.height - hud_height, width: 320, height: hud_height }) })
 	draw_number!(frame, atlas, I64.max(0, ammo), 44, size.height - 29)
 	draw_number!(frame, atlas, I64.max(0, player.health), 90, size.height - 29)
 	draw_percent!(frame, atlas, 90, size.height - 29)
@@ -421,7 +421,7 @@ draw_hud! = |frame, atlas, world, flashes| {
 	} else {
 		RocDoomPresentation.hud(Face("ST00")) ?? crash "healthy face missing"
 	}
-	frame.texture!({ texture: atlas, source: atlas_rect(face), dest: { x: 143, y: size.height - 32, width: U64.to_f32(face.width), height: U64.to_f32(face.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(face)), placement: Into({ x: 143, y: size.height - 32, width: U64.to_f32(face.width), height: U64.to_f32(face.height) }) })
 	draw_keys!(frame, atlas, player.keys, size)
 	match world.phase {
 		Playing => {}
@@ -432,12 +432,12 @@ draw_hud! = |frame, atlas, world, flashes| {
 
 draw_weapons! = |frame, atlas, player, size| {
 	arms = RocDoomPresentation.hud(Arms) ?? crash "status arms sprite missing"
-	frame.texture!({ texture: atlas, source: atlas_rect(arms), dest: { x: 104, y: size.height - 32, width: U64.to_f32(arms.width), height: U64.to_f32(arms.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(arms)), placement: Into({ x: 104, y: size.height - 32, width: U64.to_f32(arms.width), height: U64.to_f32(arms.height) }) })
 	slots = [{ slot: 2.U8, owned: player.weapons.pistol }, { slot: 3.U8, owned: player.weapons.shotgun }, { slot: 4.U8, owned: player.weapons.chaingun }, { slot: 5.U8, owned: player.weapons.rocket_launcher }, { slot: 6.U8, owned: player.weapons.plasma_rifle }, { slot: 7.U8, owned: Bool.False }]
 	for item in List.map_with_index(slots, |value, index| { value, index }) {
 		element = if (item.value.owned) SmallDigit(item.value.slot) else GrayDigit(item.value.slot)
 		match RocDoomPresentation.hud(element) {
-			Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: 111 + U64.to_f32(item.index % 3) * 12, y: size.height - 28 + U64.to_f32(item.index / 3) * 10, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+			Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: 111 + U64.to_f32(item.index % 3) * 12, y: size.height - 28 + U64.to_f32(item.index / 3) * 10, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }) })
 			Err(_) => {}
 		}
 	}
@@ -448,7 +448,7 @@ draw_number! = |frame, atlas, value, x, y| {
 	digits = number_digits(n)
 	for entry in List.map_with_index(digits, |digit, index| { digit, index }) {
 		match RocDoomPresentation.hud(LargeDigit(entry.digit)) {
-			Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: x - U64.to_f32(List.len(digits) - entry.index) * U64.to_f32(rect.width), y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+			Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: x - U64.to_f32(List.len(digits) - entry.index) * U64.to_f32(rect.width), y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }) })
 			Err(_) => {}
 		}
 	}
@@ -456,7 +456,7 @@ draw_number! = |frame, atlas, value, x, y| {
 
 draw_percent! = |frame, atlas, x, y| {
 	rect = RocDoomPresentation.hud(Percent) ?? crash "status percent sprite missing"
-	frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x, y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x, y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }) })
 }
 
 draw_ammo_table! = |frame, atlas, player, size| {
@@ -473,7 +473,7 @@ draw_small_number! = |frame, atlas, value, right, y| {
 	digits = number_digits(I64.min(999, value))
 	for entry in List.map_with_index(digits, |digit, index| { digit, index }) {
 		match RocDoomPresentation.hud(SmallDigit(entry.digit)) {
-			Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: right - U64.to_f32(List.len(digits) - entry.index) * U64.to_f32(rect.width), y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+			Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: right - U64.to_f32(List.len(digits) - entry.index) * U64.to_f32(rect.width), y, width: U64.to_f32(rect.width), height: U64.to_f32(rect.height) }) })
 			Err(_) => {}
 		}
 	}
@@ -494,7 +494,7 @@ draw_keys! = |frame, atlas, keys, size| {
 	for item in List.map_with_index(flags, |entry, slot| { entry, slot }) {
 		if item.entry.present {
 			match RocDoomPresentation.hud(Key(item.entry.index)) {
-				Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: 239 + U64.to_f32(item.slot) * 14, y: size.height - 23, width: 12, height: 10 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+				Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: 239 + U64.to_f32(item.slot) * 14, y: size.height - 23, width: 12, height: 10 }) })
 				Err(_) => {}
 			}
 		}
@@ -511,20 +511,20 @@ title_seconds = 8.0
 
 draw_title! = |frame, font| {
 	frame.clear!(Color.from_hex_rgb(0x0b0b0b))
-	Text.from("RocDOOM", font).size(34).draw!(frame, { pos: { x: 160, y: 54 }, color: Color.from_hex_rgb(0xd7433f), align: (Middle, Center) })
-	Text.from("E1M1", font).size(15).draw!(frame, { pos: { x: 160, y: 80 }, color: Color.ray_white, align: (Middle, Center) })
+	Text.from("RocDOOM", font).size(34).draw!(frame, { position: { x: 160, y: 54 }, color: Color.from_hex_rgb(0xd7433f), align: (Middle, Center) })
+	Text.from("E1M1", font).size(15).draw!(frame, { position: { x: 160, y: 80 }, color: Color.ray_white, align: (Middle, Center) })
 	frame.rectangle!({ x: 92, y: 95, width: 136, height: 1, style: Draw.filled(Color.with_alpha(Color.ray_white, 90)) })
-	Text.from("A Doom-compatible engine written in Roc", font).size(8).draw!(frame, { pos: { x: 160, y: 112 }, color: Color.with_alpha(Color.ray_white, 200), align: (Middle, Center) })
-	Text.from("Freedoom 0.13.0 assets, modified BSD licence", font).size(8).draw!(frame, { pos: { x: 160, y: 124 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("Not affiliated with or endorsed by id Software", font).size(8).draw!(frame, { pos: { x: 160, y: 136 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("or the Freedoom project", font).size(8).draw!(frame, { pos: { x: 160, y: 148 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
-	Text.from("PRESS SPACE", font).size(11).draw!(frame, { pos: { x: 160, y: 176 }, color: Color.from_hex_rgb(0xd6b64c), align: (Middle, Center) })
+	Text.from("A Doom-compatible engine written in Roc", font).size(8).draw!(frame, { position: { x: 160, y: 112 }, color: Color.with_alpha(Color.ray_white, 200), align: (Middle, Center) })
+	Text.from("Freedoom 0.13.0 assets, modified BSD licence", font).size(8).draw!(frame, { position: { x: 160, y: 124 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
+	Text.from("Not affiliated with or endorsed by id Software", font).size(8).draw!(frame, { position: { x: 160, y: 136 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
+	Text.from("or the Freedoom project", font).size(8).draw!(frame, { position: { x: 160, y: 148 }, color: Color.with_alpha(Color.ray_white, 140), align: (Middle, Center) })
+	Text.from("PRESS SPACE", font).size(11).draw!(frame, { position: { x: 160, y: 176 }, color: Color.from_hex_rgb(0xd6b64c), align: (Middle, Center) })
 }
 
 overlay! = |frame, size, title, subtitle| {
 	frame.rectangle!({ x: 0, y: 0, width: size.width, height: size.height, style: Draw.filled(Color.with_alpha(Color.black, 165)) })
-	frame.text_at!({ pos: { x: size.width * 0.5 - 150, y: size.height * 0.42 }, text: title, size: 36, color: Color.from_hex_rgb(0xd7433f) })
-	frame.text_at!({ pos: { x: size.width * 0.5 - 100, y: size.height * 0.42 + 48 }, text: subtitle, size: 18, color: Color.ray_white })
+	frame.text_at!({ position: { x: size.width * 0.5 - 150, y: size.height * 0.42 }, text: title, size: 36, color: Color.from_hex_rgb(0xd7433f) })
+	frame.text_at!({ position: { x: size.width * 0.5 - 100, y: size.height * 0.42 + 48 }, text: subtitle, size: 18, color: Color.ray_white })
 }
 
 initial_runtime = |map, position, angle| {
@@ -591,7 +591,7 @@ weapon_scale = 0.85
 weapon_offset_x = 10
 
 draw_flashes! = |frame, flashes| {
-	size = frame.size!()
+	size = frame.read_size!()
 	if flashes.pickup > 0 {
 		alpha = U64.to_u8_wrap(U64.min(80, flashes.pickup * 8))
 		frame.rectangle!({ x: 0, y: 0, width: size.width, height: size.height, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0xd6b64c), alpha)) })

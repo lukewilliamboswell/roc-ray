@@ -16,6 +16,7 @@ import rr.Time
 import rr.Color
 import rr.Draw
 import rr.Text
+import rr.Math
 
 ## The Model is the app state kept between calls to `update!`. It stores each
 ## operation's progress or result, animation time, and prepared labels needed
@@ -179,23 +180,23 @@ expect
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	size = draw_backdrop!(frame)
-	model.title.draw!(frame, { pos: { x: 44, y: 40 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 44, y: 76 }, color: muted })
+	model.title.draw!(frame, { position: { x: 44, y: 40 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 44, y: 76 }, color: muted })
 
 	card_width = size.width - 88
 	draw_row!(frame, { y: 128, width: card_width, accent: accent_read, label: "Files.read_text!", path: small_path, phase: string_phase(model.small), value: describe_string(model.small), elapsed: model.elapsed })
 	draw_row!(frame, { y: 216, width: card_width, accent: accent_bytes, label: "Files.read_bytes!", path: large_path, phase: bytes_phase(model.large), value: describe_bytes(model.large), elapsed: model.elapsed })
 	draw_row!(frame, { y: 304, width: card_width, accent: accent_meta, label: "Files.metadata!", path: small_path, phase: meta_phase(model.meta), value: describe_meta(model.meta), elapsed: model.elapsed })
 
-	model.hint.draw!(frame, { pos: { x: 44, y: size.height - 40 }, color: faint })
+	model.hint.draw!(frame, { position: { x: 44, y: size.height - 40 }, color: faint })
 	Ok({})
 }
 
 ## Background: one vertical gradient and one soft glow, so the cards sit on
 ## something with depth rather than on flat grey.
-draw_backdrop! : Draw.Frame => Draw.FrameSize
+draw_backdrop! : Draw.Frame => Math.Size
 draw_backdrop! = |frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 	frame.circle_gradient!({ center: { x: size.width * 0.5, y: -40 }, radius: size.height, color_inner: Color.from_hex_rgba(0x3a5f9c33), color_outer: Color.from_hex_rgba(0x00000000) })
 	size
@@ -204,12 +205,12 @@ draw_backdrop! = |frame| {
 ## One status card: accent bar, indicator, effect name, path, and answer.
 draw_row! : Draw.Frame, { y : F32, width : F32, accent : Color.Rgba, label : Str, path : Str, phase : Phase, value : Str, elapsed : F32 } => {}
 draw_row! = |frame, row| {
-	frame.rounded_rectangle!({ x: 44, y: row.y, width: row.width, height: 72, radius: 0.18, segments: 8, style: Draw.filled_and_outlined(card, card_edge, 1) })
+	frame.rounded_rectangle!({ x: 44, y: row.y, width: row.width, height: 72, radius: 0.18, segments: 8, style: Draw.filled_and_outlined({ fill: card, outline: card_edge, thickness: 1 }) })
 	frame.rounded_rectangle!({ x: 44, y: row.y + 12, width: 4, height: 48, radius: 1, segments: 4, style: Draw.filled(row.accent) })
 	draw_indicator!(frame, { x: 86, y: row.y + 36 }, row.phase, row.accent, row.elapsed)
-	frame.text_at!({ pos: { x: 116, y: row.y + 14 }, text: row.label, size: 17, color: ink })
-	frame.text_at!({ pos: { x: 116 + 172, y: row.y + 16 }, text: row.path, size: 14, color: faint })
-	frame.text_at!({ pos: { x: 116, y: row.y + 42 }, text: row.value, size: 15, color: phase_color(row.phase) })
+	frame.text_at!({ position: { x: 116, y: row.y + 14 }, text: row.label, size: 17, color: ink })
+	frame.text_at!({ position: { x: 116 + 172, y: row.y + 16 }, text: row.path, size: 14, color: faint })
+	frame.text_at!({ position: { x: 116, y: row.y + 42 }, text: row.value, size: 15, color: phase_color(row.phase) })
 }
 
 ## In flight: a comet of fading dots, driven by wall-clock elapsed time so a
@@ -231,8 +232,8 @@ draw_indicator! = |frame, center, phase, accent, elapsed|
 			)
 
 		Settled(color) => {
-			frame.circle!({ center: Draw.Vector2.{ x: center.x, y: center.y }, radius: 11, style: Draw.outlined(Color.with_alpha(color, 70), 1.5) })
-			frame.circle!({ center: Draw.Vector2.{ x: center.x, y: center.y }, radius: 5, style: Draw.filled(color) })
+			frame.circle!({ center: Math.Vec2.{ x: center.x, y: center.y }, radius: 11, style: Draw.outlined(Color.with_alpha(color, 70), 1.5) })
+			frame.circle!({ center: Math.Vec2.{ x: center.x, y: center.y }, radius: 5, style: Draw.filled(color) })
 		}
 	}
 

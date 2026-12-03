@@ -9,6 +9,7 @@ import rr.Capture
 import rr.Color
 import rr.Draw
 import rr.Text
+import rr.Math
 
 ## The Model keeps the animation time, completed-frame count, and prepared
 ## labels between updates. Each Input passed to `update!` includes recording
@@ -98,16 +99,16 @@ update! = |model, input, _io| {
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 
-	model.title.draw!(frame, { pos: { x: 32, y: 26 }, color: ink })
+	model.title.draw!(frame, { position: { x: 32, y: 26 }, color: ink })
 
 	# A recording indicator that reads at a glance in the finished file: the
 	# dot pulses on the same fixed step the frames are captured on.
 	pulse = 4 + 2 * F32.sin(model.elapsed * 6)
 	frame.circle!({ center: { x: 38, y: 66 }, radius: pulse, style: Draw.filled(rec) })
-	model.status.draw!(frame, { pos: { x: 52, y: 58 }, color: muted })
+	model.status.draw!(frame, { position: { x: 52, y: 58 }, color: muted })
 
 	draw_progress!(frame, { x: size.width - 232, y: 34, width: 200 }, model.frames)
 	draw_bars!(frame, model.elapsed, size)
@@ -119,14 +120,14 @@ render! = |model, frame| {
 draw_progress! : Draw.Frame, { x : F32, y : F32, width : F32 }, U64 => {}
 draw_progress! = |frame, at, frames| {
 	share = F32.min(U64.to_f32(frames) / U64.to_f32(recorded_frames), 1)
-	frame.text_at!({ pos: { x: at.x, y: at.y }, text: "${U64.to_str(frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
+	frame.text_at!({ position: { x: at.x, y: at.y }, text: "${U64.to_str(frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
 	frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width, height: 6, radius: 0.5, segments: 6, style: Draw.filled(track) })
 	if share > 0 {
 		frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width * share, height: 6, radius: 0.5, segments: 6, style: Draw.filled(rec) })
 	}
 }
 
-draw_bars! : Draw.Frame, F32, Draw.FrameSize => {}
+draw_bars! : Draw.Frame, F32, Math.Size => {}
 draw_bars! = |frame, elapsed, size| {
 	baseline = size.height - 44
 

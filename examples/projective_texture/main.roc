@@ -116,7 +116,7 @@ render! = |model, frame| {
 
 	# Overlay points go through the same homography as the texture.
 	center = model.quad.project({ x: 0.5, y: 0.5 })
-	frame.circle!({ center, radius: 7, style: Draw.filled_and_outlined(Color.from_hex_rgb(0xffd166), Color.black, 2) })
+	frame.circle!({ center, radius: 7, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0xffd166), outline: Color.black, thickness: 2 }) })
 	# The other diagonal through the projected centre: a straight line in
 	# texture space stays straight through a homography, which is what makes
 	# this quad perspective-correct rather than two stretched triangles.
@@ -130,10 +130,10 @@ render! = |model, frame| {
 	# needs about where to put the pointer.
 	halo = if (model.dragging) 0 else 10 * pulse
 	frame.circle!({ center: model.corners.top_right, radius: 15 + halo, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0x2f80ed), 70)) })
-	frame.circle!({ center: model.corners.top_right, radius: 13, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x2f80ed), Color.white, 3) })
+	frame.circle!({ center: model.corners.top_right, radius: 13, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x2f80ed), outline: Color.white, thickness: 3 }) })
 
 	frame.rounded_rectangle!({ x: 150, y: 552, width: 500, height: 34, radius: 10, segments: 8, style: Draw.filled(Color.with_alpha(Color.black, 130)) })
-	model.guide.draw!(frame, { pos: { x: 400, y: 559 }, color: Color.ray_white, align: (Top, Center) })
+	model.guide.draw!(frame, { position: { x: 400, y: 559 }, color: Color.ray_white, align: (Top, Center) })
 
 	Ok({})
 }

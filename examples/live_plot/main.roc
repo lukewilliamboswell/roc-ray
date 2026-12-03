@@ -1634,9 +1634,9 @@ init! = App.init_for_args(
 		# is rasterised at the size it is loaded at, so a masthead drawn from a
 		# 15-pixel atlas is soft and a table label drawn from a 34-pixel one is
 		# muddy. Loading the face twice costs two resources and nothing else.
-		text_font = Draw.font_from_bytes!({ format: Ttf, bytes: liberation_sans, size: 17 })?
-		small_font = Draw.font_from_bytes!({ format: Ttf, bytes: liberation_sans, size: 11 })?
-		display_font = Draw.font_from_bytes!({ format: Ttf, bytes: liberation_sans, size: 34 })?
+		text_font = Draw.decode_font!({ format: Ttf, bytes: liberation_sans, size: 17 })?
+		small_font = Draw.decode_font!({ format: Ttf, bytes: liberation_sans, size: 11 })?
+		display_font = Draw.decode_font!({ format: Ttf, bytes: liberation_sans, size: 34 })?
 
 		# The sprite the whole batch is drawn from, painted by `paint_glow!` at
 		# the top of every frame.
@@ -2244,16 +2244,16 @@ draw_points! = |frame, model|
 	frame.with_blend_mode!(
 		Draw.additive_blend,
 		|blended| {
-			blended.texture_instances!(sprite_of(model), model.instances)
+			blended.texture_instances!({ texture: sprite_of(model), instances: model.instances })
 
 			match model.parsing {
 				Idle => {}
 				Parsing(_) => {
 					total = List.len(model.instances)
 					len = U64.min(total, trail_length)
-					blended.texture_instances!(
-						sprite_of(model),
-						List.map_with_index(
+					blended.texture_instances!({
+						texture: sprite_of(model),
+						instances: List.map_with_index(
 							List.sublist(model.instances, { start: total - len, len: len }),
 							|instance, at| {
 								# Newest last, so the far end of the tail is the
@@ -2262,7 +2262,7 @@ draw_points! = |frame, model|
 								{ ..instance, tint: Color.with_alpha(Color.white, alpha_of(heat * heat * 150)) }
 							},
 						),
-					)
+					})
 				}
 			}
 			Ok({})
@@ -2339,9 +2339,9 @@ draw_masthead! : Draw.Frame, Model => {}
 draw_masthead! = |frame, model| {
 	fade = ease_out(model.entrance)
 
-	model.eyebrow.draw!(frame, { pos: { x: margin, y: 26 }, color: fade_to(ink_faint, fade) })
-	model.title.draw!(frame, { pos: { x: margin, y: 40 }, color: fade_to(ink, fade) })
-	model.deck.draw!(frame, { pos: { x: margin, y: 84 }, color: fade_to(ink_dim, fade) })
+	model.eyebrow.draw!(frame, { position: { x: margin, y: 26 }, color: fade_to(ink_faint, fade) })
+	model.title.draw!(frame, { position: { x: margin, y: 40 }, color: fade_to(ink, fade) })
+	model.deck.draw!(frame, { position: { x: margin, y: 84 }, color: fade_to(ink_dim, fade) })
 
 	draw_graphs!(frame, model, fade)
 
@@ -2725,7 +2725,7 @@ draw_footer! = |frame, model| {
 
 	frame.line!({ start: { x: margin, y: bottom - 46 }, end: { x: model.screen.x - margin, y: bottom - 46 }, stroke: Draw.stroke(rule, 1) })
 
-	model.hint.draw!(frame, { pos: { x: margin, y: bottom - 34 }, color: fade_to(ink_faint, fade) })
+	model.hint.draw!(frame, { position: { x: margin, y: bottom - 34 }, color: fade_to(ink_faint, fade) })
 	text_right!(
 		frame,
 		model.small,
@@ -2743,11 +2743,11 @@ draw_footer! = |frame, model| {
 
 text_left! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
 text_left! = |frame, font, pos, content, size, spacing, color|
-	frame.text!({ pos: pos, text: content, size: size, spacing: spacing, color: color, font: font })
+	frame.text!({ position: pos, text: content, size: size, spacing: spacing, color: color, font: font })
 
 text_right! : Draw.Frame, Text.Font, Math.Vec2, Str, F32, F32, Color.Rgba => {}
 text_right! = |frame, font, pos, content, size, spacing, color|
-	Text.from(content, font).size(size).spacing(spacing).draw!(frame, { pos, color, align: (Top, Right) })
+	Text.from(content, font).size(size).spacing(spacing).draw!(frame, { position: pos, color, align: (Top, Right) })
 
 ## The entrance fades the furniture up rather than sliding it, so nothing in the
 ## figure ever moves except the data.

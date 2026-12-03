@@ -243,35 +243,28 @@ expect status_color(Refused("x")) == theme.warn
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(theme.bg)
-	model.title.draw!(frame, { pos: { x: 40, y: 34 }, color: theme.ink })
-	model.subtitle.draw!(frame, { pos: { x: 40, y: 70 }, color: theme.muted })
+	model.title.draw!(frame, { position: { x: 40, y: 34 }, color: theme.ink })
+	model.subtitle.draw!(frame, { position: { x: 40, y: 70 }, color: theme.muted })
 
 	# The drop target: a card first, an outline second, so an empty viewer still
 	# looks like a place a file is meant to go.
-	frame.rounded_rectangle!({ x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height, radius: 14, segments: 8, style: Draw.filled_and_outlined(theme.panel, theme.edge, 2) })
+	frame.rounded_rectangle!({ x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height, radius: 14, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 2 }) })
 
 	match model.image {
 		NoImage =>
-			model.empty_hint.draw!(frame, { pos: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: (Middle, Center) })
+			model.empty_hint.draw!(frame, { position: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: (Middle, Center) })
 
 		Shown(texture) =>
-			frame.texture!({
-				texture,
-				source: Math.rect(0, 0, texture.width, texture.height),
-				dest: fit({ width: texture.width, height: texture.height }, canvas),
-				origin: Math.zero,
-				rotation: 0,
-				tint: Color.white,
-			})
+			frame.texture!({ texture, placement: Into(fit({ width: texture.width, height: texture.height }, canvas)) })
 	}
 
 	# A lit dot carries the state; the words carry the detail.
 	frame.circle!({ center: { x: 47, y: 105 }, radius: 5, style: Draw.filled(status_color(model.status)) })
-	frame.text_at!({ pos: { x: 62, y: 96 }, text: describe(model.status), size: 17, color: theme.ink })
+	frame.text_at!({ position: { x: 62, y: 96 }, text: describe(model.status), size: 17, color: theme.ink })
 	if model.partial_drop {
-		model.overflow_hint.draw!(frame, { pos: { x: 40, y: window_height - 74 }, color: theme.warn })
+		model.overflow_hint.draw!(frame, { position: { x: 40, y: window_height - 74 }, color: theme.warn })
 	} else {}
-	model.footer.draw!(frame, { pos: { x: 40, y: window_height - 44 }, color: theme.faint })
+	model.footer.draw!(frame, { position: { x: 40, y: window_height - 44 }, color: theme.faint })
 	Ok({})
 }
 

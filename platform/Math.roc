@@ -154,8 +154,11 @@ Math := [].{
 
 	# TODO(follow up): Restore derived equality once Roc compiles comparisons
 	# through platform aliases without looping (nightly-2026-09-18-1d982dc).
-	## Two-dimensional floating-point vector, also named `Draw.Vector2`.
+	## Two-dimensional floating-point vector.
 	Vec2 : MathVec2
+
+	## Width and height in logical drawing or layout units.
+	Size : { width : F32, height : F32 }
 
 	## Three-dimensional floating-point vector.
 	Vec3 := {
@@ -371,30 +374,98 @@ Math := [].{
 
 }
 
+## Clamp caps a value above the upper bound.
 expect Math.clamp(12, 0, 10) == 10
+
+## Clamp raises a value below the lower bound.
 expect Math.clamp(-2, 0, 10) == 0
+
+## Linear interpolation advances by the requested fraction.
 expect Math.lerp(10, 20, 0.25) == 12.5
+
+## Vector length follows the Pythagorean distance.
 expect Math.length({ x: 3, y: 4 }) == 5
+
+## Point distance is independent of the common offset.
 expect Math.distance({ x: 10, y: 10 }, { x: 13, y: 14 }) == 5
+
+## Normalizing the zero vector preserves zero.
 expect Math.normalize(Math.zero) == Math.zero
+
+## Normalization computes the unit vector’s horizontal component.
 expect F32.abs(Math.normalize({ x: 3, y: 4 }).x - 0.6) < 0.0001
+
+## Normalization computes the unit vector’s vertical component.
 expect F32.abs(Math.normalize({ x: 3, y: 4 }).y - 0.8) < 0.0001
+
+## Rectangle containment includes the top-left edge.
 expect Math.contains(Math.rect(10, 20, 30, 40), { x: 10, y: 20 })
+
+## Rectangle containment includes the bottom-right edge.
 expect Math.contains(Math.rect(10, 20, 30, 40), { x: 40, y: 60 })
+
+## Rectangle containment excludes a point past the right edge.
 expect !(Math.contains(Math.rect(10, 20, 30, 40), { x: 41, y: 60 }))
+
+## Rectangles overlap when their boundary corners touch.
 expect Math.overlaps(Math.rect(0, 0, 10, 10), Math.rect(10, 10, 5, 5))
+
+## Rectangles separated by a horizontal gap do not overlap.
 expect !(Math.overlaps(Math.rect(0, 0, 10, 10), Math.rect(11, 10, 5, 5)))
+
+## Circles overlap when their perimeters touch.
 expect Math.circle_overlaps(Math.circle({ x: 0, y: 0 }, 5), Math.circle({ x: 8, y: 0 }, 3))
+
+## Circles separated by a gap do not overlap.
 expect !(Math.circle_overlaps(Math.circle({ x: 0, y: 0 }, 5), Math.circle({ x: 9, y: 0 }, 3)))
+
+## A circle touching the rectangle edge overlaps it.
 expect Math.circle_rect(Math.circle({ x: 15, y: 5 }, 5), Math.rect(20, 0, 10, 10))
+
+## A circle outside the rectangle with a gap does not overlap it.
 expect !(Math.circle_rect(Math.circle({ x: 14, y: 5 }, 5), Math.rect(20, 0, 10, 10)))
+
+## The vector method returns its length.
 expect Math.vec2(3, 4).length() == 5
+
+## The rectangle method includes its top-left corner.
 expect Math.rect(10, 20, 30, 40).contains(Math.vec2(10, 20))
+
+## The circle method includes a point on its perimeter.
 expect Math.circle(Math.zero, 5).contains_point(Math.vec2(3, 4))
 
+## Vectors with equal components compare equal.
 expect Math.vec2(1, 2) == Math.vec2(1, 2)
-expect Math.vec2(1, 2) != Math.vec2(2, 2) and Math.vec2(1, 2) != Math.vec2(1, 3)
+
+## Vector equality compares each component.
+expect {
+	vector = Math.vec2(1, 2)
+	actual =
+		\\x differs: ${Str.inspect(vector != Math.vec2(2, 2))}
+		\\y differs: ${Str.inspect(vector != Math.vec2(1, 3))}
+	expected =
+		\\x differs: True
+		\\y differs: True
+	actual == expected
+}
+
+## Rectangles with equal fields compare equal.
 expect Math.rect(1, 2, 3, 4) == Math.rect(1, 2, 3, 4)
+
+## Rectangle equality compares each field.
 expect List.all([Math.rect(0, 2, 3, 4), Math.rect(1, 0, 3, 4), Math.rect(1, 2, 0, 4), Math.rect(1, 2, 3, 0)], |rect| rect != Math.rect(1, 2, 3, 4))
+
+## Circles with equal centers and radii compare equal.
 expect Math.circle(Math.vec2(1, 2), 3) == Math.circle(Math.vec2(1, 2), 3)
-expect Math.circle(Math.vec2(1, 2), 3) != Math.circle(Math.vec2(0, 2), 3) and Math.circle(Math.vec2(1, 2), 3) != Math.circle(Math.vec2(1, 2), 4)
+
+## Circle equality compares center and radius.
+expect {
+	circle = Math.circle(Math.vec2(1, 2), 3)
+	actual =
+		\\center differs: ${Str.inspect(circle != Math.circle(Math.vec2(0, 2), 3))}
+		\\radius differs: ${Str.inspect(circle != Math.circle(Math.vec2(1, 2), 4))}
+	expected =
+		\\center differs: True
+		\\radius differs: True
+	actual == expected
+}

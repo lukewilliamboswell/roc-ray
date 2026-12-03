@@ -30,18 +30,17 @@ Later calls draw on top of earlier ones. Pass the frame to your own drawing
 helpers as an argument. Do not keep it in the model: it is only valid while
 `render!` runs.
 
-Each shape is a method on the frame, such as `frame.circle!(cfg)`, and also a
-plain function, `Draw.circle!(frame, cfg)`. The shapes include `rectangle!`,
-`rounded_rectangle!`, `circle!`, `line!`, `triangle!`, `convex_polygon!`, and
-the gradient fills `rectangle_gradient_v!`, `rectangle_gradient_h!`, and
-`circle_gradient!`. A shape's `style` is `Draw.filled(color)`,
-`Draw.outlined(color, thickness)`, or `Draw.filled_and_outlined(fill, outline,
-thickness)`.
+Draw shapes through the frame, such as `frame.circle!(config)`. The shapes
+include `rectangle!`, `rounded_rectangle!`, `circle!`, `line!`, `triangle!`,
+and `convex_polygon!`, with gradient fills `rectangle_gradient_v!`,
+`rectangle_gradient_h!`, and `circle_gradient!`. A shape's `style` is
+`Draw.filled(color)`, `Draw.outlined(color, thickness)`, or
+`Draw.filled_and_outlined({ fill, outline, thickness })`.
 
 Coordinates are in logical window units: x grows to the right, y grows
 downward, `{ x: 0, y: 0 }` is the top-left corner, and they match mouse
 positions. On a high-DPI display one logical unit may cover several physical
-pixels; RocRay scales for you (see xref:input.adoc#input-window[The window]). `frame.size!()` returns
+pixels; RocRay scales for you (see xref:input.adoc#input-window[The window]). `frame.read_size!()` returns
 the size of the surface being drawn to.
 
 === Tessellated geometry and charts
@@ -130,7 +129,7 @@ update! = |model, _input, _io| Ok(model)
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.from_hex_rgb(0x1d2b53))
-    frame.texture!(Draw.texture_at(model.player, { x: 368, y: 268 }))
+    frame.texture!({ texture: model.player, placement: At({ x: 368, y: 268 }) })
     Ok({})
 }
 ----
@@ -146,8 +145,8 @@ Step by step:
 . `Assets.open!` turns the directory into an asset store, and
   `Assets.load_texture!` loads one image from it. Both read the disk, so they
   belong in `init!` (or a task).
-. `Draw.texture_at(texture, position)` describes drawing the whole texture
-  with its top-left corner at that position, and `frame.texture!` draws it.
+. `frame.texture!` draws the whole texture by default. Use `At(position)`
+  to place its top-left corner at a logical position on the surface.
 
 `App.Init(Model, _)` lets the compiler work out the list of errors `init!` can
 return, which is long here: every way that opening a directory, opening a
@@ -174,17 +173,16 @@ and QOI images, and chooses the decoder by the file's extension.
 
 == Textures and sprites
 
-Once a texture is in the model, draw it as often as you like. `Draw.texture_at`
-covers the simple case. `Draw.texture_draw(texture)` gives a full
-configuration record whose fields choose the part of the texture to draw
-(`source`), where and how big to draw it (`dest`), the point it rotates about
-(`origin`), a `rotation` in degrees, and a colour `tint`.
+Pass a `Draw.TextureDraw` record to `frame.texture!`. Only `texture` is
+required. Set `source: Region(rect)` to sample part of it. `At(position)`
+places the origin at a point and sizes the destination from the source and
+the two axes of `scale`. Use `Into(rect)` to supply the destination rectangle
+directly. `origin` defaults to `TopLeft`. Use `Center` or `Offset(point)` to
+change the point the texture rotates about. Give `rotation` in clockwise
+degrees and `tint` as a color that multiplies the sampled pixels.
 
-The `Sprite` module offers an easier way to build that record, and adds
-helpers for
-_sprite sheets_: one image holding many frames of animation in a grid.
-`Sprite.sheet_frame` picks one cell of the grid, and `Sprite.Animation` tracks
-which cell to show:
+`Sprite.sheet_frame` picks a cell from a regular grid of spritesheet frames.
+`Sprite.Animation` tracks which cell to show:
 
 [source,roc]
 ----
@@ -193,7 +191,12 @@ walk = Sprite.step(model.walk, input.time.elapsed_seconds)
 
 # In render!: draw the current frame of row 0, four times its size.
 source = Sprite.animation_source(model.walk, { frame_size: { x: 16, y: 16 }, row: 0 })
-Sprite.from_texture(model.sheet).source(source).pos({ x: 40, y: 40 }).scale(4).draw!(frame)
+frame.texture!({
+    texture: model.sheet,
+    source: Region(source),
+    placement: At({ x: 40, y: 40 }),
+    scale: { x: 4, y: 4 },
+})
 ----
 
 Here `model.walk` starts as `Sprite.animation({ frame_count: 4, fps: 8 })`.
@@ -221,16 +224,17 @@ tracks, 32 fonts, 32 render textures, 32 shaders, and 256 prepared texts.
 Each `texture!` call is a separate call from Roc into the host. The cost of
 these calls, not the drawing itself, limits how many sprites a frame can draw
 in time.
-`frame.texture_instances!(texture, instances)` draws a whole list of instances
+`frame.texture_instances!({ texture, instances })` draws a whole list of instances
 of one texture in a single call:
 
 [source,roc]
 ----
-frame.texture_instances!(model.spark, model.particles)
+frame.texture_instances!({ texture: model.spark, instances: model.particles })
 ----
 
 Each `Draw.TextureInstance` is a record with `source`, `dest`, `origin`,
-`rotation`, and `tint`, the same fields as a single draw. See
+`rotation`, and `tint`. Resolve the source and destination rectangles as you
+build the list. See
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/particles/main.roc[Particles] for thousands of sprites a frame.
 
 == Text
@@ -239,7 +243,7 @@ For a quick label, `frame.text_at!` draws with the built-in font:
 
 [source,roc]
 ----
-frame.text_at!({ pos: { x: 10, y: 10 }, text: "Hi", size: 20, color: Color.white })
+frame.text_at!({ position: { x: 10, y: 10 }, text: "Hi", size: 20, color: Color.white })
 ----
 
 For text you draw every frame, _prepare_ it once and keep the result in the
@@ -251,7 +255,7 @@ model. A prepared text is laid out once and drawn without allocating:
 title = Text.from("Hello", font).size(38).prepare!()?
 
 # In render!: draw it, aligned on a point.
-model.title.draw!(frame, { pos: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
+model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
 ----
 
 Preparing text is legal in `init!`, `update!`, and tasks, not in `render!`.
@@ -264,7 +268,7 @@ alignment when it changes every frame.
 `default_font: FontFile({ path, size })` loads one font file for the
 whole app at startup, returned by `io.load_default_font!()` in `init!`; the path
 must be covered by a file declaration, such as `Directory("assets",
-ReadOnly)`. `Draw.font_from_bytes!` builds a font from bytes the app already
+ReadOnly)`. `Draw.decode_font!` builds a font from bytes the app already
 holds, and `Draw.load_store_font!` loads a TTF or OTF file from an asset
 store.
 

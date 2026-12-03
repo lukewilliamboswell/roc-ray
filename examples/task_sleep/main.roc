@@ -11,6 +11,7 @@ import rr.Color
 import rr.Draw
 import rr.Text
 import rr.Trace
+import rr.Math
 
 ## State kept between host cycles: whether the task is still waiting, the
 ## current cycle and animation time, and prepared text. The model records the
@@ -130,10 +131,10 @@ render! = |model, frame| {
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: 800, height: 600, color_top: Color.from_hex_rgb(0x1b2136), color_bottom: Color.from_hex_rgb(0x0a0c15) })
 	frame.circle_gradient!({ center, radius: 260, color_inner: Color.with_alpha(Color.from_hex_rgb(0x5e81ac), 40), color_outer: Color.with_alpha(Color.from_hex_rgb(0x5e81ac), 0) })
 
-	model.title.draw!(frame, { pos: { x: 40, y: 40 }, color: Color.white })
-	frame.text_at!({ pos: { x: 40, y: 78 }, text: "cycle ${U64.to_str(model.cycle)}", size: 20, color: Color.from_hex_rgb(0x88c0d0) })
-	frame.text_at!({ pos: { x: 40, y: 106 }, text: describe(model.state), size: 20, color: Color.from_hex_rgb(0xa3be8c) })
-	model.hint.draw!(frame, { pos: { x: 40, y: 552 }, color: Color.from_hex_rgb(0x6b7590) })
+	model.title.draw!(frame, { position: { x: 40, y: 40 }, color: Color.white })
+	frame.text_at!({ position: { x: 40, y: 78 }, text: "cycle ${U64.to_str(model.cycle)}", size: 20, color: Color.from_hex_rgb(0x88c0d0) })
+	frame.text_at!({ position: { x: 40, y: 106 }, text: describe(model.state), size: 20, color: Color.from_hex_rgb(0xa3be8c) })
+	model.hint.draw!(frame, { position: { x: 40, y: 552 }, color: Color.from_hex_rgb(0x6b7590) })
 
 	# The track, then the arc the sleeper has used up so far.
 	frame.circle!({ center, radius: ring_radius, style: Draw.outlined(Color.with_alpha(Color.white, 35), 3) })
@@ -142,21 +143,21 @@ render! = |model, frame| {
 	# A short trail of the orbiting comet: the same orbit sampled a few
 	# moments back, fading out behind the head.
 	draw_trail!(frame, center, model.elapsed)
-	frame.circle!({ center: orbit(center, model.elapsed), radius: 14, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x88c0d0), Color.white, 3) })
+	frame.circle!({ center: orbit(center, model.elapsed), radius: 14, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x88c0d0), outline: Color.white, thickness: 3 }) })
 
 	Ok({})
 }
 
 ## A point on the ring at `angle` radians.
-on_ring : Draw.Vector2, F32 -> Draw.Vector2
+on_ring : Math.Vec2, F32 -> Math.Vec2
 on_ring = |center, angle| { x: center.x + ring_radius * F32.cos(angle), y: center.y + ring_radius * F32.sin(angle) }
 
 ## Where the comet is at a given moment. One function so the head and every
 ## trail sample are guaranteed to sit on the same orbit.
-orbit : Draw.Vector2, F32 -> Draw.Vector2
+orbit : Math.Vec2, F32 -> Math.Vec2
 orbit = |center, seconds| on_ring(center, seconds * 2)
 
-draw_trail! : Draw.Frame, Draw.Vector2, F32 => {}
+draw_trail! : Draw.Frame, Math.Vec2, F32 => {}
 draw_trail! = |frame, center, seconds| {
 	for remaining in (1.U64..=8).iter_rev() {
 		fade = U64.to_f32(remaining) / 8
@@ -166,7 +167,7 @@ draw_trail! = |frame, center, seconds| {
 
 ## The progress arc, stepped by hand out of short segments so it needs nothing
 ## more than `frame.line!`.
-draw_arc! : Draw.Frame, Draw.Vector2, F32 => {}
+draw_arc! : Draw.Frame, Math.Vec2, F32 => {}
 draw_arc! = |frame, center, progress| {
 	for step in 0.U64..<ring_segments {
 		if U64.to_f32(step) / U64.to_f32(ring_segments) >= progress {

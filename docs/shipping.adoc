@@ -121,7 +121,7 @@ update! = |model, _input, _io| Ok(model)
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    frame.texture!(Draw.texture_at(model.logo, { x: 32, y: 32 }))
+    frame.texture!({ texture: model.logo, placement: At({ x: 32, y: 32 }) })
     Ok({})
 }
 ----

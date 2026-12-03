@@ -61,8 +61,8 @@ update! = |model, input, _io| {
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    model.title.draw!(frame, { pos: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
-    frame.text_at!({ pos: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
+    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
+    frame.text_at!({ position: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
     frame.circle!({ center: Math.vec2(model.pointer.x, model.pointer.y), radius: 18, style: Draw.filled(Color.red) })
     Ok({})
 }
@@ -256,8 +256,8 @@ input. xref:tasks.adoc#tasks[Tasks: operations that wait] shows how.
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    model.title.draw!(frame, { pos: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
-    frame.text_at!({ pos: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
+    model.title.draw!(frame, { position: { x: 400, y: 40 }, color: Color.white, align: (Top, Center) })
+    frame.text_at!({ position: { x: 20, y: 560 }, text: "Clicks: ${model.clicks.to_str()}", size: 20, color: Color.white })
     frame.circle!({ center: Math.vec2(model.pointer.x, model.pointer.y), radius: 18, style: Draw.filled(Color.red) })
     Ok({})
 }

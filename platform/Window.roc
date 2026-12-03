@@ -121,7 +121,7 @@ Window := [].{
 	## already holds costs nothing and allocates nothing.
 	##
 	## `1` on an ordinary display and `2` on a doubled HiDPI one; the two axes can
-	## differ. Multiply a `Snapshot` size or a `Draw.FrameSize` by this to get the
+	## differ. Multiply a `Snapshot` size or the drawing surface size by this to get the
 	## pixel resolution a `Capture` records at.
 	scale! : () => { x : F32, y : F32 }
 	scale! = || Host.window_scale_dpi!()

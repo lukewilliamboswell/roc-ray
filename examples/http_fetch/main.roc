@@ -234,31 +234,31 @@ apply = |state, message, current, waited|
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 	frame.circle_gradient!({ center: { x: size.width * 0.5, y: -40 }, radius: size.height, color_inner: Color.from_hex_rgba(0x3a5f9c33), color_outer: Color.from_hex_rgba(0x00000000) })
 
-	model.title.draw!(frame, { pos: { x: 44, y: 36 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 44, y: 72 }, color: muted })
+	model.title.draw!(frame, { position: { x: 44, y: 36 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 44, y: 72 }, color: muted })
 
 	width = size.width - 88
 	accent = state_color(model.state)
 
 	# The request card: what was asked for, and where the answer has got to.
-	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 88, radius: 0.14, segments: 8, style: Draw.filled_and_outlined(card, card_edge, 1) })
+	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 88, radius: 0.14, segments: 8, style: Draw.filled_and_outlined({ fill: card, outline: card_edge, thickness: 1 }) })
 	frame.rounded_rectangle!({ x: 44, y: 124, width: 4, height: 64, radius: 1, segments: 4, style: Draw.filled(accent) })
 	frame.rounded_rectangle!({ x: 68, y: 130, width: 46, height: 22, radius: 0.5, segments: 8, style: Draw.filled(Color.with_alpha(accent_url, 45)) })
-	frame.text_at!({ pos: { x: 80, y: 133 }, text: "GET", size: 14, color: accent_url })
-	frame.text_at!({ pos: { x: 128, y: 132 }, text: model.url, size: 16, color: ink })
-	frame.text_at!({ pos: { x: 68, y: 164 }, text: headline(model.state), size: 15, color: accent })
+	frame.text_at!({ position: { x: 80, y: 133 }, text: "GET", size: 14, color: accent_url })
+	frame.text_at!({ position: { x: 128, y: 132 }, text: model.url, size: 16, color: ink })
+	frame.text_at!({ position: { x: 68, y: 164 }, text: headline(model.state), size: 15, color: accent })
 	draw_indicator!(frame, { x: 44 + width - 44, y: 156 }, model.state, model.elapsed)
 
 	# The body preview, in a panel of its own so a long line is clipped by the
 	# panel rather than running off the window.
 	panel_top = 224
 	panel_height = size.height - panel_top - 64
-	frame.rounded_rectangle!({ x: 44, y: panel_top, width: width, height: panel_height, radius: 0.05, segments: 8, style: Draw.filled_and_outlined(panel, card_edge, 1) })
-	frame.text_at!({ pos: { x: 68, y: panel_top + 14 }, text: "first ${U64.to_str(preview_lines)} lines of the body", size: 13, color: faint })
+	frame.rounded_rectangle!({ x: 44, y: panel_top, width: width, height: panel_height, radius: 0.05, segments: 8, style: Draw.filled_and_outlined({ fill: panel, outline: card_edge, thickness: 1 }) })
+	frame.text_at!({ position: { x: 68, y: panel_top + 14 }, text: "first ${U64.to_str(preview_lines)} lines of the body", size: 13, color: faint })
 	frame.line!({ start: { x: 44, y: panel_top + 40 }, end: { x: 44 + width, y: panel_top + 40 }, stroke: Stroke({ color: card_edge, thickness: 1 }) })
 
 	frame.with_scissor!(
@@ -269,7 +269,7 @@ render! = |model, frame| {
 		},
 	)?
 
-	model.hint.draw!(frame, { pos: { x: 44, y: size.height - 40 }, color: faint })
+	model.hint.draw!(frame, { position: { x: 44, y: size.height - 40 }, color: faint })
 	Ok({})
 }
 
@@ -278,7 +278,7 @@ render! = |model, frame| {
 draw_indicator! : Draw.Frame, { x : F32, y : F32 }, State, F32 => {}
 draw_indicator! = |frame, center, state, elapsed| {
 	color = state_color(state)
-	frame.circle!({ center: Draw.Vector2.{ x: center.x, y: center.y }, radius: 20, style: Draw.outlined(Color.with_alpha(color, 55), 1.5) })
+	frame.circle!({ center: Math.Vec2.{ x: center.x, y: center.y }, radius: 20, style: Draw.outlined(Color.with_alpha(color, 55), 1.5) })
 	match state {
 		Waiting =>
 			List.for_each!(
@@ -293,7 +293,7 @@ draw_indicator! = |frame, center, state, elapsed| {
 				},
 			)
 
-		_ => frame.circle!({ center: Draw.Vector2.{ x: center.x, y: center.y }, radius: 6, style: Draw.filled(color) })
+		_ => frame.circle!({ center: Math.Vec2.{ x: center.x, y: center.y }, radius: 6, style: Draw.filled(color) })
 	}
 }
 
@@ -302,8 +302,8 @@ draw_body! : Draw.Frame, State, F32 => {}
 draw_body! = |frame, state, top|
 	match state {
 		Loaded({ lines, status: _, bytes: _, waited_ms: _ }) => draw_lines!(frame, lines, top)
-		Waiting => frame.text_at!({ pos: { x: 68, y: top + 6 }, text: "waiting for the server...", size: 15, color: muted })
-		Failed(_) => frame.text_at!({ pos: { x: 68, y: top + 6 }, text: "nothing to show", size: 15, color: faint })
+		Waiting => frame.text_at!({ position: { x: 68, y: top + 6 }, text: "waiting for the server...", size: 15, color: muted })
+		Failed(_) => frame.text_at!({ position: { x: 68, y: top + 6 }, text: "nothing to show", size: 15, color: faint })
 	}
 
 ## Draw the body preview, one line per row, banded so long rows stay readable.
@@ -315,7 +315,7 @@ draw_lines! = |frame, lines, top| {
 		if $row % 2 == 1 {
 			frame.rectangle!({ x: 44, y: y - 3, width: 4000, height: 22, style: Draw.filled(Color.from_hex_rgba(0xffffff06)) })
 		}
-		frame.text_at!({ pos: { x: 68, y: y }, text: line, size: 15, color: body_ink })
+		frame.text_at!({ position: { x: 68, y: y }, text: line, size: 15, color: body_ink })
 		$row = $row + 1
 	}
 }

@@ -31,7 +31,7 @@ render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(Color.black)
 	# tag::interpolation[]
-	frame.text_at!({ pos: { x: 20, y: 20 }, text: "Score: ${model.score.to_str()}", size: 24, color: Color.white })
+	frame.text_at!({ position: { x: 20, y: 20 }, text: "Score: ${model.score.to_str()}", size: 24, color: Color.white })
 	# end::interpolation[]
 	Ok({})
 }

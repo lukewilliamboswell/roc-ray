@@ -137,13 +137,19 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	texture_update_region! : TextureUpdateRegion => Try({}, TextureUpdateRegionError)
 
+	## Texture scaling filters supported by the native backend.
+	TextureFilter : [Point, Bilinear, Trilinear, Anisotropic4x, Anisotropic8x, Anisotropic16x]
+
+	## Texture-coordinate behavior outside the normal 0-to-1 range.
+	TextureWrap : [Repeat, Clamp, MirrorRepeat, MirrorClamp]
+
 	## Set the texture scaling filter.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	texture_set_filter! : Texture, U8 => {}
+	texture_set_filter! : Texture, TextureFilter => {}
 
 	## Set the texture wrapping mode.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	texture_set_wrap! : Texture, U8 => {}
+	texture_set_wrap! : Texture, TextureWrap => {}
 
 	## Texture used as a render target.
 	TextureRenderTarget : Texture
@@ -167,8 +173,11 @@ Host := [].{
 	## Prepared text and its measured size.
 	TextPreparedResult : { prepared : Resource.Prepared, width : F32, height : F32 }
 
+	## Declared file formats for decoding embedded font bytes.
+	DrawFontFormat : [Ttf, Otf]
+
 	## Font bytes, format, and pixel size.
-	TextLoadFontBytes : { format : U8, bytes : List(U8), size : I32 }
+	TextLoadFontBytes : { format : DrawFontFormat, bytes : List(U8), size : I32 }
 
 	## Store-relative font path and pixel size.
 	TextLoadStoreFont : { store : Resource.Store, path : Str, size : I32 }
@@ -1179,16 +1188,16 @@ Host := [].{
 	DrawRingLines : { center : Math.Vec2, inner_radius : F32, outer_radius : F32, start_angle : F32, end_angle : F32, segments : I32, color : Color.Rgba, thickness : F32 }
 
 	## FPS-counter parameters.
-	DrawFps : { pos : Math.Vec2, size : F32, color : Color.Rgba }
+	DrawFps : { position : Math.Vec2, size : F32, color : Color.Rgba }
 
 	## Text-drawing parameters.
-	DrawText : { pos : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : Font.FontHandle }
+	DrawText : { position : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : Font.FontHandle }
 
 	## Prepared-text drawing parameters.
-	DrawPreparedTextDraw : { prepared : Resource.Prepared, pos : Math.Vec2, color : Color.Rgba }
+	DrawPreparedTextDraw : { prepared : Resource.Prepared, position : Math.Vec2, color : Color.Rgba }
 
 	## Current frame dimensions.
-	DrawFrameSize : { width : F32, height : F32 }
+	DrawFrameSize : Math.Size
 
 	## Textured-rectangle parameters.
 	DrawTextureDraw : { texture : Texture, source : Math.Rect, dest : Math.Rect, origin : Math.Vec2, rotation : F32, tint : Color.Rgba }
@@ -1223,7 +1232,7 @@ Host := [].{
 
 	## Draw an immediate indexed textured-triangle batch.
 	## Legal in `render!` only.
-	draw_draw_textured_triangles_3d! : DrawTexturedTriangles3D => {}
+	draw_textured_triangles_3d! : DrawTexturedTriangles3D => {}
 
 	## Begin 2D drawing with a camera.
 	## Legal in `render!` only.
@@ -1233,9 +1242,12 @@ Host := [].{
 	## Legal in `render!` only.
 	draw_end_camera! : () => {}
 
-	## Begin the flattened blend mode.
+	## Blend modes supported by the native backend.
+	DrawBlendMode : [Alpha, Additive, Multiplied, AddColors, SubtractColors, AlphaPremultiply]
+
+	## Begin a scoped blend mode.
 	## Legal in `render!` only.
-	draw_begin_blend! : U8 => Try({}, DrawScopeError)
+	draw_begin_blend! : DrawBlendMode => Try({}, DrawScopeError)
 
 	## Restore alpha blending.
 	## Legal in `render!` only.
@@ -1291,7 +1303,7 @@ Host := [].{
 
 	## Draw prepared text.
 	## Legal in `render!` only.
-	draw_draw_prepared_text! : DrawPreparedTextDraw => {}
+	draw_prepared_text! : DrawPreparedTextDraw => {}
 
 	## Get the current frame dimensions.
 	## Legal in `render!` only.
@@ -1375,15 +1387,15 @@ Host := [].{
 
 	## Draw part of a texture into a rectangle.
 	## Legal in `render!` only.
-	draw_draw_texture! : DrawTextureDraw => {}
+	draw_texture! : DrawTextureDraw => {}
 
 	## Draw a batch of texture instances.
 	## Legal in `render!` only.
-	draw_draw_texture_instances! : DrawTextureInstances => {}
+	draw_texture_instances! : DrawTextureInstances => {}
 
 	## Draw part of a texture as an arbitrary quad.
 	## Legal in `render!` only.
-	draw_draw_texture_quad! : DrawTextureQuad => {}
+	draw_texture_quad! : DrawTextureQuad => {}
 
 	## Draw a filled counter-clockwise triangle.
 	## Legal in `render!` only.

@@ -168,7 +168,7 @@ Use these as focused references, not starter projects.
   in pure helper functions that `update!` calls.
 * Load and prepare long-lived resources once in `init!`, then keep them in the
   model instead of recreating them every host cycle.
-* Derive layout and view-only values with pure helpers. Use `frame.size!()`
+* Derive layout and view-only values with pure helpers. Use `frame.read_size!()`
   for the surface being drawn to instead of copying `input.window.size` into
   the model.
 * Move by elapsed time, and clamp it: after a pause, one host cycle can report

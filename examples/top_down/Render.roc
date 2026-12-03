@@ -103,35 +103,26 @@ tile_source = |tile| {
 }
 
 ## Builds a positioned tile sprite from the shared tile texture.
-tile_sprite : Draw.Texture, Level.Tile, Math.Vec2, F32 -> Sprite.Sprite
+tile_sprite : Draw.Texture, Level.Tile, Math.Vec2, F32 -> Draw.TextureDraw
 tile_sprite = |tiles, tile, pos, scale|
-	Sprite.from_texture(tiles)
-		.source(
-			tile_source(tile),
-		)
-		.pos(
-			pos,
-		)
-		.scale(
-			scale,
-		)
+	{ texture: tiles, source: Region(tile_source(tile)), placement: At(pos), scale: { x: scale, y: scale } }
 
 ## Draws one tile sprite from its top-left position.
 draw_tile! : Draw.Frame, Draw.Texture, Level.Tile, Math.Vec2, F32 => {}
-draw_tile! = |frame, tiles, tile, pos, scale| tile_sprite(tiles, tile, pos, scale).draw!(frame)
+draw_tile! = |frame, tiles, tile, pos, scale| frame.texture!(tile_sprite(tiles, tile, pos, scale))
 
 ## Draws one centered and rotated tile sprite.
 draw_tile_centered! : Draw.Frame, Draw.Texture, Level.Tile, Math.Vec2, F32, F32 => {}
-draw_tile_centered! = |frame, tiles, tile, pos, scale, rotation| tile_sprite(tiles, tile, pos, scale).centered().rotation(rotation).draw!(frame)
+draw_tile_centered! = |frame, tiles, tile, pos, scale, rotation| frame.texture!({ ..tile_sprite(tiles, tile, pos, scale), origin: Center, rotation })
 
 ## Draws the marked player spawn point.
 draw_spawn! : Draw.Frame, Level, Text.Font => {}
 draw_spawn! = |frame, level, font| {
 	frame.circle_gradient!({ center: level.spawn, radius: 72, color_inner: Color.with_alpha(Color.from_hex_rgb(0x2a9d8f), 120), color_outer: Color.with_alpha(Color.from_hex_rgb(0x2a9d8f), 0) })
-	frame.circle!({ center: level.spawn, radius: 42, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x2a9d8f), Color.white, 4) })
+	frame.circle!({ center: level.spawn, radius: 42, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x2a9d8f), outline: Color.white, thickness: 4 }) })
 	Text.from("START", font)
 		.size(18)
-		.draw!(frame, { pos: { x: level.spawn.x, y: level.spawn.y + 63 }, color: Color.with_alpha(Color.white, 190), align: (Top, Center) })
+		.draw!(frame, { position: { x: level.spawn.x, y: level.spawn.y + 63 }, color: Color.with_alpha(Color.white, 190), align: (Top, Center) })
 }
 
 ## Draws the locked or open exit and its label.
@@ -141,17 +132,17 @@ draw_exit! = |frame, level, world, font| {
 	color = if (is_open) Color.from_hex_rgb(0xf9c74f) else Color.from_hex_rgb(0x576066)
 	halo = if (is_open) Color.with_alpha(color, 95) else Color.with_alpha(Color.black, 70)
 	frame.circle_gradient!({ center: level.exit_center, radius: 82 + world.gate_flash * 28, color_inner: halo, color_outer: Color.with_alpha(color, 0) })
-	frame.circle!({ center: level.exit_center, radius: level.exit_radius, style: Draw.filled_and_outlined(Color.with_alpha(color, 190), Color.white, 4) })
+	frame.circle!({ center: level.exit_center, radius: level.exit_radius, style: Draw.filled_and_outlined({ fill: Color.with_alpha(color, 190), outline: Color.white, thickness: 4 }) })
 	Text.from(if (is_open) "EXIT OPEN" else "LOCKED EXIT", font)
 		.size(19)
-		.draw!(frame, { pos: { x: level.exit_center.x, y: level.exit_center.y + 74 }, color: Color.white, align: (Top, Center) })
+		.draw!(frame, { position: { x: level.exit_center.x, y: level.exit_center.y + 74 }, color: Color.white, align: (Top, Center) })
 }
 
 ## Draws one solid obstacle and its decorative tile.
 draw_obstacle! : Draw.Frame, Draw.Texture, Level.Obstacle => {}
 draw_obstacle! = |frame, tiles, obstacle| {
 	rect = obstacle.rect
-	frame.rounded_rectangle!({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, radius: 14, segments: 8, style: Draw.filled_and_outlined(Color.with_alpha(Color.from_hex_rgb(0x23342d), 235), Color.from_hex_rgb(0xa3b18a), 4) })
+	frame.rounded_rectangle!({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, radius: 14, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(Color.from_hex_rgb(0x23342d), 235), outline: Color.from_hex_rgb(0xa3b18a), thickness: 4 }) })
 	draw_tile_centered!(frame, tiles, obstacle.tile, obstacle.center(), 1.25, obstacle.rotation)
 }
 
@@ -215,19 +206,10 @@ robot_source = Math.rect(458, 88, 33, 43)
 draw_hazard! : Draw.Frame, Draw.Texture, Hazard, F32 => {}
 draw_hazard! = |frame, characters, hazard, phase| {
 	pos = hazard.pos(phase)
-	sprite = Sprite.from_texture(characters)
-		.source(
-			robot_source,
-		)
-		.pos(
-			pos,
-		)
-		.scale(
-			1.38,
-		)
-		.centered()
+	sprite : Draw.TextureDraw
+	sprite = { texture: characters, source: Region(robot_source), placement: At(pos), scale: { x: 1.38, y: 1.38 }, origin: Center }
 
-	sprite.draw!(frame)
+	frame.texture!(sprite)
 	frame.circle!({ center: pos, radius: hazard.radius, style: Draw.outlined(Color.with_alpha(Color.white, 170), 3) })
 }
 
@@ -278,23 +260,8 @@ draw_player! : Draw.Frame, Draw.Texture, Player => {}
 draw_player! = |frame, characters, player| {
 	tint = if (player.invuln > 0) Color.with_alpha(Color.white, 150) else Color.white
 	scale = if (player.dash_active()) 1.3 else 1.22
-	sprite = Sprite.from_texture(characters)
-		.source(
-			player_source,
-		)
-		.pos(
-			player.pos,
-		)
-		.scale(
-			scale,
-		)
-		.centered()
-		.rotation(
-			player.rotation(),
-		)
-		.tint(
-			tint,
-		)
+	sprite : Draw.TextureDraw
+	sprite = { texture: characters, source: Region(player_source), placement: At(player.pos), scale: { x: scale, y: scale }, origin: Center, rotation: player.rotation(), tint }
 
 	frame.circle!({ center: { x: player.pos.x + 5, y: player.pos.y + 7 }, radius: Player.radius + 6, style: Draw.filled(Color.with_alpha(Color.black, 85)) })
 	if player.dash_active() {
@@ -304,7 +271,7 @@ draw_player! = |frame, characters, player| {
 	} else {
 		{}
 	}
-	sprite.draw!(frame)
+	frame.texture!(sprite)
 	frame.circle!({ center: player.pos, radius: Player.radius, style: Draw.outlined(Color.with_alpha(Color.white, 180), 2) })
 }
 
@@ -321,14 +288,14 @@ draw_hud! = |frame, level, world, font| {
 	is_open = world.gate.is_open()
 
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: screen_w, height: 76, color_top: Color.with_alpha(Color.black, 220), color_bottom: Color.with_alpha(Color.black, 125) })
-	frame.text!({ pos: { x: 22, y: 16 }, text: "Spark Run", size: 27, spacing: Draw.default_spacing, color: Color.white, font: font })
-	frame.text!({ pos: { x: 195, y: 18 }, text: Str.concat("Sparks ", Str.concat(U64.to_str(world.score), Str.concat("/", U64.to_str(level.spark_total)))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0xf9c74f), font: font })
-	frame.text!({ pos: { x: 382, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
-	frame.text!({ pos: { x: 510, y: 18 }, text: if (is_open) "Gate open" else "Collect all sparks", size: 20, spacing: Draw.default_spacing, color: if (is_open) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: font })
-	frame.fps!({ pos: { x: 735, y: 20 }, size: 18, color: Color.gray })
+	frame.text!({ position: { x: 22, y: 16 }, text: "Spark Run", size: 27, spacing: Draw.default_spacing, color: Color.white, font: font })
+	frame.text!({ position: { x: 195, y: 18 }, text: Str.concat("Sparks ", Str.concat(U64.to_str(world.score), Str.concat("/", U64.to_str(level.spark_total)))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0xf9c74f), font: font })
+	frame.text!({ position: { x: 382, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
+	frame.text!({ position: { x: 510, y: 18 }, text: if (is_open) "Gate open" else "Collect all sparks", size: 20, spacing: Draw.default_spacing, color: if (is_open) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: font })
+	frame.fps!({ position: { x: 735, y: 20 }, size: 18, color: Color.gray })
 	draw_bar!(frame, 196, 48, 170, 9, U64.to_f32(world.score) / U64.to_f32(level.spark_total), Color.from_hex_rgb(0xf9c74f))
 	draw_bar!(frame, 510, 48, 120, 9, world.player.dash_charge(), Color.from_hex_rgb(0x43aa8b))
-	frame.text!({ pos: { x: 640, y: 43 }, text: if (world.player.dash_ready()) "SPACE dash" else "charging", size: 16, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
+	frame.text!({ position: { x: 640, y: 43 }, text: if (world.player.dash_ready()) "SPACE dash" else "charging", size: 16, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
 
 	if world.flash > 0 {
 		frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.red, if (world.flash > 0.45) 120 else 70)) })
@@ -347,7 +314,7 @@ draw_hud! = |frame, level, world, font| {
 draw_modal! : Draw.Frame, Text.Font, Str, Str, Color.Rgba => {}
 draw_modal! = |frame, font, title, subtitle, accent| {
 	frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.black, 120)) })
-	frame.rounded_rectangle!({ x: 185, y: 226, width: 430, height: 152, radius: 8, segments: 8, style: Draw.filled_and_outlined(Color.with_alpha(Color.black, 230), accent, 4) })
-	Text.from(title, font).size(30).draw!(frame, { pos: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: (Middle, Center) })
-	Text.from(subtitle, font).size(21).draw!(frame, { pos: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: (Middle, Center) })
+	frame.rounded_rectangle!({ x: 185, y: 226, width: 430, height: 152, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(Color.black, 230), outline: accent, thickness: 4 }) })
+	Text.from(title, font).size(30).draw!(frame, { position: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: (Middle, Center) })
+	Text.from(subtitle, font).size(21).draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: (Middle, Center) })
 }

@@ -214,22 +214,15 @@ render! = |model, frame| {
 				poster.line!({ start: { x, y }, end: { x: x + 1120, y }, stroke: Draw.stroke(Color.with_alpha(colors.ink, 65), 4) })
 			}
 
-			card.title.draw!(poster, { pos: { x: 84, y: 80 }, color: colors.ink })
-			card.subtitle.draw!(poster, { pos: { x: 88, y: 172 }, color: Color.with_alpha(colors.ink, 210) })
+			card.title.draw!(poster, { position: { x: 84, y: 80 }, color: colors.ink })
+			card.subtitle.draw!(poster, { position: { x: 88, y: 172 }, color: Color.with_alpha(colors.ink, 210) })
 			Ok({})
 		},
 	)?
 
 	# The window is a view of the poster, not a second rendering of it: one
 	# composition, shown small and exported large.
-	frame.texture!({
-		texture: model.poster.texture(),
-		source: model.poster.source(),
-		dest: Math.rect(0, 0, window_width, window_height),
-		origin: Math.zero,
-		rotation: 0,
-		tint: Color.white,
-	})
+	frame.texture!({ texture: model.poster.texture(), source: Region(model.poster.source()), placement: Into(Math.rect(0, 0, window_width, window_height)) })
 
 	# A scrim under the chrome, so the controls stay legible over any colourway
 	# without a border cutting into the postcard itself.
@@ -237,8 +230,8 @@ render! = |model, frame| {
 	frame.rectangle!({ x: 0, y: window_height - 46, width: window_width, height: 1, style: Draw.filled(Color.with_alpha(colors.ink, 60)) })
 
 	chrome = model.chrome
-	chrome.help.draw!(frame, { pos: { x: 24, y: window_height - 23 }, color: Color.with_alpha(colors.ink, 170), align: (Middle, Left) })
-	model.status.draw!(frame, { pos: { x: 696, y: window_height - 23 }, color: colors.ink, align: (Middle, Right) })
+	chrome.help.draw!(frame, { position: { x: 24, y: window_height - 23 }, color: Color.with_alpha(colors.ink, 170), align: (Middle, Left) })
+	model.status.draw!(frame, { position: { x: 696, y: window_height - 23 }, color: colors.ink, align: (Middle, Right) })
 
 	Ok({})
 }

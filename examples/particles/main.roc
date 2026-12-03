@@ -229,8 +229,8 @@ update! = |model, input, _io| {
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x0d1425))
-	frame.texture_instances!(model.sprite, model.instances)
-	model.hud.draw!(frame, { pos: { x: 24, y: 24 }, color: Color.from_hex_rgb(0xa8b4cc) })
+	frame.texture_instances!({ texture: model.sprite, instances: model.instances })
+	model.hud.draw!(frame, { position: { x: 24, y: 24 }, color: Color.from_hex_rgb(0xa8b4cc) })
 
 	Ok({})
 }

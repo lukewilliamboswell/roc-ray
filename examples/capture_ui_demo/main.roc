@@ -11,6 +11,7 @@ import rr.Draw
 import rr.Keys
 import rr.Mouse
 import rr.Text
+import rr.Math
 
 ## The Model is the UI state kept between updates: scripted and reported
 ## pointer positions, widget values, typing progress, and prepared labels. The
@@ -296,9 +297,9 @@ render! = |model, frame| {
 	over_toggle = inside(model.mouse, toggle_button)
 
 	frame.clear!(theme.bg)
-	model.title.draw!(frame, { pos: { x: 40, y: 22 }, color: theme.ink })
-	frame.text_at!({ pos: { x: 40, y: 54 }, text: "A scripted pointer and keyboard on the real input path", size: 13, color: theme.muted })
-	frame.rounded_rectangle!({ x: widget_panel.x, y: widget_panel.y, width: widget_panel.width, height: widget_panel.height, radius: 12, segments: 8, style: Draw.filled_and_outlined(theme.panel, theme.edge, 1) })
+	model.title.draw!(frame, { position: { x: 40, y: 22 }, color: theme.ink })
+	frame.text_at!({ position: { x: 40, y: 54 }, text: "A scripted pointer and keyboard on the real input path", size: 13, color: theme.muted })
+	frame.rounded_rectangle!({ x: widget_panel.x, y: widget_panel.y, width: widget_panel.width, height: widget_panel.height, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
 
 	draw_button!(frame, increment_button, over_increment, model.held and over_increment, model.increment_label)
 	draw_button!(frame, toggle_button, over_toggle, model.toggled, model.toggle_label)
@@ -307,7 +308,7 @@ render! = |model, frame| {
 
 	match List.get(model.field_labels, model.typed) {
 		Ok(label) => {
-			label.draw!(frame, { pos: Draw.Vector2.{ x: field_text_origin.x, y: field_text_origin.y }, color: theme.ink })
+			label.draw!(frame, { position: Math.Vec2.{ x: field_text_origin.x, y: field_text_origin.y }, color: theme.ink })
 			if model.focused and caret_visible(model.frame) {
 				draw_caret!(frame, field_text_origin.x + label.bounds().width + 3)
 			}
@@ -317,11 +318,11 @@ render! = |model, frame| {
 	}
 
 	match List.get(model.counter_labels, U64.to_u64(model.clicks)) {
-		Ok(label) => label.draw!(frame, { pos: { x: 40, y: 92 }, color: Color.from_hex_rgb(0x3ddc97) })
+		Ok(label) => label.draw!(frame, { position: { x: 40, y: 92 }, color: Color.from_hex_rgb(0x3ddc97) })
 		Err(_) => {}
 	}
 
-	frame.text_at!({ pos: { x: 40, y: 364 }, text: "Recording captures/ui_demo.gif", size: 11, color: theme.faint })
+	frame.text_at!({ position: { x: 40, y: 364 }, text: "Recording captures/ui_demo.gif", size: 11, color: theme.faint })
 
 	Ok({})
 }
@@ -437,12 +438,12 @@ draw_button! = |frame, box, hovered, active, label| {
 		height: box.height,
 		radius: 10,
 		segments: 8,
-		style: Draw.filled_and_outlined(fill, if (active or hovered) theme.accent else theme.edge, 2),
+		style: Draw.filled_and_outlined({ fill: fill, outline: if (active or hovered) theme.accent else theme.edge, thickness: 2 }),
 	})
 	label.draw!(
 		frame,
 		{
-			pos: { x: box.x + box.width / 2, y: box.y + box.height / 2 - 10 },
+			position: { x: box.x + box.width / 2, y: box.y + box.height / 2 - 10 },
 			color: if (active) Color.from_hex_rgb(0x08131f) else theme.ink,
 			align: (Top, Center),
 		},
@@ -465,7 +466,7 @@ draw_field_box! = |frame, focused| {
 		height: text_field.height,
 		radius: 8,
 		segments: 8,
-		style: Draw.filled_and_outlined(Color.from_hex_rgb(0x111a2b), outline, 2),
+		style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x111a2b), outline: outline, thickness: 2 }),
 	})
 }
 
@@ -503,7 +504,7 @@ draw_slider! = |frame, value| {
 	frame.circle!({
 		center: { x: slider_track.x + slider_track.width * value, y: slider_track.y + slider_track.height / 2 },
 		radius: 11,
-		style: Draw.filled_and_outlined(Color.white, theme.edge, 2),
+		style: Draw.filled_and_outlined({ fill: Color.white, outline: theme.edge, thickness: 2 }),
 	})
 }
 

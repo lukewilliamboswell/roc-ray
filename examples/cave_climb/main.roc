@@ -827,7 +827,7 @@ camera_for = |level, target| {
 draw_world! : Draw.Frame, Level, Draw.Texture, Draw.Texture, Draw.Texture, Draw.Texture, World, Math.Rect => {}
 draw_world! = |frame, level, background, tiles, characters, enemies_texture, world, viewport| {
 	frame.rectangle_gradient_v!({ x: level.bounds.x, y: level.bounds.y, width: level.bounds.width, height: level.bounds.height, color_top: Color.from_hex_rgb(0x27394a), color_bottom: Color.from_hex_rgb(0x141820) })
-	frame.texture!({ texture: background, source: { x: 0, y: 0, width: background.width, height: background.height }, dest: level.bounds, origin: Math.zero, rotation: 0, tint: Color.with_alpha(Color.white, 130) })
+	frame.texture!({ texture: background, placement: Into(level.bounds), tint: Color.with_alpha(Color.white, 130) })
 	tilemap_zone = Trace.begin!("draw cave tilemap")
 	level.tilemap.draw_all_in!(frame, viewport)
 	Trace.end!(tilemap_zone)
@@ -883,21 +883,7 @@ player_walk_b_source = Math.rect(384, 384, 128, 128)
 
 draw_tile_sprite! : Draw.Frame, Draw.Texture, Math.Rect, Math.Vec2, F32, F32 => {}
 draw_tile_sprite! = |frame, texture, source, pos, scale, rotation|
-	Sprite.from_texture(texture)
-		.source(
-			source,
-		)
-		.pos(
-			pos,
-		)
-		.scale(
-			scale,
-		)
-		.centered()
-		.rotation(
-			rotation,
-		)
-		.draw!(frame)
+	frame.texture!({ texture: texture, source: Region(source), placement: At(pos), scale: { x: scale, y: scale }, origin: Center, rotation })
 
 draw_gems! : Draw.Frame, Draw.Texture, List(Gem), F32, Math.Rect => {}
 draw_gems! = |frame, tiles, gems, phase, viewport| {
@@ -932,21 +918,9 @@ draw_checkpoints! = |frame, tiles, level, world| {
 		checkpoint_pos = Cave.Space.world_to_map(checkpoint)
 		reached = checkpoint_pos.y >= (Cave.Space.world_to_map(world.checkpoint)).y
 		tint = if (reached) Color.white else Color.with_alpha(Color.white, 120)
-		sprite = Sprite.from_texture(tiles)
-			.source(
-				checkpoint_source,
-			)
-			.pos(
-				checkpoint_pos,
-			)
-			.scale(
-				0.74,
-			)
-			.centered()
-			.tint(
-				tint,
-			)
-		sprite.draw!(frame)
+		sprite : Draw.TextureDraw
+		sprite = { texture: tiles, source: Region(checkpoint_source), placement: At(checkpoint_pos), scale: { x: 0.74, y: 0.74 }, origin: Center, tint }
+		frame.texture!(sprite)
 	}
 }
 
@@ -1062,32 +1036,18 @@ draw_player! : Draw.Frame, Draw.Texture, Player => {}
 draw_player! = |frame, characters, player| {
 	tint = if (player.invuln > 0) Color.with_alpha(Color.white, 145) else Color.white
 	pos = Cave.Space.world_to_map(player.pos)
-	Sprite.from_texture(characters)
-		.source(
-			player_source(player),
-		)
-		.pos(
-			pos,
-		)
-		.scale(
-			0.58,
-		)
-		.centered()
-		.tint(
-			tint,
-		)
-		.draw!(frame)
+	frame.texture!({ texture: characters, source: Region(player_source(player)), placement: At(pos), scale: { x: 0.58, y: 0.58 }, origin: Center, tint })
 	frame.rectangle!({ x: pos.x - half_player_w, y: pos.y - half_player_h, width: player_width, height: player_height, style: Draw.outlined(Color.with_alpha(Color.white, 90), 2) })
 }
 
 draw_hud! : Draw.Frame, Level, World, Text.Font => {}
 draw_hud! = |frame, level, world, font| {
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: screen_w, height: 76, color_top: Color.with_alpha(Color.black, 220), color_bottom: Color.with_alpha(Color.black, 110) })
-	frame.text!({ pos: { x: 22, y: 16 }, text: "Cave Climb", size: 27, spacing: Draw.default_spacing, color: Color.white, font: font })
-	frame.text!({ pos: { x: 220, y: 18 }, text: Str.concat("Gems ", Str.concat(U64.to_str(world.collected), Str.concat("/", U64.to_str(List.len(level.gems))))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0x55c7ff), font: font })
-	frame.text!({ pos: { x: 380, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
-	frame.text!({ pos: { x: 505, y: 18 }, text: if (world.collected == List.len(level.gems)) "Goal open" else "Collect every gem", size: 20, spacing: Draw.default_spacing, color: if (world.collected == List.len(level.gems)) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: font })
-	frame.fps!({ pos: { x: 735, y: 20 }, size: 18, color: Color.gray })
+	frame.text!({ position: { x: 22, y: 16 }, text: "Cave Climb", size: 27, spacing: Draw.default_spacing, color: Color.white, font: font })
+	frame.text!({ position: { x: 220, y: 18 }, text: Str.concat("Gems ", Str.concat(U64.to_str(world.collected), Str.concat("/", U64.to_str(List.len(level.gems))))), size: 20, spacing: Draw.default_spacing, color: Color.from_hex_rgb(0x55c7ff), font: font })
+	frame.text!({ position: { x: 380, y: 18 }, text: Str.concat("Lives ", U64.to_str(world.lives)), size: 20, spacing: Draw.default_spacing, color: Color.light_gray, font: font })
+	frame.text!({ position: { x: 505, y: 18 }, text: if (world.collected == List.len(level.gems)) "Goal open" else "Collect every gem", size: 20, spacing: Draw.default_spacing, color: if (world.collected == List.len(level.gems)) Color.from_hex_rgb(0x90be6d) else Color.light_gray, font: font })
+	frame.fps!({ position: { x: 735, y: 20 }, size: 18, color: Color.gray })
 
 	if world.flash > 0 {
 		frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.red, 80)) })
@@ -1103,9 +1063,9 @@ draw_hud! = |frame, level, world, font| {
 draw_modal! : Draw.Frame, Text.Font, Str, Str, Color.Rgba => {}
 draw_modal! = |frame, font, title, subtitle, accent| {
 	frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(Color.black, 125)) })
-	frame.rounded_rectangle!({ x: 182, y: 226, width: 436, height: 152, radius: 8, segments: 8, style: Draw.filled_and_outlined(Color.with_alpha(Color.black, 232), accent, 4) })
-	Text.from(title, font).size(30).draw!(frame, { pos: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: (Middle, Center) })
-	Text.from(subtitle, font).size(21).draw!(frame, { pos: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: (Middle, Center) })
+	frame.rounded_rectangle!({ x: 182, y: 226, width: 436, height: 152, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(Color.black, 232), outline: accent, thickness: 4 }) })
+	Text.from(title, font).size(30).draw!(frame, { position: { x: screen_w * 0.5, y: 276 }, color: Color.white, align: (Middle, Center) })
+	Text.from(subtitle, font).size(21).draw!(frame, { position: { x: screen_w * 0.5, y: 326 }, color: Color.light_gray, align: (Middle, Center) })
 }
 
 expect physics_distance(Physics.point_xy(0, 0), Physics.point_xy(3, 4)) == 5

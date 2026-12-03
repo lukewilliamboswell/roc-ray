@@ -6,6 +6,8 @@
 
 import Resource
 
+import Math
+
 Font := {
 	handle : FontHandle,
 	metrics : FontMetrics,
@@ -40,12 +42,6 @@ Font := {
 		spacing : F32,
 	}
 
-	## Text measurement result, in the units the requested size was given in.
-	Size : {
-		width : F32,
-		height : F32,
-	}
-
 	## Resource-free synthetic monospace font for pure layout tests.
 	##
 	## Its handle never resolves to a host resource, so drawing falls back to
@@ -69,7 +65,7 @@ Font := {
 	## package, or in an `expect`. Newlines advance by the requested size plus
 	## line spacing, missing codepoints use the fallback glyph, and spacing
 	## counts Unicode codepoints. U+0000 is an ordinary Roc string codepoint.
-	measure : Font, Measure -> Size
+	measure : Font, Measure -> Math.Size
 	measure = |font, { text, size, spacing }| {
 		if Str.is_empty(text) {
 			{ width: 0, height: 0 }

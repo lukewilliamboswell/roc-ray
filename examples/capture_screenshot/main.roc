@@ -139,7 +139,7 @@ expect apply_messages(NoCapture, [SavedScreenshotFinished(Ok({})), EscapingScree
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 
 	# Something worth photographing: a still motif, so two runs of the example
@@ -151,20 +151,20 @@ render! = |model, frame| {
 	frame.circle!({ center: center, radius: 94, style: Draw.outlined(Color.with_alpha(accent, 45), 1) })
 	frame.circle!({ center: { x: center.x + 56, y: center.y - 56 }, radius: 7, style: Draw.filled(accent) })
 
-	model.title.draw!(frame, { pos: { x: 36, y: 34 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 36, y: 68 }, color: muted })
+	model.title.draw!(frame, { position: { x: 36, y: 34 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 36, y: 68 }, color: muted })
 
 	# The outcome card. Its accent is the whole report: green for a file on
 	# disk, amber for a path the output directory refused, red for a write that failed.
 	color = outcome_color(model.outcome)
-	frame.rounded_rectangle!({ x: 36, y: 236, width: 404, height: 72, radius: 0.16, segments: 8, style: Draw.filled_and_outlined(card, card_edge, 1) })
+	frame.rounded_rectangle!({ x: 36, y: 236, width: 404, height: 72, radius: 0.16, segments: 8, style: Draw.filled_and_outlined({ fill: card, outline: card_edge, thickness: 1 }) })
 	frame.rounded_rectangle!({ x: 36, y: 248, width: 4, height: 48, radius: 1, segments: 4, style: Draw.filled(color) })
 	frame.circle!({ center: { x: 78, y: 272 }, radius: 11, style: Draw.outlined(Color.with_alpha(color, 70), 1.5) })
 	frame.circle!({ center: { x: 78, y: 272 }, radius: 5, style: Draw.filled(color) })
-	frame.text_at!({ pos: { x: 108, y: 250 }, text: outcome_label(model.outcome), size: 13, color: faint })
-	outcome_text(model).draw!(frame, { pos: { x: 108, y: 270 }, color: color })
+	frame.text_at!({ position: { x: 108, y: 250 }, text: outcome_label(model.outcome), size: 13, color: faint })
+	outcome_text(model).draw!(frame, { position: { x: 108, y: 270 }, color: color })
 
-	model.help.draw!(frame, { pos: { x: 36, y: size.height - 38 }, color: faint })
+	model.help.draw!(frame, { position: { x: 36, y: size.height - 38 }, color: faint })
 	Ok({})
 }
 

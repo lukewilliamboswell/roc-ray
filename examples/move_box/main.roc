@@ -72,7 +72,7 @@ render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x101828))
 	frame.rectangle!({ x: model.box.x, y: model.box.y, width: box_size, height: box_size, style: Draw.filled(Color.from_hex_rgb(0x2f80ed)) })
-	frame.text_at!({ pos: { x: 20, y: 20 }, text: "Arrow keys move the box  -  Escape quits", size: 20, color: Color.from_hex_rgb(0xa8b4cc) })
+	frame.text_at!({ position: { x: 20, y: 20 }, text: "Arrow keys move the box  -  Escape quits", size: 20, color: Color.from_hex_rgb(0xa8b4cc) })
 	Ok({})
 }
 

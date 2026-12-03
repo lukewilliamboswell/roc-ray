@@ -10,6 +10,7 @@ import rr.App
 import rr.Color
 import rr.Draw
 import rr.Text
+import rr.Math
 
 ## State kept between host cycles: prepared text that can be reused, plus the
 ## latest pointer position, button state, and elapsed time needed to draw the
@@ -78,7 +79,7 @@ render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	# Everything is placed relative to the size of the window being drawn to,
 	# so nothing here repeats the 800 x 600 from the config.
-	size = frame.size!()
+	size = frame.read_size!()
 	center_x = size.width * 0.5
 	panel = { x: center_x - 280, y: size.height * 0.5 - 150, width: 560, height: 300 }
 
@@ -92,16 +93,16 @@ render! = |model, frame| {
 
 	# A soft drop shadow, then the panel itself over the top of it.
 	frame.rounded_rectangle!({ x: panel.x + 6, y: panel.y + 10, width: panel.width, height: panel.height, radius: 22, segments: 12, style: Draw.filled(Color.with_alpha(Color.black, 90)) })
-	frame.rounded_rectangle!({ x: panel.x, y: panel.y, width: panel.width, height: panel.height, radius: 22, segments: 12, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x18243b), Color.with_alpha(Color.white, 55), 2) })
+	frame.rounded_rectangle!({ x: panel.x, y: panel.y, width: panel.width, height: panel.height, radius: 22, segments: 12, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x18243b), outline: Color.with_alpha(Color.white, 55), thickness: 2 }) })
 
-	model.title.draw!(frame, { pos: { x: center_x, y: panel.y + 80 }, color: Color.white, align: (Top, Center) })
+	model.title.draw!(frame, { position: { x: center_x, y: panel.y + 80 }, color: Color.white, align: (Top, Center) })
 	half_title = model.title_width * 0.5
 	frame.line!({ start: { x: center_x - half_title, y: panel.y + 138 }, end: { x: center_x + half_title, y: panel.y + 138 }, stroke: Draw.stroke(Color.with_alpha(accent, 170), 3) })
-	model.help.draw!(frame, { pos: { x: center_x, y: panel.y + 160 }, color: Color.from_hex_rgb(0xa8b4cc), align: (Top, Center) })
+	model.help.draw!(frame, { position: { x: center_x, y: panel.y + 160 }, color: Color.from_hex_rgb(0xa8b4cc), align: (Top, Center) })
 
 	# The pointer gets a halo that pulses with the same clock as the backdrop.
-	frame.circle!({ center: Draw.Vector2.{ x: model.pointer.x, y: model.pointer.y }, radius: 26 + 8 * pulse, style: Draw.filled(Color.with_alpha(accent, 40)) })
-	frame.circle!({ center: Draw.Vector2.{ x: model.pointer.x, y: model.pointer.y }, radius: 18, style: Draw.filled_and_outlined(accent, Color.white, 3) })
+	frame.circle!({ center: Math.Vec2.{ x: model.pointer.x, y: model.pointer.y }, radius: 26 + 8 * pulse, style: Draw.filled(Color.with_alpha(accent, 40)) })
+	frame.circle!({ center: Math.Vec2.{ x: model.pointer.x, y: model.pointer.y }, radius: 18, style: Draw.filled_and_outlined({ fill: accent, outline: Color.white, thickness: 3 }) })
 
 	Ok({})
 }

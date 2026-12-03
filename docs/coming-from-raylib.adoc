@@ -43,7 +43,7 @@ the command line, or directories it declares (see xref:files-and-assets.adoc#fil
 |`SetExitKey(KEY_NULL)` |`exit_key: NoExitKey` |Startup config
 |`GetFrameTime()` |`input.time.elapsed_seconds` |`update!`
 |`GetTime()` |Add up `elapsed_seconds` in your model |`update!`
-|`GetScreenWidth()` |`input.window.size.width`, or `frame.size!().width` while drawing |`update!`; `render!`
+|`GetScreenWidth()` |`input.window.size.width`, or `frame.read_size!().width` while drawing |`update!`; `render!`
 |===
 
 .Input
@@ -77,9 +77,9 @@ For button queries, get the mouse with `mouse = input.devices.mouse`.
 |`DrawCircleV(center, r, BLUE)` |`frame.circle!({ center, radius, style: Draw.filled(Color.blue) })` |`render!`
 |`DrawLineEx(a, b, thick, BLACK)` |`frame.line!({ start, end, stroke: Draw.stroke(Color.black, thick) })` |`render!`
 |`DrawTriangle(a, b, c, GREEN)` |`frame.triangle!({ a, b, c, style: Draw.filled(Color.green) })` |`render!`
-|`DrawText("Hi", x, y, 20, GRAY)` |`frame.text_at!({ pos, text: "Hi", size: 20, color: Color.gray })` |`render!`
+|`DrawText("Hi", x, y, 20, GRAY)` |`frame.text_at!({ position: pos, text: "Hi", size: 20, color: Color.gray })` |`render!`
 |`+MeasureText(...)+`, `+MeasureTextEx(...)+` |`font.measure({ text, size, spacing: Text.default_spacing })` |Anywhere: it is pure
-|`DrawFPS(10, 10)` |`frame.fps!({ pos, size: 20, color: Color.green })` |`render!`
+|`DrawFPS(10, 10)` |`frame.fps!({ position: pos, size: 20, color: Color.green })` |`render!`
 |`Fade(RED, 0.5)`, `+ColorAlpha(...)+` |`Color.with_alpha(Color.red, 128)`: alpha is 0 to 255 |Anywhere: it is pure
 |===
 
@@ -91,8 +91,8 @@ For button queries, get the mouse with `mouse = input.devices.mouse`.
 |`LoadTexture("player.png")` |`Assets.load_texture!(store, "player.png")`; see xref:drawing.adoc#drawing-first-sprite[Load your first sprite] |`init!` or a task
 |`+LoadTextureFromImage(...)+` |`Assets.texture_from_bytes!({ format: Png, bytes })` |`init!`, `update!`
 |`UnloadTexture(tex)` |Nothing: released automatically |--
-|`DrawTextureV(tex, pos, WHITE)` |`frame.texture!(Draw.texture_at(tex, pos))` |`render!`
-|`+DrawTexturePro(...)+` |`frame.texture!({ ..Draw.texture_draw(tex), source, dest, origin, rotation })` |`render!`
+|`DrawTextureV(tex, pos, WHITE)` |`frame.texture!({ texture: tex, placement: At(pos) })` |`render!`
+|`+DrawTexturePro(...)+` |`frame.texture!({ texture: tex, source: Region(source), placement: Into(dest), origin: Offset(origin), rotation })` |`render!`
 |`+LoadFontEx("font.ttf", 32, ...)+` |`Draw.load_store_font!(store, { path: "font.ttf", size: 32 })` |`init!` or a task
 |===
 

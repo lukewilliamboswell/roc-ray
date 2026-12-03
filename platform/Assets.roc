@@ -13,7 +13,7 @@
 ## )
 ##
 ## render! = |model, frame| {
-##     frame.texture!(Draw.texture_at(model.logo, { x: 32, y: 32 }))
+##     frame.texture!({ texture: model.logo, placement: At({ x: 32, y: 32 }) })
 ##     Ok({})
 ## }
 ## ```
@@ -172,6 +172,9 @@ Assets := [].{
 
 		## Compare two filters.
 		is_eq : _
+
+		for_host : TextureFilter -> Host.TextureFilter
+		for_host = |TextureFilter.(mode)| mode
 	}
 
 	## Texture-coordinate behavior outside the normal 0-to-1 range.
@@ -179,6 +182,9 @@ Assets := [].{
 
 		## Compare two wrap modes.
 		is_eq : _
+
+		for_host : TextureWrap -> Host.TextureWrap
+		for_host = |TextureWrap.(mode)| mode
 	}
 
 	## Configuration for a solid-color generated texture.
@@ -296,19 +302,13 @@ Assets := [].{
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_texture_filter! : Texture, TextureFilter => {}
-	set_texture_filter! = |texture, filter| Host.texture_set_filter!(texture, filter_code(filter))
+	set_texture_filter! = |texture, filter| Host.texture_set_filter!(texture, filter.for_host())
 
 	## Change how out-of-range texture coordinates are wrapped.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_texture_wrap! : Texture, TextureWrap => {}
-	set_texture_wrap! = |texture, wrap| Host.texture_set_wrap!(texture, wrap_code(wrap))
-
-	## Bilinear filtering uses the host's linear filter code.
-	expect filter_code(Bilinear) == 1
-
-	## Mirror clamp uses the host's mirror clamp code.
-	expect wrap_code(MirrorClamp) == 3
+	set_texture_wrap! = |texture, wrap| Host.texture_set_wrap!(texture, wrap.for_host())
 
 }
 
@@ -375,26 +375,6 @@ image_format_code = |format|
 		Bmp => 2
 		Gif => 4
 		Qoi => 5
-	}
-
-filter_code : Assets.TextureFilter -> U8
-filter_code = |filter|
-	match filter {
-		Point => 0
-		Bilinear => 1
-		Trilinear => 2
-		Anisotropic4x => 3
-		Anisotropic8x => 4
-		Anisotropic16x => 5
-	}
-
-wrap_code : Assets.TextureWrap -> U8
-wrap_code = |wrap|
-	match wrap {
-		Repeat => 0
-		Clamp => 1
-		MirrorRepeat => 2
-		MirrorClamp => 3
 	}
 
 ## Private implementation: the handle's authority opens the store.

@@ -3499,7 +3499,7 @@ test "draw summary counts accepted public draw boundary calls only" {
     enforcePhase("Draw.circle!", during_render);
     const effect = EffectScope.begin("Draw.circle!", 0);
     defer effect.end();
-    enforcePhase("Draw.frame_size!", during_render);
+    enforcePhase("Draw.Frame.read_size!", during_render);
     enforcePhase("Trace.mark!", diagnostic_anywhere);
     try std.testing.expectEqual(@as(u64, 2), observatory_draw_calls);
 }
@@ -3962,7 +3962,7 @@ fn drawDetailKind(name: []const u8) ?u8 {
     if (std.mem.indexOf(u8, name, "read_region") != null or std.mem.indexOf(u8, name, "pixel_at") != null or std.mem.indexOf(u8, name, "screenshot") != null) return 4;
     if (std.mem.indexOf(u8, name, "with_render_texture") != null) return 5;
     if (std.mem.indexOf(u8, name, "instances") != null or std.mem.indexOf(u8, name, "Tilemap.draw_layers") != null) return 1;
-    if (std.mem.indexOf(u8, name, "update_texture") != null or std.mem.indexOf(u8, name, "from_bytes") != null) return 2;
+    if (std.mem.indexOf(u8, name, "update_texture") != null or std.mem.indexOf(u8, name, "from_bytes") != null or std.mem.eql(u8, name, "Draw.decode_font!")) return 2;
     if (std.mem.indexOf(u8, name, "with_") != null or std.mem.indexOf(u8, name, "set_texture_") != null or std.mem.indexOf(u8, name, "clear!") != null) return 3;
     if (std.mem.startsWith(u8, name, "Draw.") or std.mem.startsWith(u8, name, "Text.Prepared.draw")) return 0;
     return null;
@@ -3972,6 +3972,7 @@ test "full draw detail names map to stable non-payload categories" {
     try std.testing.expectEqual(@as(?u8, 0), drawDetailKind("Draw.circle!"));
     try std.testing.expectEqual(@as(?u8, 1), drawDetailKind("Draw.texture_instances!"));
     try std.testing.expectEqual(@as(?u8, 2), drawDetailKind("Assets.update_texture!"));
+    try std.testing.expectEqual(@as(?u8, 2), drawDetailKind("Draw.decode_font!"));
     try std.testing.expectEqual(@as(?u8, 3), drawDetailKind("Draw.with_shader!"));
     try std.testing.expectEqual(@as(?u8, 4), drawDetailKind("Capture.read_region!"));
     try std.testing.expectEqual(@as(?u8, 5), drawDetailKind("Draw.with_render_texture!"));
@@ -4452,7 +4453,7 @@ var render_texture_scissor_bases: [SCOPE_STACK_LIMIT]usize = @splat(0);
 /// Dimensions of each open render-target scope, pushed and popped in step with
 /// `render_texture_leases` so entry `n` describes lease `n`.
 ///
-/// This is what makes `Draw.Frame.size!` answer for the *active* target rather
+/// This is what makes `Draw.Frame.read_size!` answer for the *active* target rather
 /// than always for the window: the top of the stack is the surface a draw call
 /// would land on, and an empty stack means that surface is the window. The
 /// numbers are the ones the `RenderTexture` carries -- the dimensions it was
@@ -4467,7 +4468,7 @@ var headless_texture_instances: usize = 0;
 var render_texture_lease_count: usize = 0;
 var shader_leases: [SCOPE_STACK_LIMIT]?ShaderLease = @splat(null);
 var shader_lease_count: usize = 0;
-var blend_scopes: [SCOPE_STACK_LIMIT]u8 = undefined;
+var blend_scopes: [SCOPE_STACK_LIMIT]raylib.BlendMode = undefined;
 var blend_scope_count: usize = 0;
 var camera_scopes: [SCOPE_STACK_LIMIT]abi.HostDraw_begin_cameraArgs = undefined;
 var camera_scope_count: usize = 0;
@@ -5608,7 +5609,7 @@ test "prepared text allocates long native bytes once and retains its loaded font
         abi.increfBox(@ptrCast(prepared), 1);
         hostedDrawPreparedTextRaw(&roc_host, .{
             .prepared = prepared,
-            .pos = .{ .x = 20, .y = 30 },
+            .position = .{ .x = 20, .y = 30 },
             .color = .{ .r = 255, .g = 255, .b = 255, .a = 255 },
         });
     }
@@ -5645,7 +5646,7 @@ test "prepared text rejects resource kind confusion and releases transferred own
     const draw_shader = storeShader(headlessShaderResource()).?;
     hostedDrawPreparedTextRaw(&roc_host, .{
         .prepared = draw_shader,
-        .pos = .{ .x = 0, .y = 0 },
+        .position = .{ .x = 0, .y = 0 },
         .color = .{ .r = 0, .g = 0, .b = 0, .a = 255 },
     });
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
@@ -5730,12 +5731,9 @@ test "nested render and shader scopes lease last references until matching end" 
     try std.testing.expectEqual(@as(usize, 0), shader_heap.active());
     try std.testing.expectEqual(@as(u8, 0), headless_shader_depth);
 
-    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = 1 }));
+    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = .additive }));
     try std.testing.expectEqual(@as(usize, 1), blend_scope_count);
     hostedDrawEndBlendRaw();
-    try std.testing.expectEqual(@as(usize, 0), blend_scope_count);
-
-    try std.testing.expectEqual(SCOPE_UNAVAILABLE, hostedDrawBeginBlendRawCode(.{ .arg0 = 6 }));
     try std.testing.expectEqual(@as(usize, 0), blend_scope_count);
 }
 
@@ -5768,15 +5766,15 @@ test "nested value scopes restore outer state and report bounded saturation" {
     try std.testing.expectEqual(outer_scissor.width, scissor_scopes[0].width);
     hostedDrawEndScissorRaw();
 
-    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = 2 }));
-    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = 1 }));
+    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = .multiplied }));
+    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = .additive }));
     hostedDrawEndBlendRaw();
     try std.testing.expectEqual(@as(usize, 1), blend_scope_count);
-    try std.testing.expectEqual(@as(u8, 2), blend_scopes[0]);
+    try std.testing.expectEqual(raylib.BlendMode.multiplied, blend_scopes[0]);
     hostedDrawEndBlendRaw();
 
-    for (0..SCOPE_STACK_LIMIT) |_| try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = 0 }));
-    try std.testing.expectEqual(SCOPE_LIMIT, hostedDrawBeginBlendRawCode(.{ .arg0 = 0 }));
+    for (0..SCOPE_STACK_LIMIT) |_| try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = .alpha }));
+    try std.testing.expectEqual(SCOPE_LIMIT, hostedDrawBeginBlendRawCode(.{ .arg0 = .alpha }));
     for (0..SCOPE_STACK_LIMIT) |_| hostedDrawEndBlendRaw();
     try std.testing.expectEqual(@as(usize, 0), blend_scope_count);
 
@@ -6109,7 +6107,7 @@ test "last resource references remain live through owning host operations" {
     try std.testing.expectEqual(@as(usize, 0), music_heap.active());
 
     const texture = storeTexture(.{ .headless = .{ .width = 2, .height = 2 } }).?;
-    hostedTextureSetFilterRaw(.{ .handle = texture, .height = 2, .width = 2 }, 1);
+    hostedTextureSetFilterRaw(.{ .handle = texture, .height = 2, .width = 2 }, .bilinear);
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
     try std.testing.expectEqual(@as(usize, 0), texture_heap.active());
 
@@ -6268,8 +6266,8 @@ test "resource-free texture is safe across hosted operations and ordinary deallo
         const scope = PhaseScope.enter(.update);
         defer scope.leave();
 
-        hostedTextureSetFilterRaw(allocateTestTextureStub(&roc_host, 16, 8), 1);
-        hostedTextureSetWrapRaw(allocateTestTextureStub(&roc_host, 16, 8), 1);
+        hostedTextureSetFilterRaw(allocateTestTextureStub(&roc_host, 16, 8), .bilinear);
+        hostedTextureSetWrapRaw(allocateTestTextureStub(&roc_host, 16, 8), .clamp);
 
         const whole_err = hostedTextureUpdateRawCode(&roc_host, .{
             .pixels = abi.RocListWith(Color, false).empty(),
@@ -6427,7 +6425,7 @@ test "resource-free draw handles are inert, and leave real resources alone" {
         const draws_before = prepared_text_draw_calls;
         hostedDrawPreparedTextRaw(&roc_host, .{
             .prepared = allocateTestResourceStub(&roc_host),
-            .pos = .{ .x = 10, .y = 20 },
+            .position = .{ .x = 10, .y = 20 },
             .color = .{ .r = 255, .g = 255, .b = 255, .a = 255 },
         });
         try std.testing.expectEqual(draws_before, prepared_text_draw_calls);
@@ -6591,8 +6589,8 @@ fn headlessTilemapRequest(
     };
 }
 
-fn headlessTextureInstances(host: *RocHost, count: usize) abi.RocListWith(abi.HostDraw_draw_texture_instancesArg0Instances, false) {
-    const list = abi.RocListWith(abi.HostDraw_draw_texture_instancesArg0Instances, false).allocate(count, host);
+fn headlessTextureInstances(host: *RocHost, count: usize) abi.RocListWith(abi.HostDraw_texture_instancesArg0Instances, false) {
+    const list = abi.RocListWith(abi.HostDraw_texture_instancesArg0Instances, false).allocate(count, host);
     const items = list.elements_ptr.?;
     for (0..count) |index| {
         const offset: f32 = @floatFromInt(index);
@@ -6828,7 +6826,7 @@ test "every fixed resource heap reports capacity plus one as ResourceLimit" {
     for (&fonts) |*font| font.* = storeFont(.headless).?;
     const refused_font = hostedTextLoadFontRaw(&roc_host, .{
         .bytes = abi.RocListWith(u8, false).fromSlice("font", &roc_host),
-        .format = 0,
+        .format = .ttf,
         .size = 16,
     });
     try std.testing.expectEqual(abi.HostText_load_fontResultTag.Err, refused_font.tag);
@@ -7068,11 +7066,10 @@ fn imageFileType(format: u8) ?[*:0]const u8 {
     };
 }
 
-fn fontFileType(format: u8) ?[*:0]const u8 {
+fn fontFileType(format: @FieldType(abi.HostText_load_fontArgs, "format")) [*:0]const u8 {
     return switch (format) {
-        0 => ".ttf",
-        1 => ".otf",
-        else => null,
+        .ttf => ".ttf",
+        .otf => ".otf",
     };
 }
 
@@ -7581,16 +7578,16 @@ test "embedded texture and font bytes are consumed exactly once" {
     const font_bytes = abi.RocListWith(u8, false).fromSlice("not decoded in headless tests", &roc_host);
     font_bytes.incref(1);
     const font_rc = byteListRefcount(font_bytes);
-    const font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = font_bytes, .format = 0, .size = 16 });
+    const font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = font_bytes, .format = .ttf, .size = 16 });
     try std.testing.expectEqual(abi.HostText_load_fontResultTag.Ok, font.tag);
     try std.testing.expectEqual(@as(isize, 1), font_rc.*);
     font.decref(&roc_host);
     font_bytes.decref(&roc_host);
 
-    const bad_font_bytes = abi.RocListWith(u8, false).fromSlice("bad format", &roc_host);
+    const bad_font_bytes = abi.RocListWith(u8, false).fromSlice("invalid size", &roc_host);
     bad_font_bytes.incref(1);
     const bad_font_rc = byteListRefcount(bad_font_bytes);
-    const bad_font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = bad_font_bytes, .format = 99, .size = 16 });
+    const bad_font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = bad_font_bytes, .format = .otf, .size = 0 });
     try std.testing.expectEqual(abi.HostText_load_fontResultTag.Err, bad_font.tag);
     try std.testing.expectEqual(abi.HostText_load_fontErr.font_load_failed, bad_font.payload_err());
     try std.testing.expectEqual(@as(isize, 1), bad_font_rc.*);
@@ -7888,24 +7885,24 @@ fn exportedTextureUpdateRegionRaw(args: abi.HostTexture_update_regionArgs) callc
     return hostedTextureUpdateRegionRaw(activeHost(), args);
 }
 
-fn hostedTextureSetFilterRaw(texture_owner: abi.Texture, code: u8) callconv(.c) void {
+fn hostedTextureSetFilterRaw(texture_owner: abi.Texture, filter: raylib.TextureFilter) callconv(.c) void {
     enforcePhase("Assets.set_texture_filter!", during_update);
     const effect = EffectScope.begin("Assets.set_texture_filter!", 0);
     defer effect.end();
     defer texture_owner.decref(activeHost());
     if (builtin.is_test) return;
     const texture = nativeTextureForToken(texture_owner.handle.*) orelse return;
-    raylib.setTextureFilter(texture, code);
+    raylib.setTextureFilter(texture, filter);
 }
 
-fn hostedTextureSetWrapRaw(texture_owner: abi.Texture, code: u8) callconv(.c) void {
+fn hostedTextureSetWrapRaw(texture_owner: abi.Texture, wrap: raylib.TextureWrap) callconv(.c) void {
     enforcePhase("Assets.set_texture_wrap!", during_update);
     const effect = EffectScope.begin("Assets.set_texture_wrap!", 0);
     defer effect.end();
     defer texture_owner.decref(activeHost());
     if (builtin.is_test) return;
     const texture = nativeTextureForToken(texture_owner.handle.*) orelse return;
-    raylib.setTextureWrap(texture, code);
+    raylib.setTextureWrap(texture, wrap);
 }
 
 fn storeRenderTexture(resource: RenderTextureResource) ?*u64 {
@@ -8367,8 +8364,8 @@ fn hostedDrawEndRenderTextureRaw() callconv(.c) void {
 /// `Window.suggest_size` promises, and what a size carried in the model could not
 /// deliver.
 fn hostedDrawFrameSizeRaw() callconv(.c) abi.HostDraw_frame_size {
-    enforcePhase("Draw.Frame.size!", during_render);
-    const effect = EffectScope.begin("Draw.Frame.size!", 0);
+    enforcePhase("Draw.Frame.read_size!", during_render);
+    const effect = EffectScope.begin("Draw.Frame.read_size!", 0);
     defer effect.end();
     if (render_texture_lease_count > 0) return render_target_sizes[render_texture_lease_count - 1];
     const window = windowState(false);
@@ -8438,7 +8435,6 @@ fn hostedDrawBeginBlendRawCode(args: abi.HostDraw_begin_blendArgs) u8 {
     const effect = EffectScope.begin("Draw.with_blend_mode!", 0);
     defer effect.end();
     if (blend_scope_count == SCOPE_STACK_LIMIT) return SCOPE_LIMIT;
-    if (args.arg0 > 5) return SCOPE_UNAVAILABLE;
     if (!headlessMode()) raylib.beginBlendMode(args.arg0);
     blend_scopes[blend_scope_count] = args.arg0;
     blend_scope_count += 1;
@@ -8828,12 +8824,12 @@ fn hostedDrawTriangleLinesRaw(args: abi.HostDraw_triangle_linesArgs) callconv(.c
 fn hostedTextLoadFontRaw(host: *RocHost, args: abi.HostText_load_fontArgs) callconv(.c) abi.HostText_load_fontResult {
     const Result = abi.HostText_load_fontResult;
     const Error = abi.HostText_load_fontErr;
-    enforcePhase("Draw.font_from_bytes!", during_load);
-    const effect = EffectScope.begin("Draw.font_from_bytes!", args.bytes.items().len);
+    enforcePhase("Draw.decode_font!", during_load);
+    const effect = EffectScope.begin("Draw.decode_font!", args.bytes.items().len);
     defer effect.end();
     defer args.bytes.decref(host);
     const bytes = args.bytes.items();
-    const file_type = fontFileType(args.format) orelse return abiTryErr(Result, Error.font_load_failed);
+    const file_type = fontFileType(args.format);
     if (bytes.len == 0 or args.size <= 0) return abiTryErr(Result, Error.font_load_failed);
     if (headlessMode()) {
         const font = storeFont(.headless) orelse return abiTryErr(Result, Error.resource_limit);
@@ -8883,8 +8879,8 @@ fn hostedTextLoadStoreFontRaw(host: *RocHost, args: abi.HostText_load_store_font
 
 fn fontFileTypeFromPath(path: []const u8) ?[*:0]const u8 {
     const extension = std.fs.path.extension(path);
-    if (std.ascii.eqlIgnoreCase(extension, ".ttf")) return fontFileType(0);
-    if (std.ascii.eqlIgnoreCase(extension, ".otf")) return fontFileType(1);
+    if (std.ascii.eqlIgnoreCase(extension, ".ttf")) return fontFileType(.ttf);
+    if (std.ascii.eqlIgnoreCase(extension, ".otf")) return fontFileType(.otf);
     return null;
 }
 
@@ -9151,7 +9147,7 @@ fn exportedTextPrepareRaw(args: abi.HostText_prepareArgs) callconv(.c) abi.HostT
     return hostedTextPrepareRaw(activeHost(), args);
 }
 
-fn hostedDrawPreparedTextRaw(host: *RocHost, args: abi.HostDraw_draw_prepared_textArgs) callconv(.c) void {
+fn hostedDrawPreparedTextRaw(host: *RocHost, args: abi.HostDraw_prepared_textArgs) callconv(.c) void {
     enforcePhase("Text.Prepared.draw!", during_render);
     const effect = EffectScope.begin("Text.Prepared.draw!", 0);
     defer effect.end();
@@ -9163,14 +9159,14 @@ fn hostedDrawPreparedTextRaw(host: *RocHost, args: abi.HostDraw_draw_prepared_te
     raylib.drawTextZ(
         resource.text.ptr,
         resource.font.?,
-        .{ .x = args.pos.x, .y = args.pos.y },
+        .{ .x = args.position.x, .y = args.position.y },
         resource.size,
         resource.spacing,
         args.color,
     );
 }
 
-fn exportedDrawPreparedTextRaw(args: abi.HostDraw_draw_prepared_textArgs) callconv(.c) void {
+fn exportedDrawPreparedTextRaw(args: abi.HostDraw_prepared_textArgs) callconv(.c) void {
     hostedDrawPreparedTextRaw(activeHost(), args);
 }
 
@@ -9190,7 +9186,7 @@ fn hostedDrawTextRaw(host: *RocHost, args: abi.HostDraw_textArgs) callconv(.c) v
     raylib.drawTextZ(
         text.ptr,
         fontForHandle(args.font),
-        .{ .x = args.pos.x, .y = args.pos.y },
+        .{ .x = args.position.x, .y = args.position.y },
         args.size,
         args.spacing,
         args.color,
@@ -9201,7 +9197,7 @@ fn exportedDrawTextRaw(args: abi.HostDraw_textArgs) callconv(.c) void {
     hostedDrawTextRaw(activeHost(), args);
 }
 
-fn hostedDrawTextureRaw(args: abi.HostDraw_draw_textureArgs) callconv(.c) void {
+fn hostedDrawTextureRaw(args: abi.HostDraw_textureArgs) callconv(.c) void {
     enforcePhase("Draw.texture!", during_render);
     const effect = EffectScope.begin("Draw.texture!", 0);
     defer effect.end();
@@ -9216,12 +9212,12 @@ fn hostedDrawTextureRaw(args: abi.HostDraw_draw_textureArgs) callconv(.c) void {
 /// Invalid or released handles behave exactly as `hostedDrawTextureRaw` does:
 /// the batch is dropped silently after its references are released. An empty
 /// list never reaches here, because Roc returns before crossing.
-fn hostedDrawTextureInstancesRaw(host: *RocHost, args: abi.HostDraw_draw_texture_instancesArgs) callconv(.c) void {
+fn hostedDrawTextureInstancesRaw(host: *RocHost, args: abi.HostDraw_texture_instancesArgs) callconv(.c) void {
     enforcePhase("Draw.texture_instances!", during_render);
     var effect = EffectScope.begin("Draw.texture_instances!", 0);
     effect.setDrawMetrics(
         @intCast(args.instances.len()),
-        drawByteCount(abi.HostDraw_draw_texture_instancesArg0Instances, args.instances.items().len),
+        drawByteCount(abi.HostDraw_texture_instancesArg0Instances, args.instances.items().len),
     );
     defer effect.end();
     defer args.decref(host);
@@ -9240,7 +9236,7 @@ fn hostedDrawTextureInstancesRaw(host: *RocHost, args: abi.HostDraw_draw_texture
     raylib.drawTextureInstances(texture, args.instances.items());
 }
 
-fn exportedDrawTextureInstancesRaw(args: abi.HostDraw_draw_texture_instancesArgs) callconv(.c) void {
+fn exportedDrawTextureInstancesRaw(args: abi.HostDraw_texture_instancesArgs) callconv(.c) void {
     hostedDrawTextureInstancesRaw(activeHost(), args);
 }
 
@@ -9256,7 +9252,7 @@ test "textured triangle indices require complete in-range triples" {
     try std.testing.expect(!texturedTriangleIndicesValid(4, &.{ 0, 1, 4 }));
 }
 
-fn hostedDrawTexturedTriangles3DRaw(host: *RocHost, args: abi.HostDraw_draw_textured_triangles_3dArgs) callconv(.c) void {
+fn hostedDrawTexturedTriangles3DRaw(host: *RocHost, args: abi.HostDraw_textured_triangles_3dArgs) callconv(.c) void {
     enforcePhase("Draw.textured_triangles_3d!", during_render);
     defer args.decref(host);
     const vertices = args.vertices.items();
@@ -9281,11 +9277,11 @@ fn hostedDrawTexturedTriangles3DRaw(host: *RocHost, args: abi.HostDraw_draw_text
     raylib.drawTexturedTriangles3D(texture, vertices, indices);
 }
 
-fn exportedDrawTexturedTriangles3DRaw(args: abi.HostDraw_draw_textured_triangles_3dArgs) callconv(.c) void {
+fn exportedDrawTexturedTriangles3DRaw(args: abi.HostDraw_textured_triangles_3dArgs) callconv(.c) void {
     hostedDrawTexturedTriangles3DRaw(activeHost(), args);
 }
 
-fn hostedDrawTextureQuadRaw(args: abi.HostDraw_draw_texture_quadArgs) callconv(.c) void {
+fn hostedDrawTextureQuadRaw(args: abi.HostDraw_texture_quadArgs) callconv(.c) void {
     enforcePhase("Draw.projective_texture!", during_render);
     const effect = EffectScope.begin("Draw.projective_texture!", 0);
     defer effect.end();
@@ -11140,11 +11136,11 @@ comptime {
         @export(&hostedDrawCircleSectorLinesRaw, .{ .name = "roc_draw_circle_sector_lines_raw" });
         @export(&hostedDrawCircleSectorRaw, .{ .name = "roc_draw_circle_sector_raw" });
         @export(&hostedDrawClear, .{ .name = "roc_draw_clear" });
-        @export(&exportedDrawPreparedTextRaw, .{ .name = "roc_draw_draw_prepared_text_raw" });
-        @export(&hostedDrawTextureRaw, .{ .name = "roc_draw_draw_texture_raw" });
-        @export(&exportedDrawTextureInstancesRaw, .{ .name = "roc_draw_draw_texture_instances_raw" });
-        @export(&exportedDrawTexturedTriangles3DRaw, .{ .name = "roc_draw_draw_textured_triangles_3d_raw" });
-        @export(&hostedDrawTextureQuadRaw, .{ .name = "roc_draw_draw_texture_quad_raw" });
+        @export(&exportedDrawPreparedTextRaw, .{ .name = "roc_draw_prepared_text_raw" });
+        @export(&hostedDrawTextureRaw, .{ .name = "roc_draw_texture_raw" });
+        @export(&exportedDrawTextureInstancesRaw, .{ .name = "roc_draw_texture_instances_raw" });
+        @export(&exportedDrawTexturedTriangles3DRaw, .{ .name = "roc_draw_textured_triangles_3d_raw" });
+        @export(&hostedDrawTextureQuadRaw, .{ .name = "roc_draw_texture_quad_raw" });
         @export(&hostedDrawEllipseLinesRaw, .{ .name = "roc_draw_ellipse_lines_raw" });
         @export(&hostedDrawEllipseRaw, .{ .name = "roc_draw_ellipse_raw" });
         @export(&hostedDrawEndCamera, .{ .name = "roc_draw_end_camera" });
@@ -11740,14 +11736,14 @@ test "a drop past the per-cycle cap is reported rather than silently truncated" 
 
 /// Sample the window for one cycle: logical drawing size, focus, minimization.
 /// Whether the user asked to close is the cycle's own interval event, taken by
-/// the loop and passed in; `Draw.Frame.size!` has none and passes false.
+/// the loop and passed in; `Draw.Frame.read_size!` has none and passes false.
 ///
 /// A headless run never opens a window, so every field is a fixed constant
 /// rather than a raylib query -- `--host-headless` output has to be reproducible run
 /// to run, and asking a window that does not exist would not be.
 fn windowState(close_requested: bool) WindowSnapshot {
     // `headlessMode()`, not `active_headless`: unit tests reach this through
-    // `Draw.Frame.size!`, and the test binary does not link raylib.
+    // `Draw.Frame.read_size!`, and the test binary does not link raylib.
     if (headlessMode()) {
         return .{
             .size = .{ .width = headless_screen_width, .height = headless_screen_height },
@@ -14150,7 +14146,7 @@ test "a drawing primitive called from update is rejected" {
     defer last_phase_violation = null;
     defer blend_scope_count = 0;
 
-    _ = hostedDrawBeginBlendRawCode(.{ .arg0 = 1 });
+    _ = hostedDrawBeginBlendRawCode(.{ .arg0 = .additive });
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Draw.with_blend_mode!", violation.operation);
@@ -14187,7 +14183,7 @@ test "asking how big the drawing surface is is refused outside the frame" {
         last_phase_violation = null;
         _ = hostedDrawFrameSizeRaw();
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
-        try std.testing.expectEqualStrings("Draw.Frame.size!", violation.operation);
+        try std.testing.expectEqualStrings("Draw.Frame.read_size!", violation.operation);
         try std.testing.expect(violation.allowed.eql(during_render));
         try std.testing.expectEqual(phase, violation.actual);
     }
@@ -14425,7 +14421,7 @@ test "an operation called from its own phase is not rejected" {
     defer last_phase_violation = null;
     defer blend_scope_count = 0;
 
-    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = 1 }));
+    try std.testing.expectEqual(SCOPE_OK, hostedDrawBeginBlendRawCode(.{ .arg0 = .additive }));
     hostedDrawEndBlendRaw();
     try std.testing.expect(last_phase_violation == null);
 }

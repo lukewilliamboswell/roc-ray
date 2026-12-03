@@ -6,15 +6,15 @@
 ## ```
 ##
 ## ```roc
-## Text.from("Score", font).size(24).draw!(frame, { pos, color: Color.white, align: (Top, Right) })
+## Text.from("Score", font).size(24).draw!(frame, { position, color: Color.white, align: (Top, Right) })
 ## ```
 ##
 ## ```roc
-## model.title.draw!(frame, { pos: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
+## model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
 ## ```
 ##
 ## `Prepared.bounds` returns the measured size. `Placement.align` selects which
-## point of those bounds its `pos` identifies.
+## point of those bounds its `position` identifies.
 ##
 ## Preparation is legal in `init!`, `update!`, and tasks, and refused in
 ## `render!`. Drawing requires `Draw.Frame` and is legal only in `render!`.
@@ -32,28 +32,23 @@ Text := [].{
 	## owned by the platform's `Font` module.
 	Font : PlatformFont.Font
 
-	## Which horizontal edge or centre of the text `pos` names.
+	## Which horizontal edge or centre of the text `position` names.
 	HAlign : [Left, Center, Right]
 
-	## Which vertical edge or centre of the text `pos` names.
+	## Which vertical edge or centre of the text `position` names.
 	VAlign : [Top, Middle, Bottom]
 
-	## Where `pos` sits within the text, as `(vertical, horizontal)`.
+	## Where `position` sits within the text, as `(vertical, horizontal)`.
 	Align : (VAlign, HAlign)
-
-	## A measured width and height, in the same logical units as every drawing
-	## call. This is `Draw.TextSize` and `Font.Size` under a
-	## third name; they are one type.
-	Size : { width : F32, height : F32 }
 
 	## Resource-free synthetic monospace font for pure layout tests.
 	font_stub : Font
 	font_stub = PlatformFont.stub
 
 	## Everything a draw needs beyond the text itself: where to put it, what
-	## colour to paint it, and which point of it `pos` names.
+	## colour to paint it, and which point of it `position` names.
 	Placement := {
-		pos : Math.Vec2,
+		position : Math.Vec2,
 		color : Color.Rgba,
 		align : Align ?? (Top, Left),
 	}
@@ -93,23 +88,20 @@ Text := [].{
 		## resolve `placement.align`, and draw it immediately.
 		##
 		## Legal in `render!` only. This is an alignment convenience for text
-		## that does not need a retained `Prepared` resource; `Draw.text!` is the
+		## that does not need a retained `Prepared` resource; `frame.text!` is the
 		## lower-level operation for callers that already resolved the origin.
 		draw! : Builder, Draw.Frame, Placement => {}
 		draw! = |builder, frame, placement| {
 			measured = builder.font.measure({ text: builder.content, size: builder.size, spacing: builder.spacing })
-			pos = Text.origin_for(placement.pos, measured, placement.align)
-			Draw.text!(
-				frame,
-				{
-					pos,
-					text: builder.content,
-					size: builder.size,
-					spacing: builder.spacing,
-					color: placement.color,
-					font: builder.font,
-				},
-			)
+			position = Text.origin_for(placement.position, measured, placement.align)
+			frame.text!({
+				position,
+				text: builder.content,
+				size: builder.size,
+				spacing: builder.spacing,
+				color: placement.color,
+				font: builder.font,
+			})
 		}
 
 		## Cache immutable UTF-8 text, font and style, and measurement in the
@@ -144,7 +136,7 @@ Text := [].{
 	## cached native NUL-terminated bytes are reused by every draw.
 	Prepared :: {
 		resource : Resource.Prepared,
-		measured : Size,
+		measured : Math.Size,
 	}.{
 
 		## The size the host measured while preparing this text.
@@ -152,7 +144,7 @@ Text := [].{
 		## Pure, and free: the measurement was taken once, at preparation. Use
 		## it to size a panel around the text or to hit-test it, in `update!` as
 		## readily as in `render!`.
-		bounds : Prepared -> Size
+		bounds : Prepared -> Math.Size
 		bounds = |Prepared.(prepared)| prepared.measured
 
 		## Draw this prepared text at a placement.
@@ -168,7 +160,7 @@ Text := [].{
 				frame,
 				{
 					text: prepared,
-					pos: placement.pos,
+					position: placement.position,
 					color: placement.color,
 					align: placement.align,
 				},
@@ -214,7 +206,7 @@ Text := [].{
 	## How far the anchor named by an `Align` sits from the text's top-left
 	## corner, for a text of this size. `origin_for` is what a draw uses; this
 	## is the piece it is built from.
-	align_offset : Size, Align -> Math.Vec2
+	align_offset : Math.Size, Align -> Math.Vec2
 	align_offset = |size, align| {
 		vertical = align.0
 		horizontal = align.1
@@ -235,16 +227,16 @@ Text := [].{
 	}
 
 	## The top-left corner a text of this size must be drawn at for its `align`
-	## anchor to land on `pos`. Pure, so an app can compute the same box a draw
+	## anchor to land on `position`. Pure, so an app can compute the same box a draw
 	## will occupy without drawing anything.
-	origin_for : Math.Vec2, Size, Align -> Math.Vec2
-	origin_for = |pos, size, align| {
+	origin_for : Math.Vec2, Math.Size, Align -> Math.Vec2
+	origin_for = |position, size, align| {
 		offset = Text.align_offset(size, align)
-		{ x: pos.x - offset.x, y: pos.y - offset.y }
+		{ x: position.x - offset.x, y: position.y - offset.y }
 	}
 
 	## Prepared text and its placement, with top-left alignment by default.
-	PreparedPlacement := { text : Prepared, pos : Math.Vec2, color : Color.Rgba, align : Align ?? (Top, Left) }
+	PreparedPlacement := { text : Prepared, position : Math.Vec2, color : Color.Rgba, align : Align ?? (Top, Left) }
 
 	## Draw prepared text, as `Prepared.draw!` does.
 	##
@@ -254,18 +246,20 @@ Text := [].{
 	## free drawing function, and takes the text as a field of its config
 	## record rather than as its own argument.
 	draw_prepared! : Draw.Frame, PreparedPlacement => {}
-	draw_prepared! = |_frame, cfg| {
-		Prepared.(prepared) = cfg.text
-		pos = Text.origin_for(cfg.pos, prepared.measured, cfg.align)
-		Host.draw_draw_prepared_text!({ prepared: prepared.resource, pos, color: cfg.color })
+	draw_prepared! = |_frame, config| {
+		Prepared.(prepared) = config.text
+		position = Text.origin_for(config.position, prepared.measured, config.align)
+		Host.draw_prepared_text!({ prepared: prepared.resource, position, color: config.color })
 	}
 }
 
+## Middle-center alignment uses half the measured width and height.
 expect Text.align_offset({ width: 100, height: 40 }, (Middle, Center)) == { x: 50, y: 20 }
 
 default_placement : Text.Placement
-default_placement = { pos: { x: 0, y: 0 }, color: Color.white }
+default_placement = { position: { x: 0, y: 0 }, color: Color.white }
 
+## Placement defaults to the top-left anchor.
 expect default_placement.align == (Top, Left)
 
 ## Prepared text keeps the size the host measured while preparing it, and the
@@ -276,4 +270,6 @@ expect Text.Prepared.stub.bounds() == { width: 0, height: 0 }
 ## With no bounds, every alignment resolves to the placement point itself, which
 ## is what makes drawing a stub harmless in a layout that does happen to run.
 expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), (Middle, Center)) == { x: 40, y: 12 }
+
+## Bottom-right alignment also leaves the position unchanged for empty bounds.
 expect Text.origin_for({ x: 40, y: 12 }, Text.Prepared.stub.bounds(), (Bottom, Right)) == { x: 40, y: 12 }

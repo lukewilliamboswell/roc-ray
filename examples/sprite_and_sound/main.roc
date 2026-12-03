@@ -92,7 +92,7 @@ update! = |model, input, _io| {
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	width = model.blob.width * scale
 	height = model.blob.height * scale
 	x = (size.width - width) * 0.5
@@ -106,16 +106,9 @@ render! = |model, frame| {
 
 	# `source` picks the part of the texture to draw (all of it) and `dest`
 	# says where on screen, and how big, to draw it.
-	frame.texture!({
-		texture: model.blob,
-		source: { x: 0, y: 0, width: model.blob.width, height: model.blob.height },
-		dest: { x, y, width, height },
-		origin: Math.zero,
-		rotation: 0,
-		tint: Color.white,
-	})
+	frame.texture!({ texture: model.blob, placement: Into({ x, y, width, height }) })
 
-	frame.text_at!({ pos: { x: 24, y: 24 }, text: "Space  hop and play boing.wav      Escape  quit", size: 20, color: Color.from_hex_rgb(0xa8b4cc) })
+	frame.text_at!({ position: { x: 24, y: 24 }, text: "Space  hop and play boing.wav      Escape  quit", size: 20, color: Color.from_hex_rgb(0xa8b4cc) })
 	Ok({})
 }
 

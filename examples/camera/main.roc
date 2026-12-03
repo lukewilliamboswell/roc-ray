@@ -136,7 +136,7 @@ camera_world_bounds = |camera| {
 
 draw_world! : Draw.Frame, Math.Vec2, Math.Vec2, Math.Rect => {}
 draw_world! = |frame, player, mouse_world, view| {
-	frame.rectangle!({ x: world_left, y: world_top, width: world_right - world_left, height: world_bottom - world_top, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x16222b), Color.with_alpha(Color.from_hex_rgb(0x5fa8d3), 90), 3) })
+	frame.rectangle!({ x: world_left, y: world_top, width: world_right - world_left, height: world_bottom - world_top, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x16222b), outline: Color.with_alpha(Color.from_hex_rgb(0x5fa8d3), 90), thickness: 3 }) })
 	draw_grid!(frame, view)
 
 	landmark!(frame, { x: -320, y: -160, width: 360, height: 260 }, Color.from_hex_rgb(0x3b6f8f))
@@ -148,7 +148,7 @@ draw_world! = |frame, player, mouse_world, view| {
 	frame.line!({ start: { x: 0, y: world_top }, end: { x: 0, y: world_bottom }, stroke: Draw.stroke(axis_color, 3) })
 
 	frame.circle!({ center: { x: player.x, y: player.y + 6 }, radius: 26, style: Draw.filled(Color.with_alpha(Color.black, 110)) })
-	frame.circle!({ center: player, radius: 26, style: Draw.filled_and_outlined(Color.from_hex_rgb(0xef476f), Color.white, 4) })
+	frame.circle!({ center: player, radius: 26, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0xef476f), outline: Color.white, thickness: 4 }) })
 	frame.line!({ start: { x: player.x - 42, y: player.y }, end: { x: player.x + 42, y: player.y }, stroke: Draw.stroke(Color.white, 3) })
 	frame.line!({ start: { x: player.x, y: player.y - 42 }, end: { x: player.x, y: player.y + 42 }, stroke: Draw.stroke(Color.white, 3) })
 	frame.circle!({ center: mouse_world, radius: 10, style: Draw.outlined(Color.from_hex_rgb(0xffd166), 2) })
@@ -181,13 +181,13 @@ draw_grid! = |frame, view| {
 draw_hud! : Draw.Frame, Model, Math.Vec2 => {}
 draw_hud! = |frame, model, mouse_world| {
 	hud = model.hud
-	frame.rounded_rectangle!({ x: 16, y: 16, width: 340, height: 122, radius: 12, segments: 8, style: Draw.filled_and_outlined(Color.with_alpha(Color.from_hex_rgb(0x0b1219), 215), Color.with_alpha(Color.white, 40), 1) })
-	hud.title.draw!(frame, { pos: { x: 32, y: 28 }, color: Color.white })
-	hud.subtitle.draw!(frame, { pos: { x: 32, y: 60 }, color: Color.from_hex_rgb(0x8fa3b8) })
+	frame.rounded_rectangle!({ x: 16, y: 16, width: 340, height: 122, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: Color.with_alpha(Color.from_hex_rgb(0x0b1219), 215), outline: Color.with_alpha(Color.white, 40), thickness: 1 }) })
+	hud.title.draw!(frame, { position: { x: 32, y: 28 }, color: Color.white })
+	hud.subtitle.draw!(frame, { position: { x: 32, y: 60 }, color: Color.from_hex_rgb(0x8fa3b8) })
 	frame.line!({ start: { x: 32, y: 84 }, end: { x: 340, y: 84 }, stroke: Draw.stroke(Color.with_alpha(Color.white, 30), 1) })
 	# Show the pointer coordinates in both spaces for direct comparison.
-	frame.text_at!({ pos: { x: 32, y: 92 }, text: "world ${coord(mouse_world.x)}, ${coord(mouse_world.y)}   zoom ${coord(model.zoom * 100)}%", size: 14, color: Color.from_hex_rgb(0xffd166) })
-	hud.help.draw!(frame, { pos: { x: 32, y: 114 }, color: Color.from_hex_rgb(0x8fa3b8) })
+	frame.text_at!({ position: { x: 32, y: 92 }, text: "world ${coord(mouse_world.x)}, ${coord(mouse_world.y)}   zoom ${coord(model.zoom * 100)}%", size: 14, color: Color.from_hex_rgb(0xffd166) })
+	hud.help.draw!(frame, { position: { x: 32, y: 114 }, color: Color.from_hex_rgb(0x8fa3b8) })
 }
 
 ## Whole units, so the readout does not jitter its own width every frame.

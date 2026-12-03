@@ -103,13 +103,15 @@ Random := [].{
 	i32 : Generator(I32)
 	i32 = PackageRandom.i32
 
+	# The November 30 nightly crashes when bundling direct aliases of the
+	# package's 64-bit generators. Delegate each draw through a function.
 	## Generate a `U64` across the type's full range.
 	u64 : Generator(U64)
-	u64 = PackageRandom.u64
+	u64 = |state| PackageRandom.u64(state)
 
 	## Generate an `I64` across the type's full range.
 	i64 : Generator(I64)
-	i64 = PackageRandom.i64
+	i64 = |state| PackageRandom.i64(state)
 
 	## Generate a `U8` between two inclusive bounds, without modulo bias.
 	bounded_u8 : U8, U8 -> Generator(U8)
@@ -166,4 +168,16 @@ Random := [].{
 	## Choose from a weighted list, or report `ListWasEmpty`.
 	choice_weighted_try : List((a, F64)) -> Try(Generator(a), [ListWasEmpty])
 	choice_weighted_try = PackageRandom.choice_weighted_try
+}
+
+## The unsigned 64-bit generator preserves the package value and next state.
+expect {
+	state = Random.seed(42)
+	Random.u64(state) == PackageRandom.u64(state)
+}
+
+## The signed 64-bit generator preserves the package value and next state.
+expect {
+	state = Random.seed(42)
+	Random.i64(state) == PackageRandom.i64(state)
 }

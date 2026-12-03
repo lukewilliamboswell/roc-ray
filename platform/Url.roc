@@ -16,13 +16,25 @@
 ## domain names are unsupported, and inputs a browser would repair -- missing
 ## authority slashes, backslashes -- are rejected rather than fixed.
 ##
+UrlHost : [Name(Str), Ipv4(Str), Ipv6(Str)]
+
+UrlPort : [SchemeDefault, Port(U16)]
+
+UrlQuery : [NoQuery, Query(Str)]
+
+UrlFragment : [NoFragment, Fragment(Str)]
+
+UrlSuffix : { path : Str, query : UrlQuery, fragment : UrlFragment }
+
+Component : [PathComponent, QueryComponent, FragmentComponent]
+
 Url :: {
 	scheme : [Http, Https],
-	host : Str,
-	port : [None, Some(U16)],
+	host : UrlHost,
+	port : UrlPort,
 	path : Str,
-	query : [None, Some(Str)],
-	fragment : [None, Some(Str)],
+	query : UrlQuery,
+	fragment : UrlFragment,
 }.{
 
 	## A reason a URL or relative reference could not be parsed.
@@ -30,7 +42,7 @@ Url :: {
 	## This error set describes this module's strict HTTP/HTTPS subset. Inputs
 	## that browsers might repair, such as missing authority slashes or
 	## backslashes, are rejected instead.
-	ParseErr : [
+	ParseError : [
 		CredentialsNotAllowed,
 		EmptyHost,
 		InternationalHostUnsupported,
@@ -51,7 +63,7 @@ Url :: {
 	## The input must contain an explicit scheme and authority. Its host is
 	## lowercased, default ports are removed, dot path segments are normalized,
 	## and non-ASCII path, query, and fragment bytes are percent-encoded.
-	parse : Str -> Try(Url, ParseErr)
+	parse : Str -> Try(Url, ParseError)
 	parse = |input| parse_absolute(input)
 
 	## Convert a quoted literal to a URL using the same validation as parse.
@@ -62,7 +74,7 @@ Url :: {
 	from_quote = |input|
 		match parse_absolute(input) {
 			Ok(url) => Ok(url)
-			Err(err) => Err(BadQuotedBytes(parse_err_to_str(err)))
+			Err(err) => Err(BadQuotedBytes(parse_error_to_str(err)))
 		}
 
 	## Parse a URL from a string value supplied by a generic encoding.
@@ -100,19 +112,48 @@ Url :: {
 	## Scheme and DNS host names are lowercase, default ports are omitted,
 	## paths are absolute, and IPv6 addresses use eight unpadded groups.
 	to_str : Url -> Str
-	to_str = |url| serialize(url, True)
+	to_str = |url| {
+		query_text = match url.query {
+			NoQuery => ""
+			Query(value) => "?${value}"
+		}
+		fragment_text = match url.fragment {
+			NoFragment => ""
+			Fragment(value) => "#${value}"
+		}
+		"${origin(url)}${url.path}${query_text}${fragment_text}"
+	}
 
 	## Render a URL for debugging and test failures.
 	to_inspect : Url -> Str
 	to_inspect = |url| "Url(${Json.to_str(to_str(url))})"
 
-	## Compare URLs by their canonical serialized representation.
-	is_eq : Url, Url -> Bool
-	is_eq = |left, right| Str.is_eq(to_str(left), to_str(right))
+	## Compare the normalized URL components.
+	is_eq : _
 
-	## Hash URLs consistently with canonical equality.
-	to_hash : Url, Hasher -> Hasher
-	to_hash = |url, hasher| Str.to_hash(to_str(url), hasher)
+	## Hash the normalized URL components.
+	to_hash : _
+
+	## Return the canonical scheme and authority as an HTTP origin.
+	##
+	## IPv6 addresses keep their brackets. The port is included only when it
+	## differs from the scheme default.
+	origin : Url -> Str
+	origin = |url| {
+		scheme_text = match url.scheme {
+			Http => "http"
+			Https => "https"
+		}
+		host_text = match url.host {
+			Name(value) | Ipv4(value) => value
+			Ipv6(value) => "[${value}]"
+		}
+		port_text = match url.port {
+			SchemeDefault => ""
+			Port(value) => ":${value.to_str()}"
+		}
+		"${scheme_text}://${host_text}${port_text}"
+	}
 
 	## Return Http or Https.
 	scheme : Url -> [Http, Https]
@@ -120,54 +161,48 @@ Url :: {
 
 	## Return the canonical host.
 	##
-	## IPv6 brackets are omitted; to_str includes them where required.
+	## IPv6 brackets are omitted. to_str and origin include them.
 	host : Url -> Str
 	host = |url|
-		if starts_with(url.host, "[") {
-			trim_brackets(url.host)
-		} else {
-			url.host
+		match url.host {
+			Name(value) | Ipv4(value) | Ipv6(value) => value
 		}
 
-	## Return an explicit non-default port.
+	## Return the scheme default or an explicit non-default port.
 	##
-	## Ports 80 for HTTP and 443 for HTTPS are canonicalized to None.
-	port : Url -> [None, Some(U16)]
+	## Ports 80 for HTTP and 443 for HTTPS are canonicalized to SchemeDefault.
+	port : Url -> UrlPort
 	port = |url| url.port
 
-	## Return the absolute percent-encoded path, always beginning with slash.
+	## Return the absolute percent-encoded path, beginning with slash.
 	path : Url -> Str
 	path = |url| url.path
 
 	## Return the percent-encoded query without its leading question mark.
 	##
-	## None and Some("") distinguish no query from a present empty query.
-	query : Url -> [None, Some(Str)]
+	## NoQuery denotes an absent query and Query("") denotes a present empty query.
+	query : Url -> UrlQuery
 	query = |url| url.query
 
 	## Return the percent-encoded fragment without its leading hash.
 	##
-	## None and Some("") distinguish no fragment from a present empty fragment.
-	fragment : Url -> [None, Some(Str)]
+	## NoFragment denotes an absent fragment and Fragment("") denotes a present empty fragment.
+	fragment : Url -> UrlFragment
 	fragment = |url| url.fragment
+
+	## Return this URL without its query.
+	without_query : Url -> Url
+	without_query = |Url.(url)| Url.{ ..url, query: NoQuery }
 
 	## Return this URL without its fragment. HTTP never transmits fragments.
 	without_fragment : Url -> Url
-	without_fragment = |url|
-		Url.{
-			scheme: url.scheme,
-			host: url.host,
-			port: url.port,
-			path: url.path,
-			query: url.query,
-			fragment: None,
-		}
+	without_fragment = |Url.(url)| Url.{ ..url, fragment: NoFragment }
 
 	## Resolve a strict relative reference or absolute web URL against this URL.
 	##
 	## Root-relative, path-relative, query-only, and fragment-only references
 	## are supported. Scheme-relative references are rejected.
-	resolve : Url, Str -> Try(Url, ParseErr)
+	resolve : Url, Str -> Try(Url, ParseError)
 	resolve = |base, reference| resolve_reference(base, reference)
 
 	## Append unencoded path segments.
@@ -175,132 +210,85 @@ Url :: {
 	## Each list item is one segment, so slash characters inside an item are
 	## percent-encoded rather than treated as separators.
 	append_path_segments : Url, List(Str) -> Url
-	append_path_segments = |url, segments| {
+	append_path_segments = |Url.(url), segments| {
 		suffix = Str.join_with(segments.map(percent_encode), "/")
 		next_path =
-			if Str.is_empty(suffix) {
+			if suffix.is_empty() {
 				url.path
-			} else if url.path == "/" {
-				Str.concat("/", suffix)
-			} else if ends_with(url.path, "/") {
-				Str.concat(url.path, suffix)
+			} else if url.path.ends_with("/") {
+				"${url.path}${suffix}"
 			} else {
-				Str.concat(Str.concat(url.path, "/"), suffix)
+				"${url.path}/${suffix}"
 			}
-		Url.{
-			scheme: url.scheme,
-			host: url.host,
-			port: url.port,
-			path: normalize_path(next_path),
-			query: url.query,
-			fragment: url.fragment,
-		}
+		Url.{ ..url, path: normalize_path(next_path) }
 	}
 
 	## Append one application/x-www-form-urlencoded query pair.
 	##
 	## Existing parameters, ordering, duplicate names, and the fragment are
 	## preserved.
-	append_query_param : Url, Str, Str -> Url
-	append_query_param = |url, key, value| {
-		pair = Str.concat(Str.concat(form_encode(key), "="), form_encode(value))
+	append_query_param : Url, { name : Str, value : Str } -> Url
+	append_query_param = |Url.(url), { name, value }| {
+		pair = "${form_encode(name)}=${form_encode(value)}"
 		next_query =
 			match url.query {
-				None => pair
-				Some("") => pair
-				Some(existing) => Str.concat(Str.concat(existing, "&"), pair)
+				NoQuery | Query("") => pair
+				Query(existing) => "${existing}&${pair}"
 			}
-		Url.{
-			scheme: url.scheme,
-			host: url.host,
-			port: url.port,
-			path: url.path,
-			query: Some(next_query),
-			fragment: url.fragment,
-		}
+		Url.{ ..url, query: Query(next_query) }
 	}
 
-	## Decode the query into ordered name/value pairs.
+	## Decode the query into ordered name/value records.
 	##
-	## Plus signs decode as spaces, percent escapes decode as UTF-8 bytes,
-	## parameters without equals receive an empty value, and duplicates remain.
-	query_pairs : Url -> List((Str, Str))
+	## Plus signs decode as spaces, parameters without equals receive an empty
+	## value, and duplicate names remain. Decoded bytes that are invalid UTF-8
+	## return QueryNotUtf8.
+	query_pairs : Url -> Try(List({ name : Str, value : Str }), [QueryNotUtf8])
 	query_pairs = |url|
 		match url.query {
-			None => []
-			Some("") => []
-			Some(query_str) =>
-				Str.split_on(query_str, "&").map(
-					|pair|
-						match split_first(pair, "=") {
-							Found({ before, after }) => (form_decode(before), form_decode(after))
-							NotFound => (form_decode(pair), "")
-						},
+			NoQuery | Query("") => Ok([])
+			Query(query_str) =>
+				query_str.split_on("&").map_try(
+					|pair| {
+						parts = match pair.split_first("=") {
+							Ok(found) => found
+							Err(NotFound) => { before: pair, after: "" }
+						}
+						name = form_decode(parts.before)?
+						value = form_decode(parts.after)?
+						Ok({ name, value })
+					},
 				)
 		}
 
-	## Replace or remove the query.
+	## Replace the query. An empty string produces a present empty query.
 	##
-	## Some("") produces a present empty query. The supplied query may contain
-	## Unicode but must otherwise already obey URL query syntax.
-	with_query : Url, [None, Some(Str)] -> Try(Url, ParseErr)
-	with_query = |url, option| {
-		next_query_option =
-			match option {
-				None => Ok(None)
-				Some(raw) =>
-					match validate_component(raw, Query) {
-						Ok(value) => Ok(Some(value))
-						Err(err) => Err(err)
-					}
-			}?
-		Ok(
-			Url.{
-				scheme: url.scheme,
-				host: url.host,
-				port: url.port,
-				path: url.path,
-				query: next_query_option,
-				fragment: url.fragment,
-			},
-		)
+	## Unicode is percent-encoded. Other bytes must obey the query grammar.
+	with_query : Url, Str -> Try(Url, ParseError)
+	with_query = |Url.(url), raw| {
+		value = validate_component(raw, QueryComponent)?
+		Ok(Url.{ ..url, query: Query(value) })
 	}
 
-	## Replace or remove the fragment.
+	## Replace the fragment. An empty string produces a present empty fragment.
 	##
-	## Some("") produces a present empty fragment. Unicode is percent-encoded.
-	with_fragment : Url, [None, Some(Str)] -> Try(Url, ParseErr)
-	with_fragment = |url, option| {
-		next_fragment_option =
-			match option {
-				None => Ok(None)
-				Some(raw) =>
-					match validate_component(raw, Fragment) {
-						Ok(value) => Ok(Some(value))
-						Err(err) => Err(err)
-					}
-			}?
-		Ok(
-			Url.{
-				scheme: url.scheme,
-				host: url.host,
-				port: url.port,
-				path: url.path,
-				query: url.query,
-				fragment: next_fragment_option,
-			},
-		)
+	## Unicode is percent-encoded. Other bytes must obey the fragment grammar.
+	with_fragment : Url, Str -> Try(Url, ParseError)
+	with_fragment = |Url.(url), raw| {
+		value = validate_component(raw, FragmentComponent)?
+		Ok(Url.{ ..url, fragment: Fragment(value) })
 	}
+
 }
 
 # Absolute URL and authority parsing.
 
-parse_absolute : Str -> Try(Url, Url.ParseErr)
+parse_absolute : Str -> Try(Url, Url.ParseError)
 parse_absolute = |input| {
 	scheme_parts =
-		match split_first(input, "://") {
-			Found(parts) => Ok(parts)
-			NotFound =>
+		match input.split_first("://") {
+			Ok(parts) => Ok(parts)
+			Err(NotFound) =>
 				if Str.contains(input, ":") {
 					Err(MissingAuthority)
 				} else {
@@ -320,7 +308,7 @@ parse_absolute = |input| {
 		Err(CredentialsNotAllowed)
 	} else {
 		parsed_authority = parse_authority(authority, scheme)?
-		components = parse_suffix(suffix)?
+		components = parse_relative(suffix)?
 		Ok(
 			Url.{
 				scheme,
@@ -334,75 +322,67 @@ parse_absolute = |input| {
 	}
 }
 
-parse_authority : Str, [Http, Https] -> Try({ host : Str, port : [None, Some(U16)] }, Url.ParseErr)
-parse_authority = |authority, scheme| {
-	if starts_with(authority, "[") {
-		match split_first(authority, "]") {
-			NotFound => Err(InvalidIpv6(authority))
-			Found({ before, after }) => {
-				raw_ipv6 = drop_prefix(before, "[")
-				host = validate_ipv6(raw_ipv6)?
+parse_authority : Str, [Http, Https] -> Try({ host : UrlHost, port : UrlPort }, Url.ParseError)
+parse_authority = |authority, scheme|
+	if authority.starts_with("[") {
+		match authority.drop_prefix("[").split_first("]") {
+			Err(NotFound) => Err(InvalidIpv6(authority))
+			Ok({ before, after }) => {
+				address = validate_ipv6(before)?
 				port =
-					if Str.is_empty(after) {
-						Ok(None)
-					} else if starts_with(after, ":") {
-						parse_port(drop_prefix(after, ":"), scheme)
+					if after.is_empty() {
+						Ok(SchemeDefault)
+					} else if after.starts_with(":") {
+						parse_port(after.drop_prefix(":"), scheme)
 					} else {
 						Err(InvalidIpv6(authority))
 					}
-				Ok({ host: Str.concat(Str.concat("[", host), "]"), port: port? })
+				Ok({ host: Ipv6(address), port: port? })
 			}
 		}
 	} else {
-		{ raw_host, raw_port } =
-			match split_last(authority, ":") {
-				Found({ before, after }) => { raw_host: before, raw_port: Some(after) }
-				NotFound => { raw_host: authority, raw_port: None }
+		match authority.split_last(":") {
+			Err(NotFound) => Ok({ host: validate_host(authority)?, port: SchemeDefault })
+			Ok({ before, after }) => {
+				host = validate_host(before)?
+				port = parse_port(after, scheme)?
+				Ok({ host, port })
 			}
-		host = validate_host(raw_host)?
-		port =
-			match raw_port {
-				None => Ok(None)
-				Some(raw) => parse_port(raw, scheme)
-			}
-		Ok({ host, port: port? })
+		}
 	}
-}
 
-validate_host : Str -> Try(Str, Url.ParseErr)
+validate_host : Str -> Try(UrlHost, Url.ParseError)
 validate_host = |raw_host| {
-	if Str.is_empty(raw_host) {
+	bytes = raw_host.to_utf8()
+	if bytes.is_empty() {
 		Err(EmptyHost)
-	} else if List.any(Str.to_utf8(raw_host), |byte| byte > 127) {
+	} else if bytes.any(|byte| byte > 0x7F) {
 		Err(InternationalHostUnsupported)
-	} else if List.all(Str.to_utf8(raw_host), |byte| is_digit(byte) or byte == 46) {
-		validate_ipv4(raw_host)
+	} else if bytes.all(|byte| is_digit(byte) or byte == '.') {
+		Ok(Ipv4(validate_ipv4(raw_host)?))
 	} else {
-		validate_dns_name(raw_host)
+		Ok(Name(validate_dns_name(raw_host)?))
 	}
 }
 
 validate_dns_name : Str -> Try(Str, [InvalidHost(Str)])
 validate_dns_name = |raw_host| {
-	host = Str.with_ascii_lowercased(raw_host)
-	labels = Str.split_on(host, ".")
-	valid =
-		List.len(Str.to_utf8(host)) <= 253 and
-			List.all(
-				labels,
-				|label| {
-					bytes = Str.to_utf8(label)
-					len = List.len(bytes)
-					len > 0 and len <= 63 and
-						is_alphanumeric(first_or_zero(bytes)) and
-							is_alphanumeric(last_or_zero(bytes)) and
-								List.all(bytes, |byte| is_alphanumeric(byte) or byte == 45)
-				},
-			)
-	if valid {
+	host = raw_host.with_ascii_lowercased()
+	if host.count_utf8_bytes() <= 253 and host.split_on(".").all(is_dns_label) {
 		Ok(host)
 	} else {
 		Err(InvalidHost(raw_host))
+	}
+}
+
+is_dns_label : Str -> Bool
+is_dns_label = |label| {
+	bytes = label.to_utf8()
+	match (bytes.first(), bytes.last()) {
+		(Ok(first), Ok(last)) =>
+			bytes.len() <= 63 and is_alphanumeric(first) and is_alphanumeric(last) and
+				bytes.all(|byte| is_alphanumeric(byte) or byte == '-')
+		_ => False
 	}
 }
 
@@ -435,7 +415,7 @@ parse_ipv4_parts = |parts, out|
 			}
 	}
 
-parse_port : Str, [Http, Https] -> Try([None, Some(U16)], [InvalidPort(Str), PortOutOfRange(U64)])
+parse_port : Str, [Http, Https] -> Try(UrlPort, [InvalidPort(Str), PortOutOfRange(U64)])
 parse_port = |raw, scheme|
 	match parse_decimal(raw) {
 		Err(_) => Err(InvalidPort(raw))
@@ -451,9 +431,9 @@ parse_port = |raw, scheme|
 					}
 				Ok(
 					if is_default {
-						None
+						SchemeDefault
 					} else {
-						Some(port)
+						Port(port)
 					},
 				)
 			}
@@ -476,29 +456,28 @@ parse_decimal = |raw| {
 # elision. IPv4-in-IPv6 syntax is outside this module's deliberately small
 # subset. Serialization expands elided groups and removes leading zeroes.
 validate_ipv6 : Str -> Try(Str, [InvalidIpv6(Str)])
-validate_ipv6 = |raw| {
-	pieces = Str.split_on(raw, "::")
-	if List.len(pieces) > 2 {
-		Err(InvalidIpv6(raw))
-	} else if List.len(pieces) == 1 {
-		groups = parse_ipv6_side(raw)?
-		if List.len(groups) == 8 {
-			Ok(serialize_ipv6(groups))
-		} else {
-			Err(InvalidIpv6(raw))
+validate_ipv6 = |raw|
+	match raw.split_on("::") {
+		[single] => {
+			groups = parse_ipv6_side(single)?
+			if groups.len() == 8 {
+				Ok(serialize_ipv6(groups))
+			} else {
+				Err(InvalidIpv6(raw))
+			}
 		}
-	} else {
-		left = parse_ipv6_side(get_or_empty(pieces, 0))?
-		right = parse_ipv6_side(get_or_empty(pieces, 1))?
-		count = List.len(left) + List.len(right)
-		if count >= 8 {
-			Err(InvalidIpv6(raw))
-		} else {
-			groups = List.concat(List.concat(left, List.repeat(0, 8 - count)), right)
-			Ok(serialize_ipv6(groups))
+		[before, after] => {
+			left = parse_ipv6_side(before)?
+			right = parse_ipv6_side(after)?
+			count = left.len() + right.len()
+			if count >= 8 {
+				Err(InvalidIpv6(raw))
+			} else {
+				Ok(serialize_ipv6(left.concat(List.repeat(0, 8 - count)).concat(right)))
+			}
 		}
+		_ => Err(InvalidIpv6(raw))
 	}
-}
 
 parse_ipv6_side : Str -> Try(List(U16), [InvalidIpv6(Str)])
 parse_ipv6_side = |raw|
@@ -539,167 +518,114 @@ u16_to_hex_help = |value, digits| {
 	next_digits = [lower_hex_digit_byte(U16.to_u8_wrap(value % 16))].concat(digits)
 	next = value // 16
 	if next == 0 {
-		Str.from_utf8_lossy(next_digits)
+		string_from_bytes(next_digits)
 	} else {
 		u16_to_hex_help(next, next_digits)
 	}
 }
 
-parse_suffix : Str -> Try({ fragment : [None, Some(Str)], path : Str, query : [None, Some(Str)] }, Url.ParseErr)
-parse_suffix = |suffix| {
-	{ before_fragment, fragment } =
-		match split_first(suffix, "#") {
-			Found({ before, after }) => { before_fragment: before, fragment: Some(after) }
-			NotFound => { before_fragment: suffix, fragment: None }
-		}
-	{ raw_path, query } =
-		match split_first(before_fragment, "?") {
-			Found({ before, after }) => { raw_path: before, query: Some(after) }
-			NotFound => { raw_path: before_fragment, query: None }
-		}
-	path_input = if Str.is_empty(raw_path) {
-		"/"
-	} else {
-		raw_path
-	}
-	if Bool.not(starts_with(path_input, "/")) {
-		Err(InvalidCharacter(first_or_zero(Str.to_utf8(path_input))))
-	} else {
-		path = validate_component(path_input, Path)?
-		encoded_query = validate_optional(query, Query)?
-		encoded_fragment = validate_optional(fragment, Fragment)?
-		Ok({ path, query: encoded_query, fragment: encoded_fragment })
-	}
+validate_component : Str, Component -> Try(Str, Url.ParseError)
+validate_component = |raw, kind| {
+	bytes = validate_component_help(raw.to_utf8(), { kind, index: 0, out: [] })?
+	Ok(string_from_bytes(bytes))
 }
 
-validate_optional : [None, Some(Str)], [Fragment, Path, Query] -> Try([None, Some(Str)], Url.ParseErr)
-validate_optional = |option, kind|
-	match option {
-		None => Ok(None)
-		Some(raw) =>
-			match validate_component(raw, kind) {
-				Ok(value) => Ok(Some(value))
-				Err(err) => Err(err)
-			}
-	}
-
-validate_component : Str, [Fragment, Path, Query] -> Try(Str, Url.ParseErr)
-validate_component = |raw, kind|
-	match validate_component_help(Str.to_utf8(raw), kind, 0, []) {
-		Ok(bytes) => Ok(Str.from_utf8_lossy(bytes))
-		Err(err) => Err(err)
-	}
-
-validate_component_help : List(U8), [Fragment, Path, Query], U64, List(U8) -> Try(List(U8), Url.ParseErr)
-validate_component_help = |bytes, kind, index, out| {
-	if index >= List.len(bytes) {
-		Ok(out)
-	} else {
-		byte = get_or_zero(bytes, index)
-		if byte == 37 {
-			if index + 2 >= List.len(bytes) or Bool.not(is_hex(get_or_zero(bytes, index + 1))) or Bool.not(is_hex(get_or_zero(bytes, index + 2))) {
-				Err(InvalidPercentEncoding(index))
+validate_component_help : List(U8), { kind : Component, index : U64, out : List(U8) } -> Try(List(U8), Url.ParseError)
+validate_component_help = |bytes, { kind, index, out }|
+	match bytes {
+		[] => Ok(out)
+		['%', high, low, .. as rest] if is_hex(high) and is_hex(low) => {
+			next = out.append('%').append(ascii_upper_hex(high)).append(ascii_upper_hex(low))
+			validate_component_help(rest, { kind, index: index + 3, out: next })
+		}
+		['%', ..] => Err(InvalidPercentEncoding(index))
+		[byte, .. as rest] => {
+			if byte > 0x7F {
+				validate_component_help(rest, { kind, index: index + 1, out: append_percent_byte(out, byte) })
+			} else if is_forbidden(byte, kind) {
+				Err(InvalidCharacter(byte))
 			} else {
-				next = out.append(37)
-					.append(ascii_upper_hex(get_or_zero(bytes, index + 1)))
-					.append(ascii_upper_hex(get_or_zero(bytes, index + 2)))
-				validate_component_help(bytes, kind, index + 3, next)
+				validate_component_help(rest, { kind, index: index + 1, out: out.append(byte) })
 			}
-		} else if byte > 127 {
-			validate_component_help(bytes, kind, index + 1, append_percent_byte(out, byte))
-		} else if is_forbidden(byte, kind) {
-			Err(InvalidCharacter(byte))
-		} else {
-			validate_component_help(bytes, kind, index + 1, out.append(byte))
 		}
 	}
-}
 
-is_forbidden : U8, [Fragment, Path, Query] -> Bool
+is_forbidden : U8, Component -> Bool
 is_forbidden = |byte, kind| {
-	common = byte <= 32 or byte == 127 or byte == 34 or byte == 60 or byte == 62 or byte == 92
+	common = byte <= ' ' or byte == 0x7F or byte == '"' or byte == '<' or byte == '>' or byte == '\\'
 	if common {
 		True
 	} else {
 		match kind {
-			Path => byte == 35 or byte == 63
-			Query => byte == 35
-			Fragment => False
+			PathComponent => byte == '#' or byte == '?'
+			QueryComponent => byte == '#'
+			FragmentComponent => False
 		}
 	}
 }
 
 # Relative-reference resolution and path normalization.
 
-resolve_reference : Url, Str -> Try(Url, Url.ParseErr)
-resolve_reference = |base, reference| {
-	lower = Str.with_ascii_lowercased(reference)
-	if starts_with(lower, "http://") or starts_with(lower, "https://") {
+resolve_reference : Url, Str -> Try(Url, Url.ParseError)
+resolve_reference = |Url.(base), reference| {
+	lower = reference.with_ascii_lowercased()
+	if lower.starts_with("http://") or lower.starts_with("https://") {
 		parse_absolute(reference)
-	} else if Str.contains(reference, "://") or starts_with(reference, "//") {
+	} else if reference.contains("://") or reference.starts_with("//") {
 		Err(MissingScheme)
 	} else {
 		relative = parse_relative(reference)?
 		next_path =
-			if Str.is_empty(relative.path) {
+			if relative.path.is_empty() {
 				base.path
-			} else if starts_with(relative.path, "/") {
+			} else if relative.path.starts_with("/") {
 				normalize_path(relative.path)
 			} else {
-				normalize_path(Str.concat(path_directory(base.path), relative.path))
+				normalize_path("${path_directory(base.path)}${relative.path}")
 			}
 		next_query =
 			match relative.query {
-				Some(value) => Some(value)
-				None => if Str.is_empty(relative.path) {
+				Query(value) => Query(value)
+				NoQuery => if relative.path.is_empty() {
 					base.query
-				} else {
-					None
-				}
+				} else NoQuery
 			}
-		Ok(
-			Url.{
-				scheme: base.scheme,
-				host: base.host,
-				port: base.port,
-				path: next_path,
-				query: next_query,
-				fragment: relative.fragment,
-			},
-		)
+		Ok(Url.{ ..base, path: next_path, query: next_query, fragment: relative.fragment })
 	}
 }
 
-parse_relative : Str -> Try({ fragment : [None, Some(Str)], path : Str, query : [None, Some(Str)] }, Url.ParseErr)
+parse_relative : Str -> Try(UrlSuffix, Url.ParseError)
 parse_relative = |reference| {
 	{ before_fragment, fragment } =
-		match split_first(reference, "#") {
-			Found({ before, after }) => { before_fragment: before, fragment: Some(after) }
-			NotFound => { before_fragment: reference, fragment: None }
+		match reference.split_first("#") {
+			Ok({ before, after }) => { before_fragment: before, fragment: Fragment(after) }
+			Err(NotFound) => { before_fragment: reference, fragment: NoFragment }
 		}
 	{ raw_path, query } =
-		match split_first(before_fragment, "?") {
-			Found({ before, after }) => { raw_path: before, query: Some(after) }
-			NotFound => { raw_path: before_fragment, query: None }
+		match before_fragment.split_first("?") {
+			Ok({ before, after }) => { raw_path: before, query: Query(after) }
+			Err(NotFound) => { raw_path: before_fragment, query: NoQuery }
 		}
-	path = validate_component(raw_path, Path)?
-	encoded_query = validate_optional(query, Query)?
-	encoded_fragment = validate_optional(fragment, Fragment)?
+	path = validate_component(raw_path, PathComponent)?
+	encoded_query = match query {
+		Query(value) => Query(validate_component(value, QueryComponent)?)
+		NoQuery => NoQuery
+	}
+	encoded_fragment = match fragment {
+		Fragment(value) => Fragment(validate_component(value, FragmentComponent)?)
+		NoFragment => NoFragment
+	}
 	Ok({ path, query: encoded_query, fragment: encoded_fragment })
 }
 
 normalize_path : Str -> Str
 normalize_path = |path_str| {
-	rooted = if starts_with(path_str, "/") {
-		path_str
-	} else {
-		Str.concat("/", path_str)
-	}
-	trailing = ends_with(rooted, "/") or ends_with(rooted, "/.") or ends_with(rooted, "/..")
-	normalized = normalize_segments(Str.split_on(rooted, "/"), [])
-	joined = Str.concat("/", Str.join_with(normalized, "/"))
+	rooted = if (path_str.starts_with("/")) path_str else "/${path_str}"
+	trailing = rooted.ends_with("/") or rooted.ends_with("/.") or rooted.ends_with("/..")
+	normalized = normalize_segments(rooted.split_on("/"), [])
+	joined = "/${Str.join_with(normalized, "/")}"
 	if trailing and joined != "/" {
-		Str.concat(joined, "/")
+		"${joined}/"
 	} else {
 		joined
 	}
@@ -716,61 +642,17 @@ normalize_segments = |segments, out|
 	}
 
 path_directory : Str -> Str
-path_directory = |path_str| {
-	parts = Str.split_on(path_str, "/")
-	if List.len(parts) <= 2 {
-		"/"
-	} else {
-		Str.concat(Str.join_with(List.drop_last(parts, 1), "/"), "/")
+path_directory = |path_str|
+	match path_str.split_last("/") {
+		Ok({ before, after: _ }) => "${before}/"
+		Err(NotFound) => crash "Url.path_directory: expected an absolute path"
 	}
-}
-
-serialize : Url, Bool -> Str
-serialize = |url, include_fragment| {
-	scheme_str =
-		match url.scheme {
-			Http => "http"
-			Https => "https"
-		}
-	port_str =
-		match url.port {
-			None => ""
-			Some(value) => Str.concat(":", U16.to_str(value))
-		}
-	query_str =
-		match url.query {
-			None => ""
-			Some(value) => Str.concat("?", value)
-		}
-	fragment_str =
-		if include_fragment {
-			match url.fragment {
-				None => ""
-				Some(value) => Str.concat("#", value)
-			}
-		} else {
-			""
-		}
-	Str.concat(
-		Str.concat(
-			Str.concat(
-				Str.concat(
-					Str.concat(Str.concat(scheme_str, "://"), url.host),
-					port_str,
-				),
-				url.path,
-			),
-			query_str,
-		),
-		fragment_str,
-	)
-}
 
 # Percent encoding and application/x-www-form-urlencoded query handling.
 
 percent_encode : Str -> Str
 percent_encode = |input|
-	Str.from_utf8_lossy(
+	string_from_bytes(
 		List.fold(
 			Str.to_utf8(input),
 			[],
@@ -785,13 +667,13 @@ percent_encode = |input|
 
 form_encode : Str -> Str
 form_encode = |input|
-	Str.from_utf8_lossy(
+	string_from_bytes(
 		List.fold(
 			Str.to_utf8(input),
 			[],
 			|out, byte|
-				if byte == 32 {
-					out.append(43)
+				if byte == ' ' {
+					out.append('+')
 				} else if is_form_unescaped(byte) {
 					out.append(byte)
 				} else {
@@ -800,279 +682,166 @@ form_encode = |input|
 		),
 	)
 
-form_decode : Str -> Str
-form_decode = |input| Str.from_utf8_lossy(form_decode_help(Str.to_utf8(input), 0, []))
+form_decode : Str -> Try(Str, [QueryNotUtf8])
+form_decode = |input|
+	Str.from_utf8(form_decode_help(input.to_utf8(), [])).map_err(|_| QueryNotUtf8)
 
-form_decode_help : List(U8), U64, List(U8) -> List(U8)
-form_decode_help = |bytes, index, out| {
-	if index >= List.len(bytes) {
-		out
-	} else {
-		byte = get_or_zero(bytes, index)
-		if byte == 43 {
-			form_decode_help(bytes, index + 1, out.append(32))
-		} else if byte == 37 and index + 2 < List.len(bytes) and is_hex(get_or_zero(bytes, index + 1)) and is_hex(get_or_zero(bytes, index + 2)) {
-			decoded = hex_value(get_or_zero(bytes, index + 1)) * 16 + hex_value(get_or_zero(bytes, index + 2))
-			form_decode_help(bytes, index + 3, out.append(decoded))
-		} else {
-			form_decode_help(bytes, index + 1, out.append(byte))
-		}
+form_decode_help : List(U8), List(U8) -> List(U8)
+form_decode_help = |bytes, out|
+	match bytes {
+		[] => out
+		['+', .. as rest] => form_decode_help(rest, out.append(' '))
+		['%', high, low, .. as rest] => form_decode_help(rest, out.append(hex_value(high) * 16 + hex_value(low)))
+		['%', ..] => crash "Url.form_decode_help: expected a validated percent escape"
+		[byte, .. as rest] => form_decode_help(rest, out.append(byte))
 	}
-}
-
-# Small string and byte helpers. Keeping these local avoids depending on host
-# code or exposing parser implementation details through the public API.
 
 split_authority : Str -> { authority : Str, suffix : Str }
 split_authority = |after_scheme| {
-	bytes = Str.to_utf8(after_scheme)
-	index = first_delimiter(bytes, 0)
-	authority = Str.from_utf8_lossy(List.sublist(bytes, { start: 0, len: index }))
-	suffix = Str.from_utf8_lossy(List.sublist(bytes, { start: index, len: List.len(bytes) - index }))
+	bytes = after_scheme.to_utf8()
+	index = match bytes.find_first_index(|byte| byte == '/' or byte == '?' or byte == '#') {
+		Ok(found) => found
+		Err(NotFound) => bytes.len()
+	}
+	authority = string_from_bytes(bytes.take_first(index))
+	suffix = string_from_bytes(bytes.drop_first(index))
 	{ authority, suffix }
 }
 
-first_delimiter : List(U8), U64 -> U64
-first_delimiter = |bytes, index| {
-	if index >= List.len(bytes) {
-		index
-	} else {
-		byte = get_or_zero(bytes, index)
-		if byte == 47 or byte == 63 or byte == 35 {
-			index
-		} else {
-			first_delimiter(bytes, index + 1)
-		}
+## The caller supplies generated ASCII or a string split at an ASCII byte.
+string_from_bytes : List(U8) -> Str
+string_from_bytes = |bytes|
+	match Str.from_utf8(bytes) {
+		Ok(value) => value
+		Err(_) => crash "Url.string_from_bytes: expected valid UTF-8"
 	}
-}
 
-parse_err_to_str : Url.ParseErr -> Str
-parse_err_to_str = |err|
+parse_error_to_str : Url.ParseError -> Str
+parse_error_to_str = |err|
 	match err {
 		CredentialsNotAllowed => "URL credentials are not supported"
 		EmptyHost => "URL host is empty"
 		InternationalHostUnsupported => "URL host must be ASCII; use its Punycode form"
-		InvalidCharacter(byte) => Str.concat("URL contains invalid byte ", U8.to_str(byte))
-		InvalidHost(host) => Str.concat("Invalid URL host: ", host)
-		InvalidIpv4(host) => Str.concat("Invalid IPv4 address: ", host)
-		InvalidIpv6(host) => Str.concat("Invalid IPv6 address: ", host)
-		InvalidPercentEncoding(index) => Str.concat("Invalid percent escape at byte ", U64.to_str(index))
-		InvalidPort(port) => Str.concat("Invalid URL port: ", port)
+		InvalidCharacter(byte) => "URL contains invalid byte ${byte.to_str()}"
+		InvalidHost(host) => "Invalid URL host: ${host}"
+		InvalidIpv4(host) => "Invalid IPv4 address: ${host}"
+		InvalidIpv6(host) => "Invalid IPv6 address: ${host}"
+		InvalidPercentEncoding(index) => "Invalid percent escape at byte ${index.to_str()}"
+		InvalidPort(port) => "Invalid URL port: ${port}"
 		MissingAuthority => "URL must contain :// after its scheme"
 		MissingScheme => "URL must start with http:// or https://"
-		PortOutOfRange(port) => Str.concat("URL port is out of range: ", U64.to_str(port))
-		UnsupportedScheme(scheme) => Str.concat("Unsupported URL scheme: ", scheme)
+		PortOutOfRange(port) => "URL port is out of range: ${port.to_str()}"
+		UnsupportedScheme(scheme) => "Unsupported URL scheme: ${scheme}"
 	}
 
 ascii_upper_hex : U8 -> U8
 ascii_upper_hex = |byte|
-	if byte >= 97 and byte <= 102 {
-		byte - 32
+	if byte >= 'a' and byte <= 'f' {
+		byte - ('a' - 'A')
 	} else {
 		byte
 	}
 
 is_unreserved : U8 -> Bool
-is_unreserved = |byte| is_alphanumeric(byte) or byte == 45 or byte == 46 or byte == 95 or byte == 126
+is_unreserved = |byte| is_alphanumeric(byte) or byte == '-' or byte == '.' or byte == '_' or byte == '~'
 
 is_form_unescaped : U8 -> Bool
-is_form_unescaped = |byte| is_alphanumeric(byte) or byte == 42 or byte == 45 or byte == 46 or byte == 95
+is_form_unescaped = |byte| is_alphanumeric(byte) or byte == '*' or byte == '-' or byte == '.' or byte == '_'
 
 is_alphanumeric : U8 -> Bool
-is_alphanumeric = |byte| is_digit(byte) or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+is_alphanumeric = |byte| is_digit(byte) or (byte >= 'A' and byte <= 'Z') or (byte >= 'a' and byte <= 'z')
 
 is_digit : U8 -> Bool
-is_digit = |byte| byte >= 48 and byte <= 57
+is_digit = |byte| byte >= '0' and byte <= '9'
 
 is_hex : U8 -> Bool
-is_hex = |byte| is_digit(byte) or (byte >= 65 and byte <= 70) or (byte >= 97 and byte <= 102)
+is_hex = |byte| is_digit(byte) or (byte >= 'A' and byte <= 'F') or (byte >= 'a' and byte <= 'f')
 
 hex_value : U8 -> U8
 hex_value = |byte|
-	if byte <= 57 {
-		byte - 48
-	} else if byte <= 70 {
-		byte - 55
+	if byte <= '9' {
+		byte - '0'
+	} else if byte <= 'F' {
+		byte - 'A' + 10
 	} else {
-		byte - 87
+		byte - 'a' + 10
 	}
 
 append_percent_byte : List(U8), U8 -> List(U8)
 append_percent_byte = |out, byte|
-	out.append(37).append(hex_digit_byte(byte // 16)).append(hex_digit_byte(byte % 16))
+	out.append('%').append(hex_digit_byte(byte // 16)).append(hex_digit_byte(byte % 16))
 
 hex_digit_byte : U8 -> U8
 hex_digit_byte = |value|
 	if value < 10 {
-		value + 48
+		value + '0'
 	} else {
-		value + 55
+		value - 10 + 'A'
 	}
 
 lower_hex_digit_byte : U8 -> U8
 lower_hex_digit_byte = |value|
 	if value < 10 {
-		value + 48
+		value + '0'
 	} else {
-		value + 87
+		value - 10 + 'a'
 	}
-
-get_or_zero : List(U8), U64 -> U8
-get_or_zero = |list, index|
-	match list.get(index) {
-		Ok(value) => value
-		Err(_) => 0
-	}
-
-get_or_empty : List(Str), U64 -> Str
-get_or_empty = |list, index|
-	match list.get(index) {
-		Ok(value) => value
-		Err(_) => ""
-	}
-
-first_or_zero : List(U8) -> U8
-first_or_zero = |list| get_or_zero(list, 0)
-
-last_or_zero : List(U8) -> U8
-last_or_zero = |list|
-	if List.is_empty(list) {
-		0
-	} else {
-		get_or_zero(list, List.len(list) - 1)
-	}
-
-trim_brackets : Str -> Str
-trim_brackets = |str| {
-	bytes = Str.to_utf8(str)
-	if List.len(bytes) < 2 {
-		""
-	} else {
-		Str.from_utf8_lossy(List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 }))
-	}
-}
-
-starts_with : Str, Str -> Bool
-starts_with = |str, prefix|
-	if Str.is_empty(prefix) {
-		True
-	} else {
-		match split_first(str, prefix) {
-			Found({ before, after: _ }) => Str.is_empty(before)
-			NotFound => False
-		}
-	}
-
-ends_with : Str, Str -> Bool
-ends_with = |str, suffix| {
-	if Str.is_empty(suffix) {
-		True
-	} else {
-		parts = Str.split_on(str, suffix)
-		match parts.get(List.len(parts) - 1) {
-			Ok(last) => Str.is_empty(last)
-			Err(_) => False
-		}
-	}
-}
-
-drop_prefix : Str, Str -> Str
-drop_prefix = |str, prefix| {
-	parts = Str.split_on(str, prefix)
-	Str.join_with(List.drop_first(parts, 1), prefix)
-}
-
-split_first : Str, Str -> [Found({ after : Str, before : Str }), NotFound]
-split_first = |str, separator| {
-	parts = Str.split_on(str, separator)
-	if List.len(parts) > 1 {
-		match parts.get(0) {
-			Ok(before) => Found({ before, after: Str.join_with(List.drop_first(parts, 1), separator) })
-			Err(_) => NotFound
-		}
-	} else {
-		NotFound
-	}
-}
-
-split_last : Str, Str -> [Found({ after : Str, before : Str }), NotFound]
-split_last = |str, separator| {
-	parts = Str.split_on(str, separator)
-	if List.len(parts) > 1 {
-		match parts.get(List.len(parts) - 1) {
-			Ok(after) => Found({ before: Str.join_with(List.drop_last(parts, 1), separator), after })
-			Err(_) => NotFound
-		}
-	} else {
-		NotFound
-	}
-}
 
 # The parsing cases below are a curated strict HTTP/HTTPS subset informed by
 # web-platform-tests/url/resources/urltestdata.json at WPT commit
 # dc97e7bed3096ac9e0e591ab5fa22e7fb8844ead (BSD-3-Clause).
 
 ## HTTP spelling, default port and dot segments canonicalize together.
-expect
-	match Url.parse("HTTP://Example.COM:80/a/../b") {
-		Ok(url) => Url.to_str(url) == "http://example.com/b"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("HTTP://Example.COM:80/a/../b")?
+	Url.to_str(url) == "http://example.com/b"
+}
 
 ## HTTPS exposes the parsed scheme, host, default port and root path.
-expect
-	match Url.parse("https://example.com:443") {
-		Ok(url) => {
-			actual =
-				\\scheme: ${Str.inspect(Url.scheme(url))}
-				\\host: ${Str.inspect(Url.host(url))}
-				\\port: ${Str.inspect(Url.port(url))}
-				\\path: ${Str.inspect(Url.path(url))}
-			expected =
-				\\scheme: Https
-				\\host: "example.com"
-				\\port: None
-				\\path: "/"
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com:443")?
+	actual =
+		\\scheme: ${Str.inspect(Url.scheme(url))}
+		\\host: ${Str.inspect(Url.host(url))}
+		\\port: ${Str.inspect(Url.port(url))}
+		\\path: ${Str.inspect(Url.path(url))}
+	expected =
+		\\scheme: Https
+		\\host: "example.com"
+		\\port: SchemeDefault
+		\\path: "/"
+	actual == expected
+}
 
 ## Dotted IPv4 octets serialize without leading zeroes.
-expect
-	match Url.parse("https://127.000.000.001:8443/") {
-		Ok(url) => Url.to_str(url) == "https://127.0.0.1:8443/"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://127.000.000.001:8443/")?
+	Url.to_str(url) == "https://127.0.0.1:8443/"
+}
 
 ## An elided IPv6 loopback retains its non-default port.
-expect
-	match Url.parse("http://[::1]:8080/") {
-		Ok(url) => {
-			actual =
-				\\host: ${Str.inspect(Url.host(url))}
-				\\URL: ${Str.inspect(Url.to_str(url))}
-			expected =
-				\\host: "0:0:0:0:0:0:0:1"
-				\\URL: "http://[0:0:0:0:0:0:0:1]:8080/"
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("http://[::1]:8080/")?
+	actual =
+		\\host: ${Str.inspect(Url.host(url))}
+		\\URL: ${Str.inspect(Url.to_str(url))}
+	expected =
+		\\host: "0:0:0:0:0:0:0:1"
+		\\URL: "http://[0:0:0:0:0:0:0:1]:8080/"
+	actual == expected
+}
 
 ## Unicode outside the authority is percent-encoded.
-expect
-	match Url.parse("https://example.com/café?q=naïve#résumé") {
-		Ok(url) => Url.to_str(url) == "https://example.com/caf%C3%A9?q=na%C3%AFve#r%C3%A9sum%C3%A9"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/café?q=naïve#résumé")?
+	Url.to_str(url) == "https://example.com/caf%C3%A9?q=na%C3%AFve#r%C3%A9sum%C3%A9"
+}
 
 ## Existing percent escapes serialize with uppercase digits.
-expect
-	match Url.parse("https://example.com/%7euser") {
-		Ok(url) => Url.to_str(url) == "https://example.com/%7Euser"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/%7euser")?
+	Url.to_str(url) == "https://example.com/%7Euser"
+}
 
 ## A bare host has no scheme.
 expect Url.parse("example.com") == Err(MissingScheme)
@@ -1142,131 +911,102 @@ expect Url.parse("https://example.com:70000") == Err(PortOutOfRange(70000))
 expect Url.parse("https://example.com/%zz") == Err(InvalidPercentEncoding(1))
 
 ## A raw space is rejected.
-expect Url.parse("https://example.com/a b") == Err(InvalidCharacter(32))
+expect Url.parse("https://example.com/a b") == Err(InvalidCharacter(' '))
 
 ## A backslash is rejected.
-expect Url.parse("https://example.com/a\\b") == Err(InvalidCharacter(92))
+expect Url.parse("https://example.com/a\\b") == Err(InvalidCharacter('\\'))
 
 ## Empty query and fragment delimiters retain explicit presence.
-expect
-	match Url.parse("https://example.com/?#") {
-		Ok(url) => {
-			actual =
-				\\query: ${Str.inspect(Url.query(url))}
-				\\fragment: ${Str.inspect(Url.fragment(url))}
-			expected =
-				\\query: Some("")
-				\\fragment: Some("")
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/?#")?
+	actual =
+		\\query: ${Str.inspect(Url.query(url))}
+		\\fragment: ${Str.inspect(Url.fragment(url))}
+	expected =
+		\\query: Query("")
+		\\fragment: Fragment("")
+	actual == expected
+}
 
 ## Appending escaped path segments and repeated query values preserves their order.
-expect
-	match Url.parse("https://example.com/") {
-		Err(_) => False
-		Ok(url) => {
-			with_path = Url.append_path_segments(url, ["a/b", "café"])
-			with_first = Url.append_query_param(with_path, "tag", "one")
-			built = Url.append_query_param(with_first, "tag", "two words")
-			actual =
-				\\URL: ${Str.inspect(Url.to_str(built))}
-				\\query pairs: ${Str.inspect(Url.query_pairs(built))}
-			expected =
-				\\URL: "https://example.com/a%2Fb/caf%C3%A9?tag=one&tag=two+words"
-				\\query pairs: [("tag", "one"), ("tag", "two words")]
-			actual == expected
-		}
-	}
+expect {
+	url = Url.parse("https://example.com/")?
+	with_path = Url.append_path_segments(url, ["a/b", "café"])
+	with_first = Url.append_query_param(with_path, { name: "tag", value: "one" })
+	built = Url.append_query_param(with_first, { name: "tag", value: "two words" })
+	pairs = built.query_pairs()?
+	actual =
+		\\URL: ${Str.inspect(Url.to_str(built))}
+		\\query pairs: ${Str.inspect(pairs)}
+	expected =
+		\\URL: "https://example.com/a%2Fb/caf%C3%A9?tag=one&tag=two+words"
+		\\query pairs: [{ name: "tag", value: "one" }, { name: "tag", value: "two words" }]
+	actual == expected
+}
 
 ## A relative path replaces the previous query and fragment.
-expect
-	match Url.parse("https://example.com/a/b?old=1#old") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "../c?new=2#fresh") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/c?new=2#fresh"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b?old=1#old")?
+	resolved = Url.resolve(base, "../c?new=2#fresh")?
+	Url.to_str(resolved) == "https://example.com/c?new=2#fresh"
+}
 
 ## A query-only reference keeps the path and replaces the query.
-expect
-	match Url.parse("https://example.com/a/b?old=1#old") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "?new=2") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/a/b?new=2"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b?old=1#old")?
+	resolved = Url.resolve(base, "?new=2")?
+	Url.to_str(resolved) == "https://example.com/a/b?new=2"
+}
 
 ## A fragment-only reference keeps the path and query.
-expect
-	match Url.parse("https://example.com/a/b?old=1") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "#fresh") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/a/b?old=1#fresh"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b?old=1")?
+	resolved = Url.resolve(base, "#fresh")?
+	Url.to_str(resolved) == "https://example.com/a/b?old=1#fresh"
+}
 
 ## A root-relative reference replaces the entire path.
-expect
-	match Url.parse("https://example.com/a/b") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "/root/./x/../y") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/root/y"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b")?
+	resolved = Url.resolve(base, "/root/./x/../y")?
+	Url.to_str(resolved) == "https://example.com/root/y"
+}
 
 ## Removing the fragment preserves an existing query.
-expect
-	match Url.parse("https://example.com/a?x=1#frag") {
-		Err(_) => False
-		Ok(url) => Url.to_str(Url.without_fragment(url)) == "https://example.com/a?x=1"
-	}
+expect {
+	url = Url.parse("https://example.com/a?x=1#frag")?
+	Url.to_str(Url.without_fragment(url)) == "https://example.com/a?x=1"
+}
 
 ## A valid quoted URL uses the same canonical form as runtime input.
-expect
-	match Url.from_quote("https://example.com") {
-		Ok(url) => Url.to_str(url) == "https://example.com/"
-		Err(_) => False
-	}
+expect {
+	url = Url.from_quote("https://example.com")?
+	Url.to_str(url) == "https://example.com/"
+}
 
 ## Port zero is explicit and a trailing slash survives dot-segment normalization.
-expect
-	match Url.parse("http://localhost:0/a/./b/../../c/") {
-		Ok(url) => {
-			actual =
-				\\port: ${Str.inspect(Url.port(url))}
-				\\URL: ${Str.inspect(Url.to_str(url))}
-			expected =
-				\\port: Some(0)
-				\\URL: "http://localhost:0/c/"
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("http://localhost:0/a/./b/../../c/")?
+	actual =
+		\\port: ${Str.inspect(Url.port(url))}
+		\\URL: ${Str.inspect(Url.to_str(url))}
+	expected =
+		\\port: Port(0)
+		\\URL: "http://localhost:0/c/"
+	actual == expected
+}
 
 ## The largest valid port remains explicit.
-expect
-	match Url.parse("https://example.com:65535") {
-		Ok(url) => {
-			actual =
-				\\port: ${Str.inspect(Url.port(url))}
-				\\URL: ${Str.inspect(Url.to_str(url))}
-			expected =
-				\\port: Some(65535)
-				\\URL: "https://example.com:65535/"
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com:65535")?
+	actual =
+		\\port: ${Str.inspect(Url.port(url))}
+		\\URL: ${Str.inspect(Url.to_str(url))}
+	expected =
+		\\port: Port(65535)
+		\\URL: "https://example.com:65535/"
+	actual == expected
+}
 
 ## A port delimiter must be followed by digits.
 expect Url.parse("https://example.com:") == Err(InvalidPort(""))
@@ -1281,26 +1021,22 @@ expect Url.parse("https://example_com") == Err(InvalidHost("example_com"))
 expect Url.parse("https://example.com.") == Err(InvalidHost("example.com."))
 
 ## Full IPv6 groups canonicalize to lowercase without leading zeroes.
-expect
-	match Url.parse("http://[2001:0DB8:0000:0000:0000:ff00:0042:8329]/") {
-		Ok(url) => {
-			actual =
-				\\host: ${Str.inspect(Url.host(url))}
-				\\URL: ${Str.inspect(Url.to_str(url))}
-			expected =
-				\\host: "2001:db8:0:0:0:ff00:42:8329"
-				\\URL: "http://[2001:db8:0:0:0:ff00:42:8329]/"
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("http://[2001:0DB8:0000:0000:0000:ff00:0042:8329]/")?
+	actual =
+		\\host: ${Str.inspect(Url.host(url))}
+		\\URL: ${Str.inspect(Url.to_str(url))}
+	expected =
+		\\host: "2001:db8:0:0:0:ff00:42:8329"
+		\\URL: "http://[2001:db8:0:0:0:ff00:42:8329]/"
+	actual == expected
+}
 
 ## An all-zero IPv6 address expands to eight groups.
-expect
-	match Url.parse("http://[::]/") {
-		Ok(url) => Url.host(url) == "0:0:0:0:0:0:0:0"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("http://[::]/")?
+	Url.host(url) == "0:0:0:0:0:0:0:0"
+}
 
 ## An unelided IPv6 address cannot have seven groups.
 expect
@@ -1324,11 +1060,10 @@ expect
 	}
 
 ## Path escapes normalize the case of their hex digits.
-expect
-	match Url.parse("https://example.com/a/%2f/%aa") {
-		Ok(url) => Url.path(url) == "/a/%2F/%AA"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/a/%2f/%aa")?
+	Url.path(url) == "/a/%2F/%AA"
+}
 
 ## A trailing percent sign starts an incomplete escape.
 expect Url.parse("https://example.com/%") == Err(InvalidPercentEncoding(1))
@@ -1337,160 +1072,158 @@ expect Url.parse("https://example.com/%") == Err(InvalidPercentEncoding(1))
 expect Url.parse("https://example.com/%0") == Err(InvalidPercentEncoding(1))
 
 ## Unsafe raw path characters are rejected.
-expect Url.parse("https://example.com/<unsafe>") == Err(InvalidCharacter(60))
+expect Url.parse("https://example.com/<unsafe>") == Err(InvalidCharacter('<'))
 
 ## Escapes and literal delimiters stay in their own URL component.
-expect
-	match Url.parse("https://example.com/path?reserved=%23%26/?#fragment/?") {
-		Ok(url) => {
-			actual =
-				\\path: ${Str.inspect(Url.path(url))}
-				\\query: ${Str.inspect(Url.query(url))}
-				\\fragment: ${Str.inspect(Url.fragment(url))}
-			expected =
-				\\path: "/path"
-				\\query: Some("reserved=%23%26/?")
-				\\fragment: Some("fragment/?")
-			actual == expected
-		}
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/path?reserved=%23%26/?#fragment/?")?
+	actual =
+		\\path: ${Str.inspect(Url.path(url))}
+		\\query: ${Str.inspect(Url.query(url))}
+		\\fragment: ${Str.inspect(Url.fragment(url))}
+	expected =
+		\\path: "/path"
+		\\query: Query("reserved=%23%26/?")
+		\\fragment: Fragment("fragment/?")
+	actual == expected
+}
 
 ## Query decoding preserves order, empty values, Unicode and form spaces.
-expect
-	match Url.parse("https://example.com/?name=Roc+Lang&letter=%C3%A9&flag&name=again") {
-		Ok(url) => Url.query_pairs(url) == [("name", "Roc Lang"), ("letter", "é"), ("flag", ""), ("name", "again")]
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/?name=Roc+Lang&letter=%C3%A9&flag&name=again")?
+	Url.query_pairs(url)? == [
+		{ name: "name", value: "Roc Lang" },
+		{ name: "letter", value: "é" },
+		{ name: "flag", value: "" },
+		{ name: "name", value: "again" },
+	]
+}
 
 ## An explicitly empty query contains no pairs.
-expect
-	match Url.parse("https://example.com/?") {
-		Ok(url) => Url.query_pairs(url) == []
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("https://example.com/?")?
+	Url.query_pairs(url)? == []
+}
+
+## An absent query also contains no pairs.
+expect {
+	url = Url.parse("https://example.com/")?
+	url.query_pairs()? == []
+}
+
+## Invalid UTF-8 in a decoded query name is a typed error.
+expect {
+	url = Url.parse("https://example.com/?valid=1&%FF=value")?
+	url.query_pairs() == Err(QueryNotUtf8)
+}
+
+## Invalid UTF-8 in a decoded query value is a typed error.
+expect {
+	url = Url.parse("https://example.com/?name=%C3")?
+	url.query_pairs() == Err(QueryNotUtf8)
+}
+
+## Appending to an explicitly empty query adds no leading separator.
+expect {
+	url = Url.parse("https://example.com/?#fragment")?
+	url.append_query_param({ name: "a+b", value: "x y" }).to_str() == "https://example.com/?a%2Bb=x+y#fragment"
+}
 
 ## Appending path segments retains the existing query and fragment.
-expect
-	match Url.parse("https://example.com/base?old=1#frag") {
-		Err(_) => False
-		Ok(url) => {
-			appended = Url.append_path_segments(url, ["space here", "?and#"])
-			Url.to_str(appended) == "https://example.com/base/space%20here/%3Fand%23?old=1#frag"
-		}
-	}
+expect {
+	url = Url.parse("https://example.com/base?old=1#frag")?
+	appended = Url.append_path_segments(url, ["space here", "?and#"])
+	Url.to_str(appended) == "https://example.com/base/space%20here/%3Fand%23?old=1#frag"
+}
 
 ## Appending an empty list leaves the URL unchanged.
-expect
-	match Url.parse("https://example.com/base") {
-		Err(_) => False
-		Ok(url) => Url.append_path_segments(url, []) == url
-	}
+expect {
+	url = Url.parse("https://example.com/base")?
+	Url.append_path_segments(url, []) == url
+}
 
 ## Removing a query preserves the fragment.
-expect
-	match Url.parse("https://example.com/path?old=1#frag") {
-		Err(_) => False
-		Ok(url) =>
-			match Url.with_query(url, None) {
-				Ok(changed) => Url.to_str(changed) == "https://example.com/path#frag"
-				Err(_) => False
-			}
-	}
+expect {
+	url = Url.parse("https://example.com/path?old=1#frag")?
+	Url.to_str(Url.without_query(url)) == "https://example.com/path#frag"
+}
 
 ## Setting a query canonicalizes Unicode.
-expect
-	match Url.parse("https://example.com/path") {
-		Err(_) => False
-		Ok(url) =>
-			match Url.with_query(url, Some("term=café&empty=")) {
-				Ok(changed) => Url.to_str(changed) == "https://example.com/path?term=caf%C3%A9&empty="
-				Err(_) => False
-			}
-	}
+expect {
+	url = Url.parse("https://example.com/path")?
+	changed = Url.with_query(url, "term=café&empty=")?
+	Url.to_str(changed) == "https://example.com/path?term=caf%C3%A9&empty="
+}
 
 ## A query cannot contain a raw fragment delimiter.
-expect
-	match Url.parse("https://example.com/path") {
-		Err(_) => False
-		Ok(url) => Url.with_query(url, Some("bad#query")) == Err(InvalidCharacter(35))
-	}
-
-## Setting a fragment preserves the path and escapes Unicode.
-expect
-	match Url.parse("https://example.com/path#old") {
-		Err(_) => False
-		Ok(url) =>
-			match Url.with_fragment(url, None) {
-				Ok(changed) => Url.to_str(changed) == "https://example.com/path"
-				Err(_) => False
-			}
-	}
+expect {
+	url = Url.parse("https://example.com/path")?
+	Url.with_query(url, "bad#query") == Err(InvalidCharacter('#'))
+}
 
 ## Removing a fragment leaves the rest unchanged.
-expect
-	match Url.parse("https://example.com/path") {
-		Err(_) => False
-		Ok(url) =>
-			match Url.with_fragment(url, Some("résumé/?")) {
-				Ok(changed) => Url.to_str(changed) == "https://example.com/path#r%C3%A9sum%C3%A9/?"
-				Err(_) => False
-			}
-	}
+expect {
+	url = Url.parse("https://example.com/path#old")?
+	Url.to_str(Url.without_fragment(url)) == "https://example.com/path"
+}
+
+## Setting a fragment preserves the path and escapes Unicode.
+expect {
+	url = Url.parse("https://example.com/path")?
+	changed = Url.with_fragment(url, "résumé/?")?
+	Url.to_str(changed) == "https://example.com/path#r%C3%A9sum%C3%A9/?"
+}
 
 ## A fragment cannot contain a backslash.
-expect
-	match Url.parse("https://example.com/path") {
-		Err(_) => False
-		Ok(url) => Url.with_fragment(url, Some("bad\\fragment")) == Err(InvalidCharacter(92))
-	}
+expect {
+	url = Url.parse("https://example.com/path")?
+	Url.with_fragment(url, "bad\\fragment") == Err(InvalidCharacter('\\'))
+}
+
+## An empty replacement query keeps the query delimiter.
+expect {
+	url = Url.parse("https://example.com/path?q=1")?
+	url.with_query("")?.to_str() == "https://example.com/path?"
+}
+
+## An empty replacement fragment keeps the fragment delimiter.
+expect {
+	url = Url.parse("https://example.com/path#old")?
+	url.with_fragment("")?.to_str() == "https://example.com/path#"
+}
 
 ## An empty relative reference preserves the query and drops the fragment.
-expect
-	match Url.parse("https://example.com/a/b?old=1#old") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/a/b?old=1"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b?old=1#old")?
+	resolved = Url.resolve(base, "")?
+	Url.to_str(resolved) == "https://example.com/a/b?old=1"
+}
 
 ## Relative traversal beyond the root stays at the root.
-expect
-	match Url.parse("https://example.com/a/b") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "../../../root") {
-				Ok(resolved) => Url.to_str(resolved) == "https://example.com/root"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b")?
+	resolved = Url.resolve(base, "../../../root")?
+	Url.to_str(resolved) == "https://example.com/root"
+}
 
 ## An absolute reference resolves as its own canonical URL.
-expect
-	match Url.parse("https://example.com/a/b") {
-		Err(_) => False
-		Ok(base) =>
-			match Url.resolve(base, "HTTP://Other.EXAMPLE:80/x") {
-				Ok(resolved) => Url.to_str(resolved) == "http://other.example/x"
-				Err(_) => False
-			}
-	}
+expect {
+	base = Url.parse("https://example.com/a/b")?
+	resolved = Url.resolve(base, "HTTP://Other.EXAMPLE:80/x")?
+	Url.to_str(resolved) == "http://other.example/x"
+}
 
 ## A network-path reference requires an explicit scheme.
-expect
-	match Url.parse("https://example.com/a/b") {
-		Err(_) => False
-		Ok(base) => Url.resolve(base, "//other.example/x") == Err(MissingScheme)
-	}
+expect {
+	base = Url.parse("https://example.com/a/b")?
+	Url.resolve(base, "//other.example/x") == Err(MissingScheme)
+}
 
 ## Resolution rejects unsupported absolute schemes.
-expect
-	match Url.parse("https://example.com/a/b") {
-		Err(_) => False
-		Ok(base) => Url.resolve(base, "ftp://other.example/x") == Err(MissingScheme)
-	}
+expect {
+	base = Url.parse("https://example.com/a/b")?
+	Url.resolve(base, "ftp://other.example/x") == Err(MissingScheme)
+}
 
 ## An invalid quoted URL explains the required scheme.
 expect
@@ -1500,26 +1233,23 @@ expect
 	}
 
 ## Inspection uses the canonical URL and identifies the nominal type.
-expect
-	match Url.parse("HTTPS://EXAMPLE.COM:443/a") {
-		Ok(url) => Str.inspect(url) == "Url(\"https://example.com/a\")"
-		Err(_) => False
-	}
+expect {
+	url = Url.parse("HTTPS://EXAMPLE.COM:443/a")?
+	Str.inspect(url) == "Url(\"https://example.com/a\")"
+}
 
 ## Canonically equivalent URLs compare and hash identically.
-expect
-	match (Url.parse("HTTPS://EXAMPLE.COM:443/a"), Url.parse("https://example.com/a")) {
-		(Ok(stored), Ok(lookup)) => {
-			actual =
-				\\equal: ${Str.inspect(stored == lookup)}
-				\\lookup: ${Str.inspect(Dict.single(stored, "found").get(lookup))}
-			expected =
-				\\equal: True
-				\\lookup: Ok("found")
-			actual == expected
-		}
-		_ => False
-	}
+expect {
+	stored = Url.parse("HTTPS://EXAMPLE.COM:443/a")?
+	lookup = Url.parse("https://example.com/a")?
+	actual =
+		\\equal: ${Str.inspect(stored == lookup)}
+		\\lookup: ${Str.inspect(Dict.single(stored, "found").get(lookup))}
+	expected =
+		\\equal: True
+		\\lookup: Ok("found")
+	actual == expected
+}
 
 ## Generic encoders represent URLs as canonical strings.
 expect {
@@ -1530,13 +1260,9 @@ expect {
 
 ## Generic parsers validate and canonicalize encoded URL strings.
 expect {
-	decoded : Try(Url, [InvalidJson(Str)])
-	decoded = Json.parse("\"HTTPS://EXAMPLE.COM:443/a\"")
-
-	match decoded {
-		Ok(url) => Url.to_str(url) == "https://example.com/a"
-		Err(_) => False
-	}
+	decoded : Url
+	decoded = Json.parse("\"HTTPS://EXAMPLE.COM:443/a\"")?
+	decoded.to_str() == "https://example.com/a"
 }
 
 ## The generic parser rejects strings that are not valid URLs.

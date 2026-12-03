@@ -26,4 +26,13 @@ Escape to quit.
 | `dir.for_host().authority` | Pass the service from `io`, such as `io.http()`. | A directory grants access only beneath its own root.
 |`Draw.GlyphMetrics` |`Font.GlyphMetrics` |Glyph metrics live with the font APIs that use them.
 |`Time.delta_seconds(previous, current)` |`Time.to_seconds(current - previous)` |Convert the elapsed nanoseconds directly.
+|`Url.ParseErr` |`Url.ParseError` |Use the full error type name.
+|`None` or `Some(port)` from `url.port()` |`SchemeDefault` or `Port(port)` |Name when the scheme supplies the port.
+|`None` or `Some(query)` from `url.query()` |`NoQuery` or `Query(query)` |Distinguish absence from an empty query.
+|`None` or `Some(fragment)` from `url.fragment()` |`NoFragment` or `Fragment(fragment)` |Distinguish absence from an empty fragment.
+|`url.with_query(Some(text))` or `url.with_query(None)` |`url.with_query(text)` or `url.without_query()` |Use a separate operation to remove the query.
+|`url.with_fragment(Some(text))` or `url.with_fragment(None)` |`url.with_fragment(text)` or `url.without_fragment()` |Use a separate operation to remove the fragment.
+|`url.append_query_param(name, value)` |`url.append_query_param({ name, value })` |Name the two strings at the call site.
+|`url.query_pairs()` returning a list of tuples |`url.query_pairs()` returning `Try` with name and value records |Handle `QueryNotUtf8` when decoded bytes are invalid UTF-8.
+|Construct an HTTP origin from URL components |`url.origin()` |Use the canonical scheme, bracketed IPv6 host, and any non-default port.
 |===

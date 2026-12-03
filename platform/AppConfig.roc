@@ -183,7 +183,7 @@ expect {
 permission_for_host : Permission -> Host.PermissionDeclaration
 permission_for_host = |permission|
 	match permission {
-		HttpOrigin(url) => HttpOrigin(origin_of(url))
+		HttpOrigin(url) => HttpOrigin(url.origin())
 		HttpAny => HttpAny
 		UdpBind(port) => UdpBind(port)
 		UdpPeer(address, port) => UdpPeer({ address, port })
@@ -200,26 +200,19 @@ permission_for_host = |permission|
 		FilesAny(mode) => FilesAny(mode)
 	}
 
-## A URL's origin, `scheme://host[:port]`: the only part of an `HttpOrigin`
-## the host checks against.
-origin_of : Url -> Str
-origin_of = |url| {
-	scheme = match url.scheme() {
-		Http => "http"
-		Https => "https"
-	}
-	port = match url.port() {
-		Some(number) => ":${U16.to_str(number)}"
-		None => ""
-	}
-	"${scheme}://${url.host()}${port}"
-}
-
 ## A simple HTTP origin reaches the host unchanged.
 expect permission_for_host(HttpOrigin("https://api.example.com")) == HttpOrigin("https://api.example.com")
 
 ## The HTTP grant retains its origin and discards request data.
 expect permission_for_host(HttpOrigin("http://Example.test:8080/data.json?q=1")) == HttpOrigin("http://example.test:8080")
+
+## A bracketed IPv6 grant omits the scheme's default port.
+expect permission_for_host(HttpOrigin("https://[::1]:443/example?query#fragment"))
+	== HttpOrigin("https://[0:0:0:0:0:0:0:1]")
+
+## A bracketed IPv6 grant retains a non-default port.
+expect permission_for_host(HttpOrigin("http://[::1]:8080/example"))
+	== HttpOrigin("http://[0:0:0:0:0:0:0:1]:8080")
 
 ## A UDP peer permission retains the address and port.
 expect permission_for_host(UdpPeer("127.0.0.1", 9000)) == UdpPeer({ address: "127.0.0.1", port: 9000 })

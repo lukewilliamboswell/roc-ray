@@ -165,7 +165,7 @@ Http := [].{
 		## request = Request.from_method(GET).with_uri("https://www.roc-lang.org")
 		## response = io.http().send!(request)?
 		## ```
-		send! : Client, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		send! : Client, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		send! = |Client.(authority), request| perform_send!(authority, request)
 
 		## Validate and send an HTTP request under explicit limits.
@@ -179,21 +179,21 @@ Http := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks the
 		## task; refused in `update!` and `render!`.
-		send_with! : Client, Config, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		send_with! : Client, Config, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		send_with! = |Client.(authority), config, request| perform_send_with!(authority, config, request)
 
 		## Encode a value as JSON, attach it to the request body, and send it.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks the
 		## task; refused in `update!` and `render!`.
-		send_json! : Client, Request, _ => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		send_json! : Client, Request, _ => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		send_json! = |Client.(authority), request, value| perform_send_json!(authority, Http.default_config, request, value)
 
 		## As `send_json!` with explicit limits.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		send_json_with! : Client, Config, { request : Request, value : _ } => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		send_json_with! : Client, Config, { request : Request, value : _ } => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		send_json_with! = |Client.(authority), config, { request, value }|
 			perform_send_json!(authority, config, request, value)
 
@@ -215,14 +215,14 @@ Http := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks the
 		## task; refused in `update!` and `render!`.
-		get_utf8! : Client, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		get_utf8! : Client, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		get_utf8! = |Client.(authority), url| perform_get_utf8!(authority, Http.default_config, url)
 
 		## As `get_utf8!` with explicit limits.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		get_utf8_with! : Client, Config, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(TransportErr)])
+		get_utf8_with! : Client, Config, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(TransportErr)])
 		get_utf8_with! = |Client.(authority), config, url| perform_get_utf8!(authority, config, url)
 
 		## Perform an HTTP GET and decode the response body as JSON.
@@ -238,14 +238,14 @@ Http := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks the
 		## task; refused in `update!` and `render!`.
-		get! : Client, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(TransportErr), JsonErr(_)])
+		get! : Client, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(TransportErr), JsonErr(_)])
 		get! = |Client.(authority), url| perform_get!(authority, Http.default_config, url)
 
 		## As `get!` with explicit limits.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		get_with! : Client, Config, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(TransportErr), JsonErr(_)])
+		get_with! : Client, Config, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(TransportErr), JsonErr(_)])
 		get_with! = |Client.(authority), config, url| perform_get!(authority, config, url)
 
 	}
@@ -282,9 +282,16 @@ unsupported_method_message : Str -> Str
 unsupported_method_message = |name|
 	"${name} is not a method this platform can send"
 
+## GET is a supported HTTP method.
 expect check_method(GET) == Ok({})
+
+## POST is a supported HTTP method.
 expect check_method(POST) == Ok({})
+
+## QUERY is refused before host work.
 expect check_method(QUERY) == Err(Other(Str.to_utf8("QUERY is not a method this platform can send")))
+
+## An extension method is refused before host work.
 expect check_method(Unknown("FROB")) == Err(Other(Str.to_utf8("FROB is not a method this platform can send")))
 
 ## Flatten a validated request for the host boundary.
@@ -354,21 +361,32 @@ to_host_timeout = |timeout, fallback|
 		NoTimeout => fallback
 	}
 
+## GET marshals to its host method code.
 expect to_host_method(GET) == 3
+
+## An extension method marshals to its host method code.
 expect to_host_method(Unknown("FROB")) == 2
+
+## The host method extension retains its name.
 expect to_host_method_ext(Unknown("FROB")) == "FROB"
+
+## A built-in method has no extension name.
 expect to_host_method_ext(GET) == ""
 
 # A request that names no deadline of its own inherits the config's, so an
 # ordinary `Request.from_method(GET)` is never sent without one.
+
+## An unspecified request timeout uses the configured default.
 expect to_host_timeout(NoTimeout, 30_000) == 30_000
+
+## An explicit request timeout overrides the default.
 expect to_host_timeout(TimeoutMilliseconds(250), 30_000) == 250
 
 ## Private authority-taking implementations.
-perform_send! : Resource.Authority, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseErr), HttpErr(Http.TransportErr)])
+perform_send! : Resource.Authority, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseError), HttpErr(Http.TransportErr)])
 perform_send! = |authority, request| perform_send_with!(authority, Http.default_config, request)
 
-perform_send_with! : Resource.Authority, Http.Config, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseErr), HttpErr(Http.TransportErr)])
+perform_send_with! : Resource.Authority, Http.Config, Request => Try(Response, [PermissionDenied, InvalidUrl(Url.ParseError), HttpErr(Http.TransportErr)])
 perform_send_with! = |authority, config, request| {
 	check_method(Request.method(request)) ? HttpErr
 	url = Url.parse(Request.uri(request)) ? InvalidUrl
@@ -388,14 +406,14 @@ perform_send_with! = |authority, config, request| {
 	}
 }
 
-perform_send_json! : Resource.Authority, Http.Config, Request, _ => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseErr), HttpErr(Http.TransportErr)])
+perform_send_json! : Resource.Authority, Http.Config, Request, _ => Try(Response, [PermissionDenied, JsonErr(_), InvalidUrl(Url.ParseError), HttpErr(Http.TransportErr)])
 perform_send_json! = |authority, config, request, value| {
 	json_request = Http.with_json_body(request, value)?
 
 	perform_send_with!(authority, config, json_request)
 }
 
-perform_get_utf8! : Resource.Authority, Http.Config, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(Http.TransportErr)])
+perform_get_utf8! : Resource.Authority, Http.Config, Url.Url => Try(Str, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(Http.TransportErr)])
 perform_get_utf8! = |authority, config, url| {
 	response = perform_send_with!(authority, config, Request.from_method(GET).with_uri(Url.to_str(url)))?
 	body = Str.from_utf8(Response.body(response)) ? |_| BadBody("perform_get_utf8!: response body was not valid UTF-8")
@@ -403,7 +421,7 @@ perform_get_utf8! = |authority, config, url| {
 	Ok(body)
 }
 
-perform_get! : Resource.Authority, Http.Config, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseErr), HttpErr(Http.TransportErr), JsonErr(_)])
+perform_get! : Resource.Authority, Http.Config, Url.Url => Try(_, [PermissionDenied, BadBody(Str), InvalidUrl(Url.ParseError), HttpErr(Http.TransportErr), JsonErr(_)])
 perform_get! = |authority, config, url| {
 	response = perform_send_with!(authority, config, Request.from_method(GET).with_uri(Url.to_str(url)))?
 

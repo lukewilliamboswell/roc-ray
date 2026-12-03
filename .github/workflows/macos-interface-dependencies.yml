@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - dependencies/macos-interfaces/**
-      - scripts/dependency_archive.py
       - scripts/dependency_artifacts.py
       - scripts/test_dependency_artifacts.py
       - scripts/test_macos_interfaces.py

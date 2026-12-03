@@ -2,7 +2,7 @@
 import RocOptions
 
 Tutorial := [].{
-	Command : { program : Str, args : List(Str), cwd : Str }
+	Command : { program : Str, args : List(Str), cwd : Str, output : [NoBuildOutput, BuildOutput(Str)] }
 
 	Source : { name : Str, path : Str }
 
@@ -20,8 +20,8 @@ Tutorial := [].{
 	## The files the manual includes directly, checked in their original context.
 	source_commands : Source, { compiler : Str, root : Str } -> List(Command)
 	source_commands = |source, { compiler, root }| [
-		{ program: compiler, args: ["fmt", "--check", source.path], cwd: root },
-		{ program: compiler, args: ["check", source.path], cwd: root },
+		{ program: compiler, args: ["fmt", "--check", source.path], cwd: root, output: NoBuildOutput },
+		{ program: compiler, args: ["check", source.path], cwd: root, output: NoBuildOutput },
 	]
 
 	test_plan : Source, RocOptions.Host -> RocOptions.Plan
@@ -30,9 +30,9 @@ Tutorial := [].{
 	## Retain the bounded dependency allowance for locally built platform bundles.
 	staged_commands : { directory : Str, source : Str, executable : Str }, { compiler : Str, flags : List(Str), root : Str } -> List(Command)
 	staged_commands = |staged, { compiler, flags, root }| [
-		{ program: compiler, args: ["test"].concat(flags).append("main.roc").append(package_limit), cwd: staged.directory },
-		{ program: compiler, args: ["build", staged.source, "--output=${staged.executable}", package_limit], cwd: root },
-		{ program: staged.executable, args: ["--host-headless", "--host-headless-frames=60"], cwd: root },
+		{ program: compiler, args: ["test"].concat(flags).append("main.roc").append(package_limit), cwd: staged.directory, output: NoBuildOutput },
+		{ program: compiler, args: ["build", staged.source, "--output=${staged.executable}", package_limit], cwd: root, output: BuildOutput(staged.executable) },
+		{ program: staged.executable, args: ["--host-headless", "--host-headless-frames=60"], cwd: root, output: NoBuildOutput },
 	]
 
 	## Rewrite only the first platform reference. The original file is untouched.
@@ -103,8 +103,8 @@ expect Tutorial.parse(["--unknown"]) == Err(BadArguments)
 
 ## Check and format see the original tutorial file from the repository root.
 expect Tutorial.source_commands({ name: "step3.roc", path: "/project/docs/tutorial/step3.roc" }, { compiler: "test-roc", root: "/project" }) == [
-	{ program: "test-roc", args: ["fmt", "--check", "/project/docs/tutorial/step3.roc"], cwd: "/project" },
-	{ program: "test-roc", args: ["check", "/project/docs/tutorial/step3.roc"], cwd: "/project" },
+	{ program: "test-roc", args: ["fmt", "--check", "/project/docs/tutorial/step3.roc"], cwd: "/project", output: NoBuildOutput },
+	{ program: "test-roc", args: ["check", "/project/docs/tutorial/step3.roc"], cwd: "/project", output: NoBuildOutput },
 ]
 
 ## Only the affected Windows tutorial tests add the compiler workaround.
@@ -120,9 +120,9 @@ expect Tutorial.staged_commands(
 	{ directory: "/scratch/step3", source: "/scratch/step3/main.roc", executable: "/scratch/step3/main.exe" },
 	{ compiler: "test-roc", flags: ["--no-cache"], root: "/project" },
 ) == [
-	{ program: "test-roc", args: ["test", "--no-cache", "main.roc", "--max-transitive-mb=512"], cwd: "/scratch/step3" },
-	{ program: "test-roc", args: ["build", "/scratch/step3/main.roc", "--output=/scratch/step3/main.exe", "--max-transitive-mb=512"], cwd: "/project" },
-	{ program: "/scratch/step3/main.exe", args: ["--host-headless", "--host-headless-frames=60"], cwd: "/project" },
+	{ program: "test-roc", args: ["test", "--no-cache", "main.roc", "--max-transitive-mb=512"], cwd: "/scratch/step3", output: NoBuildOutput },
+	{ program: "test-roc", args: ["build", "/scratch/step3/main.roc", "--output=/scratch/step3/main.exe", "--max-transitive-mb=512"], cwd: "/project", output: BuildOutput("/scratch/step3/main.exe") },
+	{ program: "/scratch/step3/main.exe", args: ["--host-headless", "--host-headless-frames=60"], cwd: "/project", output: NoBuildOutput },
 ]
 
 ## A staged source can point at a served bundle without rewriting the body.

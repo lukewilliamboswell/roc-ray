@@ -207,13 +207,22 @@ run_commands! = |commands| {
 			Err(CmdErr(cause)) => return Err(ProcessError(CouldNotRun(spec, cause)))
 			Err(Interrupted) => return Err(ProcessError(CommandInterrupted(spec)))
 		}
-		if output.status != Exited(0) {
+		missing : Try({}, Str)
+		missing = match command.output {
+			BuildOutput(path) if output.status == Exited(0) and !(Path.utf8(path).is_file!() ? path_error) => Err(path)
+			_ => Ok({})
+		}
+		if output.status != Exited(0) or missing.is_err() {
 			stdout = Str.from_utf8(output.stdout_bytes) ? |_| InvalidCommandOutput(command.program)
 			stderr = Str.from_utf8(output.stderr_bytes) ? |_| InvalidCommandOutput(command.program)
 			Run.say!("FAILED") ? ProcessError
 			Run.say!("    $ ${Run.show(spec)}") ? ProcessError
 			for line in Tutorial.failure_lines({ stdout, stderr }) {
 				Run.say!(line) ? ProcessError
+			}
+			match missing {
+				Err(path) => Run.say!("    build did not write ${path}") ? ProcessError
+				Ok({}) => {}
 			}
 			return Ok(Bool.False)
 		}

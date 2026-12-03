@@ -2,7 +2,7 @@
 ##
 ## The size here is the logical drawing size: it matches mouse coordinates and
 ## raylib drawing units, and on a HiDPI display it is smaller than the actual
-## framebuffer in pixels. `scale!` is the factor between the two, and it is what
+## framebuffer in pixels. `read_scale!` is the factor between the two, and it is what
 ## makes the resolution of a `Capture` explainable: a capture is taken from the
 ## framebuffer, so a `960 x 640` window on a display with a scale of `2` records
 ## `1920 x 1280` pixels.
@@ -19,12 +19,12 @@ Window := [].{
 	## whether it is minimized, and whether the user asked it to close.
 	##
 	## `size` is in the same logical units as mouse positions and every drawing
-	## call, not in framebuffer pixels; multiply by `Window.scale!` for those.
+	## call, not in framebuffer pixels; multiply by `Window.read_scale!` for those.
 	## A minimized window still runs the frame loop, so an app that should idle
 	## while minimized has to check this. These three are state samples: the
 	## latest value when the cycle began.
 	##
-	## `close_requested` is an interval event. It is `Bool.True` on the one
+	## `close_requested` is an interval event. It is `Requested` on the one
 	## cycle after the user clicked the window's close button (or the system
 	## asked the app to quit), and only when the app chose
 	## `close_request: Deliver`; under the default `Exit` the
@@ -35,9 +35,9 @@ Window := [].{
 	## the app must see every way out.
 	Snapshot : {
 		size : { width : I32, height : I32 },
-		focused : Bool,
-		minimized : Bool,
-		close_requested : Bool,
+		focus : [Focused, Unfocused],
+		minimization : [Minimized, NotMinimized],
+		close_requested : [NoRequest, Requested],
 	}
 
 	## Logical window dimensions.
@@ -123,13 +123,13 @@ Window := [].{
 	## `1` on an ordinary display and `2` on a doubled HiDPI one; the two axes can
 	## differ. Multiply a `Snapshot` size or the drawing surface size by this to get the
 	## pixel resolution a `Capture` records at.
-	scale! : () => { x : F32, y : F32 }
-	scale! = || Host.window_scale_dpi!()
+	read_scale! : () => { x : F32, y : F32 }
+	read_scale! = || Host.window_scale_dpi!()
 
 	## One display the windowing backend can currently see.
 	##
-	## `index` is the argument `suggest_monitor!` takes. `size` and
-	## `refresh_hz` describe the video mode the monitor is running now, not what
+	## `index` is the display's position in the backend's current enumeration.
+	## `size` and `refresh_hz` describe the video mode the monitor is running now, not what
 	## it is capable of, and `position` is its top-left corner in the same
 	## virtual-desktop coordinates `suggest_position!` uses -- so
 	## `suggest_position!(monitor.position)` puts the window in the corner of
@@ -151,29 +151,29 @@ Window := [].{
 	## rather than caching one for the life of the process.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	monitors! : () => List(Monitor)
-	monitors! = || List.map(Host.window_monitors!(), monitor_from_host)
+	list_monitors! : () => List(Monitor)
+	list_monitors! = || List.map(Host.window_monitors!(), monitor_from_host)
 
 	## Suggest where the window's top-left corner should sit, in
 	## virtual-desktop coordinates.
 	##
 	## The window manager controls the resulting geometry, and a position
 	## outside every monitor may be adjusted or ignored. Pair it with
-	## `monitors!` to place a window on a chosen display.
+	## `list_monitors!` to place a window on a chosen display.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	suggest_position! : { x : I32, y : I32 } => {}
 	suggest_position! = |position| Host.window_suggest_position!(position)
 
-	## Suggest which monitor the window should move to, by `Monitor.index`.
+	## Suggest which monitor the window should move to.
 	##
-	## An index outside the connected set is ignored: which monitors exist can
-	## change between reading `monitors!` and acting on one, so a stale index is
-	## an ordinary race rather than a fault to report.
+	## Use a recent result from `list_monitors!`. `MonitorUnavailable` means
+	## the monitor's index is no longer present. A host without a window manager
+	## returns `NotSupported`.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	suggest_monitor! : I32 => {}
-	suggest_monitor! = |index| Host.window_suggest_monitor!(index)
+	suggest_monitor! : Monitor => Try({}, [MonitorUnavailable, NotSupported])
+	suggest_monitor! = |monitor| Host.window_suggest_monitor!(monitor.index)
 
 	## Opaque clipboard authority supplied by App.Io. Reads need
 	## `ClipboardRead` and writes need `ClipboardWrite`.
@@ -192,7 +192,15 @@ Window := [].{
 		## to check the terminator. Oversized text returns `TooLarge`. This
 		## bounds the host's scan and copy after the backend supplies the text.
 		read_text! : Clipboard => Try(Str, ClipboardReadError)
-		read_text! = |Clipboard.(authority)| perform_read_clipboard!(authority)
+		read_text! = |Clipboard.(authority)|
+			match Host.window_read_clipboard!(authority) {
+				# closed error union to open error union
+				Ok(contents) => Ok(contents)
+				Err(PermissionDenied) => Err(PermissionDenied)
+				Err(Busy) => Err(Busy)
+				Err(TooLarge) => Err(TooLarge)
+				Err(Unavailable) => Err(Unavailable)
+			}
 
 		## Replace the system clipboard contents. The headless clipboard holds
 		## up to 4 KiB of UTF-8 text; a larger write returns `TooLarge` without
@@ -203,7 +211,13 @@ Window := [].{
 		##
 		## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 		set_text! : Clipboard, Str => Try({}, ClipboardWriteError)
-		set_text! = |Clipboard.(authority), text| perform_set_clipboard_text!(authority, text)
+		set_text! = |Clipboard.(authority), text|
+			match Host.window_set_clipboard_text!(authority, text) {
+				Ok({}) => Ok({})
+				Err(PermissionDenied) => Err(PermissionDenied)
+				Err(TooLarge) => Err(TooLarge)
+				Err(Unavailable) => Err(Unavailable)
+			}
 
 	}
 
@@ -249,24 +263,4 @@ expect {
 		\\x: 1920
 		\\y: 0
 	actual == expected
-}
-
-## Private authority-taking implementations.
-perform_read_clipboard! : Resource.Authority => Try(Str, Window.ClipboardReadError)
-perform_read_clipboard! = |authority|
-	match Host.window_read_clipboard!(authority) {
-		# closed error union to open error union
-		Ok(contents) => Ok(contents)
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(Busy) => Err(Busy)
-		Err(TooLarge) => Err(TooLarge)
-		Err(Unavailable) => Err(Unavailable)
-	}
-
-perform_set_clipboard_text! : Resource.Authority, Str => Try({}, Window.ClipboardWriteError)
-perform_set_clipboard_text! = |authority, text| match Host.window_set_clipboard_text!(authority, text) {
-	Ok({}) => Ok({})
-	Err(PermissionDenied) => Err(PermissionDenied)
-	Err(TooLarge) => Err(TooLarge)
-	Err(Unavailable) => Err(Unavailable)
 }

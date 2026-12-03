@@ -141,4 +141,8 @@ Escape to quit.
 | `Text.draw_prepared!(frame, { text, position, color, align })` | `text.draw!(frame, { position, color, align })` | Draw prepared text through its existing method.
 | A bare `Font` or `Font.stub` in `frame.text!` | `font: Loaded(font)` or `font: BuiltIn` | Select a live font or the built-in font explicitly.
 | `prepare!()` on a run containing `Font.stub` | Handle `Err(FontUnavailable)` | Font stubs support pure measurement and cannot prepare text.
+|`Window.scale!()` and `Window.monitors!()` |`Window.read_scale!()` and `Window.list_monitors!()` |Name the kind of read each query performs.
+|`Window.suggest_monitor!(monitor.index)` |`Window.suggest_monitor!(monitor)` |Use a monitor from the current list and handle refusal.
+|`window.focused` and `window.minimized` Bools |`window.focus` and `window.minimization` |Use the sampled focus and minimization tags.
+|Boolean `window.close_requested` |Match `Requested` or `NoRequest`. |The interval event keeps its existing delivery semantics.
 |===

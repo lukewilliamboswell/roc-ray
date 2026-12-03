@@ -267,18 +267,18 @@ before mixing it with positions, for example `I32.to_f32(column.value) * 60`.
 `input.window` reports:
 
 * `size`, the window's `{ width, height }`;
-* `focused`, whether it has keyboard focus;
-* `minimized`, whether it is minimized. A minimized window still runs cycles,
-  so an app that should pause while minimized checks this.
-* `close_requested`, whether the user asked to close it this cycle. It is only
-  ever set when the app asked for close requests with
+* `focus`, either `Focused` or `Unfocused`;
+* `minimization`, either `Minimized` or `NotMinimized`. A minimized window
+  still runs cycles, so an app that should pause while minimized checks this.
+* `close_requested`, either `Requested` or `NoRequest`. The app receives
+  requests only with
   `close_request: Deliver`; see xref:app-model.adoc#app-model-closing[Closing the window], which shows how to
   save before the app ends.
 
 The size is in _logical units_: the same units as mouse coordinates and
 drawing. On a high-DPI display, such as a Retina screen, the window has more
 physical pixels than logical units, so that things are not drawn tiny.
-`Window.scale!()` returns the factor between the two on each axis, for example
+`Window.read_scale!()` returns the factor between the two on each axis, for example
 `{ x: 2, y: 2 }`. Most apps never need it.
 
 Window effects are legal in `init!`, `update!`, and tasks:
@@ -291,7 +291,9 @@ Window effects are legal in `init!`, `update!`, and tasks:
   dimensions or a host that cannot take the request. A minimum can set each
   axis independently with `AtLeast(size)` or `Unconstrained`.
 * `Window.set_target_fps!` changes the frame-rate cap; see below.
-* `Window.monitors!()` lists the connected monitors.
+* `Window.list_monitors!()` lists the connected monitors. Pass one to
+  `Window.suggest_monitor!`. It reports `MonitorUnavailable` if its index is
+  no longer present and `NotSupported` when the host has no window manager.
 
 [#input-frame-pacing]
 === Frame pacing

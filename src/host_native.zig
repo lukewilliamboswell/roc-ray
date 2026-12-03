@@ -4415,8 +4415,8 @@ var headless_screen_width: i32 = 800;
 var headless_screen_height: i32 = 600;
 /// A headless run reports a focused, non-minimized window. There is no window
 /// to ask, and a constant keeps `--host-headless` output reproducible.
-const HEADLESS_WINDOW_FOCUSED = true;
-const HEADLESS_WINDOW_MINIMIZED = false;
+const HEADLESS_WINDOW_FOCUS: abi.FocusedOrUnfocused = .focused;
+const HEADLESS_WINDOW_MINIMIZATION: abi.MinimizedOrNotMinimized = .not_minimized;
 /// A headless run has no display to enumerate, so it answers with one virtual
 /// monitor the size of the configured window. That keeps an app that places
 /// itself on a monitor, or divides by the DPI scale, on the same code path in
@@ -9562,18 +9562,21 @@ fn hostedSuggestWindowPosition(args: abi.HostWindow_suggest_positionArgs) callco
     raylib.suggestWindowPosition(args.x, args.y);
 }
 
-/// `Window.suggest_monitor!`: move the window to a monitor by index.
-///
-/// An index outside the connected set is ignored rather than reported: which
-/// monitors exist can change between the `Window.monitors!` that produced the
-/// index and this call, so a stale index is a race the app cannot prevent, not
-/// a fault it can act on.
-fn hostedSuggestWindowMonitor(monitor: i32) callconv(.c) void {
+/// Pass a still-present monitor index to the window manager.
+fn hostedSuggestWindowMonitor(monitor: i32) callconv(.c) abi.HostWindow_suggest_monitorResult {
     enforcePhase("Window.suggest_monitor!", during_update);
-    const effect = EffectScope.begin("Window.suggest_monitor!", 0);
+    var effect = EffectScope.begin("Window.suggest_monitor!", 0);
     defer effect.end();
-    if (headlessMode()) return;
+    if (headlessMode()) {
+        effect.setOutcome(.refused);
+        return .{ .tag = .Err, .payload = .{ .err = .not_supported } };
+    }
+    if (monitor < 0 or monitor >= raylib.getMonitorCount()) {
+        effect.setOutcome(.refused);
+        return .{ .tag = .Err, .payload = .{ .err = .monitor_unavailable } };
+    }
     raylib.suggestWindowMonitor(monitor);
+    return .{ .tag = .Ok, .payload = .{ .ok = .{} } };
 }
 
 /// A scale factor the app can safely divide by.
@@ -9602,14 +9605,14 @@ fn monitorCoordinate(value: f32) i32 {
     return @intFromFloat(widened);
 }
 
-/// `Window.scale!`: how many framebuffer pixels one logical unit is.
+/// `Window.read_scale!`: how many framebuffer pixels one logical unit is.
 ///
 /// The backend already holds both factors, so this copies two floats and
 /// allocates nothing -- which is why it is legal during `render!` too, where a
 /// shader or a capture wants the pixel resolution of the surface it is on.
 fn hostedWindowScaleDpi() callconv(.c) abi.HostWindow_scale_dpiRetRecord {
-    enforcePhase("Window.scale!", constant_time_anywhere);
-    const effect = EffectScope.begin("Window.scale!", 0);
+    enforcePhase("Window.read_scale!", constant_time_anywhere);
+    const effect = EffectScope.begin("Window.read_scale!", 0);
     defer effect.end();
     if (headlessMode()) return .{ .x = DEFAULT_WINDOW_SCALE, .y = DEFAULT_WINDOW_SCALE };
     const scale = raylib.getWindowScaleDpi();
@@ -9658,7 +9661,7 @@ fn nativeMonitor(roc_host: *RocHost, index: i32) abi.HostWindow_monitors {
     };
 }
 
-/// `Window.monitors!`: every display the windowing backend can see.
+/// `Window.list_monitors!`: every display the windowing backend can see.
 ///
 /// The bound is the operating system's own monitor count: the backend is asked
 /// how many there are, exactly that many entries are built, and the host retains
@@ -9666,8 +9669,8 @@ fn nativeMonitor(roc_host: *RocHost, index: i32) abi.HostWindow_monitors {
 /// them copies a name per monitor, so this is an ordinary state-changing-phase
 /// effect rather than a `render!` query.
 fn hostedMonitors(roc_host: *RocHost) callconv(.c) abi.RocList(abi.HostWindow_monitors) {
-    enforcePhase("Window.monitors!", during_update);
-    const effect = EffectScope.begin("Window.monitors!", 0);
+    enforcePhase("Window.list_monitors!", during_update);
+    const effect = EffectScope.begin("Window.list_monitors!", 0);
     defer effect.end();
 
     const count: usize = if (headlessMode()) 1 else @intCast(@max(raylib.getMonitorCount(), 0));
@@ -11792,16 +11795,16 @@ fn windowState(close_requested: bool) WindowSnapshot {
     if (headlessMode()) {
         return .{
             .size = .{ .width = headless_screen_width, .height = headless_screen_height },
-            .focused = HEADLESS_WINDOW_FOCUSED,
-            .minimized = HEADLESS_WINDOW_MINIMIZED,
-            .close_requested = close_requested,
+            .focus = HEADLESS_WINDOW_FOCUS,
+            .minimization = HEADLESS_WINDOW_MINIMIZATION,
+            .close_requested = if (close_requested) .requested else .no_request,
         };
     }
     return .{
         .size = .{ .width = raylib.getScreenWidth(), .height = raylib.getScreenHeight() },
-        .focused = raylib.isWindowFocused(),
-        .minimized = raylib.isWindowMinimized(),
-        .close_requested = close_requested,
+        .focus = if (raylib.isWindowFocused()) .focused else .unfocused,
+        .minimization = if (raylib.isWindowMinimized()) .minimized else .not_minimized,
+        .close_requested = if (close_requested) .requested else .no_request,
     };
 }
 
@@ -11850,10 +11853,13 @@ test "the sampled window carries the cycle's close request and nothing else chan
     defer active_headless = previous;
     const quiet = windowState(false);
     const asked = windowState(true);
-    try std.testing.expect(!quiet.close_requested);
-    try std.testing.expect(asked.close_requested);
+    try std.testing.expectEqual(.no_request, quiet.close_requested);
+    try std.testing.expectEqual(.requested, asked.close_requested);
     try std.testing.expectEqual(quiet.size.width, asked.size.width);
-    try std.testing.expectEqual(quiet.focused, asked.focused);
+    try std.testing.expectEqual(.focused, quiet.focus);
+    try std.testing.expectEqual(quiet.focus, asked.focus);
+    try std.testing.expectEqual(.not_minimized, quiet.minimization);
+    try std.testing.expectEqual(quiet.minimization, asked.minimization);
 }
 
 fn printUsage() void {
@@ -14411,7 +14417,7 @@ test "a headless run enumerates one monitor the size of its own window" {
     refused.decref(&roc_host);
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
-    try std.testing.expectEqualStrings("Window.monitors!", violation.operation);
+    try std.testing.expectEqualStrings("Window.list_monitors!", violation.operation);
     try std.testing.expect(violation.allowed.eql(during_update));
 }
 
@@ -14419,18 +14425,16 @@ test "window placement suggestions are taken wherever host state changes" {
     last_phase_violation = null;
     defer last_phase_violation = null;
 
-    // Headless has no window manager to move a window on, so the raylib calls
-    // sit behind `headlessMode()` and what this exercises is the guard --
-    // including that an out-of-range monitor index is an ordinary no-op rather
-    // than a refusal an app would have to handle.
+    // The test host has no window manager. A valid phase still admits the call
+    // and the monitor suggestion reports that the backend cannot act on it.
     for ([_]Phase{ .startup, .update, .task }) |phase| {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
         hostedSuggestWindowPosition(.{ .x = -1920, .y = 40 });
-        hostedSuggestWindowMonitor(0);
-        hostedSuggestWindowMonitor(-1);
-        hostedSuggestWindowMonitor(99);
+        const actual = hostedSuggestWindowMonitor(0);
+        try std.testing.expectEqual(.Err, actual.tag);
+        try std.testing.expectEqual(.not_supported, actual.payload_err());
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
     }
 
@@ -14444,7 +14448,7 @@ test "window placement suggestions are taken wherever host state changes" {
     try std.testing.expect(position_violation.allowed.eql(during_update));
 
     last_phase_violation = null;
-    hostedSuggestWindowMonitor(0);
+    _ = hostedSuggestWindowMonitor(0);
     const monitor_violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.suggest_monitor!", monitor_violation.operation);
     try std.testing.expect(monitor_violation.allowed.eql(during_update));
@@ -15262,7 +15266,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         // Preserve the delta raylib already sampled for this focus cycle, then
         // reassert an authorized lock. DisableCursor can warp the native cursor;
         // doing it after sampling avoids replacing real motion with that warp.
-        serviceCursorFocus(window.focused);
+        serviceCursorFocus(window.focus == .focused);
         const mouse_wheel = if (virtual_mouse_active)
             raylib.Vec2{ .x = 0, .y = virtual_mouse_wheel }
         else
@@ -15302,7 +15306,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         const stats_update_start = observatoryMeasurementStart();
         recordStructuralLatency(0, structural_input_id, 0, structural_input_ns, "input_to_update");
         // Taken every cycle, so a request is reported on exactly one input.
-        window.close_requested = raylib.takeCloseRequest() or scripted_close;
+        window.close_requested = if (raylib.takeCloseRequest() or scripted_close) .requested else .no_request;
         const update_result = updateOnce(&boxed_model, .{
             .devices = input_snapshot,
             .window = window,

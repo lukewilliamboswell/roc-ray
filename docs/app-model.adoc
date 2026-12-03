@@ -304,7 +304,7 @@ app ends are cancelled, so an app with unsaved work needs a chance to finish
 it first. Such an app, for example one that saves the game, can ask to be
 notified instead, with `close_request: Deliver`. The window then
 stays open, and the next input has `input.window.close_requested` set to
-`Bool.True` for one cycle. A request is never lost. The app decides when to
+`Requested` for one cycle. A request is never lost. The app decides when to
 end by returning `Err(Exit(code))`:
 
 [source,roc]
@@ -316,7 +316,7 @@ update! = |model, input, _io| {
     if saved {
         # The save finished, successfully or not: now end the app.
         Err(Exit(0))
-    } else if input.window.close_requested and !model.saving {
+    } else if input.window.close_requested == Requested and !model.saving {
         # Write the save file on a task, and keep running until it finishes.
         saves = model.saves
         text = encode_save(model)
@@ -441,7 +441,7 @@ phases it is legal in, in its API documentation, using one of a few rules:
 |Starts a task |`update!` and tasks
 |Ends the app with `io.exit!(code)` |`init!`, `update!`, and tasks
 |Reads a startup fact (`io.read_args!`, `io.read_entropy!`, `io.load_default_font!`, `io.environment().read!`) |`init!` only
-|Reads a value the host already has, in constant time: `Window.scale!`, `Sound.is_playing!`, `Music.is_playing!`, `Music.length!`, `Music.time_played!` |Every callback, `render!` included
+|Reads a value the host already has, in constant time: `Window.read_scale!`, `Sound.is_playing!`, `Music.is_playing!`, `Music.length!`, `Music.time_played!` |Every callback, `render!` included
 |Diagnostic annotations for xref:observatory.adoc#observatory[Measuring performance with Observatory] |Every callback and tasks
 |===
 

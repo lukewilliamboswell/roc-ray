@@ -170,7 +170,7 @@ App := [].{
 			Input.(
 				{
 					devices: Devices.none,
-					window: { size: App.default_test_size, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False },
+					window: { size: App.default_test_size, focus: Focused, minimization: NotMinimized, close_requested: NoRequest },
 					time: Time.first_cycle,
 					messages: [],
 					capture: Idle,
@@ -187,7 +187,7 @@ App := [].{
 		## whether the user asked the window to close:
 		##
 		## ```roc
-		## closing = input.with_window({ ..input.window, close_requested: Bool.True })
+		## closing = input.with_window({ ..input.window, close_requested: Requested })
 		## ```
 		with_window : Input(msg), Window.Snapshot -> Input(msg)
 		with_window = |Input.(sampled), window| Input.({ ..sampled, window: window })
@@ -621,7 +621,7 @@ expect neutral_input.dropped_status == Complete
 expect neutral_input.time == Time.first_cycle
 
 ## The neutral window is focused, visible, and has no close request.
-expect neutral_input.window == { size: { width: 800, height: 600 }, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False }
+expect neutral_input.window == { size: { width: 800, height: 600 }, focus: Focused, minimization: NotMinimized, close_requested: NoRequest }
 
 ## The neutral input records no Escape press.
 expect !(neutral_input.devices.is_key_pressed(KeyEscape))
@@ -649,14 +649,14 @@ expect neutral_input.with_message(Tick).with_message(Tick).messages == [Tick, Ti
 expect neutral_input.with_time({ ..Time.first_cycle, cycle_count: 7, elapsed_seconds: 0.25 }).time.cycle_count == 7
 
 ## The window snapshot can be replaced with different geometry.
-expect neutral_input.with_window({ size: { width: 320, height: 240 }, focused: Bool.False, minimized: Bool.True, close_requested: Bool.False }).window.size == { width: 320, height: 240 }
+expect neutral_input.with_window({ size: { width: 320, height: 240 }, focus: Unfocused, minimization: Minimized, close_requested: NoRequest }).window.size == { width: 320, height: 240 }
 
 ## A close request is expressible in a pure test, so the decision an app makes
 ## about it can be tested without a window.
-expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.close_requested
+expect neutral_input.with_window({ ..neutral_input.window, close_requested: Requested }).window.close_requested == Requested
 
 ## A close request preserves the rest of the window snapshot.
-expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.size == App.default_test_size
+expect neutral_input.with_window({ ..neutral_input.window, close_requested: Requested }).window.size == App.default_test_size
 
 ## A test input can report an active recording.
 expect neutral_input.with_capture(Active({ frames: 3, dropped: 0 })).capture == Active({ frames: 3, dropped: 0 })
@@ -684,7 +684,7 @@ expect neutral_input.with_capture(Finished({ frames: 30, bytes: 4096 })).time ==
 expect
 	App.Input.from_fields({
 		devices: Devices.none.with_key_pressed(KeyEscape),
-		window: { size: { width: 320, height: 240 }, focused: Bool.False, minimized: Bool.True, close_requested: Bool.False },
+		window: { size: { width: 320, height: 240 }, focus: Unfocused, minimization: Minimized, close_requested: NoRequest },
 		time: Time.first_cycle,
 		messages: [Tick],
 		capture: Idle,
@@ -698,7 +698,7 @@ expect
 expect
 	App.Input.from_fields({
 		devices: Devices.none,
-		window: { size: App.default_test_size, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False },
+		window: { size: App.default_test_size, focus: Focused, minimization: NotMinimized, close_requested: NoRequest },
 		time: Time.first_cycle,
 		messages: [],
 		capture: Idle,

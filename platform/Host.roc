@@ -922,9 +922,9 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	window_suggest_position! : { x : I32, y : I32 } => {}
 
-	## Suggest a monitor; ignore a stale or invalid index.
+	## Suggest a monitor that is still in the backend enumeration.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_suggest_monitor! : I32 => {}
+	window_suggest_monitor! : I32 => Try({}, [MonitorUnavailable, NotSupported])
 
 	## Tilemap interface
 	TilemapProperty : {

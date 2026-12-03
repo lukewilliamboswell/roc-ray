@@ -105,7 +105,7 @@ Logical units, high DPI::
 Positions and sizes in RocRay are in logical units, which match mouse
 coordinates and are the same on every display. A high-DPI display, such as a
 Retina screen, has more pixels in each logical unit, so a window 800 units
-wide can have a framebuffer 1600 pixels wide. `Window.scale!()` reports the
+wide can have a framebuffer 1600 pixels wide. `Window.read_scale!()` reports the
 ratio on each axis. See xref:input.adoc#input-window[The window].
 
 Message::

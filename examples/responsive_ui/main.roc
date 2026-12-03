@@ -166,7 +166,7 @@ init! = App.init_for_args(
 			selection: Display,
 			mouse: { x: 0, y: 0 },
 			simulation_nanos: 0,
-			monitors: Window.monitors!(),
+			monitors: Window.list_monitors!(),
 			monitor_choice: 0,
 			demo,
 		})
@@ -178,20 +178,23 @@ init! = App.init_for_args(
 ## connected at startup.
 ##
 ## `Window.suggest_monitor!` is a suggestion: the window manager decides where
-## the window ends up, and an index that has just gone away is ignored.
+## the window ends up. If the requested display is gone, report no new choice.
 next_monitor! : Model => { monitors : List(Window.Monitor), choice : U64 }
 next_monitor! = |model| {
-	monitors = Window.monitors!()
+	monitors = Window.list_monitors!()
 	count = List.len(monitors)
 	if count == 0 {
 		{ monitors, choice: 0 }
 	} else {
 		choice = (model.monitor_choice + 1) % count
 		match List.get(monitors, choice) {
-			Ok(monitor) => Window.suggest_monitor!(monitor.index)
-			Err(_) => {}
+			Ok(monitor) =>
+				match Window.suggest_monitor!(monitor) {
+					Ok({}) => { monitors, choice }
+					Err(_) => { monitors, choice: model.monitor_choice }
+				}
+			Err(_) => { monitors, choice: model.monitor_choice }
 		}
-		{ monitors, choice }
 	}
 }
 
@@ -282,7 +285,7 @@ draw_preview! = |frame, bounds, selection, ui, screen, model| {
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 72 }, text: size_text, size: 20, color: theme.accent })
 			# Asked for here rather than remembered: the scale belongs to the
 			# surface being drawn to, and reading it mid-frame is free.
-			scale = Window.scale!()
+			scale = Window.read_scale!()
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 98 }, text: framebuffer_line(screen, scale), size: 16, color: theme.muted })
 			frame.text_at!({ position: { x: bounds.x + 28, y: bounds.y + 122 }, text: monitor_line(model.monitors, model.monitor_choice), size: 16, color: theme.muted })
 			phase = U64.to_f32(simulation_nanos % 3_000_000_000) / 3_000_000_000
@@ -426,18 +429,21 @@ expect {
 	selection.previous() == Controls
 }
 
+## Forward menu navigation wraps from the last item to the first.
 expect {
 	selection : Selection
 	selection = Controls
 	selection.next() == Display
 }
 
+## The third shortcut selects the controls pane.
 expect {
 	selection : Selection
 	selection = Display
 	selection.from_keyboard(Devices.none.with_key_pressed(Key3)) == Controls
 }
 
+## An empty input keeps the current selection.
 expect {
 	selection : Selection
 	selection = Display
@@ -451,31 +457,46 @@ expect {
 	wide.preview.x > wide.nav.x + wide.nav.width
 }
 
+## The narrow layout puts the preview after the navigation.
 expect {
 	narrow = Layout.from_size({ width: 480, height: 640 })
 	narrow.preview.y > narrow.nav.y + narrow.nav.height
 }
 
 ## A doubled HiDPI display records twice the logical size, which is the whole
-## reason `Window.scale!` is worth reading before exporting anything.
+## reason `Window.read_scale!` is worth reading before exporting anything.
 expect framebuffer_line({ width: 960, height: 640 }, { x: 1, y: 1 }) == "960 x 640 framebuffer pixels"
+
+## A doubled scale produces twice as many pixels on each axis.
 expect framebuffer_line({ width: 960, height: 640 }, { x: 2, y: 2 }) == "1920 x 1280 framebuffer pixels"
 
 ## A monitor list can be empty on a backend that reports none, and the choice
 ## can outlive the display it pointed at, so neither may be assumed present.
 expect monitor_line([], 0) == "No monitor reported"
+
+## A previously selected display may be missing from the current list.
 expect monitor_line([{ index: 0, name: "Headless", size: { width: 800, height: 600 }, position: { x: 0, y: 0 }, refresh_hz: 60 }], 1) == "No monitor reported"
+
+## A listed display shows its name, logical size, and refresh rate.
 expect monitor_line([{ index: 0, name: "Headless", size: { width: 800, height: 600 }, position: { x: 0, y: 0 }, refresh_hz: 60 }], 0) == "Headless  |  800 x 600  |  60 Hz"
 
 ## Every nav item stays inside the nav panel at either size, which is what
 ## makes hit-testing against the same layout `render!` draws safe.
 expect {
 	view = Layout.from_size({ width: 360, height: 360 })
-	view.display_bounds.x >= view.nav.x and view.controls_bounds.x + view.controls_bounds.width <= view.nav.x + view.nav.width
+	report = {
+		starts_inside: view.display_bounds.x >= view.nav.x,
+		ends_inside: view.controls_bounds.x + view.controls_bounds.width <= view.nav.x + view.nav.width,
+	}
+	report == { starts_inside: Bool.True, ends_inside: Bool.True }
 }
 
 ## The demo presses its keys on exactly the cycles it names, and leaves every
 ## other cycle's input alone.
 expect demo_input(Devices.none, 38).is_key_pressed(KeyDown)
+
+## The demo later switches back by pressing Up.
 expect demo_input(Devices.none, 118).is_key_pressed(KeyUp)
+
+## The demo leaves the following cycle free of the Down key.
 expect !(demo_input(Devices.none, 39).is_key_pressed(KeyDown))

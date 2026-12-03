@@ -104,6 +104,7 @@ config = [
 	),
 	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
 	Environment("ci", [Expect(["python3", "roc"])]),
+	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
@@ -127,4 +128,6 @@ config = [
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
+	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
+	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 ]

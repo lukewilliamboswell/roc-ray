@@ -335,8 +335,9 @@ blueprint run profile-example-allocations -- --build
 blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ----
 
-Pass `--build` to build the examples and place the executables beside their
-source files. Later runs can reuse those executables.
+Pass `--build` to run the shared example driver and place the executables beside
+their source files. Run it from the development shell so the driver can use
+`sqlite3` for its Observatory checks. Later runs can reuse the executables.
 The allocation profiler subtracts one-frame startup behavior from a longer run.
 It sees Roc allocation ABI calls, not internal allocations made by raylib or
 Zig. Use the native lifecycle and allocation tests when optimizing inside a

@@ -130,7 +130,7 @@ compiler! = |settings, version_file, { command, heading, tests, report }| {
 			}
 			Example(example) => {
 				source: example.original,
-				cwd: Path.utf8(example.cwd),
+				cwd: if (host == Windows) Path.windows(example.cwd) else Path.utf8(example.cwd),
 				name: example.name,
 				label: "${verb} ${example.name}",
 				filename: example.filename,
@@ -148,7 +148,11 @@ compiler! = |settings, version_file, { command, heading, tests, report }| {
 			CheckVersion(_) => RocOptions.args(plan, read_version!(version_file)?)
 		}
 		args = CompilerLanes.arguments(command, flags, filename, limit)
-		ok = execute!(settings, { cwd, label, stream, command: { program: "roc", args } })?
+		built_path = match command {
+			Build(_) => Ok(cwd.join(CompilerLanes.executable_name(filename, host)))
+			_ => Err(NoOutput)
+		}
+		ok = execute!(settings, { cwd, label, stream, command: { program: "roc", args }, built_path })?
 		match test {
 			Platform(_, _) => {
 				if !ok {
@@ -199,7 +203,7 @@ format! = |settings, root, manifest| {
 		label = "fmt ${name}"
 		Stdout.write!("  Formatting ${name}... ") ? describe_stdout
 		command = { program: "roc", args: ["fmt", "--check"].concat(paths) }
-		passed = execute!(settings, { cwd: root, label, stream: settings.verbose, command })?
+		passed = execute!(settings, { cwd: root, label, stream: settings.verbose, command, built_path: Err(NoOutput) })?
 		Run.say!(if (passed) "ok" else "FAILED") ? Run.describe
 		$ok = $ok and passed
 	}
@@ -228,7 +232,7 @@ native! : Settings, Path => Try(Bool, Str)
 native! = |settings, root| {
 	Run.say!("\nBuilding platform (zig build)...") ? Run.describe
 	command = { program: "zig", args: ["build"] }
-	passed = execute!(settings, { cwd: root, label: "zig build", stream: settings.verbose, command })?
+	passed = execute!(settings, { cwd: root, label: "zig build", stream: settings.verbose, command, built_path: Err(NoOutput) })?
 	Run.say!(if (passed) "  ok" else "  FAILED") ? Run.describe
 	Ok(passed)
 }
@@ -284,8 +288,8 @@ readelf! = |settings, cwd, args| {
 	}
 }
 
-execute! : Settings, { cwd : Path, label : Str, stream : Bool, command : Run.Command } => Try(Bool, Str)
-execute! = |settings, { cwd, label, stream, command }| {
+execute! : Settings, { cwd : Path, label : Str, stream : Bool, command : Run.Command, built_path : Try(Path, [NoOutput]) } => Try(Bool, Str)
+execute! = |settings, { cwd, label, stream, command, built_path }| {
 	if settings.verbose {
 		Run.say!("  Running: ${Run.show(command)} (in ${cwd.display()})") ? Run.describe
 	}
@@ -294,9 +298,18 @@ execute! = |settings, { cwd, label, stream, command }| {
 	result = if (stream) child.inherit_stdio().run!() else child.run!()
 	match result {
 		Ok(output) => {
-			success = output.status == Exited(0)
+			artifact : Try({}, Path)
+			artifact = match built_path {
+				Ok(path) if output.status == Exited(0) and !(path.is_file!() ? describe_path) => Err(path)
+				_ => Ok({})
+			}
+			success = output.status == Exited(0) and artifact.is_ok()
 			if !success and !stream {
 				report_output!({ stdout_bytes: output.stdout_bytes, stderr_bytes: output.stderr_bytes })?
+			}
+			match artifact {
+				Err(path) => Run.say!("\n${label}: build did not write ${path.display()}") ? Run.describe
+				Ok({}) => {}
 			}
 			Ok(success)
 		}

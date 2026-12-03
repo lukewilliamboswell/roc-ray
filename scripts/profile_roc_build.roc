@@ -65,7 +65,7 @@ request : List(Str) -> Try(Request, [Usage])
 request = |args|
 	match args {
 		["-h", ..] | ["--help", ..] => Err(Usage)
-		[source] => Ok({ source, seconds: "20" })
+		[source] | [source, ""] => Ok({ source, seconds: "20" })
 		[source, seconds] => Ok({ source, seconds })
 		_ => Err(Usage)
 	}
@@ -218,7 +218,10 @@ describe = |error|
 	}
 
 ## The default window is twenty seconds.
-expect request(["examples/cave_climb/main.roc"]) == Ok({ source: "examples/cave_climb/main.roc", seconds: "20" })
+expect {
+	source = "examples/cave_climb/main.roc"
+	[request([source]), request([source, ""])] == [Ok({ source, seconds: "20" }), Ok({ source, seconds: "20" })]
+}
 
 ## Help and excess arguments return the usage outcome.
 expect [[], ["--help"], ["file.roc", "1", "extra"]].map(request) == [Err(Usage), Err(Usage), Err(Usage)]

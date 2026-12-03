@@ -2088,6 +2088,11 @@ def main() -> int:
         action="store_true",
         help="Run only the prepared Roc platform value and staged inline tests",
     )
+    parser.add_argument(
+        "--roc-example-runtime",
+        action="store_true",
+        help="Use the prepared Roc headless/windowed sweep, separate from dedicated graphics probes",
+    )
     args = parser.parse_args()
     if args.headless_frames < 1:
         parser.error("--headless-frames must be greater than zero")
@@ -2111,6 +2116,8 @@ def main() -> int:
     # writes into the real home directory; every app launched below inherits
     # it.
     tooling_env = dict(os.environ) if args.roc_value_tests_only else {}
+    if args.roc_example_runtime:
+        args.roc_runtime_tooling_env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="rr-app-storage-") as storage:
         for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             os.environ[variable] = str(Path(storage) / variable.lower())
@@ -2139,19 +2146,20 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
         else:
             print("  ok")
 
-    # The vendored libvpx's dispatch headers are pruned to match its
-    # per-architecture source lists; this catches the two falling out of step.
-    print("\nChecking libvpx archives...")
-    if run_cmd(
-        [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")],
-        "check_libvpx_archives",
-        args.verbose,
-        cwd=root,
-    ):
-        print("  ok")
-    else:
-        print("  FAILED")
-        failed.append("libvpx archive check")
+    if not args.roc_example_runtime:
+        # The vendored libvpx's dispatch headers are pruned to match its
+        # per-architecture source lists; this catches the two falling out of step.
+        print("\nChecking libvpx archives...")
+        if run_cmd(
+            [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")],
+            "check_libvpx_archives",
+            args.verbose,
+            cwd=root,
+        ):
+            print("  ok")
+        else:
+            print("  FAILED")
+            failed.append("libvpx archive check")
 
     # roc fmt is purely syntactic and needs no package resolution, so check the
     # files as committed rather than the rewritten copies.
@@ -2225,6 +2233,55 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
     else:
         print("All tests passed!")
         return 0
+
+
+def _run_examples_with_roc(
+    args: argparse.Namespace,
+    root: Path,
+    built: list[tuple[Path, Path]],
+    packages: local_bundles.ServedPackages,
+    mode: str,
+    spec: dict | None = None,
+    dll_dir: Path | None = None,
+) -> list[str]:
+    """Run the held runtime worker while the existing staging context is alive."""
+    work = packages.scratch_dir
+    worker = work / ("test_example_runtime.exe" if IS_WINDOWS else "test_example_runtime")
+    if not worker.is_file():
+        source = root / "scripts" / "test_example_runtime.roc"
+        compiled = subprocess.run(
+            ["roc-stable", "build", str(source), f"--output={worker}"],
+            env=args.roc_runtime_tooling_env, capture_output=not args.verbose, check=False,
+        )
+        if compiled.returncode != 0:
+            if not args.verbose:
+                sys.stdout.write(compiled.stdout.decode("utf-8", "replace"))
+                sys.stderr.write(compiled.stderr.decode("utf-8", "replace"))
+            return ["build Roc example runtime worker"]
+    manifest = {
+        "examples": [
+            {"name": example_name(example), "cwd": str(example.parent),
+             "executable": str(executable_for(staged))}
+            for example, staged in built
+        ],
+        "python": sys.executable,
+        "glob_helper": str(root / "scripts" / "runtime_glob.py"),
+        "verbose": args.verbose,
+        "frames": args.headless_frames,
+        "timeout_seconds": COMMAND_TIMEOUT_SECONDS,
+    }
+    if spec is not None:
+        manifest["windowed"] = spec
+    if dll_dir is not None:
+        manifest["dll_dir"] = str(dll_dir)
+    request = work / f"runtime-{mode}.json"
+    report = work / f"runtime-{mode}-report.json"
+    request.write_text(json.dumps(manifest), encoding="utf-8")
+    sys.stdout.flush()
+    result = subprocess.run([str(worker), mode, str(request), str(report)], check=False)
+    if result.returncode != 0:
+        return [f"Roc {mode} runtime worker"]
+    return json.loads(report.read_text(encoding="utf-8"))
 
 
 def _run_example_stages(
@@ -2315,7 +2372,10 @@ def _run_example_stages(
     else:
         failed.extend(check_linux_pie(built))
         failed.extend(check_glibc_baseline(built))
-        failed.extend(run_headless_examples(root, built, args.headless_frames, args.verbose))
+        if args.roc_example_runtime:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "headless"))
+        else:
+            failed.extend(run_headless_examples(root, built, args.headless_frames, args.verbose))
 
     # The windowed sweep is its own stage rather than part of the headless
     # block: CI runs the headless stage on every runner and then the windowed
@@ -2326,17 +2386,13 @@ def _run_example_stages(
         print("\nSkipping windowed runtime (--skip-roc-build)")
     else:
         dll_dir = Path(args.windowed_dll_dir).resolve() if args.windowed_dll_dir else None
-        failed.extend(
-            run_windowed_examples(
-                root,
-                built,
-                load_test_spec(root),
-                args.verbose,
-                dll_dir,
-            )
-        )
-        failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
-        failed.extend(run_msaa_capture_probe(root, packages, args.verbose, dll_dir))
+        spec = load_test_spec(root)
+        if args.roc_example_runtime:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "windowed", spec, dll_dir))
+        else:
+            failed.extend(run_windowed_examples(root, built, spec, args.verbose, dll_dir))
+            failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
+            failed.extend(run_msaa_capture_probe(root, packages, args.verbose, dll_dir))
 
     if args.skip_integration_probes:
         print("\nSkipping repository integration probes (--skip-integration-probes)")

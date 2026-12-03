@@ -122,6 +122,13 @@ config = [
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
 	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),
 	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
+	Task(
+		"test-example-runtime-roc",
+		[
+			Use("tutorial-check"),
+			Run(["python3", "scripts/all_tests.py", "--roc-example-runtime", "--runtime-only", "--skip-platform-build", "--skip-integration-probes", "--skip-bundle-test"]),
+		],
+	),
 	Task("test-roc-values", [Use("tutorial-check"), Run(["python3", "scripts/all_tests.py", "--roc-value-tests-only"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),

@@ -456,6 +456,16 @@ def serve_packages(
         atexit.unregister(_cleanup_scratch)
 
 
+def stage_source_with_roc(root: Path, destination: Path) -> Path:
+    driver = root / "scripts" / "stage_platform_source.roc"
+    command = ["roc-stable", str(driver), "--", str(root), str(destination)]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
+        raise LocalBundleError(detail or f"{driver.name} exited with code {result.returncode}")
+    return destination / "main.roc"
+
+
 def stage_app(entry: Path, packages: "ServedPackages", dest: Path) -> Path:
     """Copy the app rooted at `entry.parent` to `dest`, pointed at the served packages.
 

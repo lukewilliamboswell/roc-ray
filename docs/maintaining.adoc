@@ -221,11 +221,10 @@ Besides the bundles, every GitHub release includes:
   holding every example, each `platform` reference rewritten to point at this
   release's default bundle and otherwise unchanged, so an unzipped copy builds
   with no checkout; a short README; and `spec.json`, the expected output of
-  each example from `tests/spec.json`. The build job packages it, every
-  default-bundle test job runs it with `scripts/test_examples_archive.py`, and
-  the publish job attaches those bytes. `nightly.yml` runs the latest
-  release's archive against each new nightly through roc-automation's shared
-  nightly-compatibility workflow;
+  each example from `tests/spec.json`. Every Default bundle test job checks,
+  builds, and runs the archive before the publish job attaches those bytes.
+  `nightly.yml` runs the latest release's archive against each new nightly
+  through roc-automation's shared nightly-compatibility workflow;
 * `roc-ray-<version>.pdf`: this manual as one PDF;
 * `roc-ray-docs-<version>.zip`: this manual as a static site, with the PDF
   beside it and the `roc docs` API reference under `api/`.
@@ -242,6 +241,17 @@ pass the tag and bundle URL to the Blueprint task.
 [source,bash]
 ----
 blueprint run package-examples -- --tag "$version" --bundle-url "$default_url"
+----
+
+On Linux and macOS, check the archive against the corresponding local Default
+bundle with the Blueprint task. The task serves the bundle on loopback and
+starts the suite with an empty compiler cache. The Windows release job uses
+`python3 scripts/test_examples_archive.py` with the same archive and bundle
+arguments.
+
+[source,bash]
+----
+blueprint run test-examples-archive-roc -- --archive "$examples_zip" --bundle "$default_bundle"
 ----
 
 === Release notes

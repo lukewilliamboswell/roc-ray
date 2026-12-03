@@ -21,7 +21,7 @@ BadArgs : [Help, Invalid(Str)]
 ##
 ##     blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ##
-## --build invokes the same local runtime build used by the Python command.
+## --build uses the shared example driver and copies the executables beside their sources.
 ## The report subtracts one observed frame from the long run, including
 ## each allocation size and hosted-symbol count. JSON keeps the same
 ## counters and rates. GDB runs the breakpoint callbacks from the template.
@@ -160,7 +160,7 @@ file_present! = |path|
 build_examples! : Path => Try({}, Str)
 build_examples! = |root| {
 	driver = root.join("scripts/all_tests.py")
-	command = Cmd.new(driver.to_os_str()).args(["--runtime-only", "--headless-frames=1", "--copy-executables"])
+	command = Cmd.new(driver.to_os_str()).args(["--roc-driver", "--runtime-only", "--headless-frames=1", "--copy-executables"])
 	result = command.cwd(root).stdout(Inherit).stderr(Inherit).run!() ? |_| "failed to build examples"
 	if result.status == Exited(0) {
 		Ok({})

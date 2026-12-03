@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import binascii
 import hashlib
 import json
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ import shutil
 import unittest
 import unittest.mock
 import urllib.request
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -445,6 +448,101 @@ class PackageExamplesTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 pong = archive.read(f"{ARCHIVE}/examples/pong/main.roc").decode("utf-8")
             self.assertIn(f'platform "{NEXT_URL}"', pong)
+
+
+class ExamplesArchiveAdmissionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.archive = root / "examples.zip"
+        self.destination = root / "staged"
+
+    def write_members(self, members: list[tuple[str, bytes]], *, dos: bool = False) -> None:
+        with zipfile.ZipFile(self.archive, "w") as zipped:
+            for name, data in members:
+                entry = zipfile.ZipInfo("placeholder")
+                # Preserve the wire spelling, even on Windows.
+                entry.filename = name
+                entry.create_system = 0 if dos else 3
+                directory = name.endswith("/")
+                if dos:
+                    entry.external_attr = 0x10 if directory else 0x20
+                else:
+                    entry.external_attr = (stat.S_IFDIR | 0o755 if directory else stat.S_IFREG | 0o644) << 16
+                zipped.writestr(entry, data)
+
+    def test_archive_preserves_regular_assets_and_explicit_directories(self) -> None:
+        import test_examples_archive as runner
+
+        for dos in (False, True):
+            with self.subTest(dos=dos):
+                self.write_members([
+                    ("examples/", b""),
+                    ("examples/assets/café notes.txt", b"fixture"),
+                    ("examples/assets/", b""),
+                    ("examples/empty/", b""),
+                ], dos=dos)
+                root = runner.extract(self.archive, self.destination)
+                self.assertEqual(b"fixture", (root / "assets" / "café notes.txt").read_bytes())
+                self.assertTrue((root / "empty").is_dir())
+                shutil.rmtree(self.destination)
+
+    def test_aliases_and_conflicts_are_refused_before_extracting(self) -> None:
+        import test_examples_archive as runner
+
+        for names, message in (
+            (("assets/color.txt", "assets/color.txt"), "duplicate or aliased ZIP member"),
+            (("assets/color.txt", "assets/COLOR.txt"), "duplicate or aliased ZIP member"),
+            (("assets/café.txt", "assets/cafe\u0301.txt"), "duplicate or aliased ZIP member"),
+            (("Assets/color.txt", "assets/other.txt"), "conflicting ZIP path"),
+            (("assets", "assets/color.txt"), "conflicting ZIP path"),
+            (("assets/color.txt", "assets"), "conflicting ZIP path"),
+        ):
+            with self.subTest(names=names), warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                self.write_members([(f"examples/{name}", bytes([index])) for index, name in enumerate(names)])
+                with self.assertRaisesRegex(SystemExit, message):
+                    runner.extract(self.archive, self.destination)
+                self.assertFalse(self.destination.exists())
+
+    def test_noncanonical_zip_paths_are_refused_before_extracting(self) -> None:
+        import test_examples_archive as runner
+
+        for name in (
+            "assets//color.txt", "assets/./color.txt", "assets/color.txt. ",
+            "assets/color?.txt", "assets/nul.txt", "assets/cOm¹.txt",
+            "assets/one\\two.txt", "assets/color.txt\0suffix",
+        ):
+            with self.subTest(name=name):
+                self.write_members([
+                    ("examples/assets/color.txt", b"fixture"), (f"examples/{name}", b"alternate"),
+                ])
+                with self.assertRaisesRegex(SystemExit, "noncanonical ZIP path"):
+                    runner.extract(self.archive, self.destination)
+                self.assertFalse(self.destination.exists())
+
+    def test_unicode_path_metadata_cannot_rename_a_member(self) -> None:
+        import test_examples_archive as runner
+
+        name = "examples/assets/color.txt"
+        for alternate in ("examples/assets/couleur.txt", name):
+            with self.subTest(alternate=alternate):
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                value = struct.pack("<BI", 1, binascii.crc32(name.encode())) + alternate.encode()
+                entry.extra = struct.pack("<HH", 0x7075, len(value)) + value
+                with zipfile.ZipFile(self.archive, "w") as zipped:
+                    zipped.writestr(entry, b"fixture")
+
+                if alternate == name:
+                    root = runner.extract(self.archive, self.destination)
+                    self.assertEqual(b"fixture", (root / "assets/color.txt").read_bytes())
+                else:
+                    with self.assertRaisesRegex(SystemExit, "noncanonical ZIP path"):
+                        runner.extract(self.archive, self.destination)
+                    self.assertFalse(self.destination.exists())
 
 
 class BundleLaunchTests(unittest.TestCase):

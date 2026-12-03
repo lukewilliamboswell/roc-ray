@@ -16,12 +16,15 @@ is replaced, for each command, by the same bundle served on loopback.
 from __future__ import annotations
 
 import argparse
+import binascii
 import os
 import platform
 import shutil
 import stat
+import struct
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -31,6 +34,10 @@ from test_bundle_artifact import check_bundle_url, serve_dir  # noqa: E402
 from local_bundles import run_staged_roc_script, terminating_signals
 
 IS_WINDOWS = platform.system() == "Windows"
+WINDOWS_DEVICE_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{device}{number}" for device in ("COM", "LPT") for number in "123456789¹²³"),
+}
 
 
 def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
@@ -87,17 +94,79 @@ def main() -> int:
 def extract(archive: Path, destination: Path) -> Path:
     """Unpack the archive and return its single root folder."""
     with zipfile.ZipFile(archive) as zipped:
-        roots = {name.split("/", 1)[0] for name in zipped.namelist()}
+        entries = zipped.infolist()
+        roots = {entry.filename.split("/", 1)[0] for entry in entries}
         if roots != {archive.stem}:
             raise SystemExit(f"error: {archive.name} must hold one folder named {archive.stem}, found {sorted(roots)}")
-        # roc-automation's runner admits only regular files and directories,
-        # and reads an entry's type from its Unix mode.
-        for entry in zipped.infolist():
-            kind = stat.S_IFMT(entry.external_attr >> 16)
-            if entry.create_system == 3 and kind != (stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
-                raise SystemExit(f"error: {entry.filename} is not a regular file or directory in {archive.name}")
-        zipped.extractall(destination)
+        admit_members(archive, entries)
+        zipped.extractall(destination, entries)
     return destination / archive.stem
+
+
+def admit_members(archive: Path, entries: list[zipfile.ZipInfo]) -> None:
+    """Require one meaning for every explicit member and implicit parent."""
+    seen: set[int] = set()
+    paths: dict[tuple[int, str], tuple[int, str, bool]] = {}
+    for entry in entries:
+        name = entry.filename
+        directory = entry.is_dir()
+        parts = tuple(name.removesuffix("/").split("/"))
+        if not unchanged_member_name(entry) or not all(valid_component(part) for part in parts):
+            raise SystemExit(f"error: noncanonical ZIP path {entry.orig_filename!r} in {archive.name}")
+        if len(parts) == 1 and not directory:
+            raise SystemExit(f"error: ZIP root {name!r} is not a directory in {archive.name}")
+
+        # Match the nightly compatibility runner's Unix type check.
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if entry.create_system == 3 and kind != (stat.S_IFDIR if directory else stat.S_IFREG):
+            raise SystemExit(f"error: {name} is not a regular file or directory in {archive.name}")
+
+        # Identify each parent once, even when it has no explicit entry.
+        parent = 0
+        for depth, part in enumerate(parts, 1):
+            is_member = depth == len(parts)
+            is_directory = not is_member or directory
+            key = (parent, filesystem_key(part))
+            parent, spelling, previous_directory = paths.setdefault(key, (len(paths) + 1, part, is_directory))
+            if is_member and parent in seen:
+                raise SystemExit(f"error: duplicate or aliased ZIP member {name!r} in {archive.name}")
+            if spelling != part or previous_directory != is_directory:
+                raise SystemExit(f"error: conflicting ZIP path {name!r} in {archive.name}")
+        seen.add(parent)
+
+
+def unchanged_member_name(entry: zipfile.ZipInfo) -> bool:
+    # ZipInfo can truncate NULs, translate separators, or use a Unicode path.
+    if entry.filename != entry.orig_filename:
+        return False
+    # Older Python versions ignore the Unicode Path extra field (0x7075).
+    # Refuse an alternate spelling even on those versions.
+    extra = entry.extra
+    offset = 0
+    while offset + 4 <= len(extra):
+        kind, size = struct.unpack_from("<HH", extra, offset)
+        start = offset + 4
+        offset = start + size
+        if kind == 0x7075 and size > 5 and extra[start] == 1:
+            checksum = struct.unpack_from("<I", extra, start + 1)[0]
+            encoding = "utf-8" if entry.flag_bits & 0x800 else "cp437"
+            if (checksum == binascii.crc32(entry.orig_filename.encode(encoding))
+                    and extra[start + 5:offset] != entry.filename.encode("utf-8")):
+                return False
+    return True
+
+
+def valid_component(part: str) -> bool:
+    if not part or part.endswith((".", " ")):
+        return False
+    if any(character in '\\:<>|"?*' or ord(character) < 32 for character in part):
+        return False
+    return part.partition(".")[0].rstrip(" ").upper() not in WINDOWS_DEVICE_NAMES
+
+
+def filesystem_key(part: str) -> str:
+    """Compare aliases without changing the stored spelling of any member."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
 
 
 if __name__ == "__main__":

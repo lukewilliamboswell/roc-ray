@@ -13,6 +13,7 @@ import src/DependencyCache
 import src/DependencyManifest
 import src/DependencyTree
 import src/Run
+import src/ScriptLocation
 
 Options : { lock : Try(Path, [Default]), cache : Try(Path, [Default]), output : Try(Path, [Default]) }
 
@@ -83,7 +84,7 @@ prepare! : Options => Try({}, Str)
 prepare! = |options| {
 	program = Env.program_name!() ? |_| "could not locate the dependency installer"
 	script = Path.from_os_str(program).canonicalize!() ? path_error
-	script_parent = script.parent() ? |_| "could not locate the scripts directory"
+	script_parent = ScriptLocation.directory!("prepare_dependencies.roc") ? |_| "could not locate the scripts directory"
 	root = script_parent.parent() ? |_| "could not locate the repository"
 	lock = options.lock ?? root.join("dependencies.lock.json")
 	cache = match options.cache {

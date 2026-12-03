@@ -259,6 +259,22 @@ and shutdown cancellation at each ownership stage. The observation stream
 checks FIFO starts, completion-order delivery, and one terminal outcome
 for every accepted task. The model also tracks internal reservations and
 worker ownership.
+
+The resource handle model checks generation and reference counts when slots
+are retired, destroyed, and reused. Directed tests exercise the native
+16-resource frame budget, the SQLite limit of one database per drain, and
+synchronous reclamation when a resource heap is full.
+
+The queued-effect model checks atomic admission to the stdout and stderr
+rings, FIFO order through partial writes, stream alternation, destination
+failure, and shutdown. It includes the chunk the writer owns outside the rings.
+The shutdown bound counts bytes. Completion still depends on sink progress.
+
+The window close model checks coalescing, delivery on one input, and the exit
+key under either close policy. The capture model checks windowed recording
+admission, frame selection, caps, failures, retry, and sink ownership. The
+teardown model checks the order in which the windowed and headless hosts stop
+workers, release resources, and finish Observatory recording.
 `ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
 can inspect delivery through `App.Input.messages`.
 

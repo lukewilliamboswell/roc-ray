@@ -1,7 +1,45 @@
-## Fixed-metadata USTAR writer for the independently released linker inputs.
+## Fixed-metadata USTAR utilities for the independently released linker inputs.
 ## Both dependency producers supply their manifest as a regular archive member.
 DependencyTar := [].{
 	Member : { name : Str, bytes : List(U8) }
+	ArchiveError : [UnsafeMember, InvalidHeader, ExtractionLimits]
+
+	## Read the regular-member USTAR layout used by the dependency producers.
+	## Hold offsets into the already bounded, authenticated archive bytes.
+	inventory : List(U8) -> Try(Dict(Str, { offset : U64, size : U64 }), ArchiveError)
+	inventory = |archive| {
+		var $position = 0
+		var $total = 0
+		var $members = Dict.empty()
+		while $position + 512 <= archive.len() {
+			header = archive.drop_first($position).take_first(512)
+			if header.all(|byte| byte == 0) {
+				ending = archive.drop_first($position)
+				if ending.len() >= 1024 and ending.all(|byte| byte == 0) {
+					return Ok($members)
+				}
+				return Err(InvalidHeader)
+			}
+			name = read_name(header)?
+			if $members.contains(name) {
+				return Err(UnsafeMember)
+			}
+			size = read_octal(header.drop_first(124).take_first(12))?
+			if $members.len() == 2048 or size > 67108864 - $total {
+				return Err(ExtractionLimits)
+			}
+			offset = $position + 512
+			end = offset + size + padding({ length: size, block: 512 })
+			if end > archive.len() {
+				return Err(InvalidHeader)
+			}
+			$members = $members.insert(name, { offset, size })
+			$total = $total + size
+			$position = end
+		}
+		Err(InvalidHeader)
+	}
+
 	Error : [InvalidMemberName(Str), DuplicateMember(Str), MemberNameTooLong(Str), MemberTooLarge(Str)]
 
 	## Check an inventory name before using it to open a source file.
@@ -25,6 +63,48 @@ DependencyTar := [].{
 		ended = $archive.concat(List.repeat(0, 1024))
 		Ok(ended.concat(List.repeat(0, padding({ length: ended.len(), block: 10240 }))))
 	}
+}
+
+read_name : List(U8) -> Try(Str, DependencyTar.ArchiveError)
+read_name = |header| {
+	format = header.drop_first(257).take_first(8)
+	if format != "ustar\u(0)00".to_utf8() {
+		return Err(UnsafeMember)
+	}
+	kind = header.get(156) ? |_| InvalidHeader
+	if kind != '0' and kind != 0 {
+		return Err(UnsafeMember)
+	}
+	expected = read_octal(header.drop_first(148).take_first(8))?
+	actual = header.take_first(148).concat(List.repeat(' ', 8)).concat(header.drop_first(156))
+		.fold(0.U64, |sum, byte| sum + byte.to_u64())
+	if actual != expected {
+		return Err(InvalidHeader)
+	}
+	name = header_text(header.take_first(100))?
+	prefix = header_text(header.drop_first(345).take_first(155))?
+	path = if (prefix.is_empty()) name else "${prefix}/${name}"
+	DependencyTar.validate_name(path) ? |_| UnsafeMember
+	Ok(path)
+}
+
+header_text : List(U8) -> Try(Str, DependencyTar.ArchiveError)
+header_text = |field| {
+	length = List.find_first_index(field, |byte| byte == 0) ?? field.len()
+	Str.from_utf8(field.take_first(length)).map_err(|_| UnsafeMember)
+}
+
+read_octal : List(U8) -> Try(U64, DependencyTar.ArchiveError)
+read_octal = |field| {
+	end = List.find_first_index(field, |byte| byte == 0) ?? field.len()
+	if field.drop_first(end).any(|byte| byte != 0 and byte != ' ') {
+		return Err(InvalidHeader)
+	}
+	digits = Str.from_utf8_lossy(field.take_first(end)).trim().to_utf8()
+	if digits.is_empty() or digits.any(|byte| byte < '0' or byte > '7') {
+		return Err(InvalidHeader)
+	}
+	Ok(digits.fold(0.U64, |value, digit| (value * 8) + (digit - '0').to_u64()))
 }
 
 padding : { length : U64, block : U64 } -> U64
@@ -148,3 +228,32 @@ expect DependencyTar.pack([{ name: "target", bytes: [] }, { name: "target", byte
 
 ## Oversized USTAR size fields fail before writing the header.
 expect member_header({ name: "target", size: 8589934592 }) == Err(MemberTooLarge("target"))
+
+## Inventory offsets locate the original member bytes, including a prefixed name.
+expect {
+	name = "targets/macos-sysroot/${Str.repeat("long/", 21)}index.tbd"
+	bytes = DependencyTar.pack([{ name, bytes: [3, 5, 7] }])?
+	members = DependencyTar.inventory(bytes)?
+	member = members.get(name)?
+	bytes.drop_first(member.offset).take_first(member.size) == [3, 5, 7]
+}
+
+## A regular header with changed bytes fails its checksum.
+expect {
+	bytes = DependencyTar.pack([{ name: "dependency.json", bytes: [] }])?
+	altered = ['x'].concat(bytes.drop_first(1))
+	match DependencyTar.inventory(altered) {
+		Err(InvalidHeader) => True
+		_ => False
+	}
+}
+
+## A non-regular tar member is refused before it enters the inventory.
+expect {
+	bytes = DependencyTar.pack([{ name: "dependency.json", bytes: [] }])?
+	link = bytes.take_first(156).append('2').concat(bytes.drop_first(157))
+	match DependencyTar.inventory(link) {
+		Err(UnsafeMember) => True
+		_ => False
+	}
+}

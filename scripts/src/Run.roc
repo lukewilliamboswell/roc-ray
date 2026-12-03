@@ -32,13 +32,11 @@ Run := [].{
 
 	## Capture both streams when a reader can write a warning on exit zero.
 	capture_streams! : Command => Try({ stdout : Str, stderr : List(U8) }, Error)
-	capture_streams! = |command| {
-		output = execute!(command, Captured)?
-		code = status(command, output)?
-		require_success({ command, code, stderr: output.stderr_bytes })?
-		stdout = decode_stdout(command.program, output.stdout_bytes)?
-		Ok({ stdout, stderr: output.stderr_bytes })
-	}
+	capture_streams! = |command| successful_capture!(command, Captured)
+
+	## Send exactly these bytes to a command and capture its UTF-8 stdout.
+	capture_input! : Command, List(U8) => Try(Str, Error)
+	capture_input! = |command, input| successful_capture!(command, CapturedInput(input)).map_ok(|output| output.stdout)
 
 	## Keep child output on the terminal and preserve its exit code.
 	exit_code! : Command => Try(I32, Error)
@@ -88,13 +86,14 @@ Run := [].{
 		}
 }
 
-OutputMode : [Captured, Inherited]
+OutputMode : [Captured, CapturedInput(List(U8)), Inherited]
 
 execute! : Run.Command, OutputMode => Try(Cmd.Output, Run.Error)
 execute! = |command, mode| {
 	child = Cmd.new(OsStr.from_str(command.program)).args(command.args.map(OsStr.from_str))
 	result = match mode {
 		Captured => child.run!()
+		CapturedInput(input) => child.stdin(Bytes(input)).run!()
 		Inherited => child.stdout(Inherit).stderr(Inherit).run!()
 	}
 	match result {
@@ -102,6 +101,15 @@ execute! = |command, mode| {
 		Err(CmdErr(cause)) => Err(CouldNotRun(command, cause))
 		Err(Interrupted) => Err(CommandInterrupted(command))
 	}
+}
+
+successful_capture! : Run.Command, OutputMode => Try({ stdout : Str, stderr : List(U8) }, Run.Error)
+successful_capture! = |command, mode| {
+	output = execute!(command, mode)?
+	code = status(command, output)?
+	require_success({ command, code, stderr: output.stderr_bytes })?
+	stdout = decode_stdout(command.program, output.stdout_bytes)?
+	Ok({ stdout, stderr: output.stderr_bytes })
 }
 
 status : Run.Command, Cmd.Output -> Try(I32, Run.Error)

@@ -614,6 +614,108 @@ const ObserverTestCapture = struct {
     }
 };
 
+// Check the observable projection of models/task_lifecycle.qnt on a real
+// registry trace. Promotion into a ready slot is not an observer event, and
+// workers and allocation reservations remain behind this interface.
+fn expectLifecycleTrace(events: []const ObserverEvent) !void {
+    const Phase = enum { unseen, ready, queued, executing, parked, staged, delivered, cancelled };
+    const ObservedTask = struct { phase: Phase = .unseen, waiting_effect: ?[]const u8 = null };
+
+    var tasks: [8 * max_live_tasks + 16]ObservedTask = @splat(.{});
+    var finished: [tasks.len]u64 = undefined;
+    var finished_count: usize = 0;
+    var consumed_count: usize = 0;
+    var next_spawn: u64 = 1;
+    var next_start: u64 = 1;
+    var active_count: usize = 0;
+    var cancelling = false;
+
+    for (events) |event| {
+        errdefer std.debug.print("task trace violation at task {d}, cycle {d}, event {s}\n", .{
+            event.task_id,
+            event.cycle,
+            @tagName(event.kind),
+        });
+        try std.testing.expect(event.task_id > 0 and event.task_id < tasks.len);
+        const task = &tasks[@intCast(event.task_id)];
+        switch (event.kind) {
+            .spawned => {
+                try std.testing.expectEqual(next_spawn, event.task_id);
+                try std.testing.expectEqual(.unseen, task.phase);
+                next_spawn += 1;
+                task.phase = .ready;
+            },
+            .queued => {
+                try std.testing.expectEqual(.ready, task.phase);
+                try std.testing.expect(!cancelling);
+                task.phase = .queued;
+            },
+            .started => {
+                try std.testing.expect(task.phase == .ready or task.phase == .queued);
+                try std.testing.expect(!cancelling);
+                try std.testing.expectEqual(next_start, event.task_id);
+                next_start += 1;
+                active_count += 1;
+                task.phase = .executing;
+            },
+            .parked => |park| {
+                try std.testing.expectEqual(.executing, task.phase);
+                try std.testing.expectEqual(null, task.waiting_effect);
+                task.phase = .parked;
+                task.waiting_effect = park.effect;
+            },
+            .resumed => |resumed| {
+                try std.testing.expect(task.phase == .parked or task.phase == .cancelled);
+                try std.testing.expectEqualStrings(task.waiting_effect orelse return error.MissingPark, resumed.effect);
+                task.waiting_effect = null;
+                // A cancelled stack still resumes to run its unwind path.
+                if (task.phase == .parked) task.phase = .executing;
+            },
+            .finished => {
+                try std.testing.expectEqual(.executing, task.phase);
+                task.phase = .staged;
+                active_count -= 1;
+                finished[finished_count] = event.task_id;
+                finished_count += 1;
+            },
+            .delivered => {
+                try std.testing.expect(!cancelling);
+                try std.testing.expectEqual(.staged, task.phase);
+                try std.testing.expect(consumed_count < finished_count);
+                try std.testing.expectEqual(finished[consumed_count], event.task_id);
+                consumed_count += 1;
+                task.phase = .delivered;
+            },
+            .cancelled => |stage| {
+                cancelling = true;
+                switch (stage) {
+                    .queued => try std.testing.expect(task.phase == .queued or task.phase == .ready),
+                    .live => {
+                        try std.testing.expect(task.phase == .executing or task.phase == .parked);
+                        active_count -= 1;
+                    },
+                    .finished => {
+                        try std.testing.expectEqual(.staged, task.phase);
+                        try std.testing.expect(consumed_count < finished_count);
+                        try std.testing.expectEqual(finished[consumed_count], event.task_id);
+                        consumed_count += 1;
+                    },
+                }
+                task.phase = .cancelled;
+            },
+        }
+        try std.testing.expect(active_count <= max_live_tasks);
+        try std.testing.expect(event.counters.live <= max_live_tasks);
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), active_count);
+    try std.testing.expectEqual(finished_count, consumed_count);
+    for (tasks[1..@intCast(next_spawn)]) |task| {
+        try std.testing.expect(task.phase == .delivered or task.phase == .cancelled);
+        try std.testing.expectEqual(null, task.waiting_effect);
+    }
+}
+
 const ObserverTestHooks = struct {
     fn dropResult(_: anytype) void {}
 };
@@ -622,6 +724,7 @@ const ShutdownTestRegistry = Tasks(ShutdownTestHooks);
 
 const ShutdownTestClosure = struct {
     park: bool = false,
+    gate: ?*zio.Event = null,
     spawn_on_cancel: ?*@This() = null,
     started: bool = false,
     cancelled_sleep: bool = false,
@@ -663,6 +766,11 @@ const ShutdownTestHooks = struct {
         const task = ShutdownTestClosure.fromCapture(abi.rocErasedCallableCapturePtr(run));
         abi.decrefErasedCallable(run, host());
         task.started = true;
+        if (task.gate) |gate| {
+            const park = ShutdownTestRegistry.observePark("test-gate", 0);
+            gate.wait() catch unreachable;
+            ShutdownTestRegistry.observeResume(park, "test-gate");
+        }
         if (task.park) {
             const park = ShutdownTestRegistry.observePark("sleep", 60_000);
             zio.sleep(.fromMilliseconds(60_000)) catch |err| switch (err) {
@@ -787,6 +895,7 @@ test "task observer distinguishes every cancellation stage exactly once" {
         try std.testing.expectEqual(1, task.closure_drops);
         try std.testing.expectEqual(0, task.result_drops);
     }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
 }
 
 test "disabled task observation does not call a clock or retain observer state" {
@@ -852,6 +961,8 @@ test "admitted tasks start and stage after an allocator stops allocating" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
     var registry = try ShutdownTestRegistry.init(failing.allocator(), false);
     defer registry.deinit();
+    var capture = ObserverTestCapture{};
+    registry.setObserver(capture.observer());
     registry.activate();
 
     var tasks: [max_live_tasks + 3]ShutdownTestClosure = @splat(.{});
@@ -884,6 +995,41 @@ test "admitted tasks start and stage after an allocator stops allocating" {
         try std.testing.expectEqual(1, task.closure_drops);
         try std.testing.expectEqual(1, task.result_drops);
     }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
+}
+
+test "task lifecycle delivers by completion order when a later task overtakes a parked task" {
+    var capture = ObserverTestCapture{};
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
+
+    var registry = try ShutdownTestRegistry.init(std.testing.allocator, false);
+    defer registry.deinit();
+    registry.setObserver(capture.observer());
+    registry.activate();
+
+    var gate: zio.Event = .init;
+    var first = ShutdownTestClosure{ .gate = &gate };
+    var second = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, first.allocate(&host, &ShutdownTestClosure.dropClosure));
+    ShutdownTestRegistry.spawnCurrent(&host, second.allocate(&host, &ShutdownTestClosure.dropClosure));
+
+    registry.pump(1, .yield);
+    gate.set();
+    registry.pump(2, .yield);
+    {
+        const results = registry.takeFinished();
+        defer {
+            for (results) |item| ShutdownTestHooks.dropResult(item.result);
+            registry.releaseTaken(results);
+        }
+        try std.testing.expectEqual(@as(usize, 2), results.len);
+        try std.testing.expectEqual(@as(u64, 2), results[0].id);
+        try std.testing.expectEqual(@as(u64, 1), results[1].id);
+    }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
 }
 
 test "pending task queue observation is scalar and has no invented capacity" {

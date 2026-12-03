@@ -253,7 +253,12 @@ The native scheduler accepts further explicit application spawns. The model
 checks safety over those transitions. Eventual delivery depends on continued
 host cycles and completion of waiting effects.
 
-Use a trace from the model to choose a sequence for a native test or headless probe.
+The native registry tests check the observable lifecycle against the model.
+They exercise queue saturation, a completion that overtakes a parked task,
+and shutdown cancellation at each ownership stage. The observation stream
+checks FIFO starts, completion-order delivery, and one terminal outcome
+for every accepted task. The model also tracks internal reservations and
+worker ownership.
 `ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
 can inspect delivery through `App.Input.messages`.
 

@@ -9,6 +9,7 @@ import rr.Assets
 import rr.Audio
 import rr.Camera
 import rr.Capture
+import rr.Files
 import rr.Color
 import rr.Draw
 import rr.Math
@@ -446,7 +447,8 @@ capture_state! = |capture, stdout, model, input, checkpoint| {
 	Task.spawn!(
 		input,
 		|| {
-			_ = capture.screenshot!("${checkpoint}.png")
+			path = Files.RelativePath.from_str("${checkpoint}.png") ?? crash "invalid evidence checkpoint path"
+			_ = capture.screenshot!(path)
 			EvidenceSaved
 		},
 	)

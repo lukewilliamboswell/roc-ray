@@ -19,6 +19,7 @@
 ## or a render texture without writing a file. Both are refused in `render!`.
 ##
 import Host
+import Files
 import Resource
 import Color
 import Draw
@@ -169,7 +170,7 @@ Capture := [].{
 	## A validated recording request. Its fields cannot be updated directly;
 	## use its `with_*` methods so the invariants are preserved.
 	Recording :: {
-		path : Str,
+		path : Files.RelativePath,
 		format : CaptureFormat,
 		fps : I32,
 		max_frames : U64,
@@ -185,9 +186,8 @@ Capture := [].{
 
 		## Return a recording written to a different path.
 		##
-		## The path is relative to the app's configured output directory. The
-		## host refuses absolute paths and any path containing `..`.
-		with_path : Recording, Str -> Recording
+		## The path is validated relative to the app's configured output directory.
+		with_path : Recording, Files.RelativePath -> Recording
 		with_path = |rec, value| { ..rec, path: value }
 
 		## Return a recording written in a different format.
@@ -226,7 +226,7 @@ Capture := [].{
 		with_quality = |rec, value| { ..rec, quality: value }
 
 		## Inspect the output path.
-		path : Recording -> Str
+		path : Recording -> Files.RelativePath
 		path = |rec| rec.path
 
 		## Inspect the selected format.
@@ -506,7 +506,7 @@ Capture := [].{
 		##
 		## Only one screenshot can be pending: asking for a second one while the
 		## first is still waiting for its frame returns `AlreadyPending`.
-		screenshot! : Writer, Str => Try({}, ScreenshotError)
+		screenshot! : Writer, Files.RelativePath => Try({}, ScreenshotError)
 		screenshot! = |Writer.(authority), path| perform_screenshot!(authority, path)
 
 		## Write one PNG of what a render target holds, at the target's own size.
@@ -533,7 +533,7 @@ Capture := [].{
 		## ```roc
 		## Task.spawn!(input, || Exported(io.capture().screenshot_texture!(poster, "poster.png")))
 		## ```
-		screenshot_texture! : Writer, Draw.RenderTexture, Str => Try({}, TextureExportError)
+		screenshot_texture! : Writer, Draw.RenderTexture, Files.RelativePath => Try({}, TextureExportError)
 		screenshot_texture! = |Writer.(authority), target, path| perform_screenshot_texture!(authority, target, path)
 
 		## Begin recording.
@@ -724,10 +724,10 @@ expect capture_scale_ratio(Ratio({ numerator: 1, denominator: 0 })) == { numerat
 expect capture_scale_ratio(Ratio({ numerator: 0, denominator: 4 })) == { numerator: 1, denominator: 1 }
 
 ## Private authority-taking implementations.
-perform_screenshot! : Resource.Authority, Str => Try({}, Capture.ScreenshotError)
+perform_screenshot! : Resource.Authority, Files.RelativePath => Try({}, Capture.ScreenshotError)
 perform_screenshot! = |authority, path| {
 	# closed error union to open error union
-	match Host.capture_screenshot!(authority, path) {
+	match Host.capture_screenshot!(authority, path.to_str()) {
 		Ok({}) => Ok({})
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(AlreadyPending) => Err(AlreadyPending)
@@ -739,10 +739,10 @@ perform_screenshot! = |authority, path| {
 	}
 }
 
-perform_screenshot_texture! : Resource.Authority, Draw.RenderTexture, Str => Try({}, Capture.TextureExportError)
+perform_screenshot_texture! : Resource.Authority, Draw.RenderTexture, Files.RelativePath => Try({}, Capture.TextureExportError)
 perform_screenshot_texture! = |authority, target, path| {
 	# closed error union to open error union
-	match Host.capture_screenshot_texture!(authority, { target: target.for_host(), path }) {
+	match Host.capture_screenshot_texture!(authority, { target: target.for_host(), path: path.to_str() }) {
 		Ok({}) => Ok({})
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(BudgetExceeded) => Err(BudgetExceeded)
@@ -765,7 +765,7 @@ perform_start! = |authority, recording| {
 	result = Host.capture_start_recording!(
 		authority,
 		{
-			path: recording.path(),
+			path: recording.path().to_str(),
 			format: capture_format_code(recording.format()),
 			fps: recording.fps(),
 			max_frames: recording.max_frames(),

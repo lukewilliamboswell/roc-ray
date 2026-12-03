@@ -96,7 +96,7 @@ update! = |model, input, io| {
 	next = match opened.decode {
 		NoDecode => { status: opened.status, image: model.image }
 		Decode(path, position, kind, bytes) =>
-			match Assets.texture_from_bytes!({ format: asset_format(kind), bytes }) {
+			match Assets.decode_texture!({ format: asset_format(kind), bytes }) {
 				Ok(texture) => { status: Showing(path, position), image: Shown(texture) }
 				Err(_) => { status: Refused("${path}: the decoder refused these bytes"), image: model.image }
 			}

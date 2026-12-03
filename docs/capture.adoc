@@ -32,7 +32,8 @@ rather than rewritten. The directory is created on first use.
 
 == Screenshots
 
-`io.capture().screenshot!(path)` writes one PNG of the next presented frame.
+`io.capture().screenshot!(path)` writes one PNG of the next presented frame. Its path is a
+`Files.RelativePath` under the app's configured output directory.
 It waits for that frame to be drawn, read back, and written, so it is legal
 only in a task. It is not legal even in `init!`, which runs before any frame
 exists. To capture the first frame, spawn the task on the first cycle:

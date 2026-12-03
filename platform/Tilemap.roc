@@ -15,6 +15,7 @@
 ## Drawing requires a `Draw.Frame`. Grid queries and coordinate conversions
 ## are pure, so an app can use them in `update!` for collision and picking.
 import Assets
+import Files
 import Draw
 import Math
 import Host
@@ -467,7 +468,7 @@ Tilemap :: {
 	## file: an external tileset is read from the same store, so a map spread
 	## across several files parks once per file and parses in between. A
 	## reference that would leave the store is `PathInvalid`.
-	load_tmx! : Assets.Store, Str => Try(TilemapSource, [PathInvalid, NotFound, ReadFailed, ParseFailed, Unsupported])
+	load_tmx! : Assets.Store, Files.RelativePath => Try(TilemapSource, [PathInvalid, NotFound, ReadFailed, ParseFailed, Unsupported])
 	load_tmx! = |store, path| perform_load_tmx!(store, path)
 
 }
@@ -637,10 +638,10 @@ circle_overlaps_layer = |map, layer, circle, range| {
 }
 
 ## Private authority-taking implementations.
-perform_load_tmx! : Assets.Store, Str => Try(TilemapSource, [PathInvalid, NotFound, ReadFailed, ParseFailed, Unsupported])
+perform_load_tmx! : Assets.Store, Files.RelativePath => Try(TilemapSource, [PathInvalid, NotFound, ReadFailed, ParseFailed, Unsupported])
 perform_load_tmx! = |store, path|
 	# closed error union to open error union
-	match Host.tilemap_load_tmx!({ store: store.for_host(), path }) {
+	match Host.tilemap_load_tmx!({ store: store.for_host(), path: path.to_str() }) {
 		Ok(map) => Ok(TilemapSource.(map))
 		Err(PathInvalid) => Err(PathInvalid)
 		Err(NotFound) => Err(NotFound)

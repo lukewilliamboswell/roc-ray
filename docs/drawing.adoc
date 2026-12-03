@@ -204,7 +204,7 @@ Here `model.walk` starts as `Sprite.animation({ frame_count: 4, fps: 8 })`.
 Textures are released automatically when the last reference to them goes
 away; there is no `unload` to call. Creating or changing a texture from
 pixels the app holds is legal in `init!`, `update!`, and tasks. The effects
-that do this are `Assets.texture_from_bytes!`,
+that do this are `Assets.decode_texture!`,
 `Assets.generate_color_texture!`, and `Assets.update_texture!`.
 
 === Use sprite sheets and atlases

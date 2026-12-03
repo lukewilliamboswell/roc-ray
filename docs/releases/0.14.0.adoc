@@ -198,4 +198,10 @@ Escape to quit.
 | `object.kind` | `object.shape` | Match `Rectangle`, `Point`, `Ellipse`, or `Polygon`.
 | `solid_cell`, `circle_touches_solid`, and `solid_at_world` | `is_solid_cell`, `is_circle_touching_solid`, and `tile_at_world` | A world point produces `Solid`, `Open`, or `OutOfBounds`.
 | `object_role_for` returning `Unknown` | `object_role_for` returning `Err(NoRoleAssigned)` | Distinguish an absent semantic role from an assigned one.
+| `Assets.texture_from_bytes!` | `Assets.decode_texture!` | Decode bytes using the stated image format.
+| `PixelCountMismatch` for a non-mutable texture | `NotMutable` | Distinguish an unsupported write from a wrong pixel count.
+| Unvalidated text in `Sha256(hash)` | Use a quoted `Assets.Sha256` or `Assets.Sha256.from_hex(text)`. | Validate the digest before opening a store.
+| `InvalidExpectedContentHash` from `Assets.open!` | Handle `InvalidSha256Hex(text)` from `Assets.Sha256.from_hex`. | Report invalid dynamic digests at construction.
+| Bare strings for asset loader and capture output paths | Use quoted `Files.RelativePath` values or validate dynamic strings with `from_str`. | Form validated paths before calling an effect.
+| Empty shader-stage paths | Use `Default` or `FromFile(path)` for each stage. | State explicitly whether to use a built-in stage.
 |===

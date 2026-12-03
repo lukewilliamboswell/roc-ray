@@ -9,6 +9,7 @@ app [Model, program] {
 
 import rr.App
 import rr.Assets
+import rr.Files
 import rr.Camera
 import rr.Color
 import rr.Draw
@@ -67,7 +68,7 @@ screen_w = 800.F32
 screen_h = 600.F32
 
 ## The map's name inside the asset store.
-map_path : Str
+map_path : Files.RelativePath
 map_path = "cave_climb.tmx"
 
 player_width = 42.F32

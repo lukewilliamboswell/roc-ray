@@ -6,6 +6,7 @@
 
 import Resource
 import Assets
+import Files
 import Color
 import Host
 import Math
@@ -45,7 +46,7 @@ Shader(uniforms) :: { resource : Resource.Shader, uniforms : uniforms, values : 
 	from_store! = |store, cfg, uniforms| {
 		schema = uniform_schema(uniforms)?
 		# Rebuilt with a match, never `?`; see `from_source!`.
-		shader = match Host.shader_load_store!({ store: store.for_host(), vertex_path: cfg.vertex_path, fragment_path: cfg.fragment_path }) {
+		shader = match Host.shader_load_store!({ store: store.for_host(), vertex_path: shader_path_for_host(cfg.vertex_path), fragment_path: shader_path_for_host(cfg.fragment_path) }) {
 			Ok(loaded) => loaded
 			Err(PathInvalid) => return Err(PathInvalid)
 			Err(NotFound) => return Err(NotFound)
@@ -87,10 +88,26 @@ Shader(uniforms) :: { resource : Resource.Shader, uniforms : uniforms, values : 
 
 ShaderUniformType : [Array(U32), Bool, Float, Int, Sampler2D, Vec2, Vec3, Vec4, Unknown(U32)]
 
+## Pick the backend's built-in stage or read a file beneath the asset store.
+ShaderPath : [Default, FromFile(Files.RelativePath)]
+
 LoadShader : {
-	vertex_path : Str,
-	fragment_path : Str,
+	vertex_path : ShaderPath,
+	fragment_path : ShaderPath,
 }
+
+shader_path_for_host : ShaderPath -> Host.ShaderStorePath
+shader_path_for_host = |path|
+	match path {
+		Default => Default
+		FromFile(file) => FromFile(file.to_str())
+	}
+
+## A built-in shader stage needs no path.
+expect shader_path_for_host(Default) == Default
+
+## An authored shader stage keeps its validated relative path.
+expect shader_path_for_host(FromFile("shaders/post.fs")) == FromFile("shaders/post.fs")
 
 LoadShaderSource : {
 	vertex_source : Str,

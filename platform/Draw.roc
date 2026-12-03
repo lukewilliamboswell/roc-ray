@@ -32,6 +32,7 @@
 import Resource
 
 import Assets
+import Files
 import Camera
 import Color
 import Host
@@ -723,7 +724,7 @@ Draw := [].{
 
 	## Font path and base pixel size.
 	LoadFont : {
-		path : Str,
+		path : Files.RelativePath,
 		size : I32,
 	}
 
@@ -981,7 +982,7 @@ Draw := [].{
 	## `update!`, use `decode_font!` with bytes the app already holds.
 	load_store_font! : Assets.Store, LoadFont => Try(Font, [PathInvalid, NotFound, ReadFailed, FontLoadFailed, ResourceLimit])
 	load_store_font! = |store, config|
-		match Host.text_load_store_font!({ store: store.for_host(), path: config.path, size: config.size }) {
+		match Host.text_load_store_font!({ store: store.for_host(), path: config.path.to_str(), size: config.size }) {
 			Ok(font) => Ok(font)
 			Err(PathInvalid) => Err(PathInvalid)
 			Err(NotFound) => Err(NotFound)

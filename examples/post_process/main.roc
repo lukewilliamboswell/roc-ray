@@ -45,7 +45,7 @@ init! = App.init(
 		assets = Assets.open!(io.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		font = Draw.read_builtin_font!()
 		target = Draw.RenderTexture.load!({ width: 800, height: 600 })?
-		shader = Shader.from_store!(assets, { vertex_path: "", fragment_path: "post_process.fs" }, { time: 0 })?
+		shader = Shader.from_store!(assets, { vertex_path: Default, fragment_path: FromFile("post_process.fs") }, { time: 0 })?
 		title = Text.Run.{ content: "offscreen + shader", font, size: 48 }.prepare!()?
 		hint = Text.Run.{ content: "render texture -> additive blend -> fragment shader   (ESC quits)", font, size: 18 }.prepare!()?
 		Ok({ target, shader, title, hint, seconds: 0 })

@@ -28,7 +28,7 @@ init! = App.init(
 		)?
 		texture = Assets.load_texture!(store, "textures/example.png")?
 		font = Draw.load_store_font!(store, { path: "fonts/example.ttf", size: 20 })?
-		shader = Shader.from_store!(store, { vertex_path: "", fragment_path: "shaders/example.fs" }, {})?
+		shader = Shader.from_store!(store, { vertex_path: Default, fragment_path: FromFile("shaders/example.fs") }, {})?
 		Ok({ store, texture, font, shader })
 	},
 )

@@ -62,6 +62,9 @@ import Texture
 Host := [].{
 
 	## Texture resource interface
+	## Image format selects the decoder the host applies.
+	ImageFormat : [Png, Jpeg, Bmp, Gif, Qoi]
+
 	## Store-relative texture path.
 	TextureLoadStore : { store : Resource.Store, path : Str }
 
@@ -75,7 +78,7 @@ Host := [].{
 	TextureGenerateError : [ResourceLimit, TextureGenerationFailed]
 
 	## Encoded texture bytes and format code.
-	TextureBytes : { format : U8, bytes : List(U8) }
+	TextureBytes : { format : ImageFormat, bytes : List(U8) }
 
 	## Solid-color texture parameters.
 	TextureGenerateColor : { width : I32, height : I32, color : Color.Rgba }
@@ -214,7 +217,10 @@ Host := [].{
 	ShaderLoadSource : { vertex_source : Str, fragment_source : Str }
 
 	## Store-relative vertex and fragment shader paths.
-	ShaderLoadStore : { store : Resource.Store, vertex_path : Str, fragment_path : Str }
+	ShaderStorePath : [Default, FromFile(Str)]
+
+	## The selected vertex and fragment stages for a stored shader.
+	ShaderLoadStore : { store : Resource.Store, vertex_path : ShaderStorePath, fragment_path : ShaderStorePath }
 
 	ShaderUniformKind : [Float, Int, Bool, Vec2, Vec3, Vec4, Sampler2D]
 
@@ -313,18 +319,17 @@ Host := [].{
 	## One file named beneath an asset store.
 	StoreAsset : { store : Resource.Store, path : Str }
 
-	## Parameters for opening a confined asset store.
-	StoreOpen : {
-		manifest_required : Bool,
-		asset_set : Str,
-		schema : U32,
-		content_version : U32,
-		content_hash_mode : U8,
-		content_hash : Str,
-	}
+	## Content identity a store manifest must declare.
+	StoreContent : [AnyContent, Sha256(Str)]
+
+	## Asset-set identity and versions requested at store open.
+	StoreManifest : { asset_set : Str, schema : U32, content_version : U32, content : StoreContent }
+
+	## Manifest policy for opening a confined asset store.
+	StoreOpen : [IgnoreManifest, RequireManifest(StoreManifest)]
 
 	## Failures while opening and validating an asset store.
-	StoreOpenError : [PermissionDenied, PathInvalid, AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch]
+	StoreOpenError : [PermissionDenied, PathInvalid, AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, ManifestMalformed, ManifestMissing, ManifestUnreadable, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch]
 
 	## Open a confined asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.

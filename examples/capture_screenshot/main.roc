@@ -6,6 +6,7 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
 import rr.Capture
+import rr.Files
 import rr.Task
 import rr.Time
 import rr.Color
@@ -32,7 +33,7 @@ Model : {
 	outcome : Outcome,
 
 	## The name this run writes, fixed at startup from the wall clock.
-	shot_path : Str,
+	shot_path : Files.RelativePath,
 }
 
 ## The latest screenshot result. `NoCapture` remains until the task returns a
@@ -47,7 +48,7 @@ Msg : [EscapingScreenshotFinished(Try({}, Capture.ScreenshotError)), SavedScreen
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [FontUnavailable, InvalidNanosecond(U32), ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, InvalidNanosecond(U32), PathInvalid, ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay Capture Screenshot",
@@ -61,15 +62,15 @@ init! = App.init(
 				Ok(timestamp) => timestamp
 				Err(InvalidNanosecond(value)) => return Err(InvalidNanosecond(value))
 			}
-			shot_path = "scene-${at.to_file_stamp()}.png"
+			shot_path = Files.RelativePath.from_str("scene-${at.to_file_stamp()}.png")?
 			Ok({
 				title: Text.Run.{ content: "A picture of this frame", font, size: 26 }.prepare!()?,
 				subtitle: Text.Run.{ content: "saved in a task, then reported back as a message", font, size: 14 }.prepare!()?,
 				help: Text.Run.{ content: "S  save        E  try a path outside shots/        ESC  quit", font, size: 13, spacing: 2.0 }.prepare!()?,
 				idle: Text.Run.{ content: "no capture yet", font, size: 16 }.prepare!()?,
-				saved: Text.Run.{ content: "saved shots/${shot_path}", font, size: 16 }.prepare!()?,
-				save_failed: Text.Run.{ content: "could not write shots/${shot_path}", font, size: 16 }.prepare!()?,
-				refused: Text.Run.{ content: "refused ../escaped.png -- PathEscapesOutputDir", font, size: 16 }.prepare!()?,
+				saved: Text.Run.{ content: "saved shots/${shot_path.to_str()}", font, size: 16 }.prepare!()?,
+				save_failed: Text.Run.{ content: "could not write shots/${shot_path.to_str()}", font, size: 16 }.prepare!()?,
+				refused: Text.Run.{ content: "refused ../escaped.png -- PathInvalid", font, size: 16 }.prepare!()?,
 				outcome: NoCapture,
 				shot_path: shot_path,
 			})
@@ -87,9 +88,8 @@ update! = |model, input, io| {
 	outcome = apply_messages(model.outcome, input.messages)
 
 	if devices.is_key_pressed(KeyE) {
-		# `..` cannot reach outside the output directory, so this comes back as
-		# PathEscapesOutputDir rather than writing beside the example source.
-		Task.spawn!(input, || EscapingScreenshotFinished(io.capture().screenshot!("../escaped.png")))
+		# The relative path parser refuses the parent component.
+		Task.spawn!(input, || EscapingScreenshotFinished(screenshot_at!(io.capture(), "../escaped.png")))
 	}
 	if devices.is_key_pressed(KeyS) {
 		# Read out of the model before spawning: the closure captures the name,
@@ -101,6 +101,10 @@ update! = |model, input, io| {
 	Ok({ ..model, outcome })
 }
 
+## Validate a path supplied as text before asking for a screenshot.
+screenshot_at! : Capture.Writer, Str => Try({}, Capture.ScreenshotError)
+screenshot_at! = |capture, text| capture.screenshot!(Files.RelativePath.from_str(text)?)
+
 ## Fold every message this cycle delivered, in the order the tasks finished.
 apply_messages : Outcome, List(Msg) -> Outcome
 apply_messages = |outcome, messages| List.fold(messages, outcome, apply_message)
@@ -110,7 +114,7 @@ apply_messages = |outcome, messages| List.fold(messages, outcome, apply_message)
 apply_message : Outcome, Msg -> Outcome
 apply_message = |_outcome, message|
 	match message {
-		EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused
+		EscapingScreenshotFinished(Err(PathInvalid)) | EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused
 		EscapingScreenshotFinished(_) => SaveFailed
 		SavedScreenshotFinished(Ok(_)) => Saved
 		SavedScreenshotFinished(Err(_)) => SaveFailed
@@ -118,8 +122,8 @@ apply_message = |_outcome, message|
 
 ## The refusal is its own outcome: the path was rejected before
 ## anything was written, which is not the same as a write that failed.
-## Escape refusal is reported by its own task.
-expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathEscapesOutputDir))) == Refused
+## A rejected relative path is reported by its own task.
+expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathInvalid))) == Refused
 
 ## An ordinary write failure is shown separately.
 expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed

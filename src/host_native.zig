@@ -6488,8 +6488,8 @@ test "resource-free draw handles are inert, and leave real resources alone" {
 
         const store_shader = hostedShaderLoadStoreRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
-            .vertex_path = abi.RocStr.empty(),
-            .fragment_path = abi.RocStr.fromSlice("blur.fs", &roc_host),
+            .vertex_path = abiUnion(ShaderStorePath, .Default),
+            .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
         });
         try std.testing.expectEqual(abi.HostShader_load_storeResultTag.Err, store_shader.tag);
         try std.testing.expectEqual(abi.HostShader_load_storeErr.read_failed, store_shader.payload_err());
@@ -7157,15 +7157,15 @@ test "texture updates validate native dimensions instead of public metadata" {
     try std.testing.expectEqual(TEXTURE_UPDATE_OUT_OF_BOUNDS, region_err);
 }
 
-fn imageFileType(format: u8) ?[*:0]const u8 {
+const ImageFormat = @FieldType(abi.HostTexture_load_bytesArgs, "format");
+
+fn imageFileType(format: ImageFormat) [*:0]const u8 {
     return switch (format) {
-        0 => ".png",
-        1 => ".jpg",
-        2 => ".bmp",
-        // 3 was TGA, which the bundled raylib is built without.
-        4 => ".gif",
-        5 => ".qoi",
-        else => null,
+        .png => ".png",
+        .jpeg => ".jpg",
+        .bmp => ".bmp",
+        .gif => ".gif",
+        .qoi => ".qoi",
     };
 }
 
@@ -7195,7 +7195,6 @@ fn storeErrorDescription(err: abi.HostStore_openErr) []const u8 {
         .root_not_found => "root directory was not found",
         .root_not_directory => "root is not a directory",
         .root_unreadable => "root directory is not readable",
-        .invalid_expected_content_hash => "expected SHA-256 is not 64 hexadecimal characters",
         .manifest_missing => "required roc-assets.manifest was not found",
         .manifest_unreadable => "required roc-assets.manifest could not be read",
         .manifest_malformed => "roc-assets.manifest is malformed",
@@ -7330,17 +7329,11 @@ fn matchAssetManifest(manifest: ParsedAssetManifest, asset_set: []const u8, sche
     return null;
 }
 
-fn expectedManifestHash(args: abi.HostStore_openArg1) union(enum) { any, hash: []const u8, invalid } {
-    const hash = args.content_hash.asSlice();
-    return switch (args.content_hash_mode) {
-        0 => if (hash.len == 0) .any else .invalid,
-        1 => if (isSha256Hex(hash)) .{ .hash = hash } else .invalid,
-        else => .invalid,
-    };
-}
+const StoreOpen = @FieldType(abi.HostStore_openArgs, "arg1");
 
-fn validateStoreManifest(allocator: std.mem.Allocator, root: *std.Io.Dir, args: abi.HostStore_openArg1) ?abi.HostStore_openErr {
-    if (!args.manifest_required) return null;
+fn validateStoreManifest(allocator: std.mem.Allocator, root: *std.Io.Dir, args: StoreOpen) ?abi.HostStore_openErr {
+    if (args.tag == .IgnoreManifest) return null;
+    const expected = args.payload_require_manifest();
     const bytes = switch (readDirFileWaiting(allocator, root.*, "roc-assets.manifest", MAX_ASSET_MANIFEST_BYTES)) {
         .failed => |err| return switch (err) {
             error.FileNotFound => .manifest_missing,
@@ -7350,12 +7343,11 @@ fn validateStoreManifest(allocator: std.mem.Allocator, root: *std.Io.Dir, args: 
     };
     defer allocator.free(bytes);
     const manifest = parseAssetManifest(bytes) orelse return .manifest_malformed;
-    const expected_hash: ?[]const u8 = switch (expectedManifestHash(args)) {
-        .any => null,
-        .hash => |hash| hash,
-        .invalid => return .invalid_expected_content_hash,
+    const expected_hash: ?[]const u8 = switch (expected.content.tag) {
+        .AnyContent => null,
+        .Sha256 => payloadIn(abi.RocStr, &expected.content).asSlice(),
     };
-    return matchAssetManifest(manifest, args.asset_set.asSlice(), args.schema, args.content_version, expected_hash);
+    return matchAssetManifest(manifest, expected.asset_set.asSlice(), expected.schema, expected.content_version, expected_hash);
 }
 
 fn reportStoreOpenFailure(err: abi.HostStore_openErr, configured_root: []const u8, opened_root: ?*const std.Io.Dir) void {
@@ -7499,7 +7491,7 @@ test "asset store owns its directory capability through typed ARC" {
 
 /// Store-open arguments for a root named relative to the test's working
 /// directory, resolved to the absolute root a `Files.ReadDir` carries.
-fn testStoreOpenArgs(host: *RocHost, root: []const u8, manifest_required: bool, content_hash_mode: u8, content_hash: []const u8) abi.HostStore_openArgs {
+fn testStoreOpenArgs(host: *RocHost, root: []const u8, manifest: StoreOpen) abi.HostStore_openArgs {
     const cwd = std.process.currentPathAlloc(std.testing.io, std.testing.allocator) catch @panic("test cwd");
     defer std.testing.allocator.free(cwd);
     const absolute = std.fs.path.join(std.testing.allocator, &.{ cwd, root }) catch @panic("test path");
@@ -7510,15 +7502,22 @@ fn testStoreOpenArgs(host: *RocHost, root: []const u8, manifest_required: bool, 
             .root = abi.RocStr.fromSlice(absolute, host),
             .prefix = abi.RocStr.empty(),
         },
-        .arg1 = .{
-            .asset_set = abi.RocStr.fromSlice("test-assets", host),
-            .content_hash = abi.RocStr.fromSlice(content_hash, host),
-            .content_version = 1,
-            .schema = 1,
-            .content_hash_mode = content_hash_mode,
-            .manifest_required = manifest_required,
-        },
+        .arg1 = manifest,
     };
+}
+
+fn testStoreManifest(host: *RocHost, expected_hash: ?[]const u8) StoreOpen {
+    const Content = abi.AnyContentOrSha256;
+    const content = if (expected_hash) |hash|
+        abiUnionPayload(Content, .Sha256, "sha256", abi.RocStr.fromSlice(hash, host))
+    else
+        abiUnion(Content, .AnyContent);
+    return abiUnionPayload(StoreOpen, .RequireManifest, "require_manifest", abi.IgnoreManifestOrRequireManifestRequireManifest{
+        .asset_set = abi.RocStr.fromSlice("test-assets", host),
+        .content_version = 1,
+        .schema = 1,
+        .content = content,
+    });
 }
 
 test "store startup failures close an untransferred root and successful insertion transfers it once" {
@@ -7533,10 +7532,9 @@ test "store startup failures close an untransferred root and successful insertio
         store_heap.deinitAll();
     }
 
-    // Invalid expected hashes are rejected before trying to open the root.
-    const invalid_hash = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, "does-not-exist", false, 1, "not-a-sha"));
-    try std.testing.expectEqual(abi.HostStore_openResultTag.Err, invalid_hash.tag);
-    try std.testing.expectEqual(abi.HostStore_openErr.invalid_expected_content_hash, invalid_hash.payload_err());
+    const missing = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, "does-not-exist", abiUnion(StoreOpen, .IgnoreManifest)));
+    try std.testing.expectEqual(.Err, missing.tag);
+    try std.testing.expectEqual(.root_not_found, missing.payload_err());
     try std.testing.expectEqual(@as(usize, 0), store_heap.active());
 
     var tmp = std.testing.tmpDir(.{});
@@ -7544,14 +7542,23 @@ test "store startup failures close an untransferred root and successful insertio
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "roc-assets.manifest", .data = "not a manifest" });
     var root_path: [256]u8 = undefined;
     const relative_root = try std.fmt.bufPrint(&root_path, testing_tmp_prefix ++ "{s}", .{tmp.sub_path});
-    const malformed = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, true, 0, ""));
+    const malformed = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, testStoreManifest(&roc_host, null)));
     try std.testing.expectEqual(abi.HostStore_openResultTag.Err, malformed.tag);
     try std.testing.expectEqual(abi.HostStore_openErr.manifest_malformed, malformed.payload_err());
     // The root was opened to read the manifest, then explicitly closed rather
     // than leaking because this hosted function returns an ABI record.
     try std.testing.expectEqual(@as(usize, 0), store_heap.active());
 
-    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, false, 0, ""));
+    const digest_lower = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const digest_upper = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+    const exact_manifest = "asset_set=test-assets\nschema=1\ncontent_version=1\ncontent_sha256=" ++ digest_lower;
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "roc-assets.manifest", .data = exact_manifest });
+    const mismatch = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, testStoreManifest(&roc_host, "0000000000000000000000000000000000000000000000000000000000000000")));
+    try std.testing.expectEqual(.Err, mismatch.tag);
+    try std.testing.expectEqual(.content_hash_mismatch, mismatch.payload_err());
+    try std.testing.expectEqual(@as(usize, 0), store_heap.active());
+
+    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, testStoreManifest(&roc_host, digest_upper)));
     try std.testing.expectEqual(abi.HostStore_openResultTag.Ok, opened.tag);
     try std.testing.expectEqual(@as(usize, 1), store_heap.active());
     // This is the one transferred reference. Its final release retires, then
@@ -7570,7 +7577,7 @@ test "store startup failures close an untransferred root and successful insertio
         const dir = try tmp.parent_dir.openDir(std.testing.io, &tmp.sub_path, .{});
         slot.* = store_heap.insert(0, .{ .root = dir }).?;
     }
-    const limited = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, false, 0, ""));
+    const limited = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
     try std.testing.expectEqual(abi.HostStore_openResultTag.Err, limited.tag);
     try std.testing.expectEqual(abi.HostStore_openErr.resource_limit, limited.payload_err());
     try std.testing.expectEqual(@as(usize, 16), store_heap.active());
@@ -7603,7 +7610,7 @@ test "opening a store and loading a texture from it wait rather than load" {
         const update = PhaseScope.enter(.update);
         defer update.leave();
         last_phase_violation = null;
-        _ = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, false, 0, ""));
+        _ = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Assets.open!", violation.operation);
         try std.testing.expect(violation.allowed.eql(during_wait));
@@ -7615,7 +7622,7 @@ test "opening a store and loading a texture from it wait rather than load" {
     const task = PhaseScope.enter(.task);
     defer task.leave();
     last_phase_violation = null;
-    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, false, 0, ""));
+    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
     try std.testing.expectEqual(abi.HostStore_openResultTag.Ok, opened.tag);
     try std.testing.expect(last_phase_violation == null);
 
@@ -7663,16 +7670,18 @@ test "embedded texture and font bytes are consumed exactly once" {
     texture_bytes.incref(1); // caller keeps one reference while host consumes one
     const texture_rc = byteListRefcount(texture_bytes);
     try std.testing.expectEqual(@as(isize, 2), texture_rc.*);
-    const texture = hostedTextureLoadBytesRaw(&roc_host, .{ .bytes = texture_bytes, .format = 0 });
+    const texture = hostedTextureLoadBytesRaw(&roc_host, .{ .bytes = texture_bytes, .format = .png });
     try std.testing.expectEqual(abi.HostTexture_load_bytesResultTag.Ok, texture.tag);
     try std.testing.expectEqual(@as(isize, 1), texture_rc.*);
     texture.payload_ok().decref(&roc_host);
     texture_bytes.decref(&roc_host);
 
-    const bad_texture_bytes = abi.RocListWith(u8, false).fromSlice("bad format", &roc_host);
+    const bad_texture_bytes = abi.RocListWith(u8, false).fromSlice("owned backing storage", &roc_host);
     bad_texture_bytes.incref(1);
     const bad_texture_rc = byteListRefcount(bad_texture_bytes);
-    const bad_texture = hostedTextureLoadBytesRaw(&roc_host, .{ .bytes = bad_texture_bytes, .format = 99 });
+    var empty_texture_bytes = bad_texture_bytes;
+    empty_texture_bytes.length = 0;
+    const bad_texture = hostedTextureLoadBytesRaw(&roc_host, .{ .bytes = empty_texture_bytes, .format = .png });
     try std.testing.expectEqual(abi.HostTexture_load_bytesResultTag.Err, bad_texture.tag);
     try std.testing.expectEqual(abi.HostTexture_load_bytesErr.texture_load_failed, bad_texture.payload_err());
     try std.testing.expectEqual(@as(isize, 1), bad_texture_rc.*);
@@ -7715,13 +7724,6 @@ fn hostedStoreOpenRaw(host: *RocHost, request: abi.HostStore_openArgs) abi.HostS
     defer args.decref(host);
     const root_path = directory.root.asSlice();
     const allocator = allocatorFromHost(host);
-    switch (expectedManifestHash(args)) {
-        .invalid => {
-            reportStoreOpenFailure(Error.invalid_expected_content_hash, root_path, null);
-            return abiTryErr(Result, Error.invalid_expected_content_hash);
-        },
-        else => {},
-    }
     var root = switch (openStoreDirectoryWaiting(allocator, root_path, directory.prefix.asSlice())) {
         .failed => |err| {
             const open_error = storeOpenError(err);
@@ -7804,16 +7806,20 @@ test "only the image formats the bundled raylib decodes are offered" {
     try std.testing.expect(imageFileTypeFromPath("a.JPEG") != null);
     try std.testing.expect(imageFileTypeFromPath("a.qoi") != null);
     try std.testing.expect(imageFileTypeFromPath("a.tga") == null);
-    try std.testing.expect(imageFileType(3) == null);
+    try std.testing.expectEqualStrings(".png", std.mem.span(imageFileType(.png)));
+    try std.testing.expectEqualStrings(".jpg", std.mem.span(imageFileType(.jpeg)));
+    try std.testing.expectEqualStrings(".bmp", std.mem.span(imageFileType(.bmp)));
+    try std.testing.expectEqualStrings(".gif", std.mem.span(imageFileType(.gif)));
+    try std.testing.expectEqualStrings(".qoi", std.mem.span(imageFileType(.qoi)));
 }
 
 fn imageFileTypeFromPath(path: []const u8) ?[*:0]const u8 {
     const extension = std.fs.path.extension(path);
-    if (std.ascii.eqlIgnoreCase(extension, ".png")) return imageFileType(0);
-    if (std.ascii.eqlIgnoreCase(extension, ".jpg") or std.ascii.eqlIgnoreCase(extension, ".jpeg")) return imageFileType(1);
-    if (std.ascii.eqlIgnoreCase(extension, ".bmp")) return imageFileType(2);
-    if (std.ascii.eqlIgnoreCase(extension, ".gif")) return imageFileType(4);
-    if (std.ascii.eqlIgnoreCase(extension, ".qoi")) return imageFileType(5);
+    if (std.ascii.eqlIgnoreCase(extension, ".png")) return imageFileType(.png);
+    if (std.ascii.eqlIgnoreCase(extension, ".jpg") or std.ascii.eqlIgnoreCase(extension, ".jpeg")) return imageFileType(.jpeg);
+    if (std.ascii.eqlIgnoreCase(extension, ".bmp")) return imageFileType(.bmp);
+    if (std.ascii.eqlIgnoreCase(extension, ".gif")) return imageFileType(.gif);
+    if (std.ascii.eqlIgnoreCase(extension, ".qoi")) return imageFileType(.qoi);
     return null;
 }
 
@@ -7824,18 +7830,18 @@ fn exportedTextureLoadStoreRaw(args: abi.HostTexture_load_storeArgs) callconv(.c
 fn hostedTextureLoadBytesRaw(host: *RocHost, args: abi.HostTexture_load_bytesArgs) callconv(.c) abi.HostTexture_load_bytesResult {
     const Result = abi.HostTexture_load_bytesResult;
     const Error = abi.HostTexture_load_bytesErr;
-    enforcePhase("Assets.texture_from_bytes!", during_load);
-    const effect = EffectScope.begin("Assets.texture_from_bytes!", args.bytes.items().len);
+    enforcePhase("Assets.decode_texture!", during_load);
+    const effect = EffectScope.begin("Assets.decode_texture!", args.bytes.items().len);
     defer effect.end();
     defer args.bytes.decref(host);
     const bytes = args.bytes.items();
-    if (bytes.len == 0 or imageFileType(args.format) == null) return abiTryErr(Result, Error.texture_load_failed);
+    if (bytes.len == 0) return abiTryErr(Result, Error.texture_load_failed);
     if (headlessMode()) {
         const texture = storeTexture(.{ .headless = .{ .width = @intFromFloat(HEADLESS_RESOURCE_SIZE), .height = @intFromFloat(HEADLESS_RESOURCE_SIZE) } }) orelse
             return abiTryErr(Result, Error.resource_limit);
         return abiTryOk(Result, abi.Texture{ .handle = texture, .height = HEADLESS_RESOURCE_SIZE, .width = HEADLESS_RESOURCE_SIZE });
     }
-    const texture = raylib.loadTextureFromMemory(imageFileType(args.format).?, bytes) orelse return abiTryErr(Result, Error.texture_load_failed);
+    const texture = raylib.loadTextureFromMemory(imageFileType(args.format), bytes) orelse return abiTryErr(Result, Error.texture_load_failed);
     const stored = storeTexture(.{ .native = texture }) orelse
         return abiTryErr(Result, Error.resource_limit);
     return abiTryOk(Result, abi.Texture{ .handle = stored, .height = raylib.textureHeight(texture), .width = raylib.textureWidth(texture) });
@@ -8075,6 +8081,15 @@ fn exportedShaderLoadSourceRaw(args: abi.HostShader_load_sourceArgs) callconv(.c
     return hostedShaderLoadSourceRaw(activeHost(), args);
 }
 
+const ShaderStorePath = @FieldType(abi.HostShader_load_storeArgs, "vertex_path");
+
+fn shaderFilePath(path: *const ShaderStorePath) ?[]const u8 {
+    return switch (path.tag) {
+        .Default => null,
+        .FromFile => payloadIn(abi.RocStr, path).asSlice(),
+    };
+}
+
 /// `Draw.Shader.from_store!`: read one or two shader sources and compile them.
 ///
 /// Reading the sources waits -- it parks a task and blocks `init!` -- and the
@@ -8088,13 +8103,13 @@ fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs)
     defer args.vertex_path.decref(host);
     defer args.fragment_path.decref(host);
     defer releaseResourceBox(host, args.store);
-    const vertex_path = args.vertex_path.asSlice();
-    const fragment_path = args.fragment_path.asSlice();
-    if (vertex_path.len == 0 and fragment_path.len == 0) return abiTryErr(Result, Error.path_invalid);
+    const vertex_path = shaderFilePath(&args.vertex_path);
+    const fragment_path = shaderFilePath(&args.fragment_path);
+    if (vertex_path == null and fragment_path == null) return abiTryErr(Result, Error.path_invalid);
     const store = store_heap.get(args.store.*) orelse return abiTryErr(Result, Error.read_failed);
     const allocator = allocatorFromHost(host);
 
-    const vertex_read = if (vertex_path.len == 0) null else readStoreAsset(allocator, store, vertex_path);
+    const vertex_read = if (vertex_path) |path| readStoreAsset(allocator, store, path) else null;
     const vertex_bytes = if (vertex_read) |result| switch (result) {
         .path_invalid => return abiTryErr(Result, Error.path_invalid),
         .not_found => return abiTryErr(Result, Error.not_found),
@@ -8103,7 +8118,7 @@ fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs)
     } else null;
     defer if (vertex_bytes) |bytes| allocator.free(bytes);
 
-    const fragment_read = if (fragment_path.len == 0) null else readStoreAsset(allocator, store, fragment_path);
+    const fragment_read = if (fragment_path) |path| readStoreAsset(allocator, store, path) else null;
     const fragment_bytes = if (fragment_read) |result| switch (result) {
         .path_invalid => return abiTryErr(Result, Error.path_invalid),
         .not_found => return abiTryErr(Result, Error.not_found),
@@ -9015,7 +9030,7 @@ test "the store-backed font and shader loaders wait rather than load" {
 
     const startup = PhaseScope.enter(.startup);
     last_phase_violation = null;
-    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, false, 0, ""));
+    const opened = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
     try std.testing.expectEqual(abi.HostStore_openResultTag.Ok, opened.tag);
     startup.leave();
 
@@ -9036,8 +9051,8 @@ test "the store-backed font and shader loaders wait rather than load" {
         last_phase_violation = null;
         _ = hostedShaderLoadStoreRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
-            .vertex_path = abi.RocStr.empty(),
-            .fragment_path = abi.RocStr.fromSlice("blur.fs", &roc_host),
+            .vertex_path = abiUnion(ShaderStorePath, .Default),
+            .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
         });
         const shader_violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Draw.Shader.from_store!", shader_violation.operation);
@@ -9077,8 +9092,8 @@ test "the store-backed font and shader loaders wait rather than load" {
 
     const shader = hostedShaderLoadStoreRaw(&roc_host, .{
         .store = opened.payload_ok(),
-        .vertex_path = abi.RocStr.empty(),
-        .fragment_path = abi.RocStr.fromSlice("blur.fs", &roc_host),
+        .vertex_path = abiUnion(ShaderStorePath, .Default),
+        .fragment_path = abiUnionPayload(ShaderStorePath, .FromFile, "from_file", abi.RocStr.fromSlice("blur.fs", &roc_host)),
     });
     try std.testing.expectEqual(abi.HostShader_load_storeResultTag.Ok, shader.tag);
     releaseResourceBox(&roc_host, shader.payload_ok());
@@ -13480,7 +13495,7 @@ fn tmpRootAlloc(tmp: *std.testing.TmpDir) ![:0]u8 {
 /// Open a test directory as an asset store, returning the handle a loader
 /// consumes. Call it from a phase where opening a store is legal.
 fn openTestStore(roc_host: *RocHost, relative_root: []const u8) *u64 {
-    const opened = hostedStoreOpenRaw(roc_host, testStoreOpenArgs(roc_host, relative_root, false, 0, ""));
+    const opened = hostedStoreOpenRaw(roc_host, testStoreOpenArgs(roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
     if (opened.tag != .Ok) @panic("test store did not open");
     return opened.payload_ok();
 }
@@ -16972,7 +16987,7 @@ fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) 
 /// Capability boundary for store_open!; the implementation below it is trusted host code.
 ///
 /// A store is opened from a `Files.ReadDir`, which carries its authority.
-fn capsExportedStoreOpenRaw(dir: abi.ResourceDir, args: abi.HostStore_openArg1) callconv(.c) abi.HostStore_openResult {
+fn capsExportedStoreOpenRaw(dir: abi.ResourceDir, args: StoreOpen) callconv(.c) abi.HostStore_openResult {
     const name = "Assets.open!";
     enforcePhase(name, during_wait);
     if (!authorityIsLive(dir.authority)) return refuseEffect(abi.HostStore_openResult, name, .{ dir, args });
@@ -17209,8 +17224,7 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     sqlite_args.authority = active_io_authority;
     sqlite_args.target = sqlite_target;
     try expectPermissionDenied(hostedSqliteOpen(sqlite_args));
-    var store_args = deniedTestArgument(abi.HostStore_openArg1);
-    store_args.asset_set = abi.RocStr.fromSlice(long_test_text, &roc_host);
+    const store_args = testStoreManifest(&roc_host, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     try expectPermissionDenied(capsExportedStoreOpenRaw(deniedTestArgument(abi.ResourceDir), store_args));
     try expectPermissionDenied(capsExportedReadClipboard(stub));
     try expectPermissionDenied(capsExportedSetClipboardText(stub, abi.RocStr.fromSlice(long_test_text, &roc_host)));

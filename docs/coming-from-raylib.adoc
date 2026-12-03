@@ -89,7 +89,7 @@ For button queries, get the mouse with `mouse = input.devices.mouse`.
 |raylib |RocRay |Where
 
 |`LoadTexture("player.png")` |`Assets.load_texture!(store, "player.png")`; see xref:drawing.adoc#drawing-first-sprite[Load your first sprite] |`init!` or a task
-|`+LoadTextureFromImage(...)+` |`Assets.texture_from_bytes!({ format: Png, bytes })` |`init!`, `update!`
+|`+LoadTextureFromImage(...)+` |`Assets.decode_texture!({ format: Png, bytes })` |`init!`, `update!`
 |`UnloadTexture(tex)` |Nothing: released automatically |--
 |`DrawTextureV(tex, pos, WHITE)` |`frame.texture!({ texture: tex, placement: At(pos) })` |`render!`
 |`+DrawTexturePro(...)+` |`frame.texture!({ texture: tex, source: Region(source), placement: Into(dest), origin: Offset(origin), rotation })` |`render!`

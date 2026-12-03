@@ -118,6 +118,7 @@ config = [
 	Environment("doom-source-atlas", [Extend("dependency-tools"), Expect(["python3"])]),
 	Environment("release-docs", [Extend("scripts"), Expect(["bsdtar"])]),
 	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),
+	Environment("doom-wad", [Extend("scripts"), Expect(["bsdtar", "sha256sum", "python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
@@ -137,6 +138,7 @@ config = [
 	Task("test-doom-performance", [Use("scripts"), Run(["scripts/test_doom_performance.roc"])]),
 	Task("test-doom-visual", [Use("doom-visual"), Run(["scripts/test_doom_visual.roc"])]),
 	Task("render-doom-midi", [Use("scripts"), Run(["scripts/render_doom_midi.roc"])]),
+	Task("extract-doom-wad", [Use("doom-wad"), Run(["scripts/extract_doom_wad.roc"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
 	Task("build-macos-interfaces", [Use("scripts"), Run(["scripts/build_macos_interfaces.roc"])]),

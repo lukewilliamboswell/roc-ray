@@ -54,12 +54,13 @@ interface, one of the six explicit Roc application callbacks, or a compiler
 selector stub resolved through the reviewed `_objc_msgSend` interface. Selector
 stub spellings are not copied into the generated system interfaces.
 
-`scripts/build_macos_stubs.py` deterministically writes TAPI v4 YAML from the
-reviewed catalog. Generation is offline. It reads no SDK or installed system
-interface material. The output manifest binds the catalog, generator,
-provenance, target, and generated-file hashes. `scripts/build_macos_interfaces.py`
-packages that output as the independent external-input release; compiled
-archives are not part of the interface archive's identity.
+`blueprint run build-macos-interfaces` writes TAPI v4 YAML from the reviewed
+catalog offline, without reading an SDK or installed system interfaces. Its
+manifest binds the catalog, generator, provenance, target, and generated-file
+hashes. Pass `--output DIRECTORY` after `--` to package the release archive.
+Pass `--tree DIRECTORY` to write a fresh sysroot for local builds. The
+interface release archive's identity covers those generated files and their
+inputs.
 
 The TAPI text format is openly implemented by
 [LLVM's TextAPI reader and writer](https://www.llvm.org/docs/doxygen/TextStub_8cpp_source.html).
@@ -79,8 +80,8 @@ implementations at runtime.
 4. Review the change to `interfaces.json` manually. Catalog entries do not come
    from symbol prefixes, linker diagnostics, installed SDK contents, or
    the audit inventory.
-5. Generate candidate interfaces offline and run the generator tests and
-   `blueprint run test-macos-archive-audit`.
+5. Generate candidate interfaces offline and run
+   `blueprint run test-macos-interfaces` and `blueprint run test-macos-archive-audit`.
 6. Final-link every maintained RocRay application with the selected host and
    candidate interfaces, then run the headless suite on both supported macOS
    architectures. Graphical validation remains a real-Mac check because hosted

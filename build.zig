@@ -181,7 +181,6 @@ pub fn build(b: *std.Build) void {
         "-m",
         "unittest",
         "scripts/test_dependency_artifacts.py",
-        "scripts/test_macos_interfaces.py",
         "scripts/test_prepare_dependencies.py",
         "scripts/test_link_inputs.py",
     });
@@ -475,6 +474,10 @@ pub fn build(b: *std.Build) void {
         });
         release_lookup_tests.setCwd(b.path("."));
         test_step.dependOn(&release_lookup_tests.step);
+
+        const macos_interface_tests = b.addSystemCommand(&.{ "blueprint", "run", "test-macos-interfaces" });
+        macos_interface_tests.setCwd(b.path("."));
+        test_step.dependOn(&macos_interface_tests.step);
 
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{

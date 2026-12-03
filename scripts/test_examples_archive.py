@@ -32,10 +32,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_bundle_artifact import check_bundle_url, serve_dir  # noqa: E402
 from roc_options import compiler_args
+from local_bundles import terminating_signals
 
 IS_WINDOWS = platform.system() == "Windows"
 COMPILE_TIMEOUT = 300
 CASE_TIMEOUT = 10
+
+
+def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
+    """Keep archive extraction, the localhost server and signal cleanup in Python."""
+    worker = ["roc-stable", str(Path(__file__).resolve().with_suffix(".roc")), "--"]
+    try:
+        with terminating_signals(), tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
+            work = Path(temporary)
+            root = extract(archive, work / "suite")
+            admission = subprocess.run([*worker, "admit", str(root), bundle.name], check=False)
+            if admission.returncode != 0:
+                return admission.returncode
+            served = work / "served"
+            served.mkdir()
+            shutil.copy2(bundle, served / bundle.name)
+            httpd, local_port = serve_dir(served, port)
+            try:
+                local_url = f"http://127.0.0.1:{local_port}/{bundle.name}"
+                check_bundle_url(local_url)
+                result = subprocess.run(
+                    [*worker, "staged", str(root), bundle.name, local_url,
+                     str(work / "bin"), str(work / "roc-cache"), roc],
+                    check=False,
+                )
+                return result.returncode if result.returncode >= 0 else 128 - result.returncode
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+    except (OSError, RuntimeError, zipfile.BadZipFile) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
 
 
 def main() -> int:
@@ -44,10 +76,15 @@ def main() -> int:
     parser.add_argument("--bundle", required=True, help="the default bundle the archive names")
     parser.add_argument("--roc", default="roc")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument(
+        "--roc-worker", action="store_true", help="Use the prepared Roc examples archive checker"
+    )
     args = parser.parse_args()
 
     archive = Path(args.archive).resolve()
     bundle = Path(args.bundle).resolve()
+    if args.roc_worker:
+        return run_roc_worker(archive, bundle, args.roc, args.port)
     with tempfile.TemporaryDirectory(prefix="rr_examples_") as temporary:
         work = Path(temporary)
         root = extract(archive, work / "suite")

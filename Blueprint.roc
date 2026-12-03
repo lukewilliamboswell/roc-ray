@@ -127,6 +127,7 @@ config = [
 	Task("check-wayland-bundle", [Use("ci"), Run(["python3", "scripts/check_wayland_bundle.py"])]),
 	Task("bundle-platform-roc", [Use("bundle-platform"), Run(["python3", "scripts/bundle_platform.py"])]),
 	Task("check-wayland-bundle-roc", [Use("wayland-check"), Run(["python3", "scripts/check_wayland_bundle.py", "--roc-worker"])]),
+	Task("test-examples-archive-roc", [Use("tutorial-check"), Run(["python3", "scripts/test_examples_archive.py", "--roc-worker"])]),
 	Task("test-bundle-artifact-roc", [Use("tutorial-check"), Run(["python3", "scripts/test_bundle_artifact.py", "--roc-worker"])]),
 	Task("inspect-wayland-bundle", [Use("wayland-check"), Run(["roc-stable", "scripts/check_wayland_bundle.roc", "--", "inspect"])]),
 	Task("pins", [Use("scripts"), Run(["scripts/check_no_pins.roc"])]),

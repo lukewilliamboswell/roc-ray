@@ -1,0 +1,26 @@
+= RocRay 0.14.0
+
+Apps can request four-sample anti-aliasing to smooth the edges of shapes and
+lines drawn directly to the window when the graphics driver supports it.
+
+== Use this release
+
+Update the platform URL in your app header using the matching bundle
+declaration below. For a first run, extract the examples archive and run
+this command from its top-level folder.
+
+[source,sh]
+----
+roc examples/hello_world/main.roc
+----
+
+The example opens a window with a circle that follows the pointer. Press
+Escape to quit.
+
+== Migrate an existing app
+
+[cols="1,1,2",options="header"]
+|===
+|Old spelling |New spelling |Why
+|No MSAA setting | `App.default.with_msaa(Bool.True)` |Request four-sample anti-aliasing at window creation.
+|===

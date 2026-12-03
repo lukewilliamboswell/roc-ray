@@ -191,10 +191,14 @@ documentation; the release assets keep each release's own copy.
 
 === Release notes
 
-Write the notes for a release in `docs/releases/<version>.adoc`. Keep these
-publisher inputs out of the manual; published release pages own version-specific
-changes and migration instructions. Use local section IDs for links within the
-notes. The release workflow converts the same file to Markdown for the GitHub release
+Copy the release-note template to `docs/releases/<version>.adoc` and remove
+the author prompts before review.
+https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/releases/template.adoc[Release-note template] ·
+https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/releases/0.14.0.adoc[Example release notes]
+
+The GitHub release page carries the version-specific changes and migration
+instructions. Use local section IDs for links within the notes. The release
+workflow converts the versioned file to Markdown for the GitHub release
 page, then appends the nightly it was built and tested with, the `roc-stable` tag,
 the bundle URLs, and links to the
 examples archive and the docs. The conversion accepts the subset of AsciiDoc

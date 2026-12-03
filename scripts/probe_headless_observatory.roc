@@ -27,17 +27,18 @@ usage = "usage: scripts/probe_headless_observatory.roc [--verbose] | --capture P
 ##     blueprint run probe-headless-observatory -- --capture probe.rrstats
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	arguments = match args.map(OsStr.display) {
-		["--", .. as rest] => rest
+	arguments = match args {
+		[separator, .. as rest] if separator == "--" => rest
 		rest => rest
 	}
 	verbose = arguments.contains("--verbose")
 	options_args = arguments.keep_if(|item| item != "--verbose")
 	match options_args {
-		["--staged", complete, abrupt] => return report_run!(run_staged!(Path.utf8(complete), Path.utf8(abrupt), verbose))
+		[mode, complete, abrupt] if mode == "--staged" =>
+			return report_run!(run_staged!(Path.from_os_str(complete), Path.from_os_str(abrupt), verbose))
 		_ => {}
 	}
-	parsed = ReleaseDocs.options(options_args, ["--capture", "--abrupt-capture"])
+	parsed = ReleaseDocs.options(options_args.map(OsStr.display), ["--capture", "--abrupt-capture"])
 	match parsed {
 		Err(Help) => Run.say!(usage).map_err(|_| Exit(1))
 		Err(Invalid(reason)) => Run.fail!({ message: "${usage}\nerror: ${reason}", code: 2 })
@@ -175,17 +176,23 @@ build! : Settings, Path, Str => Try(Probe, Str)
 build! = |settings, entry, description| {
 	dir = entry.parent() ? |_| "missing fixture directory"
 	filename = entry.filename() ? |_| "missing fixture filename"
-	command = Cmd.new("roc").args(["build", OsStr.from_str("--opt=${settings.build_opt}"), filename.to_os_str(), "--max-transitive-mb=512"]).cwd(dir).timeout(settings.timeout)
-	result = command.run!() ? |error| "${description}: ${Str.inspect(error)}"
-	_ = show_output!(result, settings.verbose or result.status != Exited(0))
-	if result.status != Exited(0) {
-		return Err(description)
-	}
-	binary = match System.target!().os() {
+	binary_name = match System.target!().os() {
 		Windows(_) => "main.exe"
 		_ => "main"
 	}
-	Ok({ dir, binary: dir.join(binary) })
+	binary = dir.join(binary_name)
+	command = Cmd.new("roc").args(["build", OsStr.from_str("--opt=${settings.build_opt}"), filename.to_os_str(), "--max-transitive-mb=512"]).cwd(dir).timeout(settings.timeout)
+	result = command.run!() ? |error| "${description}: ${Str.inspect(error)}"
+	if result.status != Exited(0) {
+		_ = show_output!(result, Bool.True)
+		return Err(description)
+	}
+	wrote_binary = binary.is_file!() ? path_error
+	_ = show_output!(result, settings.verbose or !wrote_binary)
+	if !wrote_binary {
+		return Err("${description}: build did not write ${binary.display()}")
+	}
+	Ok({ dir, binary })
 }
 
 launch : { dir : Path, binary : Path }, U64, Path -> Cmd.Command

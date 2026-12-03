@@ -5,14 +5,13 @@ app [main!] {
 }
 
 import cli.Env
-import cli.File
 import cli.IOErr
 import cli.OsStr
 import cli.Path
-import cli.System
 import src/DependencyArchive
 import src/DependencyCache
 import src/DependencyManifest
+import src/DependencyTree
 import src/Run
 
 ArchiveSource : [LocalArchive(Path), ReleaseCache(Path)]
@@ -93,17 +92,11 @@ verify! = |lock, identity, source| {
 
 extract! : DependencyArchive.Checked, Path => Try({}, Str)
 extract! = |verified, destination| {
-	is_windows = match System.target!().os() {
-		Windows(_) => True
-		_ => False
-	}
-	names = DependencyArchive.names(verified)
-	directories = plan_directories(names, is_windows)?
 	parent = destination.parent() ? |_| "dependency extraction destination needs a parent directory"
 	parent.create_all!() ? describe_path_error
 	staging = Env.create_temp_dir_in!(parent, ".dependency-") ? |TempDirErr(cause)| Str.concat("could not create dependency staging directory. ", cause.to_str())
 	pending = staging.join("contents")
-	result = write_and_publish!(verified, directories, pending, destination)
+	result = write_and_publish!(verified, pending, destination)
 	match (result, staging.delete_all!()) {
 		(Ok({}), Ok(_)) => Ok({})
 		(Err(message), Ok(_)) => Err(message)
@@ -112,22 +105,9 @@ extract! = |verified, destination| {
 	}
 }
 
-write_and_publish! : DependencyArchive.Checked, List(Str), Path, Path => Try({}, Str)
-write_and_publish! = |verified, directories, pending, destination| {
-	pending.create_dir!() ? describe_path_error
-	for name in directories {
-		# Create each distinct lexical directory exclusively so filesystem aliases
-		# cannot silently combine separate directory names.
-		pending.join(name).create_dir!() ? describe_path_error
-	}
-	for (name, body) in DependencyArchive.files(verified) {
-		path = pending.join(name)
-		File.with_writer!(path, RequireNew, {}, |writer| writer.write_bytes!(body)) ? |error|
-			match error {
-				PathErr(cause, failed_path) => describe_path_error(PathErr(cause, failed_path))
-				FileErr(cause) => "${path.display()}: ${cause.to_str()}"
-			}
-	}
+write_and_publish! : DependencyArchive.Checked, Path, Path => Try({}, Str)
+write_and_publish! = |verified, pending, destination| {
+	DependencyTree.write!(pending, DependencyArchive.files(verified))?
 
 	# POSIX rename can replace an empty directory created by an unrelated
 	# writer in the interval between this check and the rename.
@@ -152,62 +132,9 @@ require_new_destination! = |path| {
 	}
 }
 
-# The USTAR inventory has already rejected traversal, empty components,
-# backslashes and duplicate names. A file may not also be a parent directory.
-plan_directories : List(Str), Bool -> Try(List(Str), Str)
-plan_directories = |names, is_windows| {
-	files = names.fold(Set.empty(), |seen, path| seen.insert(path))
-	var $known = Set.empty()
-	var $directories = []
-	for name in names {
-		parts = name.split_on("/")
-		if is_windows and !parts.all(valid_windows_component) {
-			return Err("unsafe dependency archive member on Windows: ${name}")
-		}
-		var $prefix = ""
-		for component in parts.take_first(parts.len() - 1) {
-			$prefix = if ($prefix.is_empty()) component else "${$prefix}/${component}"
-			if files.contains($prefix) {
-				return Err("dependency archive file overlaps a directory: ${$prefix}")
-			}
-			if !$known.contains($prefix) {
-				$known = $known.insert($prefix)
-				$directories = $directories.append($prefix)
-			}
-		}
-	}
-	Ok($directories)
-}
-
-valid_windows_component : Str -> Bool
-valid_windows_component = |name| {
-	if name.ends_with(" ") or name.ends_with(".") or name.to_utf8().any(|byte| byte < ' ' or [':', '<', '>', '"', '|', '?', '*'].contains(byte)) {
-		return False
-	}
-	stem = (name.split_on(".").first() ?? "").trim()
-	upper = Str.from_utf8_lossy(stem.to_utf8().map(|byte| if (byte >= 'a' and byte <= 'z') byte - 32 else byte))
-	if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(upper) {
-		return False
-	}
-	port = if (upper.starts_with("COM")) upper.drop_prefix("COM") else upper.drop_prefix("LPT")
-	port == upper or !["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"].contains(port)
-}
-
 describe_path_error : [PathErr(IOErr, Path)] -> Str
 describe_path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
 
 cleanup_error : Str, [PathErr(IOErr, Path)] -> Str
 cleanup_error = |message, PathErr(cause, path)|
 	"${message} Could not remove dependency staging directory ${path.display()}: ${cause.to_str()}"
-
-## Each lexical parent is created once, ahead of all of its descendants.
-expect plan_directories(["targets/test/one/a", "dependency.json", "targets/test/b", "targets/test/one/c"], False)
-	== Ok(["targets", "targets/test", "targets/test/one"])
-
-## A member cannot serve as both a regular file and the parent of another member.
-expect plan_directories(["targets/test/a/b", "targets/test/a", "dependency.json"], False)
-	== Err("dependency archive file overlaps a directory: targets/test/a")
-
-## Windows device components and alternate streams cannot name regular output files.
-expect ["CON.log", "lpt².txt", "streams:alternate", "trailing. ", "Space.txt"].map(valid_windows_component)
-	== [False, False, False, False, True]

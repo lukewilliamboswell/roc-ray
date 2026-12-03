@@ -139,6 +139,7 @@ config = [
 	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 	Task("verify-dependency-archive", [Use("dependency-tools"), Run(["scripts/verify_dependency_archive.roc", "--"])]),
 	Task("materialize-dependency-archive", [Use("dependency-tools"), Run(["scripts/verify_dependency_archive.roc", "--", "--materialize"])]),
+	Task("prepare-dependencies", [Use("dependency-tools"), Run(["scripts/prepare_dependencies.roc"])]),
 	Task("verify-release-attestations", [Use("dependency-tools"), Run(["scripts/verify_release_attestations.roc"])]),
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),

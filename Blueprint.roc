@@ -191,6 +191,7 @@ config = [
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),
 	Task("write-bundle-manifest", [Use("release-metadata"), Run(["scripts/release_bundle_metadata.roc", "write-manifest"])]),
+	Task("validate-release-request", [Use("scripts"), Run(["scripts/validate_release_request.roc"])]),
 	Task("write-release-profile-manifest", [Use("release-metadata"), Run(["scripts/release_bundle_metadata.roc", "write-release-profiles"])]),
 	Task("resolve-previous-default-url", [Use("scripts"), Run(["scripts/release_bundle_metadata.roc", "resolve-previous"])]),
 ]

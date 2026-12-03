@@ -859,7 +859,7 @@ perform_metadata! = |handle, path|
 		# app could act on.
 			match Time.Timestamp.from_parts({ seconds: stat.modified_seconds, nanosecond: stat.modified_nanosecond }) {
 				Ok(modified) => Ok({ kind: entry_kind(stat.kind), size_bytes: stat.size_bytes, modified: modified })
-				Err(InvalidNanosecond) => crash ("roc-ray: Files metadata! received a modification time the host had not normalized")
+				Err(InvalidNanosecond(_)) => crash ("roc-ray: Files metadata! received a modification time the host had not normalized")
 			}
 		Err(NotFound) => Err(NotFound)
 		Err(AccessRefused) => Err(AccessRefused)

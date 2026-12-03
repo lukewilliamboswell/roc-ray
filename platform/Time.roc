@@ -46,6 +46,20 @@ Time := [].{
 		## Compare two of these values.
 		is_eq : _
 
+		## Compare this instant with another instant.
+		compare : Timestamp, Timestamp -> [Before, Same, After]
+		compare = |timestamp, other| {
+			left = nanos_since_epoch(timestamp)
+			right = nanos_since_epoch(other)
+			if left < right {
+				Before
+			} else if left > right {
+				After
+			} else {
+				Same
+			}
+		}
+
 		## The Unix epoch, `1970-01-01T00:00:00Z`.
 		##
 		## A neutral value for a model field that has not read the clock yet,
@@ -58,12 +72,12 @@ Time := [].{
 		## `InvalidNanosecond` is a whole second or more of fractional part,
 		## which is a value that does not describe an instant rather than a
 		## clock that failed.
-		from_parts : { seconds : I64, nanosecond : U32 } -> Try(Timestamp, [InvalidNanosecond])
+		from_parts : { seconds : I64, nanosecond : U32 } -> Try(Timestamp, [InvalidNanosecond(U32)])
 		from_parts = |parts|
 			if parts.nanosecond < nanos_per_second_u32 {
 				Ok(Timestamp.(parts))
 			} else {
-				Err(InvalidNanosecond)
+				Err(InvalidNanosecond(parts.nanosecond))
 			}
 
 		## Build a timestamp from signed nanoseconds since the epoch.
@@ -73,11 +87,13 @@ Time := [].{
 		## way.
 		from_nanos_since_epoch : I128 -> Try(Timestamp, [OutOfRange])
 		from_nanos_since_epoch = |nanos| {
-			whole = floor_div_i128(nanos, nanos_per_second_i128)
-			fraction = nanos - whole * nanos_per_second_i128
-			match (I128.to_i64_try(whole), I128.to_u32_try(fraction)) {
-				(Ok(seconds), Ok(nanosecond)) => Ok(Timestamp.({ seconds: seconds, nanosecond: nanosecond }))
-				_ => Err(OutOfRange)
+			whole = I128.div_floor_by(nanos, nanos_per_second_i128)
+			match I128.to_i64_try(whole) {
+				Ok(seconds) => {
+					fraction = nanos - whole * nanos_per_second_i128
+					Ok(Timestamp.({ seconds, nanosecond: I128.to_u32_wrap(fraction) }))
+				}
+				Err(_) => Err(OutOfRange)
 			}
 		}
 
@@ -96,8 +112,8 @@ Time := [].{
 
 		## Nanoseconds from the first instant to the second, negative when the
 		## second is the earlier one.
-		difference_nanos : Timestamp, Timestamp -> I128
-		difference_nanos = |earlier, later| nanos_since_epoch(later) - nanos_since_epoch(earlier)
+		difference_nanos : { from : Timestamp, to : Timestamp } -> I128
+		difference_nanos = |range| nanos_since_epoch(range.to) - nanos_since_epoch(range.from)
 
 		## Format as an ISO 8601 instant in UTC, to the second.
 		##
@@ -114,8 +130,8 @@ Time := [].{
 
 		## Format as an ISO 8601 instant in UTC, to the nanosecond.
 		##
-		## The fractional part is always nine digits, so timestamps sort as
-		## strings in the same order they sort as instants.
+		## The fractional part is always nine digits. Use `compare` to order
+		## timestamps across the full range of years.
 		to_iso_8601_nanos : Timestamp -> Str
 		to_iso_8601_nanos = |timestamp| format_calendar(timestamp, ":", WithFraction)
 
@@ -142,8 +158,11 @@ Time := [].{
 	## Nothing else about the platform changes with it: the calendar is explicitly
 	## nondeterministic, it is not what a capture paces, and it is not what
 	## animation should move on.
-	now! : () => Timestamp
-	now! = || Timestamp.(Host.time_now!())
+	##
+	## Returns `InvalidNanosecond(value)` if the host reports an invalid
+	## fractional part.
+	now! : () => Try(Timestamp, [InvalidNanosecond(U32)])
+	now! = || Timestamp.from_parts(Host.time_now!())
 }
 
 ## The one second every conversion here is written in terms of.
@@ -155,43 +174,6 @@ nanos_per_second_i128 = 1_000_000_000
 
 seconds_per_day : I64
 seconds_per_day = 86_400
-
-## Divide rounding towards negative infinity rather than towards zero.
-##
-## Truncating division would put the two sides of the epoch on different
-## footings: `-1 // 86_400` is `0`, which would place one second before the
-## epoch on the same day as one second after it.
-floor_div_i128 : I128, I128 -> I128
-floor_div_i128 = |numerator, denominator| {
-	quotient = numerator // denominator
-	if quotient * denominator > numerator {
-		quotient - 1
-	} else {
-		quotient
-	}
-}
-
-floor_div_i64 : I64, I64 -> I64
-floor_div_i64 = |numerator, denominator| {
-	quotient = numerator // denominator
-	if quotient * denominator > numerator {
-		quotient - 1
-	} else {
-		quotient
-	}
-}
-
-## Floor division places a negative remainder in the preceding day.
-expect floor_div_i64(-1, 86_400) == -1
-
-## Zero seconds has a zero day quotient.
-expect floor_div_i64(0, 86_400) == 0
-
-## One day's seconds have a quotient of one.
-expect floor_div_i64(86_400, 86_400) == 1
-
-## Nanoseconds below negative one second round down to negative two.
-expect floor_div_i128(-1_000_000_001, 1_000_000_000) == -2
 
 ## Whether a formatted instant includes its fractional second.
 Fraction : [NoFraction, WithFraction]
@@ -208,12 +190,18 @@ Calendar : { year : I64, month : I64, day : I64, hour : I64, minute : I64, secon
 to_calendar : Time.Timestamp -> Calendar
 to_calendar = |timestamp| {
 	total_seconds = Time.Timestamp.seconds_since_epoch(timestamp)
-	days = floor_div_i64(total_seconds, seconds_per_day)
-	second_of_day = total_seconds - days * seconds_per_day
+	days = I64.div_floor_by(total_seconds, seconds_per_day)
+	# Reduce by a truncating quotient so the product itself stays within I64.
+	remainder = total_seconds - (total_seconds // seconds_per_day) * seconds_per_day
+	second_of_day = if remainder < 0 {
+		remainder + seconds_per_day
+	} else {
+		remainder
+	}
 
 	# Shift the epoch to 0000-03-01 so leap days land at the end of the year.
 	shifted = days + 719_468
-	era = floor_div_i64(shifted, 146_097)
+	era = I64.div_floor_by(shifted, 146_097)
 	day_of_era = shifted - era * 146_097
 	year_of_era = (day_of_era - day_of_era // 1_460 + day_of_era // 36_524 - day_of_era // 146_096) // 365
 	day_of_year = day_of_era - (365 * year_of_era + year_of_era // 4 - year_of_era // 100)
@@ -318,11 +306,24 @@ expect Time.Timestamp.({ seconds: 1_755_872_400, nanosecond: 250_000_000 }).to_i
 ## A filename stamp differs from the instant only where a path cannot hold it.
 expect Time.Timestamp.({ seconds: 1_755_872_400, nanosecond: 0 }).to_file_stamp() == "2025-08-22T14-20-00Z"
 
-## Before the epoch, and long before four digits are enough.
+## An instant before the Unix epoch formats with its calendar date.
 expect Time.Timestamp.({ seconds: -1, nanosecond: 0 }).to_iso_8601() == "1969-12-31T23:59:59Z"
 
 ## The earliest four-digit positive year uses the full year width.
 expect Time.Timestamp.({ seconds: -62_135_596_800, nanosecond: 0 }).to_iso_8601() == "0001-01-01T00:00:00Z"
+
+## A negative year has a leading minus and at least four digits.
+expect Time.Timestamp.({ seconds: -62_198_755_200, nanosecond: 0 }).to_iso_8601() == "-0001-01-01T00:00:00Z"
+
+## The least I128 instant is outside the representable range.
+expect Time.Timestamp.from_nanos_since_epoch(-170_141_183_460_469_231_731_687_303_715_884_105_728) == Err(OutOfRange)
+
+## The greatest I128 instant is outside the representable range.
+expect Time.Timestamp.from_nanos_since_epoch(170_141_183_460_469_231_731_687_303_715_884_105_727) == Err(OutOfRange)
+
+## The earliest representable second still formats without overflow.
+expect Time.Timestamp.({ seconds: -9_223_372_036_854_775_808, nanosecond: 0 }).to_iso_8601()
+	== "-292277022657-01-27T08:29:52Z"
 
 ## Normalization keeps a fraction inside its own second, so an instant just
 ## before the epoch is the last nanosecond of 1969 rather than a negative
@@ -336,13 +337,22 @@ expect Time.Timestamp.from_nanos_since_epoch(1_500_000_000) == Ok(Time.Timestamp
 expect Time.Timestamp.from_parts({ seconds: 0, nanosecond: 999_999_999 }) == Ok(Time.Timestamp.({ seconds: 0, nanosecond: 999_999_999 }))
 
 ## A nanosecond value of one second is invalid.
-expect Time.Timestamp.from_parts({ seconds: 0, nanosecond: 1_000_000_000 }) == Err(InvalidNanosecond)
+expect Time.Timestamp.from_parts({ seconds: 0, nanosecond: 1_000_000_000 }) == Err(InvalidNanosecond(1_000_000_000))
 
 ## A difference is signed, and reads the same in both directions.
-expect Time.Timestamp.difference_nanos(Time.Timestamp.epoch, Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 })) == 2_500_000_000
+expect Time.Timestamp.difference_nanos({ from: Time.Timestamp.epoch, to: Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 }) }) == 2_500_000_000
 
 ## Reversing the difference reverses its sign.
-expect Time.Timestamp.difference_nanos(Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 }), Time.Timestamp.epoch) == -2_500_000_000
+expect Time.Timestamp.difference_nanos({ from: Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 }), to: Time.Timestamp.epoch }) == -2_500_000_000
 
 ## An instant just before the epoch converts to negative one nanosecond.
 expect Time.Timestamp.nanos_since_epoch(Time.Timestamp.({ seconds: -1, nanosecond: 999_999_999 })) == -1
+
+## A timestamp with fewer nanoseconds in the same second comes first.
+expect Time.Timestamp.epoch.compare(Time.Timestamp.({ seconds: 0, nanosecond: 1 })) == Before
+
+## An instant compares equal to itself.
+expect Time.Timestamp.epoch.compare(Time.Timestamp.epoch) == Same
+
+## Whole seconds take precedence over a fractional second.
+expect Time.Timestamp.epoch.compare(Time.Timestamp.({ seconds: -1, nanosecond: 999_999_999 })) == After

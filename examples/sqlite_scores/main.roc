@@ -171,7 +171,7 @@ to_timestamp : I64 -> Time.Timestamp
 to_timestamp = |seconds|
 	match Time.Timestamp.from_parts({ seconds, nanosecond: 0 }) {
 		Ok(at) => at
-		Err(InvalidNanosecond) => Time.Timestamp.epoch
+		Err(InvalidNanosecond(_)) => Time.Timestamp.epoch
 	}
 
 or_else_str : Try(Str, _), Str -> Str
@@ -198,7 +198,10 @@ record_run! = |db, insert, name, score| {
 	# The clock is read here rather than in `update!`, so the row is stamped
 	# with the instant the write happened. `Time.now!` does not wait, so it
 	# costs the task nothing to ask on its own.
-	played_at = Time.now!()
+	played_at = match Time.now!() {
+		Ok(timestamp) => timestamp
+		Err(InvalidNanosecond(value)) => return Failed("The wall clock reported an invalid fractional second: ${U32.to_str(value)} ns")
+	}
 	written =
 		insert.execute!([
 			{ name: ":name", value: String(name) },
@@ -435,7 +438,10 @@ status_color = |status|
 		Failed(_) => Color.from_hex_rgb(0xef7d7d)
 	}
 
+## An idle scoreboard shows its ready status.
 expect status_line(Ready) == "Ready"
+
+## A failed database operation shows its diagnostic.
 expect status_line(Failed("locked")) == "Error: locked"
 
 ## A refresh replaces the board and clears the in-flight flag, so the next
@@ -443,18 +449,22 @@ expect status_line(Failed("locked")) == "Error: locked"
 expect
 	apply_message({ ..test_model, pending: Bool.True, status: Working }, Refreshed([test_entry])).rows == [test_entry]
 
+## A completed refresh returns to ready.
 expect apply_message({ ..test_model, pending: Bool.True, status: Working }, Refreshed([])).status == Ready
 
+## A successful refresh allows another request.
 expect !apply_message({ ..test_model, pending: Bool.True }, Refreshed([])).pending
 
 ## A failure keeps the board already on screen and says why.
 expect apply_message({ ..test_model, pending: Bool.True }, Failed("locked")).status == Failed("locked")
 
+## A failed request also allows another request.
 expect !apply_message({ ..test_model, pending: Bool.True }, Failed("locked")).pending
 
 ## A stored second comes back as the instant that stamped it.
 expect Time.Timestamp.to_iso_8601(to_timestamp(0)) == "1970-01-01T00:00:00Z"
 
+## A stored date after the epoch retains its wall-clock time.
 expect Time.Timestamp.to_iso_8601(to_timestamp(1_700_000_000)) == "2023-11-14T22:13:20Z"
 
 ## Whole seconds survive the trip out through the REAL column and back.
@@ -463,6 +473,7 @@ expect epoch_seconds(to_timestamp(1_700_000_000)) == 1_700_000_000
 ## The same seed draws the same run, which is what makes a replay a replay.
 expect next_run(Random.seed(7)).name == next_run(Random.seed(7)).name
 
+## The seeded score is reproducible.
 expect next_run(Random.seed(7)).score == next_run(Random.seed(7)).score
 
 ## Every drawn name is one of the cast.

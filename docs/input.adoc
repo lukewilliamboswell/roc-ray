@@ -162,9 +162,11 @@ The `Math` module has the same arithmetic ready-made. Make a vector with
 position = model.position.add(model.velocity.scale(dt))
 ----
 
-`Time.now!()` reads the wall clock as a UTC `Time.Timestamp`, for things like
-naming a save file. It does not wait, and it is legal in `init!`, `update!`,
-and tasks. Use `input.time`, not the wall clock, for animation and movement.
+`Time.now!()` reads the wall clock for things like naming a save file. It
+returns `Ok(timestamp)` with a UTC `Time.Timestamp`, or
+`Err(InvalidNanosecond(value))` if the host reports an invalid fractional
+second. It is a current-cycle effect legal in `init!`, `update!`, and tasks.
+Use `input.time` for animation and movement.
 
 [#input-frame-timing]
 === Uneven cycle times

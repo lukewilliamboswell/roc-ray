@@ -90,4 +90,8 @@ Escape to quit.
 |`key_up` and `button_up` |`!input.devices.is_key_down(key)` and `!mouse.is_button_down(button)` |Gamepad views also support negating `is_button_down(button)`.
 |`Mouse.position(mouse)`, `Mouse.delta(mouse)`, and `Mouse.wheel_delta(mouse)` |`mouse.position()`, `mouse.delta()`, and `mouse.wheel_delta()` |Use the methods on the mouse snapshot.
 |`Gamepad.lookup(snapshot, id)` and static button, axis, and stick queries |`input.devices.gamepad(id)` and methods on the returned `Connected(pad)` view |Handle `Disconnected` before using the sampled gamepad state.
+|`Time.now!()` returning a timestamp |`Time.now!()` returning `Try` |Handle an invalid nanosecond reading from the host.
+|`Timestamp.difference_nanos(from, to)` |`Timestamp.difference_nanos({ from, to })` |Name both ends of the signed difference.
+|`Err(InvalidNanosecond)` from `Timestamp.from_parts` |`Err(InvalidNanosecond(value))` |Read the invalid fractional second in nanoseconds.
+|Order timestamps using their epoch counts |`timestamp.compare(other)` |Use the `Before`, `Same`, or `After` result.
 |===

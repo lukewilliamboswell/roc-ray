@@ -47,7 +47,7 @@ Msg : [EscapingScreenshotFinished(Try({}, Capture.ScreenshotError)), SavedScreen
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [InvalidNanosecond(U32), ResourceLimit])
 init! = App.init(
 	{
 		title: "RocRay Capture Screenshot",
@@ -57,7 +57,11 @@ init! = App.init(
 	|_io|
 		{
 			font = Draw.read_builtin_font!()
-			shot_path = "scene-${Time.now!().to_file_stamp()}.png"
+			at = match Time.now!() {
+				Ok(timestamp) => timestamp
+				Err(InvalidNanosecond(value)) => return Err(InvalidNanosecond(value))
+			}
+			shot_path = "scene-${at.to_file_stamp()}.png"
 			Ok({
 				title: Text.from("A picture of this frame", font).size(26).prepare!()?,
 				subtitle: Text.from("saved in a task, then reported back as a message", font).size(14).prepare!()?,
@@ -114,9 +118,16 @@ apply_message = |_outcome, message|
 
 ## The refusal is its own outcome: the path was rejected before
 ## anything was written, which is not the same as a write that failed.
+## Escape refusal is reported by its own task.
 expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathEscapesOutputDir))) == Refused
+
+## An ordinary write failure is shown separately.
 expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed
+
+## The normal screenshot task can complete successfully.
 expect apply_message(NoCapture, SavedScreenshotFinished(Ok({}))) == Saved
+
+## The normal screenshot task reports write failures.
 expect apply_message(NoCapture, SavedScreenshotFinished(Err(WriteFailed))) == SaveFailed
 
 ## Nothing delivered leaves the outcome alone: the card keeps saying "waiting"
@@ -185,6 +196,7 @@ outcome_color = |outcome|
 		Refused => Color.from_hex_rgb(0xf2c777)
 	}
 
+## Success and refusal use distinct status colors.
 expect outcome_color(Saved) != outcome_color(Refused)
 
 bg_top = Color.from_hex_rgb(0x0b0e17)

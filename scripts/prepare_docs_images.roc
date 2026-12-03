@@ -9,6 +9,7 @@ import cli.OsStr
 import cli.Path
 import cli.Stderr
 import cli.Stdout
+import src/ScriptLocation
 
 ## Verify the manual's gallery stills, or regenerate them with ImageMagick.
 ## The gallery recordings are WebP animations, and a still is the midpoint
@@ -61,22 +62,12 @@ main! = |args| {
 	}
 }
 
-# The source name is argv[0] for the shebang and `roc script.roc`. A
-# compiled executable can instead use the current directory or --root.
 script_root! : () => Path
 script_root! = || {
 	fallback = Path.utf8(".")
-	match Env.program_name!() {
-		Ok(name) if name.display().ends_with(".roc") =>
-			match Path.canonicalize!(Path.from_raw(OsStr.to_raw(name))) {
-				Ok(source) =>
-					match source.parent() {
-						Ok(directory) => directory.parent() ?? fallback
-						Err(_) => fallback
-					}
-				Err(_) => fallback
-			}
-		_ => fallback
+	match ScriptLocation.directory!("prepare_docs_images.roc") {
+		Ok(directory) => directory.parent() ?? fallback
+		Err(_) => fallback
 	}
 }
 

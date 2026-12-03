@@ -4,12 +4,12 @@ app [main!] {
 }
 
 import cli.Cmd
-import cli.Env
 import cli.OsStr
 import cli.Path
 import cli.Stdout
 import src/ReleaseNotes
 import src/Run
+import src/ScriptLocation
 
 Failure : [
 	UnreadableNotes(Str),
@@ -39,8 +39,7 @@ main! = |args|
 convert! : Path => Try(Str, Failure)
 convert! = |path| {
 	source = path.read_utf8!() ? |PathErr(cause, _)| UnreadableNotes("${path.display()}: ${cause.to_str()}")
-	script = Env.program_name!() ? |_| UnknownScriptPath
-	parent = Path.from_os_str(script).parent().map_err(|_| UnknownScriptPath)?
+	parent = ScriptLocation.directory!("release_notes_markdown.roc") ? |_| UnknownScriptPath
 	helper = parent.join("src").join("release_notes_inline.pl")
 	marked = run!({ helper, phase: "classify", json: Json.to_str(source) })?
 	lines = classify(marked, [])?

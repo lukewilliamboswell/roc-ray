@@ -10,6 +10,7 @@ import cli.Path
 import src/Pins
 import src/PublishedNotes
 import src/Run
+import src/ScriptLocation
 
 usage = "usage: scripts/make_release_notes.roc --release-bundles FILE --output-file FILE --roc-release-version VERSION [--release-version TAG] [--notes-dir DIR] [--docs-url URL] [--roc-version TAG] [--roc-stable-version TAG]"
 
@@ -168,8 +169,7 @@ read_editorial! = |{ directory, version }| {
 		return Err(EmptyNotes(chosen))
 	}
 	if uses_adoc {
-		program = Env.program_name!() ? |_| ConverterLocationUnavailable
-		script_dir = Path.from_os_str(program).parent() ? |_| ConverterLocationUnavailable
+		script_dir = ScriptLocation.directory!("make_release_notes.roc") ? |_| ConverterLocationUnavailable
 		converter = script_dir.join("release_notes_markdown.roc")
 		output = Run.capture!({ program: "roc-stable", args: [converter.display(), chosen.display()] }) ? ConverterFailed
 		Ok(output.trim())

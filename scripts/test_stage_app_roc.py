@@ -1,5 +1,6 @@
 """Compare the held application stager with the existing Python stager."""
 
+import os
 from pathlib import Path, PureWindowsPath
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
@@ -121,6 +122,36 @@ class AppStageTest(unittest.TestCase):
             self.assertIn(dependency, staged.read_bytes())
             self.assertEqual((staged.parent / "assets/snø data.bin").read_bytes(), payload)
             self.assertFalse((staged.parent / "assets/runtime.png").exists())
+
+    @unittest.skipUnless(os.name == "nt", "requires native Windows file access")
+    def test_verbatim_entry_stages_nested_relative_embed(self):
+        with TemporaryDirectory(prefix="rr-stage-app-verbatim-") as temporary:
+            scratch = Path(temporary).resolve()
+            source = scratch / "app with spaces"
+            fonts = source / "assets/fonts"
+            (source / "modules").mkdir(parents=True)
+            fonts.mkdir(parents=True)
+            entry = source / "main.roc"
+            entry.write_text('app [main!] { rr: platform "old" }\n', encoding="utf-8")
+            (source / "modules/Nested.roc").write_text(
+                'import "../assets/fonts/fixture.bin" as font : List(U8)\n', encoding="utf-8"
+            )
+            payload = b"\0\xfffont"
+            (fonts / "fixture.bin").write_bytes(payload)
+            windows_path = str(entry)
+            if windows_path.startswith("\\\\?\\"):
+                verbatim = entry
+            elif windows_path.startswith("\\\\"):
+                verbatim = Path("\\\\?\\UNC\\" + windows_path[2:])
+            else:
+                verbatim = Path("\\\\?\\" + windows_path)
+            url = "http://127.0.0.1:8765/platform.tar.zst"
+            packages = ServedPackages("bundle", url, url, None, scratch, scratch)
+
+            staged = stage_app(verbatim, packages, scratch / "staged")
+
+            self.assertEqual(staged, scratch / "staged/main.roc")
+            self.assertEqual((staged.parent / "assets/fonts/fixture.bin").read_bytes(), payload)
 
     def test_refusal_keeps_source_and_existing_destination(self):
         with TemporaryDirectory(prefix="rr-stage-app-test-") as temporary:

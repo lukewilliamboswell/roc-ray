@@ -46,7 +46,7 @@ def main(args: list[str]) -> int:
                 mode=mode.decode("ascii"),
                 roc=compiler,
                 source_stager=local_bundles.stage_source_with_roc,
-                app_stager=None if local_bundles.IS_WINDOWS else stage_app_roc.stage_app,
+                app_stager=stage_app_roc.stage_app,
             ) as packages:
                 for note in packages.notes:
                     print(f"note: {note}", file=sys.stderr)

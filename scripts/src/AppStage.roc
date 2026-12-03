@@ -153,7 +153,7 @@ copy_embeds! : Path, Str, Stage => Try({}, AppStage.Error)
 copy_embeds! = |importer, text, stage| {
 	module_directory = parent(importer)?
 	for relative in AppEmbed.paths(text) {
-		absolute = if (rooted(relative, stage.host)) Path.utf8(relative) else module_directory.join(relative)
+		absolute = embed_path!(module_directory, relative, stage.host)?
 		location = prospective!(absolute)?
 		if !within(stage.source_root, location.path) {
 			return Err(ExternalEmbed({ importer, relative, source: stage.original }))
@@ -174,6 +174,32 @@ copy_embeds! = |importer, text, stage| {
 		real.copy!(target) ? |CopyErr({ source, destination, error, .. })| CopyFailed({ source, destination, cause: error })
 	}
 	Ok({})
+}
+
+embed_path! : Path, Str, Host => Try(Path, AppStage.Error)
+embed_path! = |directory, relative, host| {
+	if rooted(relative, host) {
+		return Ok(Path.utf8(relative))
+	}
+	if host == Unix {
+		return Ok(directory.join(relative))
+	}
+	# A verbatim Windows path takes neither forward slashes nor dot components.
+	var $path = directory
+	for component in relative.replace_each("\\", "/").split_on("/") {
+		match component {
+			"" | "." => {}
+			".." => {
+				# Follow links before moving up, including across a missing suffix.
+				resolved = prospective!($path)?
+				$path = resolved.path.parent() ?? resolved.path
+			}
+			_ => {
+				$path = join_component($path, Path.windows(component))
+			}
+		}
+	}
+	Ok($path)
 }
 
 rooted : Str, Host -> Bool

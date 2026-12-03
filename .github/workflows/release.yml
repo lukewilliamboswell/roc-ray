@@ -135,7 +135,7 @@ jobs:
       - name: Verify locked macOS interface attestations
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/verify_release_attestations.py dependencies.lock.json --cache "$ROC_RAY_DEPENDENCY_CACHE"
+        run: blueprint run verify-release-attestations -- dependencies.lock.json --cache "$ROC_RAY_DEPENDENCY_CACHE"
 
       # Linker inputs come from the release locked by link-inputs.lock.json.
       # The cache only saves a download: every use rehashes the archives
@@ -151,7 +151,9 @@ jobs:
       - name: Verify linker-input attestations
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/link_inputs.py verify-attestations
+        run: |
+          blueprint run verify-link-input-attestations -- \
+            . link-inputs.lock.json "${ROC_RAY_LINK_INPUT_CACHE:-$HOME/.cache/roc-ray/link-inputs}"
 
       # The host records the nightly it was built for in Observatory metadata.
       - name: Build platform
@@ -186,8 +188,8 @@ jobs:
         id: bundle
         run: |
           mkdir -p dist/prebuilt-platforms
-          scripts/bundle.sh --platform default --output-dir dist/prebuilt-platforms
-          scripts/bundle.sh --platform wayland --output-dir dist/prebuilt-platforms
+          blueprint run bundle-platform-roc -- --platform default --output-dir dist/prebuilt-platforms
+          blueprint run bundle-platform-roc -- --platform wayland --output-dir dist/prebuilt-platforms
           shopt -s nullglob
           defaults=(dist/prebuilt-platforms/default-*.tar.zst)
           wayland=(dist/prebuilt-platforms/wayland-*.tar.zst)
@@ -335,7 +337,7 @@ jobs:
         run: echo "path=$(blueprint run docs-renderer)" >> "$GITHUB_OUTPUT"
 
       - name: Check the prepared images
-        run: python3 scripts/prepare_docs_images.py
+        run: blueprint run check-docs-images
 
       - id: manual
         name: Build the manual
@@ -346,13 +348,19 @@ jobs:
           site-url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
           docs-version: ${{ needs.build.outputs.release_version }}
 
-      # Not the action's `api-entrypoint`: build_docs.py also hides the
-      # compiler-required private adapter entries from the reference and
-      # checks every effect's phase sentence, which plain `roc docs` does not.
+      # Polish private adapter entries and validate the published effect
+      # phase documentation after generating the API reference.
       - name: Build the API reference
         env:
           DOCS_VERSION: ${{ needs.build.outputs.docs_version }}
-        run: python3 scripts/build_docs.py --docs-root .docs-api --version "$DOCS_VERSION"
+        run: blueprint run build-api-docs -- --docs-root .docs-api --version "$DOCS_VERSION"
+
+      - name: Install the documentation archive tool
+        run: |
+          if ! command -v bsdtar >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes libarchive-tools
+          fi
 
       - name: Package the documentation
         env:
@@ -361,7 +369,7 @@ jobs:
           SITE: ${{ steps.manual.outputs.site-directory }}
           PDF: ${{ steps.manual.outputs.pdf-path }}
         run: |
-          python3 scripts/release_helpers.py package-docs \
+          blueprint run package-docs -- \
             --release-version "$RELEASE_VERSION" \
             --manual "$SITE" \
             --api ".docs-api/$DOCS_VERSION" \
@@ -370,7 +378,7 @@ jobs:
           # Pages shows the current release only: the manual at the root and
           # the API reference under api/. Each release carries its own copy
           # of both as attached assets, so nothing old accumulates there.
-          python3 scripts/release_helpers.py assemble-pages \
+          blueprint run assemble-pages -- \
             --manual "$SITE" \
             --api ".docs-api/$DOCS_VERSION" \
             --repo "$GITHUB_REPOSITORY" \

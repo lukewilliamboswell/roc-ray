@@ -46,7 +46,7 @@ config = [
 	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin"]),
 	Packages("nix", From(NixPackages("github:NixOS/nixpkgs/nixos-unstable"))),
 	Environment(
-		"scripts",
+		"script-runtime",
 		[
 			Programs([Fetch("roc-stable", Recipes.roc_nightly("nightly-2026-11-24-ff5e544"))]),
 			# Every bundle the scripts depend on, including dependencies of
@@ -55,9 +55,9 @@ config = [
 				"https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 				"https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 			]),
-			Expect(["roc", "git", "gh"]),
 		],
 	),
+	Environment("scripts", [Extend("script-runtime"), Expect(["roc", "git", "gh"])]),
 	Environment(
 		"dev",
 		[
@@ -118,6 +118,7 @@ config = [
 	Environment("release-examples", [Extend("scripts"), Expect(["python3"])]),
 	Environment("doom-source-atlas", [Extend("dependency-tools"), Expect(["python3"])]),
 	Environment("release-docs", [Extend("scripts"), Expect(["bsdtar"])]),
+	Environment("docs-images", [Extend("script-runtime"), Expect(["sha256sum", "perl"])]),
 	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),
 	Environment("doom-wad", [Extend("scripts"), Expect(["bsdtar", "sha256sum", "python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
@@ -191,6 +192,7 @@ config = [
 	Task("package-examples", [Use("release-examples"), Run(["scripts/package_examples.roc"])]),
 	Task("package-docs", [Use("release-docs"), Run(["scripts/package_docs.roc"])]),
 	Task("build-api-docs", [Use("scripts"), Run(["scripts/build_api_docs.roc"])]),
+	Task("check-docs-images", [Use("docs-images"), Run(["scripts/prepare_docs_images.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),

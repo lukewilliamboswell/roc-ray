@@ -629,6 +629,72 @@ class PrepareDependenciesWorkerTests(ReleaseCommandTests):
             self.assertEqual(packed_bytes, cached.read_bytes())
 
 
+class LinkInputInstallerWorkerTests(ReleaseCommandTests):
+    def test_locked_install_evicts_bad_warm_archive_and_requires_a_retry(self) -> None:
+        from test_link_inputs import candidate_fixture, fingerprint, lock_for
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            producer = root / "fixture producer"
+            (producer / "platform").mkdir(parents=True)
+            shutil.copyfile(SCRIPTS.parent / "platform/main.roc", producer / "platform/main.roc")
+            marker = producer / fingerprint.MARKER
+            marker.parent.mkdir(parents=True)
+            marker.write_bytes((SCRIPTS.parent / fingerprint.MARKER).read_bytes())
+            inventory = producer / fingerprint.INVENTORY
+            inventory.write_text(
+                "\n".join([fingerprint.MARKER, fingerprint.INVENTORY, "platform/main.roc", ""]),
+                encoding="utf-8",
+            )
+            git(producer, "init", "-q")
+            git(producer, "add", "--", "dependencies", "platform")
+            git(
+                producer, "-c", "user.email=test@example.com", "-c", "user.name=Test",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "fixture producer",
+            )
+            manifest = candidate_fixture(root, input_fingerprint=fingerprint.input_fingerprint(producer))
+            lock = lock_for(root, manifest)
+            record = manifest["assets"]["x64mac"]
+            cache = root / "reviewed cache"
+            cache.mkdir()
+            cached = cache / f"{record['sha256']}-{record['asset']}"
+            original = (root / "candidate" / record["asset"]).read_bytes()
+            cached.write_bytes(original)
+
+            destination = root / "installed inputs"
+            target = destination / "targets/x64mac"
+            target.mkdir(parents=True)
+            (target / "libhost.a").write_bytes(b"existing host")
+            workspace = root / "temporary stages"
+            workspace.mkdir()
+            env = dict(os.environ, TMPDIR=str(workspace), TEMP=str(workspace), TMP=str(workspace))
+            args = [
+                "install", str(producer), str(lock), str(cache), str(destination),
+                "--targets-only", "--profile", "x64mac",
+            ]
+            self.command("install_link_inputs.roc", args, cwd=root, env=env)
+            self.assertEqual(b"x64mac:targets/x64mac/libvpx.a", (target / "libvpx.a").read_bytes())
+            self.assertEqual(b"existing host", (target / "libhost.a").read_bytes())
+            self.assertEqual(original, cached.read_bytes())
+            installed = {
+                path.relative_to(destination): path.read_bytes()
+                for path in destination.rglob("*") if path.is_file()
+            }
+
+            # Change padding only so the TAR payload and locked length still match.
+            cached.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            self.command(
+                "install_link_inputs.roc", args, cwd=root, env=env,
+                error=f"cached {record['asset']} failed verification and was removed; rerun to download it",
+            )
+            self.assertEqual([], list(cache.iterdir()))
+            self.assertEqual(installed, {
+                path.relative_to(destination): path.read_bytes()
+                for path in destination.rglob("*") if path.is_file()
+            })
+            self.assertEqual([], list(workspace.glob(".roc-ray-link-inputs-*")))
+
+
 class ReleaseBundleUrlTests(ReleaseCommandTests):
     def test_provided_previous_default_url_is_used_without_lookup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

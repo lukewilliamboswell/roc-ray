@@ -31,8 +31,8 @@ def producer_tree(root: Path) -> Path:
     return tree
 
 
-def candidate_fixture(root: Path) -> dict:
-    """Write synthetic archives for the Python consumer's fault-injection tests."""
+def candidate_fixture(root: Path, input_fingerprint: str = FINGERPRINT) -> dict:
+    """Write synthetic linker-input archives for consumer tests."""
     tree = producer_tree(root)
     directory = root / "candidate"
     directory.mkdir()
@@ -41,7 +41,7 @@ def candidate_fixture(root: Path) -> dict:
         files = {name: (tree / profile / name).read_bytes() for name in release.inventory(profile)}
         info = {
             "schema_version": 1, "kind": release.KIND, "profile": profile, "target": target,
-            "input_fingerprint": FINGERPRINT,
+            "input_fingerprint": input_fingerprint,
             "files": {name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
                       for name, data in files.items()},
         }
@@ -55,7 +55,7 @@ def candidate_fixture(root: Path) -> dict:
         assets[profile] = {"asset": archive.name, "size": archive.stat().st_size,
                            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
     source = {"repository": release.REPOSITORY, "sha": "a" * 40, "ref": "refs/heads/link-inputs",
-              "workflow": release.WORKFLOW, "input_fingerprint": FINGERPRINT}
+              "workflow": release.WORKFLOW, "input_fingerprint": input_fingerprint}
     manifest = {"schema_version": 1, "kind": release.KIND, "source": source, "assets": assets}
     (directory / "build-input-release.json").write_text(json.dumps(manifest), encoding="utf-8")
     return manifest

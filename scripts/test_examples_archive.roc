@@ -11,6 +11,7 @@ import cli.OsStr
 import cli.Path
 import cli.Stdout
 import cli.System
+import src/ArchivePath
 import src/ExamplesArchive
 import src/RocOptions
 import src/Run
@@ -76,7 +77,7 @@ run_suite! = |settings| {
 	for example in suite.apps {
 		$index = $index + 1
 		Run.say!("[${$index.to_str()}/${suite.apps.len().to_str()}] ${example.path}") ? Run.describe
-		cwd = settings.root.join(example.path).parent() ? |_| "example has no directory: ${example.path}"
+		cwd = ArchivePath.join(settings.root, example.path).parent() ? |_| "example has no directory: ${example.path}"
 		name = cwd.filename().map_ok(Path.display) ? |_| "example has no name: ${example.path}"
 		executable = settings.bin.join(if (host == Windows) "${name}.exe" else name)
 		wants_version = [Check, Build].any(|command| RocOptions.plan({ command, source: example.path, host }) != UseDefaults)

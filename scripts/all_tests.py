@@ -1905,6 +1905,68 @@ def run_platform_value_tests(root: Path, verbose: bool) -> list[str]:
     return failed
 
 
+def _run_roc_value_lanes(
+    args: argparse.Namespace, root: Path, examples: list[Path], tooling_env: dict[str, str]
+) -> int:
+    """Run the held Roc source and staged test lanes without building a host."""
+    if args.runtime_only or args.skip_roc_test:
+        flag = "--runtime-only" if args.runtime_only else "--skip-roc-test"
+        print(f"Skipping Roc value tests ({flag})")
+        return 0
+
+    trace = "verbose" if args.verbose else "quiet"
+    with tempfile.TemporaryDirectory(prefix="rr-value-tests-") as directory:
+        work = Path(directory)
+        executable = work / ("test_roc_values.exe" if IS_WINDOWS else "test_roc_values")
+        source = root / "scripts" / "test_roc_values.roc"
+        settings = [str(work / "version"), str(COMMAND_TIMEOUT_SECONDS), trace]
+        try:
+            # Resolve the worker's locked package before entering the test's
+            # disposable XDG cache. Its child compiler receives the same
+            # scratch-backed storage environment as the legacy test lanes.
+            built = subprocess.run(
+                ["roc-stable", "build", str(source), f"--output={executable}"],
+                env=tooling_env, check=False, capture_output=not args.verbose,
+            )
+            if built.returncode != 0:
+                if not args.verbose:
+                    sys.stdout.write(built.stdout.decode("utf-8", "replace"))
+                    sys.stderr.write(built.stderr.decode("utf-8", "replace"))
+                return 1
+            roots = subprocess.run(
+                [str(executable), "platform", str(root), *settings], check=False
+            )
+            with local_bundles.serve_packages(
+                root,
+                mode=args.platform_mode,
+                verbose=args.verbose,
+                stable_port=not args.ephemeral_port,
+            ) as packages:
+                print(f"\nServing packages from {packages.base_url}")
+                print(f"  platform: {packages.platform_ref}")
+                for note in packages.notes:
+                    print(f"  note:     {note}")
+                apps_dir = packages.scratch_dir / "examples"
+                staged = local_bundles.stage_apps(examples, packages, apps_dir)
+                print(f"  staged {len(staged)} example(s) in {apps_dir}", flush=True)
+                manifest = work / "examples.json"
+                manifest.write_text(
+                    json.dumps([
+                        {"name": example_name(example), "original": str(example),
+                         "cwd": str(staged[example].parent), "filename": staged[example].name}
+                        for example in examples
+                    ]),
+                    encoding="utf-8",
+                )
+                inline = subprocess.run(
+                    [str(executable), "examples", str(manifest), *settings], check=False
+                )
+        except (OSError, local_bundles.LocalBundleError) as err:
+            print(f"FAILED: {err}", file=sys.stderr)
+            return 1
+    return int(roots.returncode != 0 or inline.returncode != 0)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run all roc-ray tests")
     parser.add_argument(
@@ -2021,6 +2083,11 @@ def main() -> int:
     parser.add_argument(
         "--verbose", "-v", action="store_true", help="Show all command output"
     )
+    parser.add_argument(
+        "--roc-value-tests-only",
+        action="store_true",
+        help="Run only the prepared Roc platform value and staged inline tests",
+    )
     args = parser.parse_args()
     if args.headless_frames < 1:
         parser.error("--headless-frames must be greater than zero")
@@ -2043,10 +2110,13 @@ def main() -> int:
     # directories. Point those at scratch space for the run, so a test never
     # writes into the real home directory; every app launched below inherits
     # it.
+    tooling_env = dict(os.environ) if args.roc_value_tests_only else {}
     with tempfile.TemporaryDirectory(prefix="rr-app-storage-") as storage:
         for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             os.environ[variable] = str(Path(storage) / variable.lower())
         with local_bundles.terminating_signals():
+            if args.roc_value_tests_only:
+                return _run_roc_value_lanes(args, root, examples, tooling_env)
             return _run_tests(args, root, examples)
 
 

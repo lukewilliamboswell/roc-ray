@@ -291,18 +291,34 @@ jobs:
 
       # Serve the complete platform over loopback and check staged copies of
       # the examples. Bundle mode requires the package to build successfully.
-      # Use the Roc worker on Linux and Apple Silicon. Intel macOS uses the
-      # existing driver.
       - name: Run Roc check/fmt/test
         # Skip on Windows - roc executable PATH issues and MSVC requirements
         if: runner.os != 'Windows'
+        run: blueprint run test-driver-roc -- --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
         run: |
-          args=(--skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle)
-          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
-            blueprint run test-driver-roc -- "${args[@]}"
-          else
-            scripts/all_tests.py "${args[@]}"
-          fi
+          runner_temp="$(cygpath -u "$RUNNER_TEMP")"
+          directory="$(mktemp -d "$runner_temp/roc-ray-sqlite-XXXXXXXX")"
+          trap 'rm -rf -- "$directory"' EXIT
+          (
+            cd "$directory"
+            curl -fsSL -o sqlite-tools.zip https://sqlite.org/2026/sqlite-tools-win-x64-3540100.zip
+            expected=e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987
+            actual="$(python3 -c 'from hashlib import sha3_256; from pathlib import Path; print(sha3_256(Path("sqlite-tools.zip").read_bytes()).hexdigest())')"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "SQLite tools SHA3-256 mismatch: expected $expected, got $actual" >&2
+              exit 1
+            fi
+            7z e -y sqlite-tools.zip sqlite3.exe
+            test -f sqlite3.exe
+            rm -- sqlite-tools.zip
+          )
+          native_directory="$(cygpath -w "$directory")"
+          github_path="$(cygpath -u "$GITHUB_PATH")"
+          printf '%s\n' "$native_directory" >> "$github_path"
+          trap - EXIT
 
       # Headless mode exists so every platform can build and run its examples
       # without a display, so run it on every platform. Linking is also what
@@ -316,10 +332,10 @@ jobs:
         timeout-minutes: 20
         run: |
           args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
-          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
-            blueprint run test-driver-roc -- "${args[@]}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
           else
-            scripts/all_tests.py "${args[@]}"
+            blueprint run test-driver-roc -- "${args[@]}"
           fi
 
       # The first-game tutorial's apps are the manual's longest code; every
@@ -327,10 +343,10 @@ jobs:
       - name: Check the tutorial's apps
         timeout-minutes: 10
         run: |
-          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
-            blueprint run check-tutorial
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            roc-stable scripts/check_tutorial.roc
           else
-            python3 scripts/check_tutorial.py
+            blueprint run check-tutorial
           fi
 
       # Exercise the contributor helper and Roc's default dev run path.
@@ -352,7 +368,7 @@ jobs:
         timeout-minutes: 10
         env:
           ROC_BUILD_OPT: speed
-        run: scripts/all_tests.py --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
+        run: python3 scripts/all_tests.py --roc-driver --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
 
       # The headless run above never calls raylib, so window, GL, texture,
       # font, audio and capture code would otherwise never execute on any
@@ -437,7 +453,7 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a blueprint run test-driver-roc -- "${args[@]}"
           else
-            scripts/all_tests.py "${args[@]}"
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
           fi
 
   # The repository checks that run once on one machine (compiler pins,

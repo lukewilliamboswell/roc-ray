@@ -542,7 +542,8 @@ App := [].{
 		for_host : Resource.Authority -> Io
 		for_host = |authority| Io.(authority)
 
-		## IO for pure tests. The host refuses every effect made through it with `PermissionDenied`.
+		## IO for pure tests. The stub grants no declared or application-scoped
+		## authority. Effects that require such authority return `PermissionDenied`.
 		stub : Io
 		stub = Io.(Resource.Authority.stub)
 
@@ -761,7 +762,7 @@ App := [].{
 		permissions: [],
 	}
 
-	## Build initialization from a static startup configuration.
+	## Build initialization from a fixed startup configuration.
 	init : Config, InitCallback(model, errors) -> Init(model, errors)
 	init = |config, callback!| { config: |_args| config, run!: callback! }
 
@@ -791,64 +792,143 @@ normalize_dimension = |value, fallback| if (value > 0) value else fallback
 normalize_min_dimension : I32 -> I32
 normalize_min_dimension = |value| if (value > 0) value else 0
 
+## VSync can be selected explicitly.
 expect App.default.with_frame_pacing(VSync).frame_pacing() == VSync
+
+## A negative cap becomes uncapped.
 expect App.default.with_frame_pacing(Capped(-5)).frame_pacing() == Uncapped
+
+## The default cap is 240 frames per second.
 expect App.default.frame_pacing() == Capped(240)
+
+## Permission builders preserve declaration order.
 expect App.default.with_permission(HttpAny).with_permissions([EnvVar("A"), ClipboardRead]).permissions() == [HttpAny, EnvVar("A"), ClipboardRead]
+
+## The default configuration grants no additional permissions.
 expect App.default.permissions() == []
+
+## The default cap differs from a 60 FPS cap.
 expect App.default.frame_pacing() != Capped(60)
+
+## The default pacing differs from VSync.
 expect App.default.frame_pacing() != VSync
+
+## VSync differs from uncapped pacing.
 expect App.default.with_frame_pacing(VSync).frame_pacing() != Uncapped
+
+## Uncapped pacing differs from a 240 FPS cap.
 expect App.default.with_frame_pacing(Uncapped).frame_pacing() != Capped(240)
+
+## The cursor can start hidden.
 expect App.default.with_cursor_mode(Hidden).cursor_mode() == Hidden
+
+## A custom title replaces the default.
 expect App.default.with_title("Test").title() == "Test"
+
+## The default window is 800 by 600 logical pixels.
 expect App.default.size() == { width: 800, height: 600 }
+
+## A valid size replaces both dimensions.
 expect App.default.with_size({ width: 320, height: 240 }).size() == { width: 320, height: 240 }
+
+## Two invalid dimensions use the default size.
 expect App.default.with_size({ width: 0, height: -5 }).size() == { width: 800, height: 600 }
+
+## An invalid width uses the default width and preserves the valid height.
 expect App.default.with_size({ width: -1, height: 720 }).size() == { width: 800, height: 720 }
+
+## The default minimum leaves both dimensions unconstrained.
 expect App.default.min_size() == { width: 0, height: 0 }
+
+## A positive minimum constrains both dimensions.
 expect App.default.with_min_size({ width: 400, height: 300 }).min_size() == { width: 400, height: 300 }
+
+## Negative minima leave both dimensions unconstrained.
 expect App.default.with_min_size({ width: -1, height: -20 }).min_size() == { width: 0, height: 0 }
+
+## Escape is the default exit key.
 expect App.default.exit_key() == ExitKey(KeyEscape)
+
+## The exit key can be disabled.
 expect App.default.with_exit_key(NoExitKey).exit_key() == NoExitKey
+
+## Space differs from the default exit key.
 expect App.default.exit_key() != ExitKey(KeySpace)
+
+## The default exit key is enabled.
 expect App.default.exit_key() != NoExitKey
+
+## Disabling the exit key changes the default binding.
 expect App.default.with_exit_key(NoExitKey).exit_key() != ExitKey(KeyEscape)
+
+## A raw key code can identify the exit key.
 expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() == ExitKey(Raw(256))
+
+## Different raw exit key codes compare unequal.
 expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() != ExitKey(Raw(257))
+
+## A raw exit key and a named exit key compare unequal.
 expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() != ExitKey(KeyEscape)
+
+## The host handles close requests by default.
 expect App.default.close_request() == Exit
+
+## The application can receive close requests.
 expect App.default.with_close_request(Deliver).close_request() == Deliver
+
+## Delivering a close request keeps it distinct from Exit.
 expect App.default.with_close_request(Deliver).close_request() != Exit
+
+## The configuration can restore host handling of close requests.
 expect App.default.with_close_request(Deliver).with_close_request(Exit).close_request() == Exit
+
+## The window can be made resizable.
 expect App.default.with_resizable(Bool.True).resizable()
+
+## The window can start fullscreen.
 expect App.default.with_fullscreen(Bool.True).fullscreen()
+
+## The default window leaves MSAA off.
 expect !(App.default.msaa())
+
+## The window can ask for MSAA.
 expect App.default.with_msaa(Bool.True).msaa()
+
+## The default window is visible.
 expect App.default.visible()
+
+## The window can start hidden.
 expect !(App.default.with_visible(Bool.False).visible())
+
+## The default capture output directory is the working directory.
 expect App.default.output_dir() == "."
+
+## The capture output directory can be selected.
 expect App.default.with_output_dir("captures").output_dir() == "captures"
+
+## The default configuration describes no recording.
 expect App.default.recording() == NoRecording
+
+## The configuration can describe a recording.
 expect App.default.with_recording(Capture.default).recording() == Record(Capture.default)
 
 # --- Constructing a Input, so a pure test can exercise an app's update logic ------
 
 ## A component's model and message, so the recipe `Input.for_tests` documents is
-## exercised here rather than only described. `counter_step` is the pure core
+## exercised here rather than only described. `counter_decide` is the pure core
 ## an app keeps behind its effectful `update!`: it applies the messages and
 ## decides what to do, and `update!` performs the decision.
 CounterModel : { ticks : U64, quitting : Bool }
 
 CounterMessage : [Tick]
 
-CounterStep : [Quit, Continue(CounterModel)]
+CounterDecision : [Quit, Continue(CounterModel)]
 
 fresh_counter : CounterModel
 fresh_counter = { ticks: 0, quitting: Bool.False }
 
-counter_step : CounterModel, App.Input(CounterMessage) -> CounterStep
-counter_step = |model, input| {
+counter_decide : CounterModel, App.Input(CounterMessage) -> CounterDecision
+counter_decide = |model, input| {
 	ticked = List.fold(input.messages, model, |acc, _message| { ..acc, ticks: acc.ticks + 1 })
 	if input.devices.key_pressed(KeyQ) {
 		Quit
@@ -871,13 +951,29 @@ dropped_png = { path: "/home/user/pictures/holiday.png", position: { x: 120, y: 
 ## Every field of the neutral input, stated. A default nobody can see is a
 ## default nobody can rely on.
 expect neutral_input.messages == []
+
+## The neutral capture status is idle.
 expect neutral_input.capture == Idle
+
+## The neutral input has no dropped files.
 expect neutral_input.dropped == []
+
+## The neutral input has no drop overflow.
 expect !(neutral_input.dropped_overflow)
+
+## The neutral input uses the first cycle's timing.
 expect neutral_input.time == Time.first_cycle
+
+## The neutral window is focused, visible, and has no close request.
 expect neutral_input.window == { size: { width: 800, height: 600 }, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False }
+
+## The neutral input records no Escape press.
 expect !(neutral_input.devices.key_pressed(KeyEscape))
+
+## The neutral input has no held left mouse button.
 expect !(neutral_input.devices.mouse.button_down(Left))
+
+## The neutral input has no gamepad in slot one.
 expect match neutral_input.devices.gamepad(One) {
 	Disconnected => True
 	Connected(_) => False
@@ -889,20 +985,42 @@ expect neutral_input.with_devices(Devices.none.with_key_pressed(KeySpace)).devic
 
 ## Each `with_*` replaces one field and leaves the rest of the sample alone.
 expect neutral_input.with_messages([Tick, Tick]).messages == [Tick, Tick]
+
+## Appending messages preserves their order.
 expect neutral_input.with_message(Tick).with_message(Tick).messages == [Tick, Tick]
+
+## The time can be replaced with a later cycle.
 expect neutral_input.with_time({ ..Time.first_cycle, cycle_count: 7, elapsed_seconds: 0.25 }).time.cycle_count == 7
+
+## The window snapshot can be replaced with different geometry.
 expect neutral_input.with_window({ size: { width: 320, height: 240 }, focused: Bool.False, minimized: Bool.True, close_requested: Bool.False }).window.size == { width: 320, height: 240 }
 
 ## A close request is expressible in a pure test, so the decision an app makes
 ## about it can be tested without a window.
 expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.close_requested
+
+## A close request preserves the rest of the window snapshot.
 expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.size == App.default_test_size
+
+## A test input can report an active recording.
 expect neutral_input.with_capture(Active({ frames: 3, dropped: 0 })).capture == Active({ frames: 3, dropped: 0 })
+
+## Replacing messages preserves the window snapshot.
 expect neutral_input.with_messages([Tick]).window == neutral_input.window
+
+## A test input can carry a dropped file.
 expect neutral_input.with_dropped([dropped_png]).dropped == [dropped_png]
+
+## Setting dropped files preserves the overflow flag.
 expect neutral_input.with_dropped([dropped_png]).dropped_overflow == Bool.False
+
+## A test input can mark dropped file overflow.
 expect neutral_input.with_dropped_overflow(Bool.True).dropped_overflow
+
+## Drop overflow can be set independently of dropped files.
 expect neutral_input.with_dropped_overflow(Bool.True).dropped == []
+
+## A finished capture preserves the cycle timing.
 expect neutral_input.with_capture(Finished({ frames: 30, bytes: 4096 })).time == neutral_input.time
 
 ## `from_fields` states the whole sample at once, for a test that would rather
@@ -936,13 +1054,13 @@ expect
 
 ## Q decides to shut down. (Escape is the default exit key, which the host
 ## handles before `update!` sees it, so an app never checks it by hand.)
-expect counter_step(fresh_counter, neutral_input.with_devices(Devices.none.with_key_pressed(KeyQ))) == Quit
+expect counter_decide(fresh_counter, neutral_input.with_devices(Devices.none.with_key_pressed(KeyQ))) == Quit
 
 ## An ordinary input lets the app continue.
-expect counter_step(fresh_counter, neutral_input) == Continue(fresh_counter)
+expect counter_decide(fresh_counter, neutral_input) == Continue(fresh_counter)
 
 ## Delivered messages are applied in the order the input lists them.
-expect counter_step(fresh_counter, neutral_input.with_messages([Tick, Tick, Tick])) == Continue({ ticks: 3, quitting: Bool.False })
+expect counter_decide(fresh_counter, neutral_input.with_messages([Tick, Tick, Tick])) == Continue({ ticks: 3, quitting: Bool.False })
 
 ## Private IO implementations.
 app_exit! : App.Io, I32 => {}

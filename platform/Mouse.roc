@@ -39,7 +39,7 @@ MouseSnapshot := {
 	position : MouseSnapshot -> { x : F32, y : F32 }
 	position = |mouse| Mouse.position(mouse)
 
-	## Cursor movement since the previous frame.
+	## Cursor movement since the previous input.
 	delta : MouseSnapshot -> { x : F32, y : F32 }
 	delta = |mouse| Mouse.delta(mouse)
 
@@ -79,7 +79,7 @@ Mouse := [].{
 	position : { x : F32, y : F32, ..state } -> { x : F32, y : F32 }
 	position = |mouse| { x: mouse.x, y: mouse.y }
 
-	## Cursor movement since the previous frame, sampled once by the host.
+	## Cursor movement since the previous input, sampled once by the host.
 	delta : { delta_x : F32, delta_y : F32, ..state } -> { x : F32, y : F32 }
 	delta = |mouse| { x: mouse.delta_x, y: mouse.delta_y }
 
@@ -96,10 +96,9 @@ Mouse := [].{
 		is_eq : _
 	}
 
-	## Select hardware pointer samples or deterministic application-provided samples.
-	## Where pointer input comes from: `Hardware`, or a `Virtual` pointer whose
-	## position and buttons the app states itself. `Mouse.set_source!` on the
-	## platform is what switches between them.
+	## Pointer input comes from `Hardware` or from a `Virtual` sample of
+	## position, buttons, and wheel movement. `Mouse.set_source!` selects the
+	## source the host samples for the next cycle.
 	Source := [Hardware, Virtual({ x : F32, y : F32, left : Bool, middle : Bool, right : Bool, wheel : F32 })]
 
 	## A virtual pointer at a position, with no button held.
@@ -131,17 +130,50 @@ Mouse := [].{
 	button_released : { buttons : List(U8), ..state }, Button -> Bool
 	button_released = |mouse, button| button_state(mouse.buttons, button, 4)
 
+	## The left button has the expected native code.
 	expect button_code(Left) == 0
+
+	## The back button has the expected native code.
 	expect button_code(Back) == 6
+
+	## The pointing hand has the expected native cursor code.
 	expect cursor_code(PointingHand) == 4
-	expect button_state([7], Left, 1) and button_state([7], Left, 2) and button_state([7], Left, 4)
+
+	## The decoder reads all three packed button bits.
+	expect {
+		buttons = [7]
+
+		actual =
+			\\held: ${Str.inspect(button_state(buttons, Left, 1))}
+			\\pressed: ${Str.inspect(button_state(buttons, Left, 2))}
+			\\released: ${Str.inspect(button_state(buttons, Left, 4))}
+
+		expected =
+			\\held: True
+			\\pressed: True
+			\\released: True
+
+		actual == expected
+	}
+
+	## Receiver methods report cursor, wheel, and button state.
 	expect {
 		mouse : Snapshot
 		mouse = { buttons: [7], left: True, middle: False, right: False, wheel: -2, wheel_x: 1, wheel_y: -2, delta_x: 3, delta_y: 4, x: 10, y: 20 }
-		mouse.position() == { x: 10, y: 20 }
-			and mouse.delta() == { x: 3, y: 4 }
-			and mouse.wheel_delta() == { x: 1, y: -2 }
-			and mouse.button_pressed(Left)
+
+		actual =
+			\\position: ${Str.inspect(mouse.position())}
+			\\movement: ${Str.inspect(mouse.delta())}
+			\\wheel: ${Str.inspect(mouse.wheel_delta())}
+			\\pressed: ${Str.inspect(mouse.button_pressed(Left))}
+
+		expected =
+			\\position: { x: 10, y: 20 }
+			\\movement: { x: 3, y: 4 }
+			\\wheel: { x: 1, y: -2 }
+			\\pressed: True
+
+		actual == expected
 	}
 
 	## Hand pointer input to a scripted source, or back to the hardware mouse.
@@ -181,8 +213,13 @@ Mouse := [].{
 			NotAllowed => 10
 		}
 
+	## The default cursor has native code zero.
 	expect Mouse.cursor_code(Default) == 0
+
+	## The pointing hand maps to its native cursor code.
 	expect Mouse.cursor_code(PointingHand) == 4
+
+	## The prohibited cursor maps to its native cursor code.
 	expect Mouse.cursor_code(NotAllowed) == 10
 
 	## Flatten a cursor mode to the code the host applies. Apps take the tag
@@ -195,7 +232,10 @@ Mouse := [].{
 			Locked => 2
 		}
 
+	## Visible maps to cursor mode zero.
 	expect Mouse.cursor_mode_code(Visible) == 0
+
+	## Locked maps to its native cursor mode.
 	expect Mouse.cursor_mode_code(Locked) == 2
 
 	## Set the native cursor shape.

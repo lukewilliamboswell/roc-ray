@@ -389,38 +389,71 @@ Keys := [].{
 			Raw(code) => code
 		}
 
-	## Check if a specific key is held down at the cycle boundary. A state
-	## sample. Pass `host` directly.
+	## Check whether a key is held at the cycle boundary using `input.devices`.
 	key_down : { keys : List(U8), ..state }, Key -> Bool
 	key_down = |host, key| key_state(host.keys, key, 1)
 
-	## Check if a specific key is up at the cycle boundary. Pass `host` directly.
+	## Check whether a key is up at the cycle boundary using `input.devices`.
 	key_up : { keys : List(U8), ..state }, Key -> Bool
 	key_up = |host, key| !(key_down(host, key))
 
 	## Check if a key was pressed at least once since the previous input. An
 	## interval event: a key tapped between two cycles is pressed and released
 	## in the next input and held in neither. Coalesced per key; the ordered
-	## record with every press is `Devices.Snapshot.events`. Pass `host`
-	## directly.
+	## record with every press is `Devices.Snapshot.events`. Read it from
+	## `input.devices`.
 	key_pressed : { keys : List(U8), ..state }, Key -> Bool
 	key_pressed = |host, key| key_state(host.keys, key, 2)
 
-	## Check if a key was released at least once since the previous input. Pass
-	## `host` directly.
+	## Check whether a key was released at least once since the previous input
+	## using `input.devices`.
 	key_released : { keys : List(U8), ..state }, Key -> Bool
 	key_released = |host, key| key_state(host.keys, key, 4)
 
+	## A has the expected native key code.
 	expect key_code(KeyA) == 65
+
+	## Escape has the expected native key code.
 	expect key_code(KeyEscape) == 256
+
+	## Left Shift has the expected native key code.
 	expect key_code(KeyLeftShift) == 340
+
+	## The Right Arrow code decodes to its named key.
 	expect from_code(262) == Ok(KeyRight)
+
+	## The A code decodes to its named key.
 	expect from_code(65) == Ok(KeyA)
+
+	## Code zero has no named key.
 	expect from_code(0) == Ok(Raw(0))
+
+	## The keyboard menu key survives a code round trip.
 	expect from_code(key_code(KeyKbMenu)) == Ok(KeyKbMenu)
+
+	## An unnamed key survives a code round trip.
 	expect from_code(key_code(Raw(7))) == Ok(Raw(7))
+
+	## A code beyond the table is refused.
 	expect from_code(key_count) == Err(InvalidKeyCode)
-	expect key_down({ keys: [7] }, Raw(0)) and key_pressed({ keys: [7] }, Raw(0)) and key_released({ keys: [7] }, Raw(0))
+
+	## The decoder reads all three packed state bits.
+	expect {
+		sample = { keys: [7] }
+		key = Raw(0)
+
+		actual =
+			\\held: ${Str.inspect(key_down(sample, key))}
+			\\pressed: ${Str.inspect(key_pressed(sample, key))}
+			\\released: ${Str.inspect(key_released(sample, key))}
+
+		expected =
+			\\held: True
+			\\pressed: True
+			\\released: True
+
+		actual == expected
+	}
 
 	## Set which key ends the app.
 	##
@@ -436,10 +469,9 @@ Keys := [].{
 
 	## Where keyboard state comes from: the hardware, or a script.
 	##
-	## `Virtual` names the keys held down on the next frame, and only those.
-	## The host runs the same derivation over a scripted source that it runs
-	## over hardware, so a key that appears in one frame's list and not the
-	## previous one is pressed, and one that disappears is released. Hardware
+	## `Virtual` supplies the complete set of held keys for the next host cycle.
+	## The host derives transitions the same way for both sources. A key added
+	## since the previous input is pressed, and a removed key is released. Hardware
 	## edges are shut out entirely while a script is the source.
 	Source : [Hardware, Virtual(List(Key))]
 
@@ -450,7 +482,10 @@ Keys := [].{
 	holding : List(Key) -> Source
 	holding = |keys| Virtual(keys)
 
+	## A script can hold exactly Space.
 	expect Keys.holding([KeySpace]) == Virtual([KeySpace])
+
+	## A script with no held keys stays distinct from hardware.
 	expect Keys.holding([]) != Hardware
 
 	## Hand keyboard state to a scripted source, or back to the hardware keyboard.
@@ -484,25 +519,33 @@ Keys := [].{
 	typing : Str -> List(U32)
 	typing = |text| codepoints(Str.to_utf8(text), 0, [])
 
+	## Empty text yields no codepoints.
 	expect Keys.typing("") == []
+
+	## ASCII text yields one codepoint per byte.
 	expect Keys.typing("hi") == [104, 105]
 
 	## Two-, three- and four-byte sequences: cent sign, euro sign, and an emoji.
 	expect Keys.typing("¢") == [0xa2]
+
+	## The euro sign decodes from three bytes.
 	expect Keys.typing("€") == [0x20ac]
+
+	## The game controller emoji decodes from four bytes.
 	expect Keys.typing("🎮") == [0x1f3ae]
+
+	## Mixed ASCII and multibyte text preserves its codepoint order.
 	expect Keys.typing("a€b") == [97, 0x20ac, 98]
 
-	## Enter text as though it had been typed on the next frame.
+	## Enter text on the next host cycle as though it had been typed.
 	##
 	## Text is a separate channel from key state: it follows the active keyboard
 	## layout, so a scripted key code cannot produce it and this cannot produce
 	## key state. An app that reads both wants `Keys.set_source!` as well.
 	##
 	## The codepoints arrive on the next cycle's `input.devices.text_input` and
-	## are gone the cycle after, the way a real keyboard's characters arrive on
-	## one frame and not the next. At most 32 codepoints are delivered per
-	## input; a longer script has the excess discarded and
+	## are consumed by that input. Each input holds up to 32 codepoints.
+	## A longer script has the excess discarded and
 	## `text_input_overflow` set, exactly as for hardware input.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -554,9 +597,16 @@ sequence_width = |lead|
 		4
 	}
 
+## An ASCII lead byte indicates one byte.
 expect sequence_width(0x41) == 1
+
+## A two-byte lead byte indicates two bytes.
 expect sequence_width(0xc2) == 2
+
+## A three-byte lead byte indicates three bytes.
 expect sequence_width(0xe2) == 3
+
+## A four-byte lead byte indicates four bytes.
 expect sequence_width(0xf0) == 4
 
 ## Combine a lead byte with its continuation bytes.
@@ -587,5 +637,8 @@ continuation = |bytes, index|
 		Err(_) => 0
 	}
 
+## A continuation byte contributes its lower six bits.
 expect continuation([0xa2], 0) == 0x22
+
+## A missing continuation byte contributes zero.
 expect continuation([], 0) == 0

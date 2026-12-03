@@ -208,9 +208,10 @@ Host := [].{
 	## Store-relative vertex and fragment shader paths.
 	ShaderLoadStore : { store : Resource.Store, vertex_path : Str, fragment_path : Str }
 
-	## One application uniform in a shader's closed record schema. `kind` uses
-	## the private table documented beside the encoder in `Draw.roc`.
 	ShaderUniformKind : [Float, Int, Bool, Vec2, Vec3, Vec4, Sampler2D]
+
+	## One application uniform in a shader's closed record schema.
+	## The uniform encoder in `Shader.roc` selects the transport kind.
 	ShaderUniformSchema : { kind : ShaderUniformKind, name : Str }
 
 	## Compiler workaround: current Roc nightly crashes on imported closed-union
@@ -459,7 +460,7 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_sound_pitch! : Resource.Sound, F32 => {}
 
-	## Set sound pan; `0.5` is centered.
+	## Set sound pan. Zero is centered and values saturate to -1 through 1.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_sound_pan! : Resource.Sound, F32 => {}
 
@@ -487,7 +488,7 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_music_pitch! : Resource.Music, F32 => {}
 
-	## Set music pan; `0.5` is centered.
+	## Set music pan. Zero is centered and values saturate to -1 through 1.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_music_pan! : Resource.Music, F32 => {}
 
@@ -787,8 +788,9 @@ Host := [].{
 	## Private application-lifetime authority supplied by the host.
 	AppIo : Resource.Authority
 
-	## Stop after `init!` returns.
-	## Legal only in `init!`.
+	## Request shutdown at the end of the current host cycle. In `init!`,
+	## the app still runs one host cycle first.
+	## Legal in `init!`, `update!`, and tasks. Refused in `render!`.
 	app_exit! : I32 => {}
 
 	## Launcher arguments without reserved `--host-*` switches.

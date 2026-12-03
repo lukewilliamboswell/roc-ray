@@ -30,17 +30,17 @@
 ## import rr.Color
 ## import rr.Draw
 ##
-## Model : { frames : U64 }
+## Model : { cycles : U64 }
 ##
 ## Msg : []
 ##
 ## program = { init!, update!, render! }
 ##
 ## init! : App.Init(Model, [])
-## init! = App.init(App.default.with_title("Hello"), |_io| Ok({ frames: 0 }))
+## init! = App.init(App.default.with_title("Hello"), |_io| Ok({ cycles: 0 }))
 ##
 ## update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
-## update! = |model, _input, _io| Ok({ frames: model.frames + 1 })
+## update! = |model, _input, _io| Ok({ cycles: model.cycles + 1 })
 ##
 ## render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 ## render! = |_model, frame| {
@@ -267,9 +267,8 @@ import Sqlite
 import Cmd
 import Permission
 
-## Internal type for the host boundary, carrying one cycle of sampled input.
-## Keep this layout-compatible with the public `Devices.Snapshot` record; the
-## compiler may optimize the reshaping below into a direct pass-through.
+## Private device transport for one cycle. The adapter decodes raw events
+## and constructs the public `Devices.Snapshot`.
 InputFromHost : {
 	keys : List(U8), ## 349 packed state bytes, one per raylib key code 0-348
 	text_input : List(U32), ## Unicode codepoints typed this interval, at most 32
@@ -298,13 +297,10 @@ InputFromHost : {
 
 ## Internal type for the host boundary, carrying one cycle of observations.
 ##
-## `window` and `time` are already flat records of scalars, so the public types
-## cross the boundary unchanged rather than being mirrored by a second copy that
-## could drift. Only `input` needs reshaping, and only to rename one field.
-##
-## Unions do not cross this boundary, so the recording state arrives as a flat
-## record. Each finished task arrives as an erased thunk holding its message;
-## Roc calls it before rebuilding `App.Input`.
+## `window` and `time` travel in their public record types. The adapter
+## reshapes the device sample and decodes the flat recording status. Each
+## finished task arrives as an erased thunk that Roc calls to recover its
+## message before assembling `App.Input`.
 ##
 ## `dropped` is the cycle's file drops, already in the public `App.Dropped`
 ## shape, and `dropped_overflow` says whether the host discarded paths past its
@@ -324,9 +320,8 @@ app_config_for_host! = || AppConfig.to_host({}, (program.init!.config)(Host.app_
 
 ## Reshape the flat sampled input into the public `Devices.Snapshot` record.
 ##
-## `gamepads.available` is renamed and the flat event records are decoded into
-## the typed `Devices.Event` union -- a union cannot cross the host boundary --
-## and the rest passes through unchanged.
+## The adapter takes gamepad connectivity from `gamepads.available`, decodes
+## each raw event into `Devices.Event`, and constructs the mouse snapshot.
 input_from_raw : InputFromHost -> Devices.Snapshot
 input_from_raw = |raw| {
 	keys: raw.keys,

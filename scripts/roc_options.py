@@ -5,6 +5,15 @@ from pathlib import Path
 import platform
 import subprocess
 
+PLATFORM_ROOTS = (Path("platform/main.roc"), Path("platform/main-wayland.roc"))
+
+# Both platform root tests crash on these nightlies with the cache enabled,
+# including on an empty cache.
+PLATFORM_ROOT_CACHE_FAILURES = {
+    "Roc compiler version nightly-2026-11-27-f79ae91",
+    "Roc compiler version nightly-2026-11-30-67e986d",
+}
+
 # These are confined to the compiler on which they were reproduced. The
 # commands still compile/check/test the complete source; none skips coverage.
 # PR #285 records the local reproductions and failed cross-platform CI runs.
@@ -28,6 +37,9 @@ def compiler_version(roc: str) -> str:
 def compiler_args(roc: str, command: str, source: Path) -> list[str]:
     """Scope compiler-defect workarounds to the affected command and nightly."""
     source = Path(source)
+    if command == "test" and Path(*source.parts[-2:]) in PLATFORM_ROOTS:
+        return ["--no-cache"] if compiler_version(roc) in PLATFORM_ROOT_CACHE_FAILURES else []
+
     name = source.parent.name if source.name == "main.roc" else source.stem
     cached_test_oom = command == "test" and (
         (platform.system() == "Darwin" and platform.machine() == "x86_64" and name in INTEL_MAC_TESTS)

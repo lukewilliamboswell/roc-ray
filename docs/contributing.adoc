@@ -179,9 +179,10 @@ Run the main test suite:
 zig build test
 ----
 
-This covers lints, Zig tests, platform privacy checks, pure platform-value
-tests, and Roc checks/tests over the examples. The lower-level example driver is
-also useful while iterating:
+This covers lints, Zig tests, platform privacy checks, and Roc checks and tests.
+The example driver runs pure value tests from both platform roots,
+`platform/main.roc` and `platform/main-wayland.roc`, and reports each result.
+The lower-level driver is also useful while iterating:
 
 [source,bash]
 ----
@@ -202,6 +203,8 @@ specialized build for nightly compatibility testing. On November 18,
 cached Pong, Snake, and SQLite Scores tests also
 fail with `OutOfMemory` on Intel macOS, as do the eight tutorial tests on
 Windows; those exact test commands compile from source on those hosts.
+The November 27 and 30 nightlies run both platform root tests from source
+because enabling the cache crashes the compiler even with an empty cache.
 Privacy fixtures compile from source so cached results cannot stand
 in for checking the current boundary; Windows CTFE regression checks force
 each evaluation to run. The shared nightly compatibility runner also disables

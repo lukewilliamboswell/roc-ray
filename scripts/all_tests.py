@@ -96,7 +96,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import local_bundles  # noqa: E402  (needs the sys.path entry above)
-from roc_options import compiler_args
+from roc_options import PLATFORM_ROOTS, compiler_args
 import test_http_client  # noqa: E402  (needs the sys.path entry above)
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -128,20 +128,27 @@ COMMAND_TIMEOUT_SECONDS = float(os.environ.get("ROC_RAY_TEST_TIMEOUT", 20 * 60))
 
 
 def run_cmd(
-    cmd: list[str], desc: str, verbose: bool = False, env: dict | None = None, cwd: Path | None = None
+    cmd: list[str],
+    desc: str,
+    verbose: bool = False,
+    env: dict | None = None,
+    cwd: Path | None = None,
+    *,
+    show_output: bool = False,
 ) -> bool:
     """Run a command and return True if it succeeded within the time limit."""
     if verbose:
         print(f"  Running: {' '.join(cmd)}" + (f" (in {cwd})" if cwd else ""))
 
     merged_env = {**os.environ, **(env or {})}
+    stream_output = verbose or show_output
 
     # On Windows, use the shell for PATH lookup when the executable is not
     # the already-resolved Python interpreter.
     try:
         result = subprocess.run(
             cmd,
-            capture_output=not verbose,
+            capture_output=not stream_output,
             text=True,
             env=merged_env,
             cwd=cwd,
@@ -157,7 +164,7 @@ def run_cmd(
         return False
 
     if result.returncode != 0:
-        if not verbose:
+        if not stream_output:
             # Show output on failure
             if result.stdout:
                 print(result.stdout)
@@ -1758,23 +1765,15 @@ def _inspect_wayland_bundle(bundle_path: Path) -> list[str]:
 
 
 def run_platform_value_tests(root: Path, verbose: bool) -> list[str]:
-    """Run pure value tests from source; URL dependencies do not run their tests.
-
-    These entry modules transitively cover app configuration and inputs, geometry,
-    cameras, colors, devices, recording descriptions, font metrics, and time helpers.
-    """
+    """Run each platform root and its imported value tests from source."""
     failed = []
     print("\nRunning platform value tests...")
-    for module in ("App", "Devices", "AppTransport", "Capture", "Font", "Physics", "Time"):
-        print(f"  Testing {module}...", end=" ", flush=True)
-        source = root / "platform" / f"{module}.roc"
-        if run_cmd(["roc", "test", *compiler_args("roc", "test", source), str(source),
-                    f"--main={root / 'platform' / 'main.roc'}"],
-                   f"platform values {module}", verbose, cwd=root):
-            print("ok")
-        else:
+    for source in PLATFORM_ROOTS:
+        print(f"  Testing {source}...", flush=True)
+        command = ["roc", "test", *compiler_args("roc", "test", source), str(source)]
+        if not run_cmd(command, f"platform values {source}", verbose, cwd=root, show_output=True):
             print("FAILED")
-            failed.append(f"platform values {module}")
+            failed.append(f"platform values {source}")
     return failed
 
 

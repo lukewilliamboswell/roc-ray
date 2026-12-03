@@ -456,10 +456,10 @@ def serve_packages(
         atexit.unregister(_cleanup_scratch)
 
 
-def stage_source_with_roc(root: Path, destination: Path) -> Path:
+def stage_source_with_roc(root: Path, destination: Path, *, env: dict[str, str] | None = None) -> Path:
     driver = root / "scripts" / "stage_platform_source.roc"
     command = ["roc-stable", str(driver), "--", str(root), str(destination)]
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    result = run_staged_worker(command, cwd=root, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         detail = (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
         raise LocalBundleError(detail or f"{driver.name} exited with code {result.returncode}")
@@ -607,6 +607,22 @@ def terminate_worker(process: subprocess.Popen) -> None:
         else:
             process.kill()
         process.wait()
+
+
+def run_staged_worker(
+    command: list[str], *, capture_output: bool = False, timeout: float | None = None, **options,
+) -> subprocess.CompletedProcess:
+    """Run a worker whose process group must stop before staging is removed."""
+    sys.stdout.flush()
+    stream = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(
+        command, start_new_session=os.name == "posix", stdout=stream, stderr=stream, **options,
+    ) as worker:
+        try:
+            stdout, stderr = worker.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(command, worker.returncode, stdout, stderr)
+        finally:
+            terminate_worker(worker)
 
 
 def _main(argv: list[str]) -> int:

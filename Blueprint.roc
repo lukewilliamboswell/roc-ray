@@ -131,6 +131,7 @@ config = [
 	),
 	Task("test-roc-values", [Use("tutorial-check"), Run(["python3", "scripts/all_tests.py", "--roc-value-tests-only"])]),
 	Task("test-roc-compiler-lanes", [Use("dev"), Run(["python3", "scripts/all_tests.py", "--roc-compiler-lanes-only"])]),
+	Task("test-driver-roc", [Use("test-probes"), Run(["python3", "scripts/all_tests.py", "--roc-driver"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
 	Task("build-macos-interfaces", [Use("scripts"), Run(["scripts/build_macos_interfaces.roc"])]),

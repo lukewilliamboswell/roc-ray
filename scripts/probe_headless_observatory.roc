@@ -11,13 +11,14 @@ import cli.OsStr
 import cli.Path
 import cli.Stderr
 import cli.Stdout
+import cli.System
 import src/HeadlessObservatory
 import src/ObservatoryCapture
 import src/PlatformSource
 import src/ReleaseDocs
 import src/Run
 
-usage = "usage: scripts/probe_headless_observatory.roc [--verbose] | --capture PATH [--abrupt-capture PATH]"
+usage = "usage: scripts/probe_headless_observatory.roc [--verbose] | --capture PATH [--abrupt-capture PATH] | --staged COMPLETE ABRUPT [--verbose]"
 
 ## Build the two headless probes with the existing local host and check their
 ## captures, recorder startup ordering and abrupt-stop durability.
@@ -26,8 +27,17 @@ usage = "usage: scripts/probe_headless_observatory.roc [--verbose] | --capture P
 ##     blueprint run probe-headless-observatory -- --capture probe.rrstats
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	arguments = args.map(OsStr.display)
-	parsed = ReleaseDocs.options(arguments.keep_if(|item| item != "--verbose"), ["--capture", "--abrupt-capture"])
+	arguments = match args.map(OsStr.display) {
+		["--", .. as rest] => rest
+		rest => rest
+	}
+	verbose = arguments.contains("--verbose")
+	options_args = arguments.keep_if(|item| item != "--verbose")
+	match options_args {
+		["--staged", complete, abrupt] => return report_run!(run_staged!(Path.utf8(complete), Path.utf8(abrupt), verbose))
+		_ => {}
+	}
+	parsed = ReleaseDocs.options(options_args, ["--capture", "--abrupt-capture"])
 	match parsed {
 		Err(Help) => Run.say!(usage).map_err(|_| Exit(1))
 		Err(Invalid(reason)) => Run.fail!({ message: "${usage}\nerror: ${reason}", code: 2 })
@@ -45,15 +55,18 @@ main! = |args| {
 					if options.contains("--abrupt-capture") {
 						Run.fail!({ message: "${usage}\nerror: --abrupt-capture requires --capture", code: 2 })
 					} else {
-						result = run_probes!(arguments.contains("--verbose"))
-						match result {
-							Ok(problems) => report!(problems)
-							Err(reason) => report!([reason])
-						}
+						report_run!(run_probes!(verbose))
 					}
 			}
 	}
 }
+
+report_run! : Try(List(Str), Str) => Try({}, [Exit(I32)])
+report_run! = |result|
+	match result {
+		Ok(problems) => report!(problems)
+		Err(reason) => report!([reason])
+	}
 
 report! : List(Str) => Try({}, [Exit(I32)])
 report! = |problems|
@@ -82,10 +95,10 @@ run_probes! = |verbose| {
 	root = Path.canonicalize!(".") ? path_error
 	Env.with_temp_dir!(
 		|scratch| {
-			settings = settings!(root, scratch, verbose)?
-			complete = run_complete!(settings)?
-			abrupt = run_abrupt!(settings)?
-			Ok(complete.concat(abrupt))
+			stage_platform!(root, scratch)?
+			complete = copy_fixture!(root, scratch, "observatory")?
+			abrupt = copy_fixture!(root, scratch, "observatory_abrupt")?
+			run_staged!(complete, abrupt, verbose)
 		},
 	).map_err(
 		|error|
@@ -98,17 +111,21 @@ run_probes! = |verbose| {
 	)
 }
 
-Settings : { root : Path, scratch : Path, timeout : Duration, build_opt : Str, verbose : Bool }
+Settings : { timeout : Duration, build_opt : Str, verbose : Bool }
 
-settings! : Path, Path, Bool => Try(Settings, Str)
-settings! = |root, scratch, verbose| {
+stage_platform! : Path, Path => Try({}, Str)
+stage_platform! = |root, scratch| {
 	interfaces : PlatformSource.Interfaces
 	interfaces = match Env.var_str!("ROC_RAY_MACOS_INTERFACES_DIR") {
 		Ok("") | Err(VarNotFound(_)) => FromTargets
 		Ok(value) => Override(Path.utf8(value))
 		Err(_) => return Err("ROC_RAY_MACOS_INTERFACES_DIR is not valid text")
 	}
-	PlatformSource.stage!({ root, destination: scratch.join("platform"), interfaces }) ? PlatformSource.describe
+	PlatformSource.stage!({ root, destination: scratch.join("platform"), interfaces }).map_err(PlatformSource.describe)
+}
+
+settings! : Bool => Try(Settings, Str)
+settings! = |verbose| {
 	timeout_text = environment!("ROC_RAY_TEST_TIMEOUT", "1200")?
 	seconds = F64.from_str(timeout_text) ? |_| "ROC_RAY_TEST_TIMEOUT must be a positive number of seconds"
 	ms = (seconds * 1000.0).to_u64_try() ? |_| "ROC_RAY_TEST_TIMEOUT must be a positive number of seconds"
@@ -116,7 +133,22 @@ settings! = |root, scratch, verbose| {
 		return Err("ROC_RAY_TEST_TIMEOUT must be a positive number of seconds")
 	}
 	build_opt = environment!("ROC_BUILD_OPT", "dev")?
-	Ok({ root, scratch, timeout: Duration.millis(ms), build_opt, verbose })
+	Ok({ timeout: Duration.millis(ms), build_opt, verbose })
+}
+
+run_staged! : Path, Path, Bool => Try(List(Str), Str)
+run_staged! = |complete_entry, abrupt_entry, verbose| {
+	settings = settings!(verbose)?
+	complete_probe = build!(settings, complete_entry, "build Observatory probe")?
+	complete = run_complete!(settings, complete_probe)?
+	abrupt = match build!(settings, abrupt_entry, "build abrupt Observatory probe") {
+		Ok(probe) => match run_abrupt!(probe) {
+			Ok(problems) => problems
+			Err(reason) => [reason]
+		}
+		Err(reason) => [reason]
+	}
+	Ok(complete.concat(abrupt))
 }
 
 environment! : Str, Str => Try(Str, Str)
@@ -127,19 +159,33 @@ environment! = |name, fallback|
 		Err(_) => Err("${name} is not valid text")
 	}
 
-build! : Settings, Str, Str => Try({ dir : Path, binary : Path }, Str)
-build! = |settings, fixture, description| {
-	dir = settings.scratch.join("tests").join(fixture)
+copy_fixture! : Path, Path, Str => Try(Path, Str)
+copy_fixture! = |root, scratch, fixture| {
+	dir = scratch.join("tests").join(fixture)
 	dir.create_all!() ? path_error
-	input = settings.root.join("tests").join(fixture).join("main.roc")
-	Path.copy!(input, dir.join("main.roc")) ? |CopyErr(details)| details.error.to_str()
-	command = Cmd.new("roc").args(["build", OsStr.from_str("--opt=${settings.build_opt}"), "main.roc", "--max-transitive-mb=512"]).cwd(dir).timeout(settings.timeout)
+	input = root.join("tests").join(fixture).join("main.roc")
+	entry = dir.join("main.roc")
+	Path.copy!(input, entry) ? |CopyErr(details)| details.error.to_str()
+	Ok(entry)
+}
+
+Probe : { dir : Path, binary : Path }
+
+build! : Settings, Path, Str => Try(Probe, Str)
+build! = |settings, entry, description| {
+	dir = entry.parent() ? |_| "missing fixture directory"
+	filename = entry.filename() ? |_| "missing fixture filename"
+	command = Cmd.new("roc").args(["build", OsStr.from_str("--opt=${settings.build_opt}"), filename.to_os_str(), "--max-transitive-mb=512"]).cwd(dir).timeout(settings.timeout)
 	result = command.run!() ? |error| "${description}: ${Str.inspect(error)}"
 	_ = show_output!(result, settings.verbose or result.status != Exited(0))
 	if result.status != Exited(0) {
 		return Err(description)
 	}
-	Ok({ dir, binary: dir.join("main") })
+	binary = match System.target!().os() {
+		Windows(_) => "main.exe"
+		_ => "main"
+	}
+	Ok({ dir, binary: dir.join(binary) })
 }
 
 launch : { dir : Path, binary : Path }, U64, Path -> Cmd.Command
@@ -148,9 +194,8 @@ launch = |{ dir, binary }, frames, capture|
 		.args(["--host-headless", OsStr.from_str("--host-headless-frames=${frames.to_str()}"), OsStr.from_str("--host-stats-output=${capture.display()}")])
 		.cwd(dir)
 
-run_complete! : Settings => Try(List(Str), Str)
-run_complete! = |settings| {
-	probe = build!(settings, "observatory", "build Observatory probe")?
+run_complete! : Settings, Probe => Try(List(Str), Str)
+run_complete! = |settings, probe| {
 	capture = probe.dir.join("probe.rrstats")
 	command = launch(probe, 8, capture).timeout(settings.timeout)
 	run = command.args(["--host-stats-detail=standard", "--host-stats-buffer-mib=1", "--host-stats-max-mib=16"]).run!() ? |error| "run Observatory probe: ${Str.inspect(error)}"
@@ -201,9 +246,8 @@ exit_code = |output|
 		Signaled(signal) => -signal
 	}
 
-run_abrupt! : Settings => Try(List(Str), Str)
-run_abrupt! = |settings| {
-	probe = build!(settings, "observatory_abrupt", "build abrupt Observatory probe")?
+run_abrupt! : Probe => Try(List(Str), Str)
+run_abrupt! = |probe| {
 	capture = probe.dir.join("abrupt.rrstats")
 	command = launch(probe, 1_000_000_000, capture).arg("--host-stats-detail=summary")
 	child = command.stdout(Null).stderr(Null).timeout(Duration.seconds(15)).spawn!() ? |error| "could not start abrupt Observatory probe: ${Str.inspect(error)}"

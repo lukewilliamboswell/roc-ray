@@ -12,6 +12,43 @@ import tempfile
 import local_bundles
 
 
+def compile_worker(tools: Path, output: Path, *, verbose: bool, timeout: float, env=None) -> bool:
+    build = local_bundles.run_staged_worker(
+        ["roc-stable", "build", str(tools / "test_integration_probes.roc"), f"--output={output}"],
+        capture_output=not verbose, timeout=timeout, env=env,
+    )
+    if build.returncode != 0 and not verbose:
+        sys.stdout.write(build.stdout.decode("utf-8", "replace"))
+        sys.stderr.write(build.stderr.decode("utf-8", "replace"))
+    return build.returncode == 0
+
+
+def plan_probes(root: Path, executable: Path, names: list[str]) -> list[dict[str, str]]:
+    result = local_bundles.run_staged_worker(
+        [str(executable), "plan", str(root), *names], text=True, capture_output=True,
+    )
+    if result.returncode != 0:
+        raise local_bundles.LocalBundleError(result.stderr.strip() or "could not plan integration probes")
+    return json.loads(result.stdout)
+
+
+def run_probes(
+    root: Path, packages: local_bundles.ServedPackages, executable: Path, plan: list[dict[str, str]],
+    *, compiler: str, opt: str, timeout: str, trace: str,
+) -> int:
+    staged = []
+    for item in plan:
+        name = item["name"]
+        entry = local_bundles.stage_app(Path(item["source"]), packages, packages.scratch_dir / name)
+        staged.append({"name": name, "directory": str(entry.parent), "filename": entry.name})
+    manifest = packages.scratch_dir / "integration-probes.json"
+    manifest.write_text(json.dumps(staged), encoding="utf-8")
+    worker = local_bundles.run_staged_worker(
+        [str(executable), "run", str(root), str(manifest), compiler, opt, timeout, trace],
+    )
+    return int(worker.returncode != 0)
+
+
 def main() -> int:
     tools = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -39,20 +76,9 @@ def main() -> int:
         with local_bundles.terminating_signals(), tempfile.TemporaryDirectory(prefix="rr-integration-") as path:
             work = Path(path)
             executable = work / ("check_probes.exe" if local_bundles.IS_WINDOWS else "check_probes")
-            build = subprocess.run(
-                ["roc-stable", "build", str(tools / "test_integration_probes.roc"), f"--output={executable}"],
-                capture_output=not args.verbose, timeout=limit, check=False,
-            )
-            if build.returncode != 0:
-                if not args.verbose:
-                    sys.stdout.write(build.stdout.decode("utf-8", "replace"))
-                    sys.stderr.write(build.stderr.decode("utf-8", "replace"))
+            if not compile_worker(tools, executable, verbose=args.verbose, timeout=limit):
                 return 1
-            plan = subprocess.run([str(executable), "plan", str(root), *args.only], text=True, capture_output=True)
-            if plan.returncode != 0:
-                sys.stderr.write(plan.stderr)
-                return 1
-            tests = json.loads(plan.stdout)
+            plan = plan_probes(root, executable, args.only)
             variables = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
             previous = {name: os.environ.get(name) for name in variables}
             os.environ.update({name: str(work / name.lower()) for name in variables})
@@ -61,21 +87,10 @@ def main() -> int:
                     root, mode=args.platform_mode, verbose=args.verbose,
                     roc=compiler, stable_port=not args.ephemeral_port,
                 ) as packages:
-                    staged = []
-                    for item in tests:
-                        name = item["name"]
-                        entry = local_bundles.stage_app(Path(item["source"]), packages, packages.scratch_dir / name)
-                        staged.append({"name": name, "directory": str(entry.parent), "filename": entry.name})
-                    manifest = work / "probes.json"
-                    manifest.write_text(json.dumps(staged), encoding="utf-8")
-                    worker = subprocess.Popen(
-                        [str(executable), "run", str(root), str(manifest), compiler, opt, timeout, trace],
-                        start_new_session=os.name == "posix",
+                    return run_probes(
+                        root, packages, executable, plan, compiler=compiler,
+                        opt=opt, timeout=timeout, trace=trace,
                     )
-                    try:
-                        return int(worker.wait() != 0)
-                    finally:
-                        local_bundles.terminate_worker(worker)
             finally:
                 for name, value in previous.items():
                     if value is None:

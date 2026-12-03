@@ -3,26 +3,78 @@ app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 }
 
+import cli.Cmd
+import cli.Duration
 import cli.Env
 import cli.File
 import cli.OsStr
 import cli.Path
+import cli.Stderr
+import cli.Stdout
+import cli.System
 import src/ApiDocsRepr
+import src/ExampleRuntime
 import src/MsaaCapture
 import src/ObservatoryCapture
 import src/Run
 
-## Inspect the stopped probe's captured images and sample facts read-only.
+## Inspect a stopped probe, or build and run a staged fixture before inspection.
 main! : List(OsStr) => Try({}, [Exit(I32)])
-main! = |args|
-	match args {
-		[output, capture] =>
-			match inspect!(Path.from_os_str(output), Path.from_os_str(capture)) {
-				Ok(message) => Run.say!(message).map_err(|_| Exit(1))
-				Err(message) => Run.fail!({ message, code: 1 })
-			}
-		_ => Run.fail!({ message: "usage: scripts/inspect_msaa_capture.roc RESULT_DIRECTORY CAPTURE.rrstats", code: 2 })
+main! = |args| {
+	result = match args {
+		[output, capture] => inspect!(Path.from_os_str(output), Path.from_os_str(capture))
+		[mode, entry, opt, seconds, trace] if mode == "run" and (trace == "quiet" or trace == "verbose") =>
+			run!(Path.from_os_str(entry), opt, seconds.display(), trace == "verbose")
+		_ => return Run.fail!({ message: "usage: scripts/inspect_msaa_capture.roc RESULT_DIRECTORY CAPTURE.rrstats | run STAGED_MAIN OPT TIMEOUT_SECS quiet|verbose", code: 2 })
 	}
+	match result {
+		Ok(message) => Run.say!(message).map_err(|_| Exit(1))
+		Err(message) => Run.fail!({ message, code: 1 })
+	}
+}
+
+run! : Path, OsStr, Str, Bool => Try(Str, Str)
+run! = |entry, opt, seconds, verbose| {
+	root = entry.parent() ? |_| "missing MSAA fixture directory"
+	filename = entry.filename() ? |_| "missing MSAA fixture filename"
+	timeout = F64.from_str(seconds) ? |_| "invalid MSAA build timeout"
+	nanos = (timeout * 1000000000.0).ceiling_to_u64_try() ? |_| "invalid MSAA build timeout"
+	build = Cmd.new("roc").args(["build", OsStr.from_str("--opt=${opt.display()}"), filename.to_os_str(), "--max-transitive-mb=512"])
+		.cwd(root).timeout(Duration.nanos(nanos)).output_limit(NoLimit)
+	result = (if (verbose) build.inherit_stdio().run!() else build.run!()) ? |error| "build MSAA capture probe: ${Str.inspect(error)}"
+	if result.status != Exited(0) {
+		if !verbose {
+			_ = Stdout.write!(Str.from_utf8_lossy(result.stdout_bytes))
+			_ = Stderr.write!(Str.from_utf8_lossy(result.stderr_bytes))
+		}
+		return Err("build MSAA capture probe")
+	}
+	binary = match System.target!().os() {
+		Windows(_) => root.join("main.exe")
+		_ => root.join("main")
+	}
+	capture = root.join("msaa.rrstats")
+	command = Cmd.new(binary.to_os_str()).args(["--host-hidden", "--host-frames=601", OsStr.from_str("--host-stats-output=${capture.display()}")])
+		.cwd(root).timeout(Duration.seconds(60)).output_limit(NoLimit)
+	ran = command.run!() ? |error|
+		match error {
+			CmdErr(Cmd.Err.TimedOut(_)) => "MSAA capture probe: timed out after 60s"
+			_ => "MSAA capture probe: ${Str.inspect(error)}"
+		}
+	code = match ran.status {
+		Exited(status) => status.to_i64()
+		Signaled(signal) => -signal.to_i64()
+	}
+	output = Str.from_utf8_lossy(ran.stdout_bytes).concat(Str.from_utf8_lossy(ran.stderr_bytes))
+	problems = ExampleRuntime.diagnostics_with_audio({ expected: 0, actual: code, contains: [], output }, True)
+	if !problems.is_empty() {
+		if !verbose and !output.is_empty() {
+			_ = Run.say!(output)
+		}
+		return Err(Str.join_with(problems.map(|reason| "MSAA capture probe: ${reason}"), "\n"))
+	}
+	inspect!(root, capture)
+}
 
 inspect! : Path, Path => Try(Str, Str)
 inspect! = |root, capture| {

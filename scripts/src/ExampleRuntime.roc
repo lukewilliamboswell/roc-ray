@@ -64,7 +64,11 @@ ExampleRuntime := [].{
 	has_display = |host, display, wayland| host != "linux" or !display.is_empty() or !wayland.is_empty()
 
 	diagnostics : { expected : I64, actual : I64, contains : List(Str), output : Str } -> List(Str)
-	diagnostics = |{ expected, actual, contains, output }| {
+	diagnostics = |result| diagnostics_with_audio(result, Bool.False)
+
+	## The MSAA probe does not use audio and can run without a playback device.
+	diagnostics_with_audio : { expected : I64, actual : I64, contains : List(Str), output : Str }, Bool -> List(Str)
+	diagnostics_with_audio = |{ expected, actual, contains, output }, allow_missing_audio| {
 		status = if (expected == actual) [] else ["exit code ${actual.to_str()}, expected ${expected.to_str()}"]
 		crash_marker = if (output.contains("[ROC CRASHED]")) ["output contains [ROC CRASHED]"] else []
 		lines = output.split_on("\n").map(Str.trim_start)
@@ -74,7 +78,8 @@ ExampleRuntime := [].{
 				lines.any(
 					|line| {
 						lower = Str.from_utf8_lossy(line.to_utf8().map(|byte| if (byte >= 'A' and byte <= 'Z') byte + 32 else byte))
-						lower.starts_with("warning:") and lower.contains("failed")
+						audio_unavailable = allow_missing_audio and line.trim() == "WARNING: AUDIO: Failed to initialize playback device"
+						lower.starts_with("warning:") and lower.contains("failed") and !audio_unavailable
 					},
 				)
 			) ["output contains a raylib WARNING ... failed line"] else []
@@ -133,6 +138,14 @@ expect ExampleRuntime.diagnostics({
 
 ## Informational text and warnings without a failure remain valid.
 expect ExampleRuntime.diagnostics({ expected: 0, actual: 0, contains: [], output: "INFO: ERROR: mentioned only\nWARNING: slow\n" }) == []
+
+## Only the MSAA probe allows the exact warning about a missing playback device.
+expect {
+	playback = { expected: 0, actual: 0, contains: [], output: "  WARNING: AUDIO: Failed to initialize playback device\r\n" }
+	other = { ..playback, output: playback.output.concat("WARNING: failed to initialize video") }
+	[ExampleRuntime.diagnostics_with_audio(playback, True), ExampleRuntime.diagnostics(playback), ExampleRuntime.diagnostics_with_audio(other, True)]
+		== [[], ["output contains a raylib WARNING ... failed line"], ["output contains a raylib WARNING ... failed line"]]
+}
 
 ## The two dimensions must have the same integral ratio.
 expect {

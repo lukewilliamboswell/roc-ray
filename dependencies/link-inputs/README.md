@@ -50,9 +50,9 @@ separate lock, `dependencies.lock.json`. See `dependencies/macos-interfaces/`.
 ## Consuming (everyone)
 
 `zig build` runs `scripts/link_inputs.py install` for the default package and
-then builds the host from the checkout. `scripts/bundle.sh` installs the
-locked profiles, the Wayland profile for the Wayland package, into its fresh
-staging directory.
+then builds the host from the checkout. `blueprint run bundle-platform-roc`
+installs the locked profiles into a fresh staging directory. The Wayland
+package uses its own profile.
 
 Archives are cached under `~/.cache/roc-ray/link-inputs`, or under
 `$ROC_RAY_LINK_INPUT_CACHE` when it is set. CI caches that directory with a key

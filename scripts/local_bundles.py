@@ -249,7 +249,7 @@ def bundle_platform(
     use_roc: bool = False,
 ) -> str:
     """Bundle the platform into `output_dir` and return its archive filename."""
-    if worker is None and not use_roc:
+    if IS_WINDOWS and worker is None and not use_roc:
         return _bundle_with_shell(root, output_dir, package, roc)
 
     from bundle_platform import run_bundle

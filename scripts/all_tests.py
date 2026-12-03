@@ -2149,7 +2149,7 @@ def _run_wayland_lane(
     elif args.skip_bundle_test:
         print("\nSkipping Wayland bundle test (--skip-bundle-test)")
     elif IS_WINDOWS:
-        print("\nSkipping Wayland bundle test (requires bash for bundle.sh; not run on Windows)")
+        print("\nSkipping Wayland bundle test (Linux profile is not tested on Windows)")
     else:
         return run_wayland_bundle_test(
             root, examples[0], args.verbose, bundle_builder=bundle_builder,
@@ -2182,12 +2182,16 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
         # The vendored libvpx's dispatch headers are pruned to match its
         # per-architecture source lists; this catches the two falling out of step.
         print("\nChecking libvpx archives...")
-        if run_cmd(
-            [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")],
-            "check_libvpx_archives",
-            args.verbose,
-            cwd=root,
-        ):
+        if IS_WINDOWS:
+            verifier = [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")]
+        else:
+            verifier = ["roc-stable", str(root / "scripts" / "check_libvpx_archives.roc"), "--", "--root", str(root)]
+        try:
+            verified = run_cmd(verifier, "check_libvpx_archives", args.verbose, cwd=root)
+        except OSError as error:
+            print(f"  Could not start the libvpx archive verifier: {error}", file=sys.stderr)
+            verified = False
+        if verified:
             print("  ok")
         else:
             print("  FAILED")

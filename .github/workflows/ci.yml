@@ -291,14 +291,14 @@ jobs:
 
       # Serve the complete platform over loopback and check staged copies of
       # the examples. Bundle mode requires the package to build successfully.
-      # The Roc worker has native parity coverage on Apple Silicon. Keep
-      # running the existing driver on Linux and Intel macOS.
+      # Use the Roc worker on Linux and Apple Silicon. Intel macOS uses the
+      # existing driver.
       - name: Run Roc check/fmt/test
         # Skip on Windows - roc executable PATH issues and MSVC requirements
         if: runner.os != 'Windows'
         run: |
           args=(--skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle)
-          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
             blueprint run test-driver-roc -- "${args[@]}"
           else
             scripts/all_tests.py "${args[@]}"
@@ -316,7 +316,7 @@ jobs:
         timeout-minutes: 20
         run: |
           args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
-          if [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64 ]; then
             blueprint run test-driver-roc -- "${args[@]}"
           else
             scripts/all_tests.py "${args[@]}"

@@ -14,7 +14,7 @@ runs:
       run: echo "tag=$(gh api repos/roc-lang/nightlies/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
 
     - name: Set up cached Blueprint
-      uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
       with:
         cache-binary: "true"
 

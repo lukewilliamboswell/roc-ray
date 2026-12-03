@@ -76,7 +76,7 @@ jobs:
         with:
           nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
         with:
           cache: "true"
           cache-workload: scripts
@@ -330,7 +330,7 @@ jobs:
       # Blueprint downloads roc-docs and checks its bytes against the digest
       # Blueprint.lock records before handing out the path.
       - name: Set up Blueprint
-        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
 
       - id: renderer
         name: Get the verified renderer
@@ -445,7 +445,7 @@ jobs:
       # provide their separately locked roc-stable for the check workers.
       - name: Set up Blueprint for numbered Unix checks
         if: (runner.os == 'Linux' || runner.os == 'macOS') && matrix.compiler == 'numbered'
-        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+        uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
 
       - name: Download release bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

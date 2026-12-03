@@ -711,9 +711,14 @@ A programmer error violates an invariant determined entirely by the submitted
 value, its types, the current phase, and the live capabilities already held by
 the application: calling an effect from the wrong phase, supplying internally
 inconsistent dimensions, or using a capability for the wrong operation. Prefer
-types and constructors that make such values unrepresentable. Remaining
-violations fail the application promptly, with a message written in the
-application's own vocabulary rather than the host's.
+types and constructors that make such values unrepresentable. A phase violation
+fails immediately, naming the effect, the phase it was called from, and the
+phase it belongs in. A constructor or effect that receives an invalid value
+returns an `Err` tag that names the fault and carries the offending value. The
+platform reports an undecodable host response as a typed error. Validation and
+decoding return these errors without repairing the value or substituting a
+default. Pure startup configuration validation returns a `Try`. An invalid
+configuration ends startup and its typed error is reported.
 
 A runtime outcome depends on mutable state outside the submitted value:
 capacity currently in use, filesystem contents, permissions, a peer, a child

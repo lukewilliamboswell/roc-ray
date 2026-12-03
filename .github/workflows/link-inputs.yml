@@ -26,6 +26,7 @@ on:
       - .gitattributes
       - .github/actions/resolve-toolchain/action.yml
       - .github/actions/setup-toolchain/action.yml
+      - .github/actions/setup-windows-sqlite/action.yml
       - .github/workflows/link-inputs.yml
       - Blueprint.lock
       - Blueprint.roc
@@ -212,12 +213,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y sqlite3
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        uses: ./.github/actions/setup-windows-sqlite
       - name: Build and run the examples headlessly
         timeout-minutes: 30
         run: |
           args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
           if [[ "$RUNNER_OS" == Windows ]]; then
-            scripts/all_tests.py "${args[@]}"
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
           else
             blueprint run test-driver-roc -- "${args[@]}"
           fi

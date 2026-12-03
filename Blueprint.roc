@@ -107,6 +107,7 @@ config = [
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
 	Environment("release-attestations", [Extend("scripts"), Expect(["python3"])]),
+	Environment("release-docs", [Extend("scripts"), Expect(["bsdtar"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
@@ -135,6 +136,7 @@ config = [
 	Task("pack-dependency-tar", [Use("scripts"), Run(["scripts/pack_dependency_tar.roc"])]),
 	Task("check-tutorial", [Use("tutorial-check"), Run(["scripts/check_tutorial.roc"])]),
 	Task("assemble-pages", [Use("scripts"), Run(["scripts/assemble_pages.roc"])]),
+	Task("package-docs", [Use("release-docs"), Run(["scripts/package_docs.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),

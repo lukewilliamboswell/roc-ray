@@ -7,6 +7,7 @@ import cli.Env
 import cli.OsStr
 import cli.Path
 import src/PagesSite
+import src/ReleaseDocs
 import src/Run
 
 usage = "usage: scripts/assemble_pages.roc --manual DIR --api DIR --output DIR [--repo OWNER/REPO]"
@@ -41,66 +42,23 @@ main! = |arguments|
 
 parse : List(Str) -> Try(Options, [Help, Invalid(Str)])
 parse = |arguments| {
-	values = read_options(arguments, Dict.empty())?
+	values = ReleaseDocs.options(arguments, ["--manual", "--api", "--output", "--repo"])?
 	Ok({
-		manual: Path.utf8(display_path(required(values, "--manual")?)),
-		api: Path.utf8(display_path(required(values, "--api")?)),
-		output: Path.utf8(display_path(required(values, "--output")?)),
+		manual: Path.utf8(ReleaseDocs.display_path(ReleaseDocs.required(values, "--manual")?)),
+		api: Path.utf8(ReleaseDocs.display_path(ReleaseDocs.required(values, "--api")?)),
+		output: Path.utf8(ReleaseDocs.display_path(ReleaseDocs.required(values, "--output")?)),
 		repo: values.get("--repo") ?? "",
 	})
 }
 
-required : Dict(Str, Str), Str -> Try(Str, [Help, Invalid(Str)])
-required = |values, name| values.get(name).map_err(|_| Invalid("${name} is required"))
-
-read_options : List(Str), Dict(Str, Str) -> Try(Dict(Str, Str), [Help, Invalid(Str)])
-read_options = |arguments, values|
-	match arguments {
-		[] => Ok(values)
-		["-h", ..] | ["--help", ..] => Err(Help)
-		[argument, .. as rest] =>
-			match argument.split_first("=") {
-				Ok({ before, after }) if is_option(before) => read_options(rest, values.insert(before, after))
-				_ if !is_option(argument) => Err(Invalid("unrecognized argument: ${argument}"))
-				_ =>
-					match rest {
-						[value, .. as remaining] if !value.starts_with("-") => read_options(remaining, values.insert(argument, value))
-						_ => Err(Invalid("${argument} needs a value"))
-					}
-			}
-	}
-
-is_option : Str -> Bool
-is_option = |name| ["--manual", "--api", "--output", "--repo"].contains(name)
-
-# Match the displayed pathlib spelling for POSIX paths: keep meaningful ".."
-# steps, omit separators and ".", and retain the POSIX double-slash root.
-display_path : Str -> Str
-display_path = |text| {
-	prefix =
-		if text.starts_with("//") and !text.starts_with("///") {
-			"//"
-		} else if text.starts_with("/") {
-			"/"
-		} else {
-			""
-		}
-	components = text.split_on("/").keep_if(|part| !part.is_empty() and part != ".")
-	path = "${prefix}${Str.join_with(components, "/")}"
-	if (path.is_empty()) "." else path
-}
-
 assemble! : Options => Try({}, Str)
 assemble! = |options| {
-	manual = indexed_source!(options.manual, "manual")?
-	api = indexed_source!(options.api, "API reference")?
-	output = resolve_output!(options.output.absolute!() ? path_error, Output)?
+	inputs = ReleaseDocs.sources!({ manual: options.manual, api: options.api })?
+	{ manual, api } = inputs
+	output = ReleaseDocs.output!(options.output, "Pages")?
 	cwd = Path.canonicalize!(".") ? path_error
-	if overlaps(output, manual) or overlaps(output, api) or within(cwd, output) {
+	if overlaps(output, manual) or overlaps(output, api) or ReleaseDocs.within(cwd, output) {
 		return Err("Pages output overlaps an input or contains the working directory: ${options.output.display()}")
-	}
-	if manual.join("api").exists!() ? path_error {
-		return Err("the manual already has an api/ directory")
 	}
 	if manual.join("manual").exists!() ? path_error {
 		return Err("the manual already has a manual/ entry for the legacy redirect")
@@ -122,59 +80,8 @@ assemble! = |options| {
 	}
 }
 
-indexed_source! : Path, Str => Try(Path, Str)
-indexed_source! = |source, label| {
-	missing = "no ${label} index.html under ${source.display()}"
-	index = match source.join("index.html").canonicalize!() {
-		Ok(file) => file
-		Err(PathErr(NotFound, _)) | Err(PathErr(NotADirectory, _)) => return Err(missing)
-		Err(error) => return Err(path_error(error))
-	}
-	if !(index.is_file!() ? path_error) {
-		return Err(missing)
-	}
-	source.canonicalize!().map_err(path_error)
-}
-
-# Resolve existing prefixes before comparing ancestors. Refuse a symlink at
-# the output itself even if it is dangling. A new output can have missing
-# parent directories, which are created after the overlap check.
-resolve_output! : Path, [Output, Parent] => Try(Path, Str)
-resolve_output! = |path, role|
-	match path.type!() {
-		Ok(IsDir) => path.canonicalize!().map_err(path_error)
-		Ok(IsSymLink) if role == Parent => {
-			resolved = path.canonicalize!() ? path_error
-			if resolved.is_dir!() ? path_error {
-				Ok(resolved)
-			} else {
-				Err("Pages output parent must be a directory: ${path.display()}")
-			}
-		}
-		Ok(_) => Err("Pages output must be a directory: ${path.display()}")
-		Err(PathErr(NotFound, _)) => {
-			parent = path.parent() ? |_| "could not resolve Pages output: ${path.display()}"
-			component = path.filename() ? |_| "could not resolve Pages output: ${path.display()}"
-			name = component.to_str() ? |_| "Pages output must be UTF-8 text: ${path.display()}"
-			absolute_parent = resolve_output!(parent, Parent)?
-			Ok(absolute_parent.join(name))
-		}
-		Err(error) => Err(path_error(error))
-	}
-
-within : Path, Path -> Bool
-within = |path, ancestor|
-	if path == ancestor {
-		True
-	} else {
-		match path.parent() {
-			Ok(parent) => within(parent, ancestor)
-			Err(NoParent) => False
-		}
-	}
-
 overlaps : Path, Path -> Bool
-overlaps = |a, b| within(a, b) or within(b, a)
+overlaps = |a, b| ReleaseDocs.within(a, b) or ReleaseDocs.within(b, a)
 
 selected_repo! : Str => Try(Str, Str)
 selected_repo! = |repo|
@@ -190,8 +97,7 @@ selected_repo! = |repo|
 
 build_site! : { manual : Path, api : Path, staged : Path, repo : Str } => Try({}, Str)
 build_site! = |{ manual, api, staged, repo }| {
-	Path.copy_dir!(manual, staged) ? copy_error
-	Path.copy_dir!(api, staged.join("api")) ? copy_error
+	ReleaseDocs.copy!({ manual, api }, staged)?
 	redirect = staged.join("manual")
 	redirect.create_dir!() ? path_error
 	redirect.join("index.html").write_utf8!(PagesSite.manual_redirect) ? path_error
@@ -232,5 +138,3 @@ finish! = |scratch, result|
 	}
 
 path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
-
-copy_error = |CopyErr(detail)| "could not copy ${detail.source.display()} to ${detail.destination.display()}: ${detail.error.to_str()}"

@@ -80,7 +80,7 @@ replace_platform : Str, Str -> Try(Str, [MissingPlatformReference])
 replace_platform = |source, platform_ref| {
 	{ before, after } = Str.split_first(source, "platform") ? |_| MissingPlatformReference
 	rest = after.trim_start()
-	if rest == after or !rest.starts_with("\"") {
+	if !rest.starts_with("\"") {
 		suffix = replace_platform(after, platform_ref)?
 		Ok("${before}platform${suffix}")
 	} else {
@@ -130,6 +130,10 @@ expect Tutorial.rewrite({
 	source: "app [Model, program] { rr: platform \"../../platform/main.roc\" }\nbody = \"platform\"",
 	platform_ref: "http://127.0.0.1/bundle.tar.zst",
 }) == Ok("app [Model, program] { rr: platform \"http://127.0.0.1/bundle.tar.zst\" }\nbody = \"platform\"")
+
+## The legacy stager also rewrites a platform quote with no separating space.
+expect Tutorial.rewrite({ source: "app [] { pf: platform\"old\" }", platform_ref: "new" })
+	== Ok("app [] { pf: platform \"new\" }")
 
 ## A fallback source path remains relative and uses forward slashes on Windows.
 expect Tutorial.rewrite({ source: "my_platform_unused\nplatform\t\"old\"", platform_ref: "..\\..\\platform-src\\main.roc" })

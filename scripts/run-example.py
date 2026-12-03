@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import local_bundles
+import stage_app_roc
 
 
 def main(args: list[str]) -> int:
@@ -33,7 +34,11 @@ def main(args: list[str]) -> int:
             example = Path(source)
             compiler = os.environ.get("ROC", "roc")
             with local_bundles.serve_packages(
-                root, mode=mode.decode("ascii"), roc=compiler, source_stager=local_bundles.stage_source_with_roc
+                root,
+                mode=mode.decode("ascii"),
+                roc=compiler,
+                source_stager=local_bundles.stage_source_with_roc,
+                app_stager=None if local_bundles.IS_WINDOWS else stage_app_roc.stage_app,
             ) as packages:
                 for note in packages.notes:
                     print(f"note: {note}", file=sys.stderr)

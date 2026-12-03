@@ -1021,15 +1021,6 @@ draw_selection_in! = |map, _frame, selector_kind, selector_value, range|
 		max_row: range.max_row,
 	})
 
-transformed_corner : Math.Rect, Math.Vec2, TilemapFlip -> Math.Vec2
-transformed_corner = |dest, corner, flip| {
-	## Tiled applies the anti-diagonal transform before horizontal/vertical flips.
-	diagonal = if (flip.diagonal) { x: 1 - corner.y, y: 1 - corner.x } else corner
-	x = if (flip.horizontal) 1 - diagonal.x else diagonal.x
-	y = if (flip.vertical) 1 - diagonal.y else diagonal.y
-	{ x: dest.x + x * dest.width, y: dest.y + y * dest.height }
-}
-
 find_unique_texture : List(TilemapTextureBinding), U64 -> Try(Assets.Texture, TilemapBindingError)
 find_unique_texture = |textures, first_gid| {
 	var $found = Err(MissingTilesetBinding(first_gid))
@@ -1116,71 +1107,116 @@ offset_test_map_result = Tilemap.from_raw(test_raw)
 	)
 	.build()
 
+## A built map supplies role, collision and coordinate queries.
 expect match test_map_result {
-	Ok(test_map) =>
-		test_map.layer_role_for(test_walls_layer) == Solid
-			and test_map.object_role_for(test_spawn_object) == Spawn
-			and test_map.world_rect_for_cell({ col: 2, row: 1 }) == Math.rect(32, 16, 16, 16)
-			and test_map.gid_at("Walls", { col: 1, row: 0 }) == Ok(2)
-			and test_map.solid_cell({ col: 1, row: 0 })
-			and test_map.solid_at_world({ x: 20, y: 4 })
-			and test_map.circle_touches_solid(Math.circle({ x: 24, y: 8 }, 7))
-			and test_map.circle_touches_solid(Math.circle({ x: 8, y: 8 }, 8))
-			and test_map.cell_at_world({ x: 34, y: 18 }) == Ok({ col: 2, row: 1 })
-			and test_map.cell_at_world({ x: -0.01, y: 0 }) == Err(OutOfBounds)
-			and test_map.cell_range_for_world_rect(Math.rect(15, 0, 18, 17)) == Ok({ min_col: 0, min_row: 0, max_col: 2, max_row: 1 })
+	Ok(test_map) => {
+		actual =
+			\\wall role: ${Str.inspect(test_map.layer_role_for(test_walls_layer))}
+			\\spawn role: ${Str.inspect(test_map.object_role_for(test_spawn_object))}
+			\\cell world bounds: ${Str.inspect(test_map.world_rect_for_cell({ col: 2, row: 1 }))}
+			\\wall GID: ${Str.inspect(test_map.gid_at("Walls", { col: 1, row: 0 }))}
+			\\wall cell solid: ${Str.inspect(test_map.solid_cell({ col: 1, row: 0 }))}
+			\\wall point solid: ${Str.inspect(test_map.solid_at_world({ x: 20, y: 4 }))}
+			\\overlapping circle: ${Str.inspect(test_map.circle_touches_solid(Math.circle({ x: 24, y: 8 }, 7)))}
+			\\tangent circle: ${Str.inspect(test_map.circle_touches_solid(Math.circle({ x: 8, y: 8 }, 8)))}
+			\\cell at point: ${Str.inspect(test_map.cell_at_world({ x: 34, y: 18 }))}
+			\\point outside map: ${Str.inspect(test_map.cell_at_world({ x: -0.01, y: 0 }))}
+			\\cell range: ${Str.inspect(test_map.cell_range_for_world_rect(Math.rect(15, 0, 18, 17)))}
+		expected =
+			\\wall role: Solid
+			\\spawn role: Spawn
+			\\cell world bounds: { height: 16, width: 16, x: 32, y: 16 }
+			\\wall GID: Ok(2)
+			\\wall cell solid: True
+			\\wall point solid: True
+			\\overlapping circle: True
+			\\tangent circle: True
+			\\cell at point: Ok({ col: 2, row: 1 })
+			\\point outside map: Err(OutOfBounds)
+			\\cell range: Ok({ max_col: 2, max_row: 1, min_col: 0, min_row: 0 })
+		actual == expected
+	}
 	Err(_) => False
 }
+
+## A floating-point object property is read by name.
 expect Tilemap.property_f32(test_raw, test_spawn_object, "speed", 0) == 12.5
+
+## Object world positions include the map origin.
 expect match offset_test_map_result {
 	Ok(offset_test_map) => offset_test_map.object_world_center(test_spawn_object) == { x: 108, y: 208 }
 	Err(_) => False
 }
+
+## Cleaning the GID removes its flip flag.
 expect Tilemap.clean_gid(2_147_483_648 + 17) == 17
+
+## The GID reports its horizontal flip.
 expect Tilemap.flip_for_gid(2_147_483_648 + 1) == { horizontal: Bool.True, vertical: Bool.False, diagonal: Bool.False }
-expect transformed_corner(Math.rect(10, 20, 30, 40), { x: 0, y: 0 }, { horizontal: Bool.False, vertical: Bool.False, diagonal: Bool.True }) == { x: 40, y: 60 }
+
+## A declared tileset needs a texture binding.
 expect match Tilemap.from_raw({ ..test_raw, tilesets: [test_tileset] }).build() {
 	Err(MissingTilesetBinding(1)) => True
 	_ => False
 }
+
+## A texture binding must refer to a declared tileset.
 expect match validate_texture_binding_gids(test_raw.tilesets, [99]) {
 	Err(UnusedTilesetBinding(99)) => True
 	_ => False
 }
+
+## The same tileset cannot have two texture bindings.
 expect match validate_texture_binding_gids([test_tileset], [1, 1]) {
 	Err(DuplicateTilesetBinding(1)) => True
 	_ => False
 }
+
+## Layer roles require a known layer.
 expect match Tilemap.from_raw(test_raw).layer_role("Missing", Solid).build() {
 	Err(UnknownLayerRole("Missing")) => True
 	_ => False
 }
+
+## A layer cannot have two role assignments.
 expect match Tilemap.from_raw(test_raw).layer_role("Walls", Solid).layer_role("Walls", Hidden).build() {
 	Err(DuplicateLayerRole("Walls")) => True
 	_ => False
 }
+
+## Object roles require a known object.
 expect match Tilemap.from_raw(test_raw).object_role("missing", Hazard).build() {
 	Err(UnknownObjectRole("missing")) => True
 	_ => False
 }
+
+## An object cannot have two role assignments.
 expect match Tilemap.from_raw(test_raw).object_role("spawn", Spawn).object_role("spawn", Checkpoint).build() {
 	Err(DuplicateObjectRole("spawn")) => True
 	_ => False
 }
+
+## Overlapping object selectors report the ambiguous object.
 expect match Tilemap.from_raw(test_raw).object_role("spawn", Spawn).object_role("spawn-a", Hazard).build() {
 	Err(AmbiguousObjectRole("spawn-a")) => True
 	_ => False
 }
+
+## Viewport bounds account for camera zoom, offset and target.
 expect {
 	settings : Camera.Settings
 	settings = { target: Math.vec2(100, 50), offset: Math.vec2(20, 10), rotation: 0, zoom: 2 }
 	Tilemap.viewport_for_camera(Camera.new(settings), { x: 80, y: 40 }) == Math.rect(90, 45, 40, 20)
 }
+
+## Viewport bounds stay normalized at negative zoom.
 expect {
 	settings : Camera.Settings
 	settings = { target: Math.zero, offset: Math.zero, rotation: 0, zoom: -2 }
 	Camera.new(settings).viewport({ x: 80, y: 40 }) == Math.rect(-40, -20, 40, 20)
 }
+
+## A following camera centers the viewport on its target.
 expect {
 	camera = Camera.follow({ x: 100, y: 200 }, { screen: { x: 800, y: 600 }, zoom: 2 })
 	Tilemap.viewport_for_camera(camera, { x: 800, y: 600 }) == Math.rect(-100, 50, 400, 300)

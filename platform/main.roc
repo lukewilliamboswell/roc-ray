@@ -319,7 +319,7 @@ InputFromHostCycle(msg) : {
 }
 
 app_config_for_host! : () => AppConfig.HostConfig
-app_config_for_host! = || AppConfig.to_host({}, (program.init!.config)(Host.app_args!()))
+app_config_for_host! = || AppConfig.to_host((program.init!.config)(Host.app_args!()))
 
 ## Reshape the flat sampled input into the public `Devices.Snapshot` record.
 ##

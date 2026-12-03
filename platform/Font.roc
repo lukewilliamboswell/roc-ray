@@ -184,10 +184,6 @@ expect List.from_iter(text_codepoints("a\u(0000)é€😀")) == [97, 0, 233, 836
 ## UTF-8 iteration decodes the scalar values at width boundaries.
 expect List.from_iter(text_codepoints("\u(007F)\u(0080)\u(07FF)\u(0800)\u(D7FF)\u(E000)\u(FFFF)\u(10000)\u(10FFFF)")) == [127, 128, 2047, 2048, 55295, 57344, 65535, 65536, 1114111]
 
-## Iterate over bytes as codepoints when the text is known to be ASCII.
-text_codepoints_ascii : Str -> Iter(U32)
-text_codepoints_ascii = |text| Str.to_utf8(text).iter().map(|byte| byte.to_u32())
-
 binary_search_by : List(a), key, (a -> key) -> Try(a, [NotFound]) where [key.is_eq : key, key -> Bool, key.is_lt : key, key -> Bool]
 binary_search_by = |items, needle, key_of| binary_search_range(items, needle, key_of, 0, List.len(items))
 
@@ -278,9 +274,6 @@ expect List.from_iter(text_codepoints("é")) == [233]
 
 ## U+0000 is preserved as an ordinary codepoint.
 expect List.from_iter(text_codepoints("a\u(0000)b")) == [97, 0, 98]
-
-## The ASCII iterator gives the codepoint for each byte.
-expect List.from_iter(text_codepoints_ascii("A\n")) == [65, 10]
 
 # binary_search_by
 

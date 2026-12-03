@@ -25,15 +25,6 @@ Time := [].{
 	to_seconds : U64 -> F32
 	to_seconds = |nanos| U64.to_f32(nanos) / 1_000_000_000
 
-	## Seconds elapsed between two clock samples. `current` must be at or after
-	## `previous`. Derive a delta from consecutive timestamp samples:
-	##
-	## ```roc
-	## dt = Time.delta_seconds(model.last_tick, timestamp_nanos)
-	## ```
-	delta_seconds : U64, U64 -> F32
-	delta_seconds = |previous, current| to_seconds(current - previous)
-
 	## An instant on the world's clock, as seconds and nanoseconds since the
 	## Unix epoch.
 	##
@@ -190,9 +181,16 @@ floor_div_i64 = |numerator, denominator| {
 	}
 }
 
+## Floor division places a negative remainder in the preceding day.
 expect floor_div_i64(-1, 86_400) == -1
+
+## Zero seconds has a zero day quotient.
 expect floor_div_i64(0, 86_400) == 0
+
+## One day's seconds have a quotient of one.
 expect floor_div_i64(86_400, 86_400) == 1
+
+## Nanoseconds below negative one second round down to negative two.
 expect floor_div_i128(-1_000_000_001, 1_000_000_000) == -2
 
 ## Whether a formatted instant includes its fractional second.
@@ -242,10 +240,13 @@ to_calendar = |timestamp| {
 	}
 }
 
+## The Unix epoch begins the year 1970.
 expect to_calendar(Time.Timestamp.epoch) == { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0 }
 
 ## A leap day, which is what the March-based year exists to get right.
 expect to_calendar(Time.Timestamp.({ seconds: 1_709_164_800, nanosecond: 0 })).month == 2
+
+## February 29 retains its day of the month.
 expect to_calendar(Time.Timestamp.({ seconds: 1_709_164_800, nanosecond: 0 })).day == 29
 
 ## One second before the epoch is the last second of 1969, not the first second
@@ -292,14 +293,25 @@ pad_left = |text, width| {
 	}
 }
 
+## A single digit left-pads to two digits.
 expect pad_left("7", 2) == "07"
+
+## A value wider than the minimum width is preserved.
 expect pad_left("123", 2) == "123"
 
+## The epoch formats as a UTC ISO instant.
 expect Time.Timestamp.epoch.to_iso_8601() == "1970-01-01T00:00:00Z"
+
+## The epoch formats with filename-safe separators.
 expect Time.Timestamp.epoch.to_file_stamp() == "1970-01-01T00-00-00Z"
+
+## The epoch includes nine zero fractional digits when requested.
 expect Time.Timestamp.epoch.to_iso_8601_nanos() == "1970-01-01T00:00:00.000000000Z"
 
+## ISO formatting can omit the subsecond part.
 expect Time.Timestamp.({ seconds: 1_755_872_400, nanosecond: 250_000_000 }).to_iso_8601() == "2025-08-22T14:20:00Z"
+
+## Nanosecond formatting retains the full fractional part.
 expect Time.Timestamp.({ seconds: 1_755_872_400, nanosecond: 250_000_000 }).to_iso_8601_nanos()
 	== "2025-08-22T14:20:00.250000000Z"
 
@@ -308,17 +320,29 @@ expect Time.Timestamp.({ seconds: 1_755_872_400, nanosecond: 0 }).to_file_stamp(
 
 ## Before the epoch, and long before four digits are enough.
 expect Time.Timestamp.({ seconds: -1, nanosecond: 0 }).to_iso_8601() == "1969-12-31T23:59:59Z"
+
+## The earliest four-digit positive year uses the full year width.
 expect Time.Timestamp.({ seconds: -62_135_596_800, nanosecond: 0 }).to_iso_8601() == "0001-01-01T00:00:00Z"
 
 ## Normalization keeps a fraction inside its own second, so an instant just
 ## before the epoch is the last nanosecond of 1969 rather than a negative
 ## fraction of 1970.
 expect Time.Timestamp.from_nanos_since_epoch(-1) == Ok(Time.Timestamp.({ seconds: -1, nanosecond: 999_999_999 }))
+
+## A fractional positive instant splits into seconds and nanoseconds.
 expect Time.Timestamp.from_nanos_since_epoch(1_500_000_000) == Ok(Time.Timestamp.({ seconds: 1, nanosecond: 500_000_000 }))
+
+## The largest normalized nanosecond value is accepted.
 expect Time.Timestamp.from_parts({ seconds: 0, nanosecond: 999_999_999 }) == Ok(Time.Timestamp.({ seconds: 0, nanosecond: 999_999_999 }))
+
+## A nanosecond value of one second is invalid.
 expect Time.Timestamp.from_parts({ seconds: 0, nanosecond: 1_000_000_000 }) == Err(InvalidNanosecond)
 
 ## A difference is signed, and reads the same in both directions.
 expect Time.Timestamp.difference_nanos(Time.Timestamp.epoch, Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 })) == 2_500_000_000
+
+## Reversing the difference reverses its sign.
 expect Time.Timestamp.difference_nanos(Time.Timestamp.({ seconds: 2, nanosecond: 500_000_000 }), Time.Timestamp.epoch) == -2_500_000_000
+
+## An instant just before the epoch converts to negative one nanosecond.
 expect Time.Timestamp.nanos_since_epoch(Time.Timestamp.({ seconds: -1, nanosecond: 999_999_999 })) == -1

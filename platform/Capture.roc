@@ -571,68 +571,98 @@ normalize_fps = |value| if (value > 0) value else 25
 normalize_every_nth : U32 -> U32
 normalize_every_nth = |value| if (value > 0) value else 1
 
+## The default recording format is GIF.
 expect Capture.default.format() == Gif
+
+## The default recording runs at 25 frames per second.
 expect Capture.default.fps() == 25
+
+## The default recording keeps up to 300 frames.
 expect Capture.default.max_frames() == 300
+
+## The default recording uses half scale.
 expect Capture.default.scale() == Half
+
+## The default recording keeps every frame.
 expect Capture.default.every_nth() == 1
+
+## The default recording uses fixed simulation steps.
 expect Capture.default.timing() == FixedStep
+
+## The default recording omits the cursor.
 expect Capture.default.cursor() == NoCursor
+
+## The default recording uses balanced quality.
 expect Capture.default.quality() == Balanced
+
+## The default recording has a GIF output path.
 expect Capture.default.path() == "recording.gif"
+
+## An explicit output path is retained.
 expect Capture.default.with_path("out/demo.gif").path() == "out/demo.gif"
+
+## The recording can choose WebM.
 expect Capture.default.with_format(WebM).format() == WebM
+
+## A positive recording frame rate is retained.
 expect Capture.default.with_fps(50).fps() == 50
+
+## A zero recording frame rate currently uses 25 fps.
 expect Capture.default.with_fps(0).fps() == 25
+
+## A negative recording frame rate currently uses 25 fps.
 expect Capture.default.with_fps(-5).fps() == 25
+
+## A zero recording frame limit is retained.
 expect Capture.default.with_max_frames(0).max_frames() == 0
+
+## The recording can choose full scale.
 expect Capture.default.with_scale(Full).scale() == Full
+
+## The sampling interval keeps every third frame.
 expect Capture.default.with_every_nth(3).every_nth() == 3
+
+## A zero sampling interval currently keeps every frame.
 expect Capture.default.with_every_nth(0).every_nth() == 1
+
+## The recording can use real-time pacing.
 expect Capture.default.with_timing(RealTime).timing() == RealTime
+
+## The recording can include the cursor.
 expect Capture.default.with_cursor(DrawCursor).cursor() == DrawCursor
+
+## The recording can select fast encoding.
 expect Capture.default.with_quality(Fast).quality() == Fast
+
+## The recording can select best quality.
 expect Capture.default.with_quality(Best).quality() == Best
 
+## Different capture formats compare unequal.
 expect CaptureFormat.is_eq(Png, Gif) == Bool.False
+
+## Half and full scale compare unequal.
 expect CaptureScale.is_eq(Half, Full) == Bool.False
+
+## Ratio equality compares both values.
 expect CaptureScale.is_eq(Ratio({ numerator: 1, denominator: 2 }), Ratio({ numerator: 1, denominator: 2 }))
+
+## Ratios with different numerators compare unequal.
 expect !CaptureScale.is_eq(Ratio({ numerator: 1, denominator: 2 }), Ratio({ numerator: 2, denominator: 2 }))
+
+## Ratios with different denominators compare unequal.
 expect !CaptureScale.is_eq(Ratio({ numerator: 1, denominator: 2 }), Ratio({ numerator: 1, denominator: 3 }))
+
+## A named scale and a ratio remain distinct tags.
 expect !CaptureScale.is_eq(Half, Ratio({ numerator: 1, denominator: 2 }))
+
+## The two capture timing modes compare unequal.
 expect !CaptureTiming.is_eq(RealTime, FixedStep)
+
+## Cursor inclusion changes equality.
 expect !CaptureCursor.is_eq(NoCursor, DrawCursor)
+
+## Encoding quality changes equality.
 expect !CaptureQuality.is_eq(Fast, Best)
-
-## Name every failure code the host can latch, whether it refused a start or
-## stopped a running recording.
-##
-## `Unknown` means the host reported a code this module has no name for, which
-## is a drift bug rather than a state an app should have to handle.
-failure_reason : U8 -> Capture.FailureReason
-failure_reason = |code|
-	match code {
-		1 => PathInvalid
-		2 => PathEscapesOutputDir
-		3 => AlreadyRecording
-		5 => UnsupportedFormat
-		6 => BudgetExceeded
-		7 => OutOfMemory
-		8 => WriteFailed
-		9 => EncodeFailed
-		_ => Unknown
-	}
-
-expect failure_reason(1) == PathInvalid
-expect failure_reason(2) == PathEscapesOutputDir
-expect failure_reason(3) == AlreadyRecording
-expect failure_reason(5) == UnsupportedFormat
-expect failure_reason(6) == BudgetExceeded
-expect failure_reason(7) == OutOfMemory
-expect failure_reason(8) == WriteFailed
-expect failure_reason(9) == EncodeFailed
-expect failure_reason(0) == Unknown
-expect failure_reason(200) == Unknown
 
 ## Flatten a `Source` onto the pair the host ABI carries.
 ##
@@ -646,21 +676,52 @@ pixel_source = |source|
 		Target(target) => { target: target.for_host(), screen: Bool.False }
 	}
 
+## PNG marshals to the host's format code.
 expect capture_format_code(Png) == 0
+
+## GIF marshals to the host's format code.
 expect capture_format_code(Gif) == 1
+
+## WebM marshals to the host's format code.
 expect capture_format_code(WebM) == 2
+
+## Real-time pacing marshals to the host's timing code.
 expect capture_timing_code(RealTime) == 0
+
+## Fixed-step pacing marshals to the host's timing code.
 expect capture_timing_code(FixedStep) == 1
+
+## An omitted cursor marshals to the host's cursor code.
 expect capture_cursor_code(NoCursor) == 0
+
+## A drawn cursor marshals to the host's cursor code.
 expect capture_cursor_code(DrawCursor) == 1
+
+## Fast quality marshals to the host's quality code.
 expect capture_quality_code(Fast) == 0
+
+## Balanced quality marshals to the host's quality code.
 expect capture_quality_code(Balanced) == 1
+
+## Best quality marshals to the host's quality code.
 expect capture_quality_code(Best) == 2
+
+## Full scale marshals to a ratio of one to one.
 expect capture_scale_ratio(Full) == { numerator: 1, denominator: 1 }
+
+## Half scale marshals to a ratio of one to two.
 expect capture_scale_ratio(Half) == { numerator: 1, denominator: 2 }
+
+## Quarter scale marshals to a ratio of one to four.
 expect capture_scale_ratio(Quarter) == { numerator: 1, denominator: 4 }
+
+## A valid custom scale retains both values.
 expect capture_scale_ratio(Ratio({ numerator: 2, denominator: 3 })) == { numerator: 2, denominator: 3 }
+
+## A zero scale denominator currently marshals as full scale.
 expect capture_scale_ratio(Ratio({ numerator: 1, denominator: 0 })) == { numerator: 1, denominator: 1 }
+
+## A zero scale numerator currently marshals as full scale.
 expect capture_scale_ratio(Ratio({ numerator: 0, denominator: 4 })) == { numerator: 1, denominator: 1 }
 
 ## Private authority-taking implementations.

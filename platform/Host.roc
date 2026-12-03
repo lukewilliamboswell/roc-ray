@@ -158,9 +158,6 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	texture_load_render_target! : TextureRenderTargetSize => Try(TextureRenderTarget, TextureRenderTargetError)
 
-	## Text resource interface
-	FontResource : [FontResource]
-
 	## Text-preparation parameters.
 	TextPrepare : { text : Str, size : F32, spacing : F32, font : Font.FontHandle }
 

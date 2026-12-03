@@ -196,9 +196,6 @@ Gamepad := [].{
 
 }
 
-gamepad_count : U64
-gamepad_count = 4
-
 button_count : U64
 button_count = 18
 

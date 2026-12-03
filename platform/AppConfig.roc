@@ -7,51 +7,11 @@
 ## It reads a Config through `App`'s public methods rather than its fields:
 ## a `::` nominal is opaque outside the module that declares it.
 import App
-import Capture
 import Host
 import Keys
 import Mouse
 import Permission
 import Url
-
-capture_format_code = |value|
-	match value {
-		Png => 0
-		Gif => 1
-		WebM => 2
-	}
-
-capture_timing_code = |value|
-	match value {
-		RealTime => 0
-		FixedStep => 1
-	}
-
-capture_cursor_code = |value|
-	match value {
-		NoCursor => 0
-		DrawCursor => 1
-	}
-
-capture_quality_code = |value|
-	match value {
-		Fast => 0
-		Balanced => 1
-		Best => 2
-	}
-
-capture_scale_ratio = |value|
-	match value {
-		Full => { numerator: 1, denominator: 1 }
-		Half => { numerator: 1, denominator: 2 }
-		Quarter => { numerator: 1, denominator: 4 }
-		Ratio(r) =>
-			if r.numerator == 0 or r.denominator == 0 {
-				{ numerator: 1, denominator: 1 }
-			} else {
-				{ numerator: r.numerator, denominator: r.denominator }
-			}
-	}
 
 AppHostConfig : {
 	title : Str,
@@ -69,17 +29,6 @@ AppHostConfig : {
 	deliver_close_request : Bool,
 	visible : Bool,
 	output_dir : Str,
-	record_enabled : Bool,
-	record_path : Str,
-	record_format : U8,
-	record_fps : I32,
-	record_max_frames : U64,
-	record_scale_numerator : U32,
-	record_scale_denominator : U32,
-	record_every_nth : U32,
-	record_timing : U8,
-	record_cursor : U8,
-	record_quality : U8,
 	default_font_path : Str,
 	default_font_size : I32,
 	app_id : Str,
@@ -92,12 +41,11 @@ AppConfig := [].{
 	## module function, not a Config method, and AppConfig is not exposed.
 	HostConfig : AppHostConfig
 
-	to_host : {}, App.Config -> HostConfig
-	to_host = |_, cfg| {
+	to_host : App.Config -> HostConfig
+	to_host = |cfg| {
 		pacing = host_pacing(cfg.frame_pacing())
 		size = cfg.size()
 		min_size = cfg.min_size()
-		record = host_recording(cfg.recording())
 		default_font = cfg.default_font()
 		{
 			title: cfg.title(),
@@ -115,17 +63,6 @@ AppConfig := [].{
 			deliver_close_request: cfg.close_request() == Deliver,
 			visible: cfg.visible(),
 			output_dir: cfg.output_dir(),
-			record_enabled: record.enabled,
-			record_path: record.path,
-			record_format: record.format,
-			record_fps: record.fps,
-			record_max_frames: record.max_frames,
-			record_scale_numerator: record.scale_numerator,
-			record_scale_denominator: record.scale_denominator,
-			record_every_nth: record.every_nth,
-			record_timing: record.timing,
-			record_cursor: record.cursor,
-			record_quality: record.quality,
 			default_font_path: default_font.path,
 			default_font_size: default_font.size,
 			app_id: cfg.app_id(),
@@ -133,56 +70,6 @@ AppConfig := [].{
 		}
 	}
 }
-
-## Flatten the optional startup recording to the flat ABI fields.
-##
-## `NoRecording` still has to fill every field, so it supplies inert values the
-## host ignores while `record_enabled` is false.
-host_recording : [NoRecording, Record(Capture.Recording)] -> {
-	enabled : Bool,
-	path : Str,
-	format : U8,
-	fps : I32,
-	max_frames : U64,
-	scale_numerator : U32,
-	scale_denominator : U32,
-	every_nth : U32,
-	timing : U8,
-	cursor : U8,
-	quality : U8,
-}
-host_recording = |value|
-	match value {
-		NoRecording => {
-			enabled: Bool.False,
-			path: "",
-			format: 0,
-			fps: 0,
-			max_frames: 0,
-			scale_numerator: 1,
-			scale_denominator: 1,
-			every_nth: 1,
-			timing: 0,
-			cursor: 0,
-			quality: capture_quality_code(Balanced),
-		}
-		Record(recording) => {
-			ratio = capture_scale_ratio(recording.scale())
-			{
-				enabled: Bool.True,
-				path: recording.path(),
-				format: capture_format_code(recording.format()),
-				fps: recording.fps(),
-				max_frames: recording.max_frames(),
-				scale_numerator: ratio.numerator,
-				scale_denominator: ratio.denominator,
-				every_nth: recording.every_nth(),
-				timing: capture_timing_code(recording.timing()),
-				cursor: capture_cursor_code(recording.cursor()),
-				quality: capture_quality_code(recording.quality()),
-			}
-		}
-	}
 
 host_pacing : App.FramePacing -> { target_fps : I32, vsync : Bool }
 host_pacing = |value|
@@ -192,73 +79,103 @@ host_pacing = |value|
 		Uncapped => { target_fps: 0, vsync: Bool.False }
 	}
 
+## The startup title, size and pacing reach the host.
 expect {
 	cfg = App.default.with_title("Test").with_size({ width: 320, height: 240 })
-	host = AppConfig.to_host({}, cfg)
-	host.title == "Test" and host.width == 320 and host.height == 240 and host.target_fps == 240 and !(host.vsync) and host.cursor_mode == 0
-}
-expect AppConfig.to_host({}, App.default.with_cursor_mode(Locked)).cursor_mode == 2
-expect AppConfig.to_host({}, App.default.with_frame_pacing(Capped(120))) == { ..AppConfig.to_host({}, App.default), target_fps: 120 }
-expect {
-	host = AppConfig.to_host({}, App.default.with_resizable(Bool.True).with_fullscreen(Bool.True))
-	host.resizable and host.fullscreen
-}
-expect !(AppConfig.to_host({}, App.default).msaa)
-expect AppConfig.to_host({}, App.default.with_msaa(Bool.True)).msaa
-expect AppConfig.to_host({}, App.default.with_size({ width: 0, height: -5 })) == AppConfig.to_host({}, App.default)
-expect {
-	host = AppConfig.to_host({}, App.default.with_min_size({ width: 640, height: -1 }))
-	host.min_width == 640 and host.min_height == 0
-}
-expect AppConfig.to_host({}, App.default).exit_key_code == 256
-expect AppConfig.to_host({}, App.default.with_exit_key(NoExitKey)).exit_key_code == 0
-expect AppConfig.to_host({}, App.default.with_exit_key(ExitKey(KeyQ))).exit_key_code == 81
-expect !(AppConfig.to_host({}, App.default).deliver_close_request)
-expect AppConfig.to_host({}, App.default.with_close_request(Deliver)).deliver_close_request
-expect AppConfig.to_host({}, App.default).visible
-expect !(AppConfig.to_host({}, App.default.with_visible(Bool.False)).visible)
-expect AppConfig.to_host({}, App.default).output_dir == "."
-expect AppConfig.to_host({}, App.default.with_output_dir("captures")).output_dir == "captures"
-expect !(AppConfig.to_host({}, App.default).record_enabled)
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_enabled and host.record_path == "recording.gif" and host.record_format == 1 and host.record_fps == 25
-}
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_max_frames == 300 and host.record_scale_numerator == 1 and host.record_scale_denominator == 2
-}
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_every_nth == 1 and host.record_timing == 1 and host.record_cursor == 0
-}
-expect AppConfig.to_host({}, App.default.with_recording(Capture.default)).record_quality == 1
-expect {
-	host = AppConfig.to_host({}, App.default.with_default_font({ path: "assets/body.ttf", size: 32 }))
-	host.default_font_path == "assets/body.ttf" and host.default_font_size == 32
-}
-expect {
-	fast = Capture.default.with_quality(Fast)
-	best = Capture.default.with_quality(Best)
-	AppConfig.to_host({}, App.default.with_recording(fast)).record_quality == 0 and AppConfig.to_host({}, App.default.with_recording(best)).record_quality == 2
-}
-expect {
-	custom =
-		Capture.default
-			.with_path("demo.webm")
-			.with_format(WebM)
-			.with_scale(Quarter)
-			.with_timing(RealTime)
-			.with_cursor(DrawCursor)
-			.with_every_nth(4)
-	host = AppConfig.to_host({}, App.default.with_recording(custom))
-	host.record_path == "demo.webm" and host.record_format == 2 and host.record_scale_denominator == 4 and host.record_timing == 0 and host.record_cursor == 1 and host.record_every_nth == 4
+	host = AppConfig.to_host(cfg)
+	actual =
+		\\title: ${Str.inspect(host.title)}
+		\\width: ${Str.inspect(host.width)}
+		\\height: ${Str.inspect(host.height)}
+		\\target fps: ${Str.inspect(host.target_fps)}
+		\\vsync: ${Str.inspect(host.vsync)}
+		\\cursor mode: ${Str.inspect(host.cursor_mode)}
+	expected =
+		\\title: "Test"
+		\\width: 320
+		\\height: 240
+		\\target fps: 240
+		\\vsync: False
+		\\cursor mode: 0
+	actual == expected
 }
 
-## A disabled recording still fills every ABI field with inert values.
+## The locked cursor mode uses its native code.
+expect AppConfig.to_host(App.default.with_cursor_mode(Locked)).cursor_mode == 2
+
+## A capped frame rate changes only the host frame limit.
+expect AppConfig.to_host(App.default.with_frame_pacing(Capped(120))) == { ..AppConfig.to_host(App.default), target_fps: 120 }
+
+## Resizable and fullscreen requests survive startup conversion.
 expect {
-	host = AppConfig.to_host({}, App.default)
-	host.record_path == "" and host.record_scale_denominator == 1 and host.record_every_nth == 1 and host.record_quality == 1
+	host = AppConfig.to_host(App.default.with_resizable(Bool.True).with_fullscreen(Bool.True))
+	actual =
+		\\resizable: ${Str.inspect(host.resizable)}
+		\\fullscreen: ${Str.inspect(host.fullscreen)}
+	expected =
+		\\resizable: True
+		\\fullscreen: True
+	actual == expected
+}
+
+## Multisampling defaults to disabled.
+expect !(AppConfig.to_host(App.default).msaa)
+
+## The host receives an explicit multisampling request.
+expect AppConfig.to_host(App.default.with_msaa(Bool.True)).msaa
+
+## Invalid startup dimensions currently use the default size.
+expect AppConfig.to_host(App.default.with_size({ width: 0, height: -5 })) == AppConfig.to_host(App.default)
+
+## A negative minimum height is unconstrained.
+expect {
+	host = AppConfig.to_host(App.default.with_min_size({ width: 640, height: -1 }))
+	actual =
+		\\minimum width: ${Str.inspect(host.min_width)}
+		\\minimum height: ${Str.inspect(host.min_height)}
+	expected =
+		\\minimum width: 640
+		\\minimum height: 0
+	actual == expected
+}
+
+## Escape is the default exit key.
+expect AppConfig.to_host(App.default).exit_key_code == 256
+
+## A disabled exit key uses native code zero.
+expect AppConfig.to_host(App.default.with_exit_key(NoExitKey)).exit_key_code == 0
+
+## Key Q uses its native exit-key code.
+expect AppConfig.to_host(App.default.with_exit_key(ExitKey(KeyQ))).exit_key_code == 81
+
+## The default close request ends the application.
+expect !(AppConfig.to_host(App.default).deliver_close_request)
+
+## Explicit delivery makes close requests reach the application.
+expect AppConfig.to_host(App.default.with_close_request(Deliver)).deliver_close_request
+
+## The window starts visible by default.
+expect AppConfig.to_host(App.default).visible
+
+## An explicitly hidden window starts hidden.
+expect !(AppConfig.to_host(App.default.with_visible(Bool.False)).visible)
+
+## Capture output defaults to the current directory.
+expect AppConfig.to_host(App.default).output_dir == "."
+
+## A custom capture output directory reaches the host.
+expect AppConfig.to_host(App.default.with_output_dir("captures")).output_dir == "captures"
+
+## The configured default font path and size reach the host.
+expect {
+	host = AppConfig.to_host(App.default.with_default_font({ path: "assets/body.ttf", size: 32 }))
+	actual =
+		\\font path: ${Str.inspect(host.default_font_path)}
+		\\font size: ${Str.inspect(host.default_font_size)}
+	expected =
+		\\font path: "assets/body.ttf"
+		\\font size: 32
+	actual == expected
 }
 
 ## One declaration as the host validates it: the same tag, with an
@@ -298,7 +215,14 @@ origin_of = |url| {
 	"${scheme}://${url.host()}${port}"
 }
 
+## A simple HTTP origin reaches the host unchanged.
 expect permission_for_host(HttpOrigin("https://api.example.com")) == HttpOrigin("https://api.example.com")
+
+## The HTTP grant retains its origin and discards request data.
 expect permission_for_host(HttpOrigin("http://Example.test:8080/data.json?q=1")) == HttpOrigin("http://example.test:8080")
+
+## A UDP peer permission retains the address and port.
 expect permission_for_host(UdpPeer("127.0.0.1", 9000)) == UdpPeer({ address: "127.0.0.1", port: 9000 })
+
+## A directory grant retains its path and access mode.
 expect permission_for_host(Directory("/srv/data", ReadWrite)) == Directory({ path: "/srv/data", mode: ReadWrite })

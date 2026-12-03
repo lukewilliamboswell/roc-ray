@@ -24,4 +24,6 @@ Escape to quit.
 |Old spelling |New spelling |Why
 |No MSAA setting | `App.default.with_msaa(Bool.True)` |Request four-sample anti-aliasing at window creation.
 | `dir.for_host().authority` | Pass the service from `io`, such as `io.http()`. | A directory grants access only beneath its own root.
+|`Draw.GlyphMetrics` |`Font.GlyphMetrics` |Glyph metrics live with the font APIs that use them.
+|`Time.delta_seconds(previous, current)` |`Time.to_seconds(current - previous)` |Convert the elapsed nanoseconds directly.
 |===

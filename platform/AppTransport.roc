@@ -90,15 +90,51 @@ capture_failure = |code|
 		_ => Unknown
 	}
 
+## An invalid capture path decodes as PathInvalid.
+expect capture_failure(1) == PathInvalid
+
+## A capture path outside the output directory decodes as PathEscapesOutputDir.
 expect capture_failure(2) == PathEscapesOutputDir
+
+## An overlapping start decodes as AlreadyRecording.
+expect capture_failure(3) == AlreadyRecording
+
+## An unavailable encoder decodes as UnsupportedFormat.
+expect capture_failure(5) == UnsupportedFormat
+
+## An exceeded capture budget decodes as BudgetExceeded.
+expect capture_failure(6) == BudgetExceeded
+
+## A capture allocation failure decodes as OutOfMemory.
+expect capture_failure(7) == OutOfMemory
+
+## A capture output failure decodes as WriteFailed.
+expect capture_failure(8) == WriteFailed
+
+## A capture encoding failure decodes as EncodeFailed.
 expect capture_failure(9) == EncodeFailed
+
+## A zero failure code decodes as Unknown.
+expect capture_failure(0) == Unknown
+
+## An unassigned failure code decodes as Unknown.
 expect capture_failure(99) == Unknown
 
+## A failure code above the known range decodes as Unknown.
+expect capture_failure(200) == Unknown
+
+## Zero capture status decodes as Idle.
 expect AppTransport.capture_status({ status: 0, err: 0, frames: 0, dropped: 0, bytes: 0 }) == Idle
+
+## Active capture keeps the frame and drop counts.
 expect AppTransport.capture_status({ status: 1, err: 0, frames: 12, dropped: 3, bytes: 0 })
 	== Active({ frames: 12, dropped: 3 })
+
+## A failed capture keeps its frame count and typed reason.
 expect AppTransport.capture_status({ status: 2, err: 8, frames: 4, dropped: 0, bytes: 0 })
 	== Failed({ frames: 4, reason: WriteFailed })
+
+## A finished capture reports its frame and byte counts.
 expect AppTransport.capture_status({ status: 3, err: 0, frames: 90, dropped: 1, bytes: 4096 })
 	== Finished({ frames: 90, bytes: 4096 })
 
@@ -136,21 +172,41 @@ raw = |kind, code, x, y| { kind, code, x, y }
 
 ## Every variant decodes, with its payload intact.
 expect event_from_raw(raw(0, 65, 0, 0)) == Ok(KeyPressed(KeyA))
+
+## A key release retains the decoded key.
 expect event_from_raw(raw(1, 256, 0, 0)) == Ok(KeyReleased(KeyEscape))
+
+## A mouse press retains its button and position.
 expect event_from_raw(raw(2, 0, 12.5, 34)) == Ok(ButtonPressed(Left, { x: 12.5, y: 34 }))
+
+## A mouse release retains its button and position.
 expect event_from_raw(raw(3, 6, 1, 2)) == Ok(ButtonReleased(Back, { x: 1, y: 2 }))
+
+## A wheel event retains both offsets.
 expect event_from_raw(raw(4, 0, -0.5, 2)) == Ok(Wheel({ x: -0.5, y: 2 }))
+
+## A text event retains the Unicode codepoint.
 expect event_from_raw(raw(5, 0x20ac, 0, 0)) == Ok(Text(0x20ac))
 
 ## A kind or code this module cannot read is dropped, not a crash.
 expect event_from_raw(raw(6, 0, 0, 0)) == Err(UnknownEvent)
+
+## An out-of-range event kind returns UnknownEvent.
 expect event_from_raw(raw(255, 65, 0, 0)) == Err(UnknownEvent)
+
+## An unknown key code returns UnknownEvent.
 expect event_from_raw(raw(0, 100000, 0, 0)) == Err(UnknownEvent)
+
+## An unknown mouse button returns UnknownEvent.
 expect event_from_raw(raw(2, 7, 0, 0)) == Err(UnknownEvent)
+
+## An unknown event is dropped between valid events.
 expect AppTransport.events_from_raw([raw(0, 65, 0, 0), raw(9, 0, 0, 0), raw(5, 104, 0, 0)]) == [KeyPressed(KeyA), Text(104)]
 
 ## Decoding keeps delivery order.
 expect AppTransport.events_from_raw([raw(5, 104, 0, 0), raw(2, 1, 3, 4), raw(1, 65, 0, 0)]) == [Text(104), ButtonPressed(Right, { x: 3, y: 4 }), KeyReleased(KeyA)]
+
+## An empty event batch decodes to an empty list.
 expect AppTransport.events_from_raw([]) == []
 
 ## Decoder codes and test snapshot encoding agree for every mouse button.

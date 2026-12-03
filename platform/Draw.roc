@@ -622,16 +622,6 @@ Draw := [].{
 		color : Color.Rgba,
 	}
 
-	## Scalar metrics for one glyph, shared with platform-independent packages.
-	GlyphMetrics : {
-		codepoint : U32,
-		advance_x : F32,
-		offset_x : F32,
-		offset_y : F32,
-		width : F32,
-		height : F32,
-	}
-
 	## Text measurement result.
 	TextSize : { width : F32, height : F32 }
 
@@ -1437,8 +1427,13 @@ font_format_code = |format|
 		Otf => 1
 	}
 
+## Alpha blending marshals to the host's mode code.
 expect blend_mode_code(Draw.alpha_blend) == 0
+
+## Premultiplied alpha marshals to the host's mode code.
 expect blend_mode_code(Draw.premultiplied_alpha_blend) == 5
+
+## An axis-aligned quad projects its midpoint to the center.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1448,6 +1443,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Ok(quad) => quad.project({ x: 0.5, y: 0.5 }) == { x: 10, y: 5 }
 	Err(_) => False
 }
+
+## A perspective quad projects its midpoint on both axes.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 130, y: 90 },
 	bottom_left: { x: 75, y: 525 },
@@ -1456,10 +1453,18 @@ expect match Draw.ProjectiveQuad.from_corners({
 }) {
 	Ok(quad) => {
 		center = quad.project({ x: 0.5, y: 0.5 })
-		F32.abs(center.x - 426.54004) < 0.001 and F32.abs(center.y - 281.87885) < 0.001
+		actual =
+			\\x within tolerance: ${Str.inspect(F32.abs(center.x - 426.54004) < 0.001)}
+			\\y within tolerance: ${Str.inspect(F32.abs(center.y - 281.87885) < 0.001)}
+		expected =
+			\\x within tolerance: True
+			\\y within tolerance: True
+		actual == expected
 	}
 	Err(_) => False
 }
+
+## A quad with a nonfinite corner is rejected.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: F32.nan, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1469,6 +1474,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(NonFiniteQuad) => True
 	_ => False
 }
+
+## Collinear corners form a degenerate quad.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 1, y: 1 },
@@ -1478,6 +1485,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(DegenerateQuad) => True
 	_ => False
 }
+
+## A concave quad cannot define a projective transform.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1487,6 +1496,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(NonConvexQuad) => True
 	_ => False
 }
+
+## A quad that crosses the projective horizon is rejected.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1505,16 +1516,26 @@ expect match Draw.ProjectiveQuad.from_corners({
 ## compared -- a type reaching a host-resource box does not support equality --
 ## so these read the ordinary data beside the handle instead.
 expect Font.stub.metrics.base_size == 1
+
+## The stub font has zero line spacing.
 expect Font.stub.metrics.line_spacing == 0
+
+## The stub font has one synthetic glyph.
 expect List.len(Font.stub.metrics.glyphs) == 1
 
 ## The synthetic stub measures one advance per Unicode scalar.
 expect Font.measure(Font.stub, { text: "", size: 20, spacing: 1 }) == { width: 0, height: 0 }
+
+## Stub metrics advance once for each scalar in nonempty text.
 expect Font.measure(Font.stub, { text: "inert", size: 20, spacing: 0 }) == { width: 100, height: 20 }
 
 ## A stub render target's colour attachment is the platform's
 ## `Texture.stub`, so it has no area and its vertically flipped source
 ## rectangle has none either.
 expect Draw.RenderTexture.stub.texture().width == 0
+
+## The stub render target has zero texture height.
 expect Draw.RenderTexture.stub.texture().height == 0
+
+## The stub render target has zero source width.
 expect Draw.RenderTexture.stub.source().width == 0

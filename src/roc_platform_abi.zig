@@ -6099,35 +6099,24 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_6792d64a9c675149
-pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct {
-    record_max_frames: u64,
+/// Element type for __AnonStruct_cb26eb6d802cf6a1
+pub const __AnonStruct_cb26eb6d802cf6a1 = if (@sizeOf(usize) == 4) extern struct {
     app_id: RocStr,
     default_font_path: RocStr,
     output_dir: RocStr,
     permissions: RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory),
-    record_path: RocStr,
     title: RocStr,
     default_font_size: i32,
     exit_key_code: i32,
     height: i32,
     min_height: i32,
     min_width: i32,
-    record_every_nth: u32,
-    record_fps: i32,
-    record_scale_denominator: u32,
-    record_scale_numerator: u32,
     target_fps: i32,
     width: i32,
     cursor_mode: u8,
     deliver_close_request: bool,
     fullscreen: bool,
     msaa: bool,
-    record_cursor: u8,
-    record_enabled: bool,
-    record_format: u8,
-    record_quality: u8,
-    record_timing: u8,
     resizable: bool,
     visible: bool,
     vsync: bool,
@@ -6138,7 +6127,6 @@ pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct
         value.default_font_path.decref(roc_host);
         value.output_dir.decref(roc_host);
         decrefListOfClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory(value.permissions, roc_host);
-        value.record_path.decref(roc_host);
         value.title.decref(roc_host);
     }
 
@@ -6149,37 +6137,25 @@ pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct
         value.default_font_path.incref(amount);
         value.output_dir.incref(amount);
         value.permissions.incref(amount);
-        value.record_path.incref(amount);
         value.title.incref(amount);
     }
 } else extern struct {
-    record_max_frames: u64,
     app_id: RocStr,
     default_font_path: RocStr,
     output_dir: RocStr,
     permissions: RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory),
-    record_path: RocStr,
     title: RocStr,
     default_font_size: i32,
     exit_key_code: i32,
     height: i32,
     min_height: i32,
     min_width: i32,
-    record_every_nth: u32,
-    record_fps: i32,
-    record_scale_denominator: u32,
-    record_scale_numerator: u32,
     target_fps: i32,
     width: i32,
     cursor_mode: u8,
     deliver_close_request: bool,
     fullscreen: bool,
     msaa: bool,
-    record_cursor: u8,
-    record_enabled: bool,
-    record_format: u8,
-    record_quality: u8,
-    record_timing: u8,
     resizable: bool,
     visible: bool,
     vsync: bool,
@@ -6190,7 +6166,6 @@ pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct
         value.default_font_path.decref(roc_host);
         value.output_dir.decref(roc_host);
         decrefListOfClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory(value.permissions, roc_host);
-        value.record_path.decref(roc_host);
         value.title.decref(roc_host);
     }
 
@@ -6201,19 +6176,18 @@ pub const __AnonStruct_6792d64a9c675149 = if (@sizeOf(usize) == 4) extern struct
         value.default_font_path.incref(amount);
         value.output_dir.incref(amount);
         value.permissions.incref(amount);
-        value.record_path.incref(amount);
         value.title.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_6792d64a9c675149) != 208) @compileError("__AnonStruct_6792d64a9c675149 size mismatch");
-        if (@alignOf(__AnonStruct_6792d64a9c675149) != 8) @compileError("__AnonStruct_6792d64a9c675149 alignment mismatch");
+        if (@sizeOf(__AnonStruct_cb26eb6d802cf6a1) != 160) @compileError("__AnonStruct_cb26eb6d802cf6a1 size mismatch");
+        if (@alignOf(__AnonStruct_cb26eb6d802cf6a1) != 8) @compileError("__AnonStruct_cb26eb6d802cf6a1 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_6792d64a9c675149) != 136) @compileError("__AnonStruct_6792d64a9c675149 size mismatch");
-        if (@alignOf(__AnonStruct_6792d64a9c675149) != 8) @compileError("__AnonStruct_6792d64a9c675149 alignment mismatch");
+        if (@sizeOf(__AnonStruct_cb26eb6d802cf6a1) != 96) @compileError("__AnonStruct_cb26eb6d802cf6a1 size mismatch");
+        if (@alignOf(__AnonStruct_cb26eb6d802cf6a1) != 4) @compileError("__AnonStruct_cb26eb6d802cf6a1 alignment mismatch");
     }
 }
 
@@ -16409,7 +16383,7 @@ pub const HostWindow_set_clipboard_textErr = PermissionDeniedOrTooLargeOrUnavail
 pub const HostWindow_suggest_min_sizeArg0 = __AnonStruct_bc8fa73ca49a5ac0;
 pub const HostWindow_suggest_positionArg0 = __AnonStruct_3560e04f2553d83d;
 pub const HostWindow_suggest_sizeArg0 = __AnonStruct_bc8fa73ca49a5ac0;
-pub const App_config_for_host = __AnonStruct_6792d64a9c675149;
+pub const App_config_for_host = __AnonStruct_cb26eb6d802cf6a1;
 pub const App_config_for_hostPermissions = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory;
 pub const App_config_for_hostPermissionsPayload = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryPayload;
 pub const App_config_for_hostPermissionsTag = ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryTag;
@@ -18632,8 +18606,8 @@ pub const __AnonStruct_7ea2de5aa3c18166Release = struct {
     }
 };
 
-pub const __AnonStruct_6792d64a9c675149Release = struct {
-    pub fn release(value: __AnonStruct_6792d64a9c675149, roc_host: *RocHost) void {
+pub const __AnonStruct_cb26eb6d802cf6a1Release = struct {
+    pub fn release(value: __AnonStruct_cb26eb6d802cf6a1, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -19046,7 +19020,7 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_29524f9bb2f9574c) return __AnonStruct_29524f9bb2f9574cRelease;
     if (T == HostCapture_read_regionResult) return HostCapture_read_regionResultRelease;
     if (T == __AnonStruct_7ea2de5aa3c18166) return __AnonStruct_7ea2de5aa3c18166Release;
-    if (T == __AnonStruct_6792d64a9c675149) return __AnonStruct_6792d64a9c675149Release;
+    if (T == __AnonStruct_cb26eb6d802cf6a1) return __AnonStruct_cb26eb6d802cf6a1Release;
     if (T == RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory)) return RocListRelease(RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory), ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease);
     if (T == ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory) return ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease;
     if (T == __AnonStruct_3299be1b424acd7a) return __AnonStruct_3299be1b424acd7aRelease;
@@ -20160,7 +20134,7 @@ pub fn makeRocHost(env: *RocEnv) RocHost {
 // Roc exports these symbols from the app with their natural C ABI signatures.
 
 /// Entrypoint: app_config_for_host!
-pub extern fn app_config_for_host() callconv(.c) __AnonStruct_6792d64a9c675149;
+pub extern fn app_config_for_host() callconv(.c) __AnonStruct_cb26eb6d802cf6a1;
 
 /// Entrypoint: drop_model_for_host!
 pub extern fn drop_model_for_host(arg0: RocBox) callconv(.c) void;

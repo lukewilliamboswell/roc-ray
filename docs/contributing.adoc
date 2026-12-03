@@ -49,7 +49,8 @@ Elsewhere, or without Nix, install:
 * https://ziglang.org/download/[Zig] 0.17.1
 * The https://github.com/roc-lang/nightlies/releases/latest[latest Roc nightly],
   available as `roc` on `PATH`
-* Python 3 and `zstd` for the full test and bundle checks
+* Python 3, `zstd` and the pinned `roc-stable` compiler for the full test and
+  bundle checks
 * SQLite's `sqlite3` command-line tool for inspecting Observatory captures
 
 `scripts/all_tests.py` resolves `roc` from `PATH`, so the latest nightly has to

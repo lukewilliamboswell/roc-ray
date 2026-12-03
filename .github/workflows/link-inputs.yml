@@ -42,6 +42,8 @@ on:
       - platform/targets/x64v1glibc/libm_stub.s
       - scripts/build_raylib_wayland.py
       - scripts/check_wayland_bundle.py
+      - scripts/check_wayland_bundle.roc
+      - scripts/src/WaylandBundle.roc
       - scripts/install_link_inputs.roc
       - scripts/link_input_fingerprint.py
       - scripts/link_input_release.py
@@ -205,7 +207,7 @@ jobs:
         run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
       - name: Build against the Wayland candidate
         if: runner.os == 'Linux'
-        run: blueprint run check-wayland-bundle-roc
+        run: blueprint run check-wayland-bundle
 
   release-candidate:
     name: Attest and expose the candidate

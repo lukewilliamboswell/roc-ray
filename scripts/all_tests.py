@@ -81,7 +81,6 @@ TODO replace me with a Roc script when basic-cli is implemented
 """
 
 import argparse
-import io
 import json
 import os
 import platform
@@ -91,7 +90,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import tarfile
 import time
 from collections.abc import Callable
 from functools import partial
@@ -1734,23 +1732,6 @@ def run_model_allocation_check(
     return [] if ok else ["model allocation check"]
 
 
-def _read_tar_zst(bundle_path: Path) -> tarfile.TarFile:
-    """Read a .tar.zst Roc bundle into a TarFile for content assertions."""
-    zstd = shutil.which("zstd")
-    if zstd is None:
-        raise RuntimeError("zstd executable not found; cannot inspect bundle contents")
-
-    zstd_proc = subprocess.run(
-        [zstd, "-dc", str(bundle_path)],
-        capture_output=True,
-    )
-    if zstd_proc.returncode != 0:
-        stderr = zstd_proc.stderr.decode(errors="replace")
-        raise RuntimeError(f"failed to decompress {bundle_path.name}: {stderr}")
-
-    return tarfile.open(fileobj=io.BytesIO(zstd_proc.stdout), mode="r:")
-
-
 def _run_wayland_worker(root: Path, *args: str, worker: Path | None = None) -> bool:
     prefix = [str(worker)] if worker else ["roc-stable", str(root / "scripts" / "check_wayland_bundle.roc"), "--"]
     try:
@@ -1761,7 +1742,7 @@ def _run_wayland_worker(root: Path, *args: str, worker: Path | None = None) -> b
 
 
 def run_wayland_bundle_test(
-    root: Path, example: Path, verbose: bool, *, roc_worker: bool = False,
+    root: Path, example: Path, verbose: bool, *,
     bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
     app_stager: local_bundles.AppStager | None = None,
     tooling_env: dict[str, str] | None = None,
@@ -1773,9 +1754,7 @@ def run_wayland_bundle_test(
     package: that it carries only the Linux target, drops the X11 stub, and
     still builds an app.
     """
-    failed: list[str] = []
-
-    print("\nRunning Wayland bundle package test...", flush=roc_worker)
+    print("\nRunning Wayland bundle package test...", flush=True)
 
     try:
         with local_bundles.serve_packages(
@@ -1783,118 +1762,36 @@ def run_wayland_bundle_test(
             app_stager=app_stager,
         ) as packages:
             bundle_path = packages.served_dir / Path(packages.platform_url or "").name
-            print(f"  Bundled Wayland platform: {bundle_path.name}", flush=roc_worker)
+            print(f"  Bundled Wayland platform: {bundle_path.name}", flush=True)
 
             worker = None
-            if roc_worker:
-                if tooling_env is not None:
-                    worker = packages.scratch_dir / "check_wayland_bundle"
-                    source = root / "scripts" / "check_wayland_bundle.roc"
-                    if not _build_roc_worker(source, worker, verbose, tooling_env):
-                        return ["build Roc Wayland bundle worker"]
-                if not _run_wayland_worker(root, "inspect", str(bundle_path), worker=worker):
-                    return ["wayland bundle inventory"]
-            else:
-                failed.extend(_inspect_wayland_bundle(bundle_path))
-                if failed:
-                    return failed
+            if tooling_env is not None:
+                worker = packages.scratch_dir / "check_wayland_bundle"
+                source = root / "scripts" / "check_wayland_bundle.roc"
+                if not _build_roc_worker(source, worker, verbose, tooling_env):
+                    return ["build Roc Wayland bundle worker"]
+            if not _run_wayland_worker(root, "inspect", str(bundle_path), worker=worker):
+                return ["wayland bundle inventory"]
 
             name = example_name(example)
             staged = local_bundles.stage_app(
                 example, packages, packages.scratch_dir / "wayland-example"
             )
-            command = "build" if IS_LINUX else "check"
-            if roc_worker:
-                ok = _run_wayland_worker(
-                    root,
-                    "staged",
-                    str(staged),
-                    name,
-                    ROC_BUILD_ARGS[0].removeprefix("--opt="),
-                    str(COMMAND_TIMEOUT_SECONDS),
-                    "verbose" if verbose else "quiet",
-                    worker=worker,
-                )
-                return [] if ok else [f"wayland bundle {command} {name}"]
-            build_args = ROC_BUILD_ARGS if command == "build" else []
-            ok = run_cmd(
-                ["roc", command, *build_args, staged.name, *LIMITS],
-                f"wayland bundle {command} {name}",
-                verbose,
-                cwd=staged.parent,
+            ok = _run_wayland_worker(
+                root,
+                "staged",
+                str(staged),
+                name,
+                ROC_BUILD_ARGS[0].removeprefix("--opt="),
+                str(COMMAND_TIMEOUT_SECONDS),
+                "verbose" if verbose else "quiet",
+                worker=worker,
             )
-            label = f"  {command.capitalize()}ing {name} against Wayland bundle URL..."
-            if ok:
-                print(f"{label} ok")
-            else:
-                print(f"{label} FAILED")
-                failed.append(f"wayland bundle {command} {name}")
+            command = "build" if IS_LINUX else "check"
+            return [] if ok else [f"wayland bundle {command} {name}"]
     except local_bundles.LocalBundleError as err:
         print(f"  Wayland bundle FAILED: {err}")
-        failed.append("wayland bundle")
-    return failed
-
-
-def _inspect_wayland_bundle(bundle_path: Path) -> list[str]:
-    """Assert the Wayland bundle carries the Linux target and nothing else."""
-    failed: list[str] = []
-
-    with _read_tar_zst(bundle_path) as bundle:
-        names = set(bundle.getnames())
-        main_file = bundle.extractfile("main.roc")
-        if main_file is None:
-            print("  Wayland bundle is missing main.roc")
-            failed.append("wayland bundle missing main.roc")
-        else:
-            main_text = main_file.read().decode()
-            forbidden_main_tokens = ["x64mac:", "arm64mac:", "x64win:", "libX11.so"]
-            for token in forbidden_main_tokens:
-                if token in main_text:
-                    print(f"  Wayland main.roc unexpectedly contains {token}")
-                    failed.append(f"wayland main.roc contains {token}")
-
-            expected_target = (
-                'x64v1glibc: { inputs: ["Scrt1.o", "crti.o", "libhost.a", '
-                '"libraylib.a", "libmsf_gif.a", "libvpx.a", "libsqlite3.a", "libm.so", app, '
-                '"libc.so", "crtn.o"] }'
-            )
-            if expected_target not in main_text:
-                print("  Wayland main.roc does not contain the expected Linux-only target")
-                failed.append("wayland main.roc target section")
-
-        expected_files = {
-            "targets/x64v1glibc/Scrt1.o",
-            "targets/x64v1glibc/crti.o",
-            "targets/x64v1glibc/crtn.o",
-            "targets/x64v1glibc/libhost.a",
-            "targets/x64v1glibc/libraylib.a",
-            "targets/x64v1glibc/libmsf_gif.a",
-            "targets/x64v1glibc/libvpx.a",
-            "targets/x64v1glibc/libsqlite3.a",
-            "targets/x64v1glibc/libm.so",
-            "targets/x64v1glibc/libc.so",
-        }
-        for expected_file in expected_files:
-            if expected_file not in names:
-                print(f"  Wayland bundle is missing {expected_file}")
-                failed.append(f"wayland bundle missing {expected_file}")
-
-        forbidden_prefixes = (
-            "targets/x64mac/",
-            "targets/arm64mac/",
-            "targets/x64win/",
-            "targets/macos-sysroot/",
-        )
-        for name in sorted(names):
-            if name == "targets/x64v1glibc/libX11.so":
-                print("  Wayland bundle unexpectedly includes libX11.so")
-                failed.append("wayland bundle includes libX11.so")
-            if name.startswith(forbidden_prefixes):
-                print(f"  Wayland bundle unexpectedly includes {name}")
-                failed.append(f"wayland bundle includes {name}")
-                break
-
-    return failed
+        return ["wayland bundle"]
 
 
 def run_platform_value_tests(root: Path, verbose: bool) -> list[str]:
@@ -2056,7 +1953,7 @@ def _run_roc_lanes(
 
             if compiler:
                 ok = not _run_wayland_lane(
-                    args, root, examples, roc_worker=True, bundle_builder=build_bundle if full else None,
+                    args, root, examples, bundle_builder=build_bundle if full else None,
                     app_stager=stage_app if full else None,
                 ) and ok
         except (OSError, subprocess.TimeoutExpired, local_bundles.LocalBundleError) as err:
@@ -2241,7 +2138,7 @@ def main() -> int:
 
 
 def _run_wayland_lane(
-    args: argparse.Namespace, root: Path, examples: list[Path], *, roc_worker: bool = False,
+    args: argparse.Namespace, root: Path, examples: list[Path], *,
     bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
     app_stager: local_bundles.AppStager | None = None,
 ) -> list[str]:
@@ -2255,7 +2152,7 @@ def _run_wayland_lane(
         print("\nSkipping Wayland bundle test (requires bash for bundle.sh; not run on Windows)")
     else:
         return run_wayland_bundle_test(
-            root, examples[0], args.verbose, roc_worker=roc_worker, bundle_builder=bundle_builder,
+            root, examples[0], args.verbose, bundle_builder=bundle_builder,
             app_stager=app_stager,
             tooling_env=args.roc_runtime_tooling_env if bundle_builder is not None else None,
         )

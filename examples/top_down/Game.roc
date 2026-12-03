@@ -95,7 +95,7 @@ any_obstacle_hit = |level, circle| {
 			$hit = Bool.True
 		}
 	}
-	if level.tilemap.circle_touches_solid(circle) {
+	if level.tilemap.is_circle_touching_solid(circle) {
 		$hit = Bool.True
 	}
 	$hit

@@ -942,14 +942,9 @@ Host := [].{
 	window_suggest_monitor! : I32 => Try({}, [MonitorUnavailable, NotSupported])
 
 	## Tilemap interface
-	TilemapProperty : {
-		name : Str,
-		kind : U8,
-		text : Str,
-		number : F32,
-		integer : I64,
-		bool_value : Bool,
-	}
+	TilemapPropertyValue : [Text(Str), Integer(I64), Number(F32), Flag(Bool)]
+
+	TilemapProperty : { name : Str, value : TilemapPropertyValue }
 
 	TilemapTileset : {
 		first_gid : U64,
@@ -990,7 +985,7 @@ Host := [].{
 		width : F32,
 		height : F32,
 		rotation : F32,
-		kind : U8,
+		shape : [Rectangle, Point, Ellipse, Polygon],
 		point_start : U64,
 		point_count : U64,
 		property_start : U64,
@@ -1013,6 +1008,16 @@ Host := [].{
 		properties : List(TilemapProperty),
 	}
 
+	TilemapLayerRole : [Drawn, Solid, Hidden]
+
+	TilemapDrawRole : [Drawn, Solid]
+
+	TilemapLayerSelection : [All, WithRole(TilemapDrawRole), Only(U64)]
+
+	TilemapRenderCells : { min_col : U64, min_row : U64, max_col : U64, max_row : U64 }
+
+	TilemapDrawRange : [EntireMap, Cells(TilemapRenderCells)]
+
 	## Layer metadata borrowed by one batched draw.
 	TilemapRenderLayer : {
 		width : U64,
@@ -1020,7 +1025,7 @@ Host := [].{
 		gid_start : U64,
 		gid_count : U64,
 		visible : Bool,
-		role : U8,
+		role : TilemapLayerRole,
 	}
 
 	## Resolved tileset whose list retains the texture during drawing.
@@ -1041,13 +1046,8 @@ Host := [].{
 		origin_y : F32,
 		map_tile_width : F32,
 		map_tile_height : F32,
-		selector_kind : U8,
-		selector_value : U64,
-		culled : Bool,
-		min_col : U64,
-		min_row : U64,
-		max_col : U64,
-		max_row : U64,
+		layers_selected : TilemapLayerSelection,
+		within : TilemapDrawRange,
 	}
 
 	## Load a TMX map, and the tilesets it references, from an asset store.

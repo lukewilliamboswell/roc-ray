@@ -391,14 +391,26 @@ built map in the model:
 
 [source,roc]
 ----
-tilemap = Tilemap.from_raw(raw)
-    .with_origin({ x: 0, y: 0 })
-    .with_tileset_texture(1, tiles)
-    .build()?
+source = Tilemap.load_tmx!(store, "level.tmx")?
+tilemap = Tilemap.build(source, {
+    origin: { x: 0, y: 0 },
+    tilesets: [{ first_gid: 1, texture: tiles }],
+    layer_roles: [{ name: "Walls", role: Solid }],
+})?
 ----
 
-`tilemap.draw_all!(frame)` draws it. Grid queries and coordinate conversions
-are pure, so `update!` can use them for collision and picking. See
+`tilemap.draw!(frame, {})` draws visible layers with `Drawn` and `Solid`
+roles. Set `within: View(bounds)` to cull to a world-space rectangle.
+To draw one layer, resolve it with `tilemap.layer(name)` during startup
+and pass the result as `layers: Only(layer)`. A named layer can be
+selected even if its role is `Hidden`. Tiled's visibility setting
+still applies.
+
+Read properties with `tilemap.object_property(object, name)` and match
+the returned `Text`, `Integer`, `Number`, or `Flag` value. Grid queries
+are pure. `tilemap.tile_at_world(position)` distinguishes a solid cell,
+an open cell, and a position outside the map.
+See
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/top_down/main.roc[Spark Run] and
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/cave_climb/main.roc[Cave Climb].
 

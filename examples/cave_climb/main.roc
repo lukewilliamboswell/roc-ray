@@ -145,43 +145,25 @@ init! = App.init(
 		characters = Assets.load_texture!(assets, "kenney-platformer/spritesheet-characters-default.png")?
 		enemies_texture = Assets.load_texture!(assets, "kenney-platformer/spritesheet-enemies-default.png")?
 		background = Assets.load_texture!(assets, "kenney-platformer/background_color_hills.png")?
-		raw_map = Tilemap.load_tmx!(assets, map_path)?
-
-		tilemap = Tilemap.from_raw(raw_map)
-			.with_tileset_texture(
-				1,
-				tiles,
-			)
-			.layer_role(
-				"Platforms",
-				Solid,
-			)
-			.layer_role(
-				"Hazards",
-				Drawn,
-			)
-			.object_role(
-				"spawn",
-				Spawn,
-			)
-			.object_role(
-				"gem",
-				Collectible,
-			)
-			.object_role(
-				"hazard",
-				Hazard,
-			)
-			.object_role(
-				"checkpoint",
-				Checkpoint,
-			)
-			.object_role(
-				"goal",
-				Goal,
-			)
-			.build()?
-		level = level_from_tilemap(tilemap)
+		source = Tilemap.load_tmx!(assets, map_path)?
+		tilemap = Tilemap.build(
+			source,
+			{
+				tilesets: [{ first_gid: 1, texture: tiles }],
+				layer_roles: [
+					{ name: "Platforms", role: Solid },
+					{ name: "Hazards", role: Drawn },
+				],
+				object_roles: [
+					{ key: "spawn", role: Spawn },
+					{ key: "gem", role: Collectible },
+					{ key: "hazard", role: Hazard },
+					{ key: "checkpoint", role: Checkpoint },
+					{ key: "goal", role: Goal },
+				],
+			},
+		)?
+		level = level_from_tilemap(tilemap)?
 		Ok({ font: Draw.read_builtin_font!(), tiles, characters, enemies_texture, background, level, world: new_world(level) })
 	},
 )
@@ -201,23 +183,22 @@ new_world = |level| {
 	hook: HookIdle,
 }
 
-level_from_tilemap : Tilemap -> Level
+level_from_tilemap : Tilemap -> Try(Level, [InvalidMapProperty({ object_id : U64, name : Str })])
 level_from_tilemap = |tilemap| {
-	raw = tilemap.raw_map()
 	spawn = Cave.Space.map_to_world(object_role_center_or(tilemap, Spawn, { x: 160, y: 2520 }))
 	goal = Cave.Space.map_to_world(object_role_center_or(tilemap, Goal, { x: 832, y: 260 }))
 
-	{
+	Ok({
 		tilemap,
 		spawn,
 		goal,
 		gems: gems_from_tilemap(tilemap),
-		hazards: hazards_from_tilemap(raw, tilemap),
-		mirrors: mirrors_from_tilemap(raw, tilemap),
-		enemy_spawns: enemies_from_tilemap(raw, tilemap),
+		hazards: hazards_from_tilemap(tilemap)?,
+		mirrors: mirrors_from_tilemap(tilemap)?,
+		enemy_spawns: enemies_from_tilemap(tilemap)?,
 		checkpoints: checkpoints_from_tilemap(tilemap),
-		bounds: Math.rect(0, 0, U64.to_f32(raw.width) * raw.tile_width, U64.to_f32(raw.height) * raw.tile_height),
-	}
+		bounds: tilemap.world_bounds(),
+	})
 }
 
 object_role_center_or : Tilemap, Tilemap.ObjectRole, Math.Vec2 -> Math.Vec2
@@ -236,43 +217,43 @@ gems_from_tilemap = |tilemap| {
 	$gems
 }
 
-hazards_from_tilemap : Tilemap.RawMap, Tilemap -> List(Danger)
-hazards_from_tilemap = |raw, tilemap| {
+hazards_from_tilemap : Tilemap -> Try(List(Danger), [InvalidMapProperty({ object_id : U64, name : Str })])
+hazards_from_tilemap = |tilemap| {
 	var $hazards = []
 	for object in tilemap.objects_with_role(Hazard) {
 		$hazards = List.append(
 			$hazards,
 			{
 				pos: Cave.Space.map_to_world(tilemap.object_world_center(object)),
-				radius: Tilemap.property_f32(raw, object, "radius", 30),
+				radius: numeric_property(tilemap, object, "radius", 30)?,
 			},
 		)
 	}
-	$hazards
+	Ok($hazards)
 }
 
-mirrors_from_tilemap : Tilemap.RawMap, Tilemap -> List(Mirror)
-mirrors_from_tilemap = |raw, tilemap| {
+mirrors_from_tilemap : Tilemap -> Try(List(Mirror), [InvalidMapProperty({ object_id : U64, name : Str })])
+mirrors_from_tilemap = |tilemap| {
 	var $mirrors = []
 	for object in tilemap.objects_typed("mirror") {
 		center = tilemap.object_world_center(object)
-		length = Tilemap.property_f32(raw, object, "length", F32.max(F32.max(object.width, object.height), 88))
+		length = numeric_property(tilemap, object, "length", F32.max(F32.max(object.width, object.height), 88))?
 		$mirrors = List.append(
 			$mirrors,
 			{
 				id: object.id,
 				pos: Cave.Space.map_to_world(center),
 				length,
-				base_turn: Tilemap.property_f32(raw, object, "turn", object.rotation / 360),
-				spin: Tilemap.property_f32(raw, object, "spin", 0.22),
+				base_turn: numeric_property(tilemap, object, "turn", object.rotation / 360)?,
+				spin: numeric_property(tilemap, object, "spin", 0.22)?,
 			},
 		)
 	}
-	if (List.len($mirrors) == 0) default_mirrors else $mirrors
+	Ok(if (List.len($mirrors) == 0) default_mirrors else $mirrors)
 }
 
-enemies_from_tilemap : Tilemap.RawMap, Tilemap -> List(Enemy)
-enemies_from_tilemap = |raw, tilemap| {
+enemies_from_tilemap : Tilemap -> Try(List(Enemy), [InvalidMapProperty({ object_id : U64, name : Str })])
+enemies_from_tilemap = |tilemap| {
 	var $enemies = []
 	for object in tilemap.objects_typed("enemy") {
 		$enemies = List.append(
@@ -280,13 +261,23 @@ enemies_from_tilemap = |raw, tilemap| {
 			{
 				id: object.id,
 				pos: Cave.Space.map_to_world(tilemap.object_world_center(object)),
-				radius: Tilemap.property_f32(raw, object, "radius", 28),
+				radius: numeric_property(tilemap, object, "radius", 28)?,
 				alive: Bool.True,
 			},
 		)
 	}
-	if (List.len($enemies) == 0) default_enemies else $enemies
+	Ok(if (List.len($enemies) == 0) default_enemies else $enemies)
 }
+
+## Read an optional authored number, rejecting a property of another type.
+numeric_property : Tilemap, Tilemap.Object, Str, F32 -> Try(F32, [InvalidMapProperty({ object_id : U64, name : Str })])
+numeric_property = |tilemap, object, name, fallback|
+	match tilemap.object_property(object, name) {
+		Ok(Number(value)) => Ok(value)
+		Ok(Integer(value)) => Ok(I64.to_f32(value))
+		Ok(_) => Err(InvalidMapProperty({ object_id: object.id, name }))
+		Err(NotFound) => Ok(fallback)
+	}
 
 default_mirrors : List(Mirror)
 default_mirrors = [
@@ -354,7 +345,11 @@ player_rect_at = |pos| {
 }
 
 solid_probe : Level, Physics.Point -> Bool
-solid_probe = |level, point| level.tilemap.solid_at_world(Cave.Space.world_to_map(point))
+solid_probe = |level, point|
+	match level.tilemap.tile_at_world(Cave.Space.world_to_map(point)) {
+		Solid => True
+		Open | OutOfBounds => False
+	}
 
 player_hits_solid : Level, Physics.Point, F32 -> Bool
 player_hits_solid = |level, pos, bottom_inset| {
@@ -829,7 +824,7 @@ draw_world! = |frame, level, background, tiles, characters, enemies_texture, wor
 	frame.rectangle_gradient_v!({ x: level.bounds.x, y: level.bounds.y, width: level.bounds.width, height: level.bounds.height, color_top: Color.from_hex_rgb(0x27394a), color_bottom: Color.from_hex_rgb(0x141820) })
 	frame.texture!({ texture: background, placement: Into(level.bounds), tint: Color.with_alpha(Color.white, 130) })
 	tilemap_zone = Trace.begin!("draw cave tilemap")
-	level.tilemap.draw_all_in!(frame, viewport)
+	level.tilemap.draw!(frame, { within: View(viewport) })
 	Trace.end!(tilemap_zone)
 	actors_zone = Trace.begin!("draw cave actors")
 	landmarks_zone = Trace.begin!("draw cave landmarks")

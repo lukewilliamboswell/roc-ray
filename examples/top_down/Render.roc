@@ -60,7 +60,7 @@ shaken_target = |world| {
 draw_world! : Draw.Frame, Level, Draw.Texture, Draw.Texture, Game.World, Math.Rect, Text.Font => {}
 draw_world! = |frame, level, characters, tiles, world, viewport, font| {
 	frame.rectangle_gradient_v!({ x: level.bounds.x, y: level.bounds.y, width: level.bounds.width, height: level.bounds.height, color_top: Color.from_hex_rgb(0x173833), color_bottom: Color.from_hex_rgb(0x132821) })
-	level.tilemap.draw_all_in!(frame, viewport)
+	level.tilemap.draw!(frame, { within: View(viewport) })
 	draw_hazard_lanes!(frame, level, world.phase)
 	draw_props!(frame, level, tiles, viewport)
 	frame.rectangle!({ x: level.bounds.x, y: level.bounds.y, width: level.bounds.width, height: level.bounds.height, style: Draw.outlined(Color.with_alpha(Color.white, 90), 6) })

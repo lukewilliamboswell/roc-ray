@@ -9,22 +9,26 @@ const xml = @import("xml.zig");
 
 const Allocator = std.mem.Allocator;
 
-/// TMX object shape code.
-pub const ObjectKind = enum(u8) {
-    rect = 0,
-    point = 1,
-    ellipse = 2,
-    polygon = 3,
+/// Supported TMX object shapes.
+pub const ObjectShape = enum {
+    rectangle,
+    point,
+    ellipse,
+    polygon,
 };
 
-/// TMX property stored as both text and parsed scalar fields.
+/// One typed value from a TMX or TSX property declaration.
+pub const PropertyValue = union(enum) {
+    text: []const u8,
+    integer: i64,
+    number: f32,
+    flag: bool,
+};
+
+/// Named TMX property stored in the map's arena.
 pub const Property = struct {
     name: []const u8,
-    kind: u8,
-    text: []const u8,
-    number: f32,
-    integer: i64,
-    bool_value: bool,
+    value: PropertyValue,
 };
 
 /// Tileset metadata flattened from embedded TMX or external TSX.
@@ -78,7 +82,7 @@ pub const Object = struct {
     width: f32,
     height: f32,
     rotation: f32,
-    kind: ObjectKind,
+    shape: ObjectShape,
     point_start: u64,
     point_count: u64,
     property_start: u64,
@@ -161,11 +165,6 @@ pub const FileReader = struct {
         };
     }
 };
-
-const property_string: u8 = 0;
-const property_int: u8 = 1;
-const property_float: u8 = 2;
-const property_bool: u8 = 3;
 
 const Builder = struct {
     allocator: Allocator,
@@ -333,7 +332,7 @@ fn parseTilePropertyRanges(builder: *Builder, element: *xml.Element, first_gid: 
         const local_id = try requiredU64(tile_element, "id");
         const properties = try builder.appendPropertyRange(tile_element);
         try builder.tile_properties.append(builder.allocator, .{
-            .gid = first_gid + local_id,
+            .gid = std.math.add(u64, first_gid, local_id) catch return error.ParseFailed,
             .property_start = properties.start,
             .property_count = properties.count,
         });
@@ -354,7 +353,7 @@ fn parseLayer(builder: *Builder, element: *xml.Element) LoadError!void {
 
     const width = try requiredU64(element, "width");
     const height = try requiredU64(element, "height");
-    const expected = width * height;
+    const expected = std.math.mul(u64, width, height) catch return error.ParseFailed;
     const count = builder.gids.items.len - gid_start;
     if (count != expected) return error.ParseFailed;
 
@@ -376,7 +375,9 @@ fn parseCsvGids(builder: *Builder, text: []const u8) LoadError!void {
     while (items.next()) |item| {
         const trimmed = std.mem.trim(u8, item, " \n\t\r");
         if (trimmed.len == 0) continue;
-        try builder.gids.append(builder.allocator, parseU64(trimmed) catch return error.ParseFailed);
+        const gid = parseU64(trimmed) catch return error.ParseFailed;
+        if (gid > std.math.maxInt(u32)) return error.ParseFailed;
+        try builder.gids.append(builder.allocator, gid);
     }
 }
 
@@ -390,15 +391,20 @@ fn parseObjectGroup(builder: *Builder, element: *xml.Element) LoadError!void {
 fn parseObject(builder: *Builder, element: *xml.Element) LoadError!void {
     const x = try optionalF32(element, "x", 0);
     const y = try optionalF32(element, "y", 0);
-    var kind: ObjectKind = .rect;
+    if (element.getAttribute("gid") != null or element.getAttribute("template") != null or
+        element.findChildByTag("polyline") != null or element.findChildByTag("text") != null)
+    {
+        return error.Unsupported;
+    }
+    var shape: ObjectShape = .rectangle;
     var point_range = Range{ .start = intCastU64(builder.points.items.len), .count = 0 };
 
     if (element.findChildByTag("point") != null) {
-        kind = .point;
+        shape = .point;
     } else if (element.findChildByTag("ellipse") != null) {
-        kind = .ellipse;
+        shape = .ellipse;
     } else if (element.findChildByTag("polygon")) |polygon| {
-        kind = .polygon;
+        shape = .polygon;
         point_range = try builder.appendPolygonPoints(x, y, polygon.getAttribute("points") orelse return error.ParseFailed);
     }
 
@@ -412,7 +418,7 @@ fn parseObject(builder: *Builder, element: *xml.Element) LoadError!void {
         .width = try optionalF32(element, "width", 0),
         .height = try optionalF32(element, "height", 0),
         .rotation = try optionalF32(element, "rotation", 0),
-        .kind = kind,
+        .shape = shape,
         .point_start = point_range.start,
         .point_count = point_range.count,
         .property_start = properties.start,
@@ -423,26 +429,26 @@ fn parseObject(builder: *Builder, element: *xml.Element) LoadError!void {
 fn parseProperty(allocator: Allocator, element: *xml.Element) LoadError!Property {
     const name = try dupeAttr(allocator, element, "name", "");
     const type_name = element.getAttribute("type") orelse "string";
-    const value = if (element.getAttribute("value")) |value_attr| value_attr else blk: {
-        const text = element.text(allocator) catch return error.ParseFailed;
-        break :blk text;
-    };
-    const text = try allocator.dupe(u8, value);
+    const value = if (element.getAttribute("value")) |value_attr|
+        value_attr
+    else
+        element.text(allocator) catch return error.ParseFailed;
 
-    if (std.mem.eql(u8, type_name, "int")) {
-        const parsed = parseI64(value) catch return error.ParseFailed;
-        return .{ .name = name, .kind = property_int, .text = text, .number = @floatFromInt(parsed), .integer = parsed, .bool_value = parsed != 0 };
-    }
-    if (std.mem.eql(u8, type_name, "float")) {
+    const typed: PropertyValue = if (std.mem.eql(u8, type_name, "string"))
+        .{ .text = try allocator.dupe(u8, value) }
+    else if (std.mem.eql(u8, type_name, "int"))
+        .{ .integer = parseI64(value) catch return error.ParseFailed }
+    else if (std.mem.eql(u8, type_name, "float")) number: {
         const parsed = parseF32(value) catch return error.ParseFailed;
-        return .{ .name = name, .kind = property_float, .text = text, .number = parsed, .integer = @intFromFloat(parsed), .bool_value = parsed != 0 };
-    }
-    if (std.mem.eql(u8, type_name, "bool")) {
-        const parsed = std.mem.eql(u8, value, "true") or std.mem.eql(u8, value, "1");
-        return .{ .name = name, .kind = property_bool, .text = text, .number = if (parsed) 1 else 0, .integer = if (parsed) 1 else 0, .bool_value = parsed };
-    }
+        if (!std.math.isFinite(parsed)) return error.ParseFailed;
+        break :number .{ .number = parsed };
+    } else if (std.mem.eql(u8, type_name, "bool")) flag: {
+        if (std.mem.eql(u8, value, "true") or std.mem.eql(u8, value, "1")) break :flag .{ .flag = true };
+        if (std.mem.eql(u8, value, "false") or std.mem.eql(u8, value, "0")) break :flag .{ .flag = false };
+        return error.ParseFailed;
+    } else return error.Unsupported;
 
-    return .{ .name = name, .kind = property_string, .text = text, .number = 0, .integer = 0, .bool_value = false };
+    return .{ .name = name, .value = typed };
 }
 
 /// Resolve a reference relative to the file that makes it, lexically, into a
@@ -582,12 +588,80 @@ test "tmx parses properties and object layers" {
 
     try std.testing.expectEqual(@as(u64, 1), map.raw.map_property_count);
     try std.testing.expectEqualStrings("theme", map.raw.properties[0].name);
+    try std.testing.expectEqualStrings("cave", map.raw.properties[0].value.text);
     try std.testing.expectEqual(@as(usize, 2), map.raw.objects.len);
-    try std.testing.expectEqual(ObjectKind.point, map.raw.objects[0].kind);
-    try std.testing.expectEqual(ObjectKind.polygon, map.raw.objects[1].kind);
+    try std.testing.expectEqual(ObjectShape.point, map.raw.objects[0].shape);
+    try std.testing.expectEqual(ObjectShape.polygon, map.raw.objects[1].shape);
     try std.testing.expectEqual(@as(usize, 3), map.raw.points.len);
-    try std.testing.expectEqual(@as(i64, 5), map.raw.properties[1].integer);
-    try std.testing.expect(map.raw.properties[2].bool_value);
+    try std.testing.expectEqual(@as(i64, 5), map.raw.properties[1].value.integer);
+    try std.testing.expect(map.raw.properties[2].value.flag);
+}
+
+test "tmx keeps fractional numbers and explicit false flags" {
+    var map = try parseString(std.testing.allocator,
+        \\<map orientation="orthogonal" width="1" height="1" tilewidth="16" tileheight="16">
+        \\ <properties>
+        \\  <property name="measure" type="float" value="-12.75"/>
+        \\  <property name="hidden" type="bool" value="false"/>
+        \\ </properties>
+        \\ <objectgroup>
+        \\  <object id="1"/>
+        \\  <object id="2"><ellipse/></object>
+        \\ </objectgroup>
+        \\</map>
+    );
+    defer map.deinit();
+    try std.testing.expectEqual(@as(f32, -12.75), map.raw.properties[0].value.number);
+    try std.testing.expect(!map.raw.properties[1].value.flag);
+    try std.testing.expectEqual(ObjectShape.rectangle, map.raw.objects[0].shape);
+    try std.testing.expectEqual(ObjectShape.ellipse, map.raw.objects[1].shape);
+}
+
+test "tmx refuses malformed scalars, oversized packed gids, and unsupported shapes and property types" {
+    const start =
+        \\<map orientation="orthogonal" width="1" height="1" tilewidth="16" tileheight="16">
+    ;
+    const cases = [_]struct { content: []const u8, expected: LoadError }{
+        .{
+            .content =
+            \\<properties><property name="bad" type="int" value="one"/></properties>
+            ,
+            .expected = error.ParseFailed,
+        },
+        .{
+            .content =
+            \\<properties><property name="bad" type="float" value="nan"/></properties>
+            ,
+            .expected = error.ParseFailed,
+        },
+        .{
+            .content =
+            \\<properties><property name="bad" type="bool" value="maybe"/></properties>
+            ,
+            .expected = error.ParseFailed,
+        },
+        .{
+            .content =
+            \\<properties><property name="bad" type="object" value="1"/></properties>
+            ,
+            .expected = error.Unsupported,
+        },
+        .{
+            .content =
+            \\<objectgroup><object><polyline points="1,1 2,2"/></object></objectgroup>
+            ,
+            .expected = error.Unsupported,
+        },
+        .{
+            .content =
+            \\<layer width="1" height="1"><data encoding="csv">4294967296</data></layer>
+            ,
+            .expected = error.ParseFailed,
+        },
+    };
+    inline for (cases) |case| {
+        try std.testing.expectError(case.expected, parseString(std.testing.allocator, start ++ case.content ++ "</map>"));
+    }
 }
 
 test "tmx resolves external TSX paths relative to TMX" {

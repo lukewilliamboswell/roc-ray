@@ -48,19 +48,26 @@ Level := {
 
 	## Loads the authored Tiled map and binds its visible layers to the tile texture.
 	load! = |store, tiles| {
-		raw_map = Tilemap.load_tmx!(store, "top_down.tmx")?
-		tilemap = Tilemap.from_raw(raw_map)
-			.with_origin({ x: world_left, y: world_top })
-			.with_tileset_texture(1, tiles)
-			.layer_role("Ground", Drawn)
-			.layer_role("Decor", Drawn)
-			.layer_role("Walls", Solid)
-			.object_role("spawn", Spawn)
-			.object_role("spark", Collectible)
-			.object_role("hazard", Hazard)
-			.object_role("exit", Exit)
-			.build()?
-		Ok(from_tilemap(tilemap))
+		source = Tilemap.load_tmx!(store, "top_down.tmx")?
+		tilemap = Tilemap.build(
+			source,
+			{
+				origin: { x: world_left, y: world_top },
+				tilesets: [{ first_gid: 1, texture: tiles }],
+				layer_roles: [
+					{ name: "Ground", role: Drawn },
+					{ name: "Decor", role: Drawn },
+					{ name: "Walls", role: Solid },
+				],
+				object_roles: [
+					{ key: "spawn", role: Spawn },
+					{ key: "spark", role: Collectible },
+					{ key: "hazard", role: Hazard },
+					{ key: "exit", role: Exit },
+				],
+			},
+		)?
+		from_tilemap(tilemap)
 	}
 
 }
@@ -85,24 +92,23 @@ world_bounds : Math.Rect
 world_bounds = Math.rect(world_left, world_top, world_right - world_left, world_bottom - world_top)
 
 ## Converts a configured Tiled map into immutable gameplay data.
-from_tilemap : Tilemap -> Level
+from_tilemap : Tilemap -> Try(Level, [InvalidMapProperty({ object_id : U64, name : Str })])
 from_tilemap = |tilemap| {
-	raw = tilemap.raw_map()
 	spawn_object = first_typed_object(tilemap, "spawn")
 	exit_object = first_typed_object(tilemap, "exit")
 	sparks = sparks_from_tilemap(tilemap)
-	{
+	Ok({
 		tilemap,
 		spawn: object_center_or(tilemap, spawn_object, fallback_spawn),
 		exit_center: object_center_or(tilemap, exit_object, fallback_exit_center),
 		exit_radius: object_radius_or(exit_object, fallback_exit_radius),
 		sparks,
 		spark_total: List.len(sparks),
-		obstacles: obstacles_from_tilemap(raw, tilemap),
-		hazards: hazards_from_tilemap(raw, tilemap),
-		decorations: decorations_from_tilemap(raw, tilemap),
+		obstacles: obstacles_from_tilemap(tilemap)?,
+		hazards: hazards_from_tilemap(tilemap)?,
+		decorations: decorations_from_tilemap(tilemap)?,
 		bounds: world_bounds,
-	}
+	})
 }
 
 fallback_sparks : List(Spark)
@@ -155,7 +161,7 @@ fallback_decorations = [
 ]
 
 ## Finds the first map object with the requested authored type.
-first_typed_object : Tilemap, Str -> Try(Tilemap.RawObject, [NotFound])
+first_typed_object : Tilemap, Str -> Try(Tilemap.Object, [NotFound])
 first_typed_object = |tilemap, type_name|
 	match List.first(tilemap.objects_typed(type_name)) {
 		Ok(object) => Ok(object)
@@ -163,7 +169,7 @@ first_typed_object = |tilemap, type_name|
 	}
 
 ## Returns an object's world center or a supplied fallback position.
-object_center_or : Tilemap, Try(Tilemap.RawObject, [NotFound]), Math.Vec2 -> Math.Vec2
+object_center_or : Tilemap, Try(Tilemap.Object, [NotFound]), Math.Vec2 -> Math.Vec2
 object_center_or = |tilemap, object_result, fallback|
 	match object_result {
 		Ok(object) => tilemap.object_world_center(object)
@@ -171,7 +177,7 @@ object_center_or = |tilemap, object_result, fallback|
 	}
 
 ## Returns an object's radius or a supplied fallback radius.
-object_radius_or : Try(Tilemap.RawObject, [NotFound]), F32 -> F32
+object_radius_or : Try(Tilemap.Object, [NotFound]), F32 -> F32
 object_radius_or = |object_result, fallback|
 	match object_result {
 		Ok(object) => if (object.width == 0 and object.height == 0) fallback else F32.max(object.width, object.height) * 0.5
@@ -190,50 +196,69 @@ sparks_from_tilemap = |tilemap| {
 }
 
 ## Reads solid obstacles from the map or uses the fallback arrangement.
-obstacles_from_tilemap : Tilemap.RawMap, Tilemap -> List(Level.Obstacle)
-obstacles_from_tilemap = |raw, tilemap| {
+obstacles_from_tilemap : Tilemap -> Try(List(Level.Obstacle), [InvalidMapProperty({ object_id : U64, name : Str })])
+obstacles_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("obstacle") {
 		rect = tilemap.object_world_rect(object)
-		tile = tile_from_name(Tilemap.property_str(raw, object, "tile", "TileBlockA"))
-		rotation = Tilemap.property_f32(raw, object, "rotation", object.rotation)
+		tile = tile_from_name(text_property(tilemap, object, "tile", "TileBlockA")?)
+		rotation = numeric_property(tilemap, object, "rotation", object.rotation)?
 		$items = List.append($items, Level.Obstacle.{ rect, tile, rotation })
 	}
-	if (List.len($items) == 0) fallback_obstacles else $items
+	Ok(if (List.len($items) == 0) fallback_obstacles else $items)
 }
 
 ## Reads moving hazards from the map or uses the fallback lanes.
-hazards_from_tilemap : Tilemap.RawMap, Tilemap -> List(Hazard)
-hazards_from_tilemap = |raw, tilemap| {
+hazards_from_tilemap : Tilemap -> Try(List(Hazard), [InvalidMapProperty({ object_id : U64, name : Str })])
+hazards_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("hazard") {
 		center = tilemap.object_world_center(object)
-		lane = lane_from_name(Tilemap.property_str(raw, object, "lane", "Horizontal"))
-		span = Tilemap.property_f32(raw, object, "span", 520)
-		offset = Tilemap.property_f32(raw, object, "offset", 0)
-		radius = Tilemap.property_f32(raw, object, "radius", 30)
+		lane = lane_from_name(text_property(tilemap, object, "lane", "Horizontal")?)
+		span = numeric_property(tilemap, object, "span", 520)?
+		offset = numeric_property(tilemap, object, "offset", 0)?
+		radius = numeric_property(tilemap, object, "radius", 30)?
 		$items = List.append($items, Hazard.{ center, span, lane, offset, radius, color: hazard_color(object.id) })
 	}
-	if (List.len($items) == 0) fallback_hazards else $items
+	Ok(if (List.len($items) == 0) fallback_hazards else $items)
 }
 
 ## Reads decorative props from the map or uses the fallback scenery.
-decorations_from_tilemap : Tilemap.RawMap, Tilemap -> List(Level.Decoration)
-decorations_from_tilemap = |raw, tilemap| {
+decorations_from_tilemap : Tilemap -> Try(List(Level.Decoration), [InvalidMapProperty({ object_id : U64, name : Str })])
+decorations_from_tilemap = |tilemap| {
 	var $items = []
 	for object in tilemap.objects_typed("decoration") {
 		$items = List.append(
 			$items,
 			{
 				pos: tilemap.object_world_center(object),
-				tile: tile_from_name(Tilemap.property_str(raw, object, "tile", "TilePlantA")),
-				scale: Tilemap.property_f32(raw, object, "scale", 1),
-				rotation: Tilemap.property_f32(raw, object, "rotation", object.rotation),
+				tile: tile_from_name(text_property(tilemap, object, "tile", "TilePlantA")?),
+				scale: numeric_property(tilemap, object, "scale", 1)?,
+				rotation: numeric_property(tilemap, object, "rotation", object.rotation)?,
 			},
 		)
 	}
-	if (List.len($items) == 0) fallback_decorations else $items
+	Ok(if (List.len($items) == 0) fallback_decorations else $items)
 }
+
+## Read an optional authored number, rejecting a property of another type.
+numeric_property : Tilemap, Tilemap.Object, Str, F32 -> Try(F32, [InvalidMapProperty({ object_id : U64, name : Str })])
+numeric_property = |tilemap, object, name, fallback|
+	match tilemap.object_property(object, name) {
+		Ok(Number(value)) => Ok(value)
+		Ok(Integer(value)) => Ok(I64.to_f32(value))
+		Ok(_) => Err(InvalidMapProperty({ object_id: object.id, name }))
+		Err(NotFound) => Ok(fallback)
+	}
+
+## Read an optional authored string, rejecting a property of another type.
+text_property : Tilemap, Tilemap.Object, Str, Str -> Try(Str, [InvalidMapProperty({ object_id : U64, name : Str })])
+text_property = |tilemap, object, name, fallback|
+	match tilemap.object_property(object, name) {
+		Ok(Text(value)) => Ok(value)
+		Ok(_) => Err(InvalidMapProperty({ object_id: object.id, name }))
+		Err(NotFound) => Ok(fallback)
+	}
 
 ## Decodes an authored tile name into the renderable tile tag.
 tile_from_name : Str -> Level.Tile

@@ -846,27 +846,22 @@ fn runGraphicalSmoke(prefer_msaa_4x: bool, minimum_samples: u32) !void {
     });
 
     const tilemap_gids = [_]u64{ tilemap_batch.flip_horizontal | 1, tilemap_batch.flip_horizontal | 1 };
-    const tilemap_layers = [_]struct { gid_count: u64, gid_start: u64, height: u64, width: u64, role: u8, visible: bool }{
-        .{ .gid_count = tilemap_gids.len, .gid_start = 0, .height = 1, .width = tilemap_gids.len, .role = 0, .visible = true },
+    const tilemap_layers = [_]struct { gid_count: u64, gid_start: u64, height: u64, width: u64, role: tilemap_batch.LayerRole, visible: bool }{
+        .{ .gid_count = tilemap_gids.len, .gid_start = 0, .height = 1, .width = tilemap_gids.len, .role = .drawn, .visible = true },
     };
     const tilemap_tilesets = [_]struct { columns: u64, first_gid: u64, texture_token: u64, tile_height: f32, tile_width: f32 }{
         .{ .columns = 1, .first_gid = 1, .texture_token = 1, .tile_height = 8, .tile_width = 16 },
     };
     const tilemap_submitted = tilemap_batch.draw(.{
-        .culled = false,
         .gids = &tilemap_gids,
         .layers = &tilemap_layers,
         .tilesets = &tilemap_tilesets,
         .map_tile_height = 16,
         .map_tile_width = 16,
-        .max_col = @as(u64, tilemap_gids.len - 1),
-        .max_row = @as(u64, 0),
-        .min_col = @as(u64, 0),
-        .min_row = @as(u64, 0),
         .origin_x = 44,
         .origin_y = 28,
-        .selector_kind = tilemap_batch.selector_all,
-        .selector_value = 0,
+        .selection = tilemap_batch.LayerSelection.all,
+        .within = null,
     }, TilemapSmokeContext{ .texture = atlas }, submitTilemapSmokeQuad, tilemapSmokeTextureToken);
     if (tilemap_submitted != tilemap_gids.len) return error.TilemapBatchCount;
 

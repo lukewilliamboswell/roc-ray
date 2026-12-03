@@ -4039,7 +4039,7 @@ fn drawByteCount(comptime Element: type, count: usize) u64 {
 fn drawDetailKind(name: []const u8) ?u8 {
     if (std.mem.indexOf(u8, name, "read_region") != null or std.mem.indexOf(u8, name, "pixel_at") != null or std.mem.indexOf(u8, name, "screenshot") != null) return 4;
     if (std.mem.indexOf(u8, name, "with_render_texture") != null) return 5;
-    if (std.mem.indexOf(u8, name, "instances") != null or std.mem.indexOf(u8, name, "Tilemap.draw_layers") != null) return 1;
+    if (std.mem.indexOf(u8, name, "instances") != null or std.mem.eql(u8, name, "Tilemap.draw!")) return 1;
     if (std.mem.indexOf(u8, name, "update_texture") != null or std.mem.indexOf(u8, name, "from_bytes") != null or std.mem.eql(u8, name, "Draw.decode_font!")) return 2;
     if (std.mem.indexOf(u8, name, "with_") != null or std.mem.indexOf(u8, name, "set_texture_") != null or std.mem.indexOf(u8, name, "clear!") != null) return 3;
     if (std.mem.startsWith(u8, name, "Draw.") or std.mem.startsWith(u8, name, "Text.Prepared.draw")) return 0;
@@ -5352,7 +5352,12 @@ fn convertTilemapObjects(host: *RocHost, objects: []const tmx_loader.Object) abi
                 .width = object.width,
                 .x = object.x,
                 .y = object.y,
-                .kind = @backingInt(object.kind),
+                .shape = switch (object.shape) {
+                    .rectangle => .rectangle,
+                    .point => .point,
+                    .ellipse => .ellipse,
+                    .polygon => .polygon,
+                },
             };
         }
     }
@@ -5373,13 +5378,15 @@ fn convertTilemapProperties(host: *RocHost, properties: []const tmx_loader.Prope
     const list = abi.RocListWith(TilemapRawProperty, true).allocate(properties.len, host);
     if (list.elements_ptr) |elements| {
         for (properties, 0..) |property, i| {
+            const Value = @FieldType(TilemapRawProperty, "value");
             elements[i] = .{
-                .integer = property.integer,
                 .name = abi.RocStr.fromSlice(property.name, host),
-                .text = abi.RocStr.fromSlice(property.text, host),
-                .number = property.number,
-                .bool_value = property.bool_value,
-                .kind = property.kind,
+                .value = switch (property.value) {
+                    .text => |value| abiUnionPayload(Value, .Text, "text", abi.RocStr.fromSlice(value, host)),
+                    .integer => |value| abiUnionPayload(Value, .Integer, "integer", value),
+                    .number => |value| abiUnionPayload(Value, .Number, "number", value),
+                    .flag => |value| abiUnionPayload(Value, .Flag, "flag", value),
+                },
             };
         }
     }
@@ -6382,7 +6389,7 @@ test "resource-free texture is safe across hosted operations and ordinary deallo
         headless_tilemap_tiles = 0;
         headless_tilemap_last_quad = null;
         const texture = allocateTestTextureStub(&roc_host, 16, 8);
-        hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, texture.handle, TILEMAP_SELECTOR_ALL, 0, true));
+        hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, texture.handle, .{ .tag = .All, .payload = undefined }, abiUnionPayload(abi.CellsOrEntireMap, .Cells, "cells", @as(abi.CellsOrEntireMapCells, .{ .min_col = 0, .min_row = 0, .max_col = 1, .max_row = 0 }))));
         try std.testing.expectEqual(@as(usize, 1), headless_tilemap_draw_calls);
         try std.testing.expectEqual(@as(usize, 0), headless_tilemap_tiles);
         try std.testing.expect(headless_tilemap_last_quad == null);
@@ -6630,9 +6637,8 @@ test "resource-free audio handles are inert across every sound and music call" {
 fn headlessTilemapRequest(
     host: *RocHost,
     texture: *u64,
-    selector_kind: u8,
-    selector_value: u64,
-    culled: bool,
+    selection: abi.AllOrOnlyOrWithRole,
+    within: abi.CellsOrEntireMap,
 ) abi.HostTilemap_drawArgs {
     const gids = [_]u64{
         1,
@@ -6649,8 +6655,8 @@ fn headlessTilemapRequest(
         1,
     };
     const layers = [_]abi.HostTilemap_drawArg0Layers{
-        .{ .gid_count = 6, .gid_start = 0, .height = 2, .width = 3, .role = 0, .visible = true },
-        .{ .gid_count = 6, .gid_start = 6, .height = 2, .width = 3, .role = TILEMAP_ROLE_HIDDEN, .visible = true },
+        .{ .gid_count = 6, .gid_start = 0, .height = 2, .width = 3, .role = .drawn, .visible = true },
+        .{ .gid_count = 6, .gid_start = 6, .height = 2, .width = 3, .role = .hidden, .visible = true },
     };
     const tilesets = [_]abi.HostTilemap_drawArg0Tilesets{
         .{
@@ -6662,20 +6668,15 @@ fn headlessTilemapRequest(
         },
     };
     return .{
-        .culled = culled,
         .gids = abi.RocListWith(u64, false).fromSlice(&gids, host),
         .layers = abi.RocListWith(abi.HostTilemap_drawArg0Layers, false).fromSlice(&layers, host),
         .tilesets = abi.RocList(abi.HostTilemap_drawArg0Tilesets).fromSlice(&tilesets, host),
         .map_tile_height = 16,
         .map_tile_width = 16,
-        .max_col = 1,
-        .max_row = 0,
-        .min_col = 0,
-        .min_row = 0,
         .origin_x = 10,
         .origin_y = 20,
-        .selector_kind = selector_kind,
-        .selector_value = selector_value,
+        .layers_selected = selection,
+        .within = within,
     };
 }
 
@@ -6781,7 +6782,7 @@ test "one tilemap host call draws a culled batch and releases texture owners" {
     }
 
     const texture = storeTexture(.{ .headless = .{ .width = 16, .height = 8 } }).?;
-    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, texture, TILEMAP_SELECTOR_ALL, 0, true));
+    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, texture, .{ .tag = .All, .payload = undefined }, abiUnionPayload(abi.CellsOrEntireMap, .Cells, "cells", @as(abi.CellsOrEntireMapCells, .{ .min_col = 0, .min_row = 0, .max_col = 1, .max_row = 0 }))));
 
     try std.testing.expectEqual(@as(usize, 1), headless_tilemap_draw_calls);
     try std.testing.expectEqual(@as(usize, 2), headless_tilemap_tiles);
@@ -6813,11 +6814,11 @@ test "role batching cannot select hidden layers but named selection can" {
 
     headless_tilemap_tiles = 0;
     const rejected_texture = storeTexture(.{ .headless = .{ .width = 16, .height = 8 } }).?;
-    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, rejected_texture, TILEMAP_SELECTOR_ROLE, TILEMAP_ROLE_HIDDEN, false));
+    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, rejected_texture, abiUnionPayload(abi.AllOrOnlyOrWithRole, .WithRole, "with_role", abi.DrawnOrSolid.solid), .{ .tag = .EntireMap, .payload = undefined }));
     try std.testing.expectEqual(@as(usize, 0), headless_tilemap_tiles);
 
     const named_texture = storeTexture(.{ .headless = .{ .width = 16, .height = 8 } }).?;
-    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, named_texture, TILEMAP_SELECTOR_LAYER, 1, false));
+    hostedTilemapDrawRaw(&roc_host, headlessTilemapRequest(&roc_host, named_texture, abiUnionPayload(abi.AllOrOnlyOrWithRole, .Only, "only", @as(u64, 1)), .{ .tag = .EntireMap, .payload = undefined }));
     try std.testing.expectEqual(@as(usize, 6), headless_tilemap_tiles);
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
     try std.testing.expectEqual(@as(usize, 0), texture_heap.active());
@@ -9523,10 +9524,6 @@ fn exportedTilemapLoadTmxRaw(args: abi.HostTilemap_load_tmxArgs) callconv(.c) Ti
     return hostedTilemapLoadTmxRaw(activeHost(), args);
 }
 
-const TILEMAP_SELECTOR_LAYER = tilemap_batch.selector_layer;
-const TILEMAP_SELECTOR_ROLE = tilemap_batch.selector_role;
-const TILEMAP_SELECTOR_ALL = tilemap_batch.selector_all;
-const TILEMAP_ROLE_HIDDEN = tilemap_batch.role_hidden;
 const TILED_FLIP_HORIZONTAL = tilemap_batch.flip_horizontal;
 
 fn releaseTilemapDrawArgs(host: *RocHost, args: abi.HostTilemap_drawArgs) void {
@@ -9565,26 +9562,30 @@ fn submitTilemapQuad(_: void, quad: TilemapQuadProbe) bool {
 }
 
 fn hostedTilemapDrawRaw(host: *RocHost, args: abi.HostTilemap_drawArgs) callconv(.c) void {
-    enforcePhase("Tilemap.draw_layers!", during_render);
-    const effect = EffectScope.begin("Tilemap.draw_layers!", 0);
+    enforcePhase("Tilemap.draw!", during_render);
+    const effect = EffectScope.begin("Tilemap.draw!", 0);
     defer effect.end();
     defer releaseTilemapDrawArgs(host, args);
     if (headlessMode()) headless_tilemap_draw_calls += 1;
+    const selection: tilemap_batch.LayerSelection = switch (args.layers_selected.tag) {
+        .All => .all,
+        .WithRole => .{ .with_role = args.layers_selected.payload_with_role() },
+        .Only => .{ .only = args.layers_selected.payload_only() },
+    };
+    const within: ?tilemap_batch.CellRange = switch (args.within.tag) {
+        .EntireMap => null,
+        .Cells => args.within.payload_cells(),
+    };
     const submitted = tilemap_batch.draw(.{
-        .culled = args.culled,
         .gids = args.gids.items(),
         .layers = args.layers.items(),
         .tilesets = args.tilesets.items(),
         .map_tile_height = args.map_tile_height,
         .map_tile_width = args.map_tile_width,
-        .max_col = args.max_col,
-        .max_row = args.max_row,
-        .min_col = args.min_col,
-        .min_row = args.min_row,
         .origin_x = args.origin_x,
         .origin_y = args.origin_y,
-        .selector_kind = args.selector_kind,
-        .selector_value = args.selector_value,
+        .selection = selection,
+        .within = within,
     }, {}, submitTilemapQuad, tilemapTextureToken);
     if (headlessMode()) headless_tilemap_tiles += submitted;
 }
@@ -14168,10 +14169,7 @@ fn releaseTilemapRawMap(host: *RocHost, map: TilemapRawMap) void {
         object.name.decref(host);
         object.type_name.decref(host);
     }
-    for (map.properties.allocationItems()) |property| {
-        property.name.decref(host);
-        property.text.decref(host);
-    }
+    for (map.properties.allocationItems()) |property| property.decref(host);
     for (map.tilesets.allocationItems()) |tileset| {
         tileset.image_source.decref(host);
         tileset.name.decref(host);

@@ -186,4 +186,16 @@ Escape to quit.
 |`Physics.translation(vector)`, `motor.apply_motor_point(point)`, `motor.translation_vector()` |`vector.translation()`, `motor.apply(point)`, `motor.offset()` |Use the operation on its receiver.
 |`body.integrate_body(dt)` and free body operations |Use `body.integrate(dt)` and `body.apply_acceleration(acceleration, dt)`. |Integrate from the body's current state.
 |`center.circle(radius)` |`Math.circle(center, radius)` |Construct a circle directly.
+| `Tilemap.from_raw(source)` and its builder methods | `Tilemap.build(source, { tilesets, origin, layer_roles, object_roles })` | Bind textures and assign roles in one record. The build rejects duplicate layer names and zero-column tilesets.
+| `Tilemap.Builder`, `Tilemap.Builder.BuildError` | `Tilemap.BuildProps`, `Tilemap.BuildError` | Use the properties and errors of `Tilemap.build`.
+| `Tilemap.empty_raw_map` | `Tilemap.empty` | Use the resource-free drawable map directly in tests.
+| `Tilemap.RawMap`, `Tilemap.RawObject`, and `tilemap.raw_map()` | `Tilemap.Source`, `Tilemap.Object`, and specific queries | Use `source.tilesets()`, `tilemap.world_bounds()`, and the property queries.
+| `draw_all!`, `draw_layers!`, `draw_layer!`, and their culled or camera forms | `tilemap.draw!(frame, { layers, within })` | Choose `All`, `WithRole(role)`, or `Only(layer)`, and use `View(bounds)` for culling. Resolve a layer name through `tilemap.layer(name)` first.
+| `Tilemap.viewport_for_camera(camera, size)` | `camera.viewport(size)` | Derive the culling rectangle with the camera.
+| `tilemap.gid_at(name, cell)` | `tilemap.gid_at(layer, cell)` returning `PackedGid` | Resolve the name once. Use `Tilemap.clean_gid(gid)` for the `TileId` or `Tilemap.flip_for_gid(gid)` for transforms.
+| `property_str`, `property_f32`, `property_i64`, and `property_bool` | `tilemap.object_property(object, name)` | Match a typed property value or handle `NotFound`.
+| `layer_role_for(raw_layer)` and `layer_property(raw, raw_layer, name)` | `tilemap.layer_role_for(layer)` and `tilemap.layer_property(layer, name)` | Query a resolved layer and handle an absent layer or property.
+| `object.kind` | `object.shape` | Match `Rectangle`, `Point`, `Ellipse`, or `Polygon`.
+| `solid_cell`, `circle_touches_solid`, and `solid_at_world` | `is_solid_cell`, `is_circle_touching_solid`, and `tile_at_world` | A world point produces `Solid`, `Open`, or `OutOfBounds`.
+| `object_role_for` returning `Unknown` | `object_role_for` returning `Err(NoRoleAssigned)` | Distinguish an absent semantic role from an assigned one.
 |===

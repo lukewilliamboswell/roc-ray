@@ -3539,17 +3539,17 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_831cf812524287ed
-pub const __AnonStruct_831cf812524287ed = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_1da3cf5523bac1f5
+pub const __AnonStruct_1da3cf5523bac1f5 = if (@sizeOf(usize) == 4) extern struct {
     height: u64,
     map_property_count: u64,
     map_property_start: u64,
     width: u64,
     gids: RocListWith(u64, false),
     layers: RocList(__AnonStruct_1299823ae1663c65),
-    objects: RocList(__AnonStruct_109c1082e72f7bad),
+    objects: RocList(__AnonStruct_bdb2bbd9a8f44ac6),
     points: RocListWith(__AnonStruct_2818a50bdccefb1e, false),
-    properties: RocList(__AnonStruct_f80f1d26742641bb),
+    properties: RocList(__AnonStruct_56bcab7f245faa19),
     tile_properties: RocListWith(__AnonStruct_6ef82b7d80b893b3, false),
     tilesets: RocList(__AnonStruct_756aabd194c61573),
     tile_height: f32,
@@ -3559,9 +3559,9 @@ pub const __AnonStruct_831cf812524287ed = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.gids.decref(roc_host);
         decrefListOf__AnonStruct_1299823ae1663c65(value.layers, roc_host);
-        decrefListOf__AnonStruct_109c1082e72f7bad(value.objects, roc_host);
+        decrefListOf__AnonStruct_bdb2bbd9a8f44ac6(value.objects, roc_host);
         value.points.decref(roc_host);
-        decrefListOf__AnonStruct_f80f1d26742641bb(value.properties, roc_host);
+        decrefListOf__AnonStruct_56bcab7f245faa19(value.properties, roc_host);
         value.tile_properties.decref(roc_host);
         decrefListOf__AnonStruct_756aabd194c61573(value.tilesets, roc_host);
     }
@@ -3584,9 +3584,9 @@ pub const __AnonStruct_831cf812524287ed = if (@sizeOf(usize) == 4) extern struct
     width: u64,
     gids: RocListWith(u64, false),
     layers: RocList(__AnonStruct_1299823ae1663c65),
-    objects: RocList(__AnonStruct_109c1082e72f7bad),
+    objects: RocList(__AnonStruct_bdb2bbd9a8f44ac6),
     points: RocListWith(__AnonStruct_2818a50bdccefb1e, false),
-    properties: RocList(__AnonStruct_f80f1d26742641bb),
+    properties: RocList(__AnonStruct_56bcab7f245faa19),
     tile_properties: RocListWith(__AnonStruct_6ef82b7d80b893b3, false),
     tilesets: RocList(__AnonStruct_756aabd194c61573),
     tile_height: f32,
@@ -3596,9 +3596,9 @@ pub const __AnonStruct_831cf812524287ed = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.gids.decref(roc_host);
         decrefListOf__AnonStruct_1299823ae1663c65(value.layers, roc_host);
-        decrefListOf__AnonStruct_109c1082e72f7bad(value.objects, roc_host);
+        decrefListOf__AnonStruct_bdb2bbd9a8f44ac6(value.objects, roc_host);
         value.points.decref(roc_host);
-        decrefListOf__AnonStruct_f80f1d26742641bb(value.properties, roc_host);
+        decrefListOf__AnonStruct_56bcab7f245faa19(value.properties, roc_host);
         value.tile_properties.decref(roc_host);
         decrefListOf__AnonStruct_756aabd194c61573(value.tilesets, roc_host);
     }
@@ -3618,12 +3618,12 @@ pub const __AnonStruct_831cf812524287ed = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_831cf812524287ed) != 208) @compileError("__AnonStruct_831cf812524287ed size mismatch");
-        if (@alignOf(__AnonStruct_831cf812524287ed) != 8) @compileError("__AnonStruct_831cf812524287ed alignment mismatch");
+        if (@sizeOf(__AnonStruct_1da3cf5523bac1f5) != 208) @compileError("__AnonStruct_1da3cf5523bac1f5 size mismatch");
+        if (@alignOf(__AnonStruct_1da3cf5523bac1f5) != 8) @compileError("__AnonStruct_1da3cf5523bac1f5 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_831cf812524287ed) != 128) @compileError("__AnonStruct_831cf812524287ed size mismatch");
-        if (@alignOf(__AnonStruct_831cf812524287ed) != 8) @compileError("__AnonStruct_831cf812524287ed alignment mismatch");
+        if (@sizeOf(__AnonStruct_1da3cf5523bac1f5) != 128) @compileError("__AnonStruct_1da3cf5523bac1f5 size mismatch");
+        if (@alignOf(__AnonStruct_1da3cf5523bac1f5) != 8) @compileError("__AnonStruct_1da3cf5523bac1f5 alignment mismatch");
     }
 }
 
@@ -3683,8 +3683,8 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_109c1082e72f7bad
-pub const __AnonStruct_109c1082e72f7bad = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_bdb2bbd9a8f44ac6
+pub const __AnonStruct_bdb2bbd9a8f44ac6 = if (@sizeOf(usize) == 4) extern struct {
     id: u64,
     point_count: u64,
     point_start: u64,
@@ -3697,12 +3697,13 @@ pub const __AnonStruct_109c1082e72f7bad = if (@sizeOf(usize) == 4) extern struct
     width: f32,
     x: f32,
     y: f32,
-    kind: u8,
+    shape: EllipseOrPointOrPolygonOrRectangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.name.decref(roc_host);
         value.type_name.decref(roc_host);
+        value.shape.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -3710,6 +3711,7 @@ pub const __AnonStruct_109c1082e72f7bad = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.name.incref(amount);
         value.type_name.incref(amount);
+        value.shape.incref(amount);
     }
 } else extern struct {
     id: u64,
@@ -3724,12 +3726,13 @@ pub const __AnonStruct_109c1082e72f7bad = if (@sizeOf(usize) == 4) extern struct
     width: f32,
     x: f32,
     y: f32,
-    kind: u8,
+    shape: EllipseOrPointOrPolygonOrRectangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.name.decref(roc_host);
         value.type_name.decref(roc_host);
+        value.shape.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -3737,71 +3740,64 @@ pub const __AnonStruct_109c1082e72f7bad = if (@sizeOf(usize) == 4) extern struct
         const value = self;
         value.name.incref(amount);
         value.type_name.incref(amount);
+        value.shape.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_109c1082e72f7bad) != 112) @compileError("__AnonStruct_109c1082e72f7bad size mismatch");
-        if (@alignOf(__AnonStruct_109c1082e72f7bad) != 8) @compileError("__AnonStruct_109c1082e72f7bad alignment mismatch");
+        if (@sizeOf(__AnonStruct_bdb2bbd9a8f44ac6) != 112) @compileError("__AnonStruct_bdb2bbd9a8f44ac6 size mismatch");
+        if (@alignOf(__AnonStruct_bdb2bbd9a8f44ac6) != 8) @compileError("__AnonStruct_bdb2bbd9a8f44ac6 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_109c1082e72f7bad) != 88) @compileError("__AnonStruct_109c1082e72f7bad size mismatch");
-        if (@alignOf(__AnonStruct_109c1082e72f7bad) != 8) @compileError("__AnonStruct_109c1082e72f7bad alignment mismatch");
+        if (@sizeOf(__AnonStruct_bdb2bbd9a8f44ac6) != 88) @compileError("__AnonStruct_bdb2bbd9a8f44ac6 size mismatch");
+        if (@alignOf(__AnonStruct_bdb2bbd9a8f44ac6) != 8) @compileError("__AnonStruct_bdb2bbd9a8f44ac6 alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_f80f1d26742641bb
-pub const __AnonStruct_f80f1d26742641bb = if (@sizeOf(usize) == 4) extern struct {
-    integer: i64,
+/// Element type for __AnonStruct_56bcab7f245faa19
+pub const __AnonStruct_56bcab7f245faa19 = if (@sizeOf(usize) == 4) extern struct {
+    value: FlagOrIntegerOrNumberOrText,
     name: RocStr,
-    text: RocStr,
-    number: f32,
-    bool_value: bool,
-    kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.value.decref(roc_host);
         value.name.decref(roc_host);
-        value.text.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.value.incref(amount);
         value.name.incref(amount);
-        value.text.incref(amount);
     }
 } else extern struct {
-    integer: i64,
+    value: FlagOrIntegerOrNumberOrText,
     name: RocStr,
-    text: RocStr,
-    number: f32,
-    bool_value: bool,
-    kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.value.decref(roc_host);
         value.name.decref(roc_host);
-        value.text.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.value.incref(amount);
         value.name.incref(amount);
-        value.text.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_f80f1d26742641bb) != 64) @compileError("__AnonStruct_f80f1d26742641bb size mismatch");
-        if (@alignOf(__AnonStruct_f80f1d26742641bb) != 8) @compileError("__AnonStruct_f80f1d26742641bb alignment mismatch");
+        if (@sizeOf(__AnonStruct_56bcab7f245faa19) != 56) @compileError("__AnonStruct_56bcab7f245faa19 size mismatch");
+        if (@alignOf(__AnonStruct_56bcab7f245faa19) != 8) @compileError("__AnonStruct_56bcab7f245faa19 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_f80f1d26742641bb) != 40) @compileError("__AnonStruct_f80f1d26742641bb size mismatch");
-        if (@alignOf(__AnonStruct_f80f1d26742641bb) != 8) @compileError("__AnonStruct_f80f1d26742641bb alignment mismatch");
+        if (@sizeOf(__AnonStruct_56bcab7f245faa19) != 32) @compileError("__AnonStruct_56bcab7f245faa19 size mismatch");
+        if (@alignOf(__AnonStruct_56bcab7f245faa19) != 8) @compileError("__AnonStruct_56bcab7f245faa19 alignment mismatch");
     }
 }
 
@@ -3917,25 +3913,22 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_bcdb8f2e5f1946e1
-pub const __AnonStruct_bcdb8f2e5f1946e1 = if (@sizeOf(usize) == 4) extern struct {
-    max_col: u64,
-    max_row: u64,
-    min_col: u64,
-    min_row: u64,
-    selector_value: u64,
+/// Element type for __AnonStruct_a57ec8c89d55198a
+pub const __AnonStruct_a57ec8c89d55198a = if (@sizeOf(usize) == 4) extern struct {
+    layers_selected: AllOrOnlyOrWithRole,
+    within: CellsOrEntireMap,
     gids: RocListWith(u64, false),
-    layers: RocListWith(__AnonStruct_66e2af4e09d9cfd8, false),
+    layers: RocListWith(__AnonStruct_5319ee34be88cb81, false),
     tilesets: RocList(__AnonStruct_9f9f7e660a5e922b),
     map_tile_height: f32,
     map_tile_width: f32,
     origin_x: f32,
     origin_y: f32,
-    culled: bool,
-    selector_kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.layers_selected.decref(roc_host);
+        value.within.decref(roc_host);
         value.gids.decref(roc_host);
         value.layers.decref(roc_host);
         decrefListOf__AnonStruct_9f9f7e660a5e922b(value.tilesets, roc_host);
@@ -3944,28 +3937,27 @@ pub const __AnonStruct_bcdb8f2e5f1946e1 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.layers_selected.incref(amount);
+        value.within.incref(amount);
         value.gids.incref(amount);
         value.layers.incref(amount);
         value.tilesets.incref(amount);
     }
 } else extern struct {
-    max_col: u64,
-    max_row: u64,
-    min_col: u64,
-    min_row: u64,
-    selector_value: u64,
+    layers_selected: AllOrOnlyOrWithRole,
+    within: CellsOrEntireMap,
     gids: RocListWith(u64, false),
-    layers: RocListWith(__AnonStruct_66e2af4e09d9cfd8, false),
+    layers: RocListWith(__AnonStruct_5319ee34be88cb81, false),
     tilesets: RocList(__AnonStruct_9f9f7e660a5e922b),
     map_tile_height: f32,
     map_tile_width: f32,
     origin_x: f32,
     origin_y: f32,
-    culled: bool,
-    selector_kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.layers_selected.decref(roc_host);
+        value.within.decref(roc_host);
         value.gids.decref(roc_host);
         value.layers.decref(roc_host);
         decrefListOf__AnonStruct_9f9f7e660a5e922b(value.tilesets, roc_host);
@@ -3974,6 +3966,8 @@ pub const __AnonStruct_bcdb8f2e5f1946e1 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.layers_selected.incref(amount);
+        value.within.incref(amount);
         value.gids.incref(amount);
         value.layers.incref(amount);
         value.tilesets.incref(amount);
@@ -3982,66 +3976,62 @@ pub const __AnonStruct_bcdb8f2e5f1946e1 = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_bcdb8f2e5f1946e1) != 136) @compileError("__AnonStruct_bcdb8f2e5f1946e1 size mismatch");
-        if (@alignOf(__AnonStruct_bcdb8f2e5f1946e1) != 8) @compileError("__AnonStruct_bcdb8f2e5f1946e1 alignment mismatch");
+        if (@sizeOf(__AnonStruct_a57ec8c89d55198a) != 144) @compileError("__AnonStruct_a57ec8c89d55198a size mismatch");
+        if (@alignOf(__AnonStruct_a57ec8c89d55198a) != 8) @compileError("__AnonStruct_a57ec8c89d55198a alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_bcdb8f2e5f1946e1) != 96) @compileError("__AnonStruct_bcdb8f2e5f1946e1 size mismatch");
-        if (@alignOf(__AnonStruct_bcdb8f2e5f1946e1) != 8) @compileError("__AnonStruct_bcdb8f2e5f1946e1 alignment mismatch");
+        if (@sizeOf(__AnonStruct_a57ec8c89d55198a) != 112) @compileError("__AnonStruct_a57ec8c89d55198a size mismatch");
+        if (@alignOf(__AnonStruct_a57ec8c89d55198a) != 8) @compileError("__AnonStruct_a57ec8c89d55198a alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_66e2af4e09d9cfd8
-pub const __AnonStruct_66e2af4e09d9cfd8 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_5319ee34be88cb81
+pub const __AnonStruct_5319ee34be88cb81 = if (@sizeOf(usize) == 4) extern struct {
     gid_count: u64,
     gid_start: u64,
     height: u64,
     width: u64,
-    role: u8,
+    role: DrawnOrHiddenOrSolid,
     visible: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.role.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.role.incref(amount);
     }
 } else extern struct {
     gid_count: u64,
     gid_start: u64,
     height: u64,
     width: u64,
-    role: u8,
+    role: DrawnOrHiddenOrSolid,
     visible: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.role.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.role.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_66e2af4e09d9cfd8) != 40) @compileError("__AnonStruct_66e2af4e09d9cfd8 size mismatch");
-        if (@alignOf(__AnonStruct_66e2af4e09d9cfd8) != 8) @compileError("__AnonStruct_66e2af4e09d9cfd8 alignment mismatch");
+        if (@sizeOf(__AnonStruct_5319ee34be88cb81) != 40) @compileError("__AnonStruct_5319ee34be88cb81 size mismatch");
+        if (@alignOf(__AnonStruct_5319ee34be88cb81) != 8) @compileError("__AnonStruct_5319ee34be88cb81 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_66e2af4e09d9cfd8) != 40) @compileError("__AnonStruct_66e2af4e09d9cfd8 size mismatch");
-        if (@alignOf(__AnonStruct_66e2af4e09d9cfd8) != 8) @compileError("__AnonStruct_66e2af4e09d9cfd8 alignment mismatch");
+        if (@sizeOf(__AnonStruct_5319ee34be88cb81) != 40) @compileError("__AnonStruct_5319ee34be88cb81 size mismatch");
+        if (@alignOf(__AnonStruct_5319ee34be88cb81) != 8) @compileError("__AnonStruct_5319ee34be88cb81 alignment mismatch");
     }
 }
 
@@ -4090,6 +4080,56 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(__AnonStruct_9f9f7e660a5e922b) != 40) @compileError("__AnonStruct_9f9f7e660a5e922b size mismatch");
         if (@alignOf(__AnonStruct_9f9f7e660a5e922b) != 8) @compileError("__AnonStruct_9f9f7e660a5e922b alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_7bde6db77545cae1
+pub const __AnonStruct_7bde6db77545cae1 = if (@sizeOf(usize) == 4) extern struct {
+    max_col: u64,
+    max_row: u64,
+    min_col: u64,
+    min_row: u64,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+} else extern struct {
+    max_col: u64,
+    max_row: u64,
+    min_col: u64,
+    min_row: u64,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        _ = value;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        _ = value;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_7bde6db77545cae1) != 32) @compileError("__AnonStruct_7bde6db77545cae1 size mismatch");
+        if (@alignOf(__AnonStruct_7bde6db77545cae1) != 8) @compileError("__AnonStruct_7bde6db77545cae1 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_7bde6db77545cae1) != 32) @compileError("__AnonStruct_7bde6db77545cae1 size mismatch");
+        if (@alignOf(__AnonStruct_7bde6db77545cae1) != 8) @compileError("__AnonStruct_7bde6db77545cae1 alignment mismatch");
     }
 }
 
@@ -6831,7 +6871,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType458,
+    min_size: AtLeastOrUnconstrainedType464,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6885,7 +6925,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType458,
+    min_size: AtLeastOrUnconstrainedType464,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -12371,7 +12411,7 @@ pub const HostTilemap_load_tmxResultTag = enum(u8) {
 /// Payload union for Try.
 pub const HostTilemap_load_tmxResultPayload = extern union {
     err: NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported,
-    ok: __AnonStruct_831cf812524287ed,
+    ok: __AnonStruct_1da3cf5523bac1f5,
 };
 
 /// Tag union: Try
@@ -12382,8 +12422,8 @@ pub const HostTilemap_load_tmxResult = if (@sizeOf(usize) == 4) extern struct {
         const ptr: *const NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_831cf812524287ed {
-        const ptr: *const __AnonStruct_831cf812524287ed = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_ok(self: *const @This()) __AnonStruct_1da3cf5523bac1f5 {
+        const ptr: *const __AnonStruct_1da3cf5523bac1f5 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -12401,7 +12441,7 @@ pub const HostTilemap_load_tmxResult = if (@sizeOf(usize) == 4) extern struct {
     pub fn payload_err(self: *const @This()) NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported {
         return self.payload.err;
     }
-    pub fn payload_ok(self: *const @This()) __AnonStruct_831cf812524287ed {
+    pub fn payload_ok(self: *const @This()) __AnonStruct_1da3cf5523bac1f5 {
         return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -12456,6 +12496,304 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported) != 1) @compileError("NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported size mismatch");
         if (@alignOf(NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported) != 1) @compileError("NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported alignment mismatch");
+    }
+}
+
+/// Tag union: EllipseOrPointOrPolygonOrRectangle
+pub const EllipseOrPointOrPolygonOrRectangle = enum(u8) {
+    ellipse = 0,
+    point = 1,
+    polygon = 2,
+    rectangle = 3,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(EllipseOrPointOrPolygonOrRectangle) != 1) @compileError("EllipseOrPointOrPolygonOrRectangle size mismatch");
+        if (@alignOf(EllipseOrPointOrPolygonOrRectangle) != 1) @compileError("EllipseOrPointOrPolygonOrRectangle alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(EllipseOrPointOrPolygonOrRectangle) != 1) @compileError("EllipseOrPointOrPolygonOrRectangle size mismatch");
+        if (@alignOf(EllipseOrPointOrPolygonOrRectangle) != 1) @compileError("EllipseOrPointOrPolygonOrRectangle alignment mismatch");
+    }
+}
+
+/// Tag discriminant for FlagOrIntegerOrNumberOrText.
+pub const FlagOrIntegerOrNumberOrTextTag = enum(u8) {
+    Flag = 0,
+    Integer = 1,
+    Number = 2,
+    Text = 3,
+};
+
+/// Payload union for FlagOrIntegerOrNumberOrText.
+pub const FlagOrIntegerOrNumberOrTextPayload = extern union {
+    flag: bool,
+    integer: i64,
+    number: f32,
+    text: RocStr,
+};
+
+/// Tag union: FlagOrIntegerOrNumberOrText
+pub const FlagOrIntegerOrNumberOrText = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(8),
+    tag: FlagOrIntegerOrNumberOrTextTag,
+    pub fn payload_flag(self: *const @This()) bool {
+        const ptr: *const bool = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_integer(self: *const @This()) i64 {
+        const ptr: *const i64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_number(self: *const @This()) f32 {
+        const ptr: *const f32 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_text(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefFlagOrIntegerOrNumberOrText(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfFlagOrIntegerOrNumberOrText(self, amount);
+    }
+} else extern struct {
+    payload: FlagOrIntegerOrNumberOrTextPayload,
+    tag: FlagOrIntegerOrNumberOrTextTag,
+    pub fn payload_flag(self: *const @This()) bool {
+        return self.payload.flag;
+    }
+    pub fn payload_integer(self: *const @This()) i64 {
+        return self.payload.integer;
+    }
+    pub fn payload_number(self: *const @This()) f32 {
+        return self.payload.number;
+    }
+    pub fn payload_text(self: *const @This()) RocStr {
+        return self.payload.text;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefFlagOrIntegerOrNumberOrText(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfFlagOrIntegerOrNumberOrText(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(FlagOrIntegerOrNumberOrText) != 32) @compileError("FlagOrIntegerOrNumberOrText size mismatch");
+        if (@alignOf(FlagOrIntegerOrNumberOrText) != 8) @compileError("FlagOrIntegerOrNumberOrText alignment mismatch");
+        if (@offsetOf(FlagOrIntegerOrNumberOrText, "tag") != 24) @compileError("FlagOrIntegerOrNumberOrText tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(FlagOrIntegerOrNumberOrText) != 16) @compileError("FlagOrIntegerOrNumberOrText size mismatch");
+        if (@alignOf(FlagOrIntegerOrNumberOrText) != 8) @compileError("FlagOrIntegerOrNumberOrText alignment mismatch");
+        if (@offsetOf(FlagOrIntegerOrNumberOrText, "tag") != 12) @compileError("FlagOrIntegerOrNumberOrText tag offset mismatch");
+    }
+}
+
+/// Tag union: DrawnOrHiddenOrSolid
+pub const DrawnOrHiddenOrSolid = enum(u8) {
+    drawn = 0,
+    hidden = 1,
+    solid = 2,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(DrawnOrHiddenOrSolid) != 1) @compileError("DrawnOrHiddenOrSolid size mismatch");
+        if (@alignOf(DrawnOrHiddenOrSolid) != 1) @compileError("DrawnOrHiddenOrSolid alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(DrawnOrHiddenOrSolid) != 1) @compileError("DrawnOrHiddenOrSolid size mismatch");
+        if (@alignOf(DrawnOrHiddenOrSolid) != 1) @compileError("DrawnOrHiddenOrSolid alignment mismatch");
+    }
+}
+
+/// Tag discriminant for AllOrOnlyOrWithRole.
+pub const AllOrOnlyOrWithRoleTag = enum(u8) {
+    All = 0,
+    Only = 1,
+    WithRole = 2,
+};
+
+/// Payload union for AllOrOnlyOrWithRole.
+pub const AllOrOnlyOrWithRolePayload = extern union {
+    all: [0]u8,
+    only: u64,
+    with_role: DrawnOrSolid,
+};
+
+/// Tag union: AllOrOnlyOrWithRole
+pub const AllOrOnlyOrWithRole = if (@sizeOf(usize) == 4) extern struct {
+    payload: [8]u8 align(8),
+    tag: AllOrOnlyOrWithRoleTag,
+    pub fn payload_only(self: *const @This()) u64 {
+        const ptr: *const u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_with_role(self: *const @This()) DrawnOrSolid {
+        const ptr: *const DrawnOrSolid = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefAllOrOnlyOrWithRole(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfAllOrOnlyOrWithRole(self, amount);
+    }
+} else extern struct {
+    payload: AllOrOnlyOrWithRolePayload,
+    tag: AllOrOnlyOrWithRoleTag,
+    pub fn payload_only(self: *const @This()) u64 {
+        return self.payload.only;
+    }
+    pub fn payload_with_role(self: *const @This()) DrawnOrSolid {
+        return self.payload.with_role;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefAllOrOnlyOrWithRole(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfAllOrOnlyOrWithRole(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(AllOrOnlyOrWithRole) != 16) @compileError("AllOrOnlyOrWithRole size mismatch");
+        if (@alignOf(AllOrOnlyOrWithRole) != 8) @compileError("AllOrOnlyOrWithRole alignment mismatch");
+        if (@offsetOf(AllOrOnlyOrWithRole, "tag") != 8) @compileError("AllOrOnlyOrWithRole tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(AllOrOnlyOrWithRole) != 16) @compileError("AllOrOnlyOrWithRole size mismatch");
+        if (@alignOf(AllOrOnlyOrWithRole) != 8) @compileError("AllOrOnlyOrWithRole alignment mismatch");
+        if (@offsetOf(AllOrOnlyOrWithRole, "tag") != 8) @compileError("AllOrOnlyOrWithRole tag offset mismatch");
+    }
+}
+
+/// Tag union: DrawnOrSolid
+pub const DrawnOrSolid = enum(u8) {
+    drawn = 0,
+    solid = 1,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(DrawnOrSolid) != 1) @compileError("DrawnOrSolid size mismatch");
+        if (@alignOf(DrawnOrSolid) != 1) @compileError("DrawnOrSolid alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(DrawnOrSolid) != 1) @compileError("DrawnOrSolid size mismatch");
+        if (@alignOf(DrawnOrSolid) != 1) @compileError("DrawnOrSolid alignment mismatch");
+    }
+}
+
+/// Tag discriminant for CellsOrEntireMap.
+pub const CellsOrEntireMapTag = enum(u8) {
+    Cells = 0,
+    EntireMap = 1,
+};
+
+/// Payload union for CellsOrEntireMap.
+pub const CellsOrEntireMapPayload = extern union {
+    cells: __AnonStruct_7bde6db77545cae1,
+    entire_map: [0]u8,
+};
+
+/// Tag union: CellsOrEntireMap
+pub const CellsOrEntireMap = if (@sizeOf(usize) == 4) extern struct {
+    payload: [32]u8 align(8),
+    tag: CellsOrEntireMapTag,
+    pub fn payload_cells(self: *const @This()) __AnonStruct_7bde6db77545cae1 {
+        const ptr: *const __AnonStruct_7bde6db77545cae1 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefCellsOrEntireMap(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfCellsOrEntireMap(self, amount);
+    }
+} else extern struct {
+    payload: CellsOrEntireMapPayload,
+    tag: CellsOrEntireMapTag,
+    pub fn payload_cells(self: *const @This()) __AnonStruct_7bde6db77545cae1 {
+        return self.payload.cells;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefCellsOrEntireMap(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfCellsOrEntireMap(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(CellsOrEntireMap) != 40) @compileError("CellsOrEntireMap size mismatch");
+        if (@alignOf(CellsOrEntireMap) != 8) @compileError("CellsOrEntireMap alignment mismatch");
+        if (@offsetOf(CellsOrEntireMap, "tag") != 32) @compileError("CellsOrEntireMap tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(CellsOrEntireMap) != 40) @compileError("CellsOrEntireMap size mismatch");
+        if (@alignOf(CellsOrEntireMap) != 8) @compileError("CellsOrEntireMap alignment mismatch");
+        if (@offsetOf(CellsOrEntireMap, "tag") != 32) @compileError("CellsOrEntireMap tag offset mismatch");
     }
 }
 
@@ -14344,61 +14682,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType458Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType464Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType458Payload = extern union {
+pub const AtLeastOrUnconstrainedType464Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType458 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType464 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType458Tag,
+    tag: AtLeastOrUnconstrainedType464Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType458(self, roc_host);
+        decrefAtLeastOrUnconstrainedType464(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType458(self, amount);
+        increfAtLeastOrUnconstrainedType464(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType458Payload,
-    tag: AtLeastOrUnconstrainedType458Tag,
+    payload: AtLeastOrUnconstrainedType464Payload,
+    tag: AtLeastOrUnconstrainedType464Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType458(self, roc_host);
+        decrefAtLeastOrUnconstrainedType464(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType458(self, amount);
+        increfAtLeastOrUnconstrainedType464(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType458) != 12) @compileError("AtLeastOrUnconstrainedType458 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType458) != 4) @compileError("AtLeastOrUnconstrainedType458 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType458, "tag") != 8) @compileError("AtLeastOrUnconstrainedType458 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType464) != 12) @compileError("AtLeastOrUnconstrainedType464 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType464) != 4) @compileError("AtLeastOrUnconstrainedType464 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType464, "tag") != 8) @compileError("AtLeastOrUnconstrainedType464 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType458) != 12) @compileError("AtLeastOrUnconstrainedType458 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType458) != 4) @compileError("AtLeastOrUnconstrainedType458 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType458, "tag") != 8) @compileError("AtLeastOrUnconstrainedType458 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType464) != 12) @compileError("AtLeastOrUnconstrainedType464 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType464) != 4) @compileError("AtLeastOrUnconstrainedType464 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType464, "tag") != 8) @compileError("AtLeastOrUnconstrainedType464 tag offset mismatch");
     }
 }
 
@@ -18765,26 +19103,23 @@ comptime {
 }
 
 /// Arguments for Host.tilemap_draw!
-/// Roc signature: { culled : Bool, gids : List(U64), layers : List({ gid_count : U64, gid_start : U64, height : U64, role : U8, visible : Bool, width : U64 }), map_tile_height : F32, map_tile_width : F32, max_col : U64, max_row : U64, min_col : U64, min_row : U64, origin_x : F32, origin_y : F32, selector_kind : U8, selector_value : U64, tilesets : List({ columns : U64, first_gid : U64, texture : Texture, tile_height : F32, tile_width : F32 }) } => {}
+/// Roc signature: { gids : List(U64), layers : List({ gid_count : U64, gid_start : U64, height : U64, role : [Drawn, Hidden, Solid], visible : Bool, width : U64 }), layers_selected : [All, Only(U64), WithRole([Drawn, Solid])], map_tile_height : F32, map_tile_width : F32, origin_x : F32, origin_y : F32, tilesets : List({ columns : U64, first_gid : U64, texture : Texture, tile_height : F32, tile_width : F32 }), within : [Cells({ max_col : U64, max_row : U64, min_col : U64, min_row : U64 }), EntireMap] } => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostTilemap_drawArgs = if (@sizeOf(usize) == 4) extern struct {
-    max_col: u64,
-    max_row: u64,
-    min_col: u64,
-    min_row: u64,
-    selector_value: u64,
+    layers_selected: AllOrOnlyOrWithRole,
+    within: CellsOrEntireMap,
     gids: RocListWith(u64, false),
-    layers: RocListWith(__AnonStruct_66e2af4e09d9cfd8, false),
+    layers: RocListWith(__AnonStruct_5319ee34be88cb81, false),
     tilesets: RocList(__AnonStruct_9f9f7e660a5e922b),
     map_tile_height: f32,
     map_tile_width: f32,
     origin_x: f32,
     origin_y: f32,
-    culled: bool,
-    selector_kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.layers_selected.decref(roc_host);
+        value.within.decref(roc_host);
         value.gids.decref(roc_host);
         value.layers.decref(roc_host);
         decrefListOf__AnonStruct_9f9f7e660a5e922b(value.tilesets, roc_host);
@@ -18793,28 +19128,27 @@ pub const HostTilemap_drawArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.layers_selected.incref(amount);
+        value.within.incref(amount);
         value.gids.incref(amount);
         value.layers.incref(amount);
         value.tilesets.incref(amount);
     }
 } else extern struct {
-    max_col: u64,
-    max_row: u64,
-    min_col: u64,
-    min_row: u64,
-    selector_value: u64,
+    layers_selected: AllOrOnlyOrWithRole,
+    within: CellsOrEntireMap,
     gids: RocListWith(u64, false),
-    layers: RocListWith(__AnonStruct_66e2af4e09d9cfd8, false),
+    layers: RocListWith(__AnonStruct_5319ee34be88cb81, false),
     tilesets: RocList(__AnonStruct_9f9f7e660a5e922b),
     map_tile_height: f32,
     map_tile_width: f32,
     origin_x: f32,
     origin_y: f32,
-    culled: bool,
-    selector_kind: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.layers_selected.decref(roc_host);
+        value.within.decref(roc_host);
         value.gids.decref(roc_host);
         value.layers.decref(roc_host);
         decrefListOf__AnonStruct_9f9f7e660a5e922b(value.tilesets, roc_host);
@@ -18823,6 +19157,8 @@ pub const HostTilemap_drawArgs = if (@sizeOf(usize) == 4) extern struct {
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.layers_selected.incref(amount);
+        value.within.incref(amount);
         value.gids.incref(amount);
         value.layers.incref(amount);
         value.tilesets.incref(amount);
@@ -18831,17 +19167,17 @@ pub const HostTilemap_drawArgs = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostTilemap_drawArgs) != 136) @compileError("HostTilemap_drawArgs size mismatch");
+        if (@sizeOf(HostTilemap_drawArgs) != 144) @compileError("HostTilemap_drawArgs size mismatch");
         if (@alignOf(HostTilemap_drawArgs) != 8) @compileError("HostTilemap_drawArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostTilemap_drawArgs) != 96) @compileError("HostTilemap_drawArgs size mismatch");
+        if (@sizeOf(HostTilemap_drawArgs) != 112) @compileError("HostTilemap_drawArgs size mismatch");
         if (@alignOf(HostTilemap_drawArgs) != 8) @compileError("HostTilemap_drawArgs alignment mismatch");
     }
 }
 
 /// Arguments for Host.tilemap_load_tmx!
-/// Roc signature: { path : Str, store : Resource.Handle([StoreResource]) } => Try({ gids : List(U64), height : U64, layers : List({ gid_count : U64, gid_start : U64, height : U64, name : Str, opacity : F32, property_count : U64, property_start : U64, visible : Bool, width : U64 }), map_property_count : U64, map_property_start : U64, objects : List({ height : F32, id : U64, kind : U8, name : Str, point_count : U64, point_start : U64, property_count : U64, property_start : U64, rotation : F32, type_name : Str, width : F32, x : F32, y : F32 }), points : List({ x : F32, y : F32 }), properties : List({ bool_value : Bool, integer : I64, kind : U8, name : Str, number : F32, text : Str }), tile_height : F32, tile_properties : List({ gid : U64, property_count : U64, property_start : U64 }), tile_width : F32, tilesets : List({ columns : U64, first_gid : U64, image_height : F32, image_source : Str, image_width : F32, name : Str, property_count : U64, property_start : U64, tile_count : U64, tile_height : F32, tile_width : F32 }), width : U64 }, [NotFound, ParseFailed, PathInvalid, ReadFailed, Unsupported])
+/// Roc signature: { path : Str, store : Resource.Handle([StoreResource]) } => Try({ gids : List(U64), height : U64, layers : List({ gid_count : U64, gid_start : U64, height : U64, name : Str, opacity : F32, property_count : U64, property_start : U64, visible : Bool, width : U64 }), map_property_count : U64, map_property_start : U64, objects : List({ height : F32, id : U64, name : Str, point_count : U64, point_start : U64, property_count : U64, property_start : U64, rotation : F32, shape : [Ellipse, Point, Polygon, Rectangle], type_name : Str, width : F32, x : F32, y : F32 }), points : List({ x : F32, y : F32 }), properties : List({ name : Str, value : [Flag(Bool), Integer(I64), Number(F32), Text(Str)] }), tile_height : F32, tile_properties : List({ gid : U64, property_count : U64, property_start : U64 }), tile_width : F32, tilesets : List({ columns : U64, first_gid : U64, image_height : F32, image_source : Str, image_width : F32, name : Str, property_count : U64, property_start : U64, tile_count : U64, tile_height : F32, tile_width : F32 }), width : U64 }, [NotFound, ParseFailed, PathInvalid, ReadFailed, Unsupported])
 /// Refcounted fields are owned by the hosted function.
 pub const HostTilemap_load_tmxArgs = if (@sizeOf(usize) == 4) extern struct {
     path: RocStr,
@@ -19472,16 +19808,18 @@ pub const HostTexture_updateErr = NotMutableOrPixelCountMismatch;
 pub const HostTexture_update_regionArg0 = __AnonStruct_307d51efe2380633;
 pub const HostTexture_update_regionArg0Pixels = ColorRgba;
 pub const HostTexture_update_regionErr = NotMutableOrPixelCountMismatchOrRegionOutOfBounds;
-pub const HostTilemap_drawArg0 = __AnonStruct_bcdb8f2e5f1946e1;
-pub const HostTilemap_drawArg0Layers = __AnonStruct_66e2af4e09d9cfd8;
+pub const HostTilemap_drawArg0 = __AnonStruct_a57ec8c89d55198a;
+pub const AllOrOnlyOrWithRoleWithRole = DrawnOrSolid;
+pub const CellsOrEntireMapCells = __AnonStruct_7bde6db77545cae1;
+pub const HostTilemap_drawArg0Layers = __AnonStruct_5319ee34be88cb81;
 pub const HostTilemap_drawArg0Tilesets = __AnonStruct_9f9f7e660a5e922b;
 pub const HostTilemap_load_tmxArg0 = __AnonStruct_e6634fb4c190c214;
 pub const HostTilemap_load_tmxErr = NotFoundOrParseFailedOrPathInvalidOrReadFailedOrUnsupported;
-pub const HostTilemap_load_tmxOk = __AnonStruct_831cf812524287ed;
+pub const HostTilemap_load_tmxOk = __AnonStruct_1da3cf5523bac1f5;
 pub const HostTilemap_load_tmxOkLayers = __AnonStruct_1299823ae1663c65;
-pub const HostTilemap_load_tmxOkObjects = __AnonStruct_109c1082e72f7bad;
+pub const HostTilemap_load_tmxOkObjects = __AnonStruct_bdb2bbd9a8f44ac6;
 pub const HostTilemap_load_tmxOkPoints = __AnonStruct_2818a50bdccefb1e;
-pub const HostTilemap_load_tmxOkProperties = __AnonStruct_f80f1d26742641bb;
+pub const HostTilemap_load_tmxOkProperties = __AnonStruct_56bcab7f245faa19;
 pub const HostTilemap_load_tmxOkTileProperties = __AnonStruct_6ef82b7d80b893b3;
 pub const HostTilemap_load_tmxOkTilesets = __AnonStruct_756aabd194c61573;
 pub const HostTime_now = __AnonStruct_bbf5049c4fa71893;
@@ -19530,9 +19868,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType458;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType458Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType458Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType464;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType464Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType464Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_916ebcf0cf60efbc;
 pub const ActiveOrFailedOrFinishedOrIdleActive = __AnonStruct_7536fd9f199c8bf1;
@@ -21365,8 +21703,8 @@ pub const HostTilemap_load_tmxResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_831cf812524287edRelease = struct {
-    pub fn release(value: __AnonStruct_831cf812524287ed, roc_host: *RocHost) void {
+pub const __AnonStruct_1da3cf5523bac1f5Release = struct {
+    pub fn release(value: __AnonStruct_1da3cf5523bac1f5, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21377,14 +21715,42 @@ pub const __AnonStruct_1299823ae1663c65Release = struct {
     }
 };
 
-pub const __AnonStruct_109c1082e72f7badRelease = struct {
-    pub fn release(value: __AnonStruct_109c1082e72f7bad, roc_host: *RocHost) void {
+pub const __AnonStruct_bdb2bbd9a8f44ac6Release = struct {
+    pub fn release(value: __AnonStruct_bdb2bbd9a8f44ac6, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_f80f1d26742641bbRelease = struct {
-    pub fn release(value: __AnonStruct_f80f1d26742641bb, roc_host: *RocHost) void {
+pub const __AnonStruct_56bcab7f245faa19Release = struct {
+    pub fn release(value: __AnonStruct_56bcab7f245faa19, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefFlagOrIntegerOrNumberOrText(value: FlagOrIntegerOrNumberOrText, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Flag => {},
+        .Integer => {},
+        .Number => {},
+        .Text => {
+            value.payload_text().decref(roc_host);
+        },
+    }
+}
+
+fn increfFlagOrIntegerOrNumberOrText(value: FlagOrIntegerOrNumberOrText, amount: isize) void {
+    switch (value.tag) {
+        .Flag => {},
+        .Integer => {},
+        .Number => {},
+        .Text => {
+            value.payload_text().incref(amount);
+        },
+    }
+}
+
+pub const FlagOrIntegerOrNumberOrTextRelease = struct {
+    pub fn release(value: FlagOrIntegerOrNumberOrText, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21401,20 +21767,76 @@ pub const __AnonStruct_756aabd194c61573Release = struct {
     }
 };
 
-pub const __AnonStruct_bcdb8f2e5f1946e1Release = struct {
-    pub fn release(value: __AnonStruct_bcdb8f2e5f1946e1, roc_host: *RocHost) void {
+pub const __AnonStruct_a57ec8c89d55198aRelease = struct {
+    pub fn release(value: __AnonStruct_a57ec8c89d55198a, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_66e2af4e09d9cfd8Release = struct {
-    pub fn release(value: __AnonStruct_66e2af4e09d9cfd8, roc_host: *RocHost) void {
+pub const __AnonStruct_5319ee34be88cb81Release = struct {
+    pub fn release(value: __AnonStruct_5319ee34be88cb81, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefAllOrOnlyOrWithRole(value: AllOrOnlyOrWithRole, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .All => {},
+        .Only => {},
+        .WithRole => {
+            value.payload_with_role().decref(roc_host);
+        },
+    }
+}
+
+fn increfAllOrOnlyOrWithRole(value: AllOrOnlyOrWithRole, amount: isize) void {
+    switch (value.tag) {
+        .All => {},
+        .Only => {},
+        .WithRole => {
+            value.payload_with_role().incref(amount);
+        },
+    }
+}
+
+pub const AllOrOnlyOrWithRoleRelease = struct {
+    pub fn release(value: AllOrOnlyOrWithRole, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
 pub const __AnonStruct_9f9f7e660a5e922bRelease = struct {
     pub fn release(value: __AnonStruct_9f9f7e660a5e922b, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefCellsOrEntireMap(value: CellsOrEntireMap, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Cells => {
+            value.payload_cells().decref(roc_host);
+        },
+        .EntireMap => {},
+    }
+}
+
+fn increfCellsOrEntireMap(value: CellsOrEntireMap, amount: isize) void {
+    switch (value.tag) {
+        .Cells => {
+            value.payload_cells().incref(amount);
+        },
+        .EntireMap => {},
+    }
+}
+
+pub const CellsOrEntireMapRelease = struct {
+    pub fn release(value: CellsOrEntireMap, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_7bde6db77545cae1Release = struct {
+    pub fn release(value: __AnonStruct_7bde6db77545cae1, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22397,7 +22819,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType464(value: AtLeastOrUnconstrainedType464, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -22406,7 +22828,7 @@ fn decrefAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType464(value: AtLeastOrUnconstrainedType464, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -22415,8 +22837,8 @@ fn increfAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType458Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType458, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType464Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType464, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22730,20 +23152,20 @@ pub fn decrefListOf__AnonStruct_1299823ae1663c65(value: RocList(__AnonStruct_129
     value.deinitWith(__AnonStruct_1299823ae1663c65Release, roc_host);
 }
 
-/// Release one owned reference to a `RocList(__AnonStruct_109c1082e72f7bad)`.
+/// Release one owned reference to a `RocList(__AnonStruct_bdb2bbd9a8f44ac6)`.
 ///
 /// The allocation's final reference is claimed atomically before any element
 /// is read, so concurrent owners cannot skip or duplicate element teardown.
-pub fn decrefListOf__AnonStruct_109c1082e72f7bad(value: RocList(__AnonStruct_109c1082e72f7bad), roc_host: *RocHost) void {
-    value.deinitWith(__AnonStruct_109c1082e72f7badRelease, roc_host);
+pub fn decrefListOf__AnonStruct_bdb2bbd9a8f44ac6(value: RocList(__AnonStruct_bdb2bbd9a8f44ac6), roc_host: *RocHost) void {
+    value.deinitWith(__AnonStruct_bdb2bbd9a8f44ac6Release, roc_host);
 }
 
-/// Release one owned reference to a `RocList(__AnonStruct_f80f1d26742641bb)`.
+/// Release one owned reference to a `RocList(__AnonStruct_56bcab7f245faa19)`.
 ///
 /// The allocation's final reference is claimed atomically before any element
 /// is read, so concurrent owners cannot skip or duplicate element teardown.
-pub fn decrefListOf__AnonStruct_f80f1d26742641bb(value: RocList(__AnonStruct_f80f1d26742641bb), roc_host: *RocHost) void {
-    value.deinitWith(__AnonStruct_f80f1d26742641bbRelease, roc_host);
+pub fn decrefListOf__AnonStruct_56bcab7f245faa19(value: RocList(__AnonStruct_56bcab7f245faa19), roc_host: *RocHost) void {
+    value.deinitWith(__AnonStruct_56bcab7f245faa19Release, roc_host);
 }
 
 /// Release one owned reference to a `RocList(__AnonStruct_756aabd194c61573)`.
@@ -22904,20 +23326,21 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocList(__AnonStruct_dae0ce24e748c0cf)) return RocListRelease(RocList(__AnonStruct_dae0ce24e748c0cf), __AnonStruct_dae0ce24e748c0cfRelease);
     if (T == __AnonStruct_dae0ce24e748c0cf) return __AnonStruct_dae0ce24e748c0cfRelease;
     if (T == HostTilemap_load_tmxResult) return HostTilemap_load_tmxResultRelease;
-    if (T == __AnonStruct_831cf812524287ed) return __AnonStruct_831cf812524287edRelease;
+    if (T == __AnonStruct_1da3cf5523bac1f5) return __AnonStruct_1da3cf5523bac1f5Release;
     if (T == RocListWith(u64, false)) return RocListSpineRelease(RocListWith(u64, false));
     if (T == RocList(__AnonStruct_1299823ae1663c65)) return RocListRelease(RocList(__AnonStruct_1299823ae1663c65), __AnonStruct_1299823ae1663c65Release);
     if (T == __AnonStruct_1299823ae1663c65) return __AnonStruct_1299823ae1663c65Release;
-    if (T == RocList(__AnonStruct_109c1082e72f7bad)) return RocListRelease(RocList(__AnonStruct_109c1082e72f7bad), __AnonStruct_109c1082e72f7badRelease);
-    if (T == __AnonStruct_109c1082e72f7bad) return __AnonStruct_109c1082e72f7badRelease;
+    if (T == RocList(__AnonStruct_bdb2bbd9a8f44ac6)) return RocListRelease(RocList(__AnonStruct_bdb2bbd9a8f44ac6), __AnonStruct_bdb2bbd9a8f44ac6Release);
+    if (T == __AnonStruct_bdb2bbd9a8f44ac6) return __AnonStruct_bdb2bbd9a8f44ac6Release;
     if (T == RocListWith(__AnonStruct_2818a50bdccefb1e, false)) return RocListSpineRelease(RocListWith(__AnonStruct_2818a50bdccefb1e, false));
-    if (T == RocList(__AnonStruct_f80f1d26742641bb)) return RocListRelease(RocList(__AnonStruct_f80f1d26742641bb), __AnonStruct_f80f1d26742641bbRelease);
-    if (T == __AnonStruct_f80f1d26742641bb) return __AnonStruct_f80f1d26742641bbRelease;
+    if (T == RocList(__AnonStruct_56bcab7f245faa19)) return RocListRelease(RocList(__AnonStruct_56bcab7f245faa19), __AnonStruct_56bcab7f245faa19Release);
+    if (T == __AnonStruct_56bcab7f245faa19) return __AnonStruct_56bcab7f245faa19Release;
+    if (T == FlagOrIntegerOrNumberOrText) return FlagOrIntegerOrNumberOrTextRelease;
     if (T == RocListWith(__AnonStruct_6ef82b7d80b893b3, false)) return RocListSpineRelease(RocListWith(__AnonStruct_6ef82b7d80b893b3, false));
     if (T == RocList(__AnonStruct_756aabd194c61573)) return RocListRelease(RocList(__AnonStruct_756aabd194c61573), __AnonStruct_756aabd194c61573Release);
     if (T == __AnonStruct_756aabd194c61573) return __AnonStruct_756aabd194c61573Release;
-    if (T == __AnonStruct_bcdb8f2e5f1946e1) return __AnonStruct_bcdb8f2e5f1946e1Release;
-    if (T == RocListWith(__AnonStruct_66e2af4e09d9cfd8, false)) return RocListSpineRelease(RocListWith(__AnonStruct_66e2af4e09d9cfd8, false));
+    if (T == __AnonStruct_a57ec8c89d55198a) return __AnonStruct_a57ec8c89d55198aRelease;
+    if (T == RocListWith(__AnonStruct_5319ee34be88cb81, false)) return RocListSpineRelease(RocListWith(__AnonStruct_5319ee34be88cb81, false));
     if (T == RocList(__AnonStruct_9f9f7e660a5e922b)) return RocListRelease(RocList(__AnonStruct_9f9f7e660a5e922b), __AnonStruct_9f9f7e660a5e922bRelease);
     if (T == __AnonStruct_9f9f7e660a5e922b) return __AnonStruct_9f9f7e660a5e922bRelease;
     if (T == HostSqlite_openResult) return HostSqlite_openResultRelease;
@@ -23803,14 +24226,14 @@ pub extern fn roc_texture_update_raw(arg0: HostTexture_updateArgs) callconv(.c) 
 pub extern fn roc_texture_update_region_raw(arg0: HostTexture_update_regionArgs) callconv(.c) HostTexture_update_regionResult;
 
 /// Hosted symbol for Host.tilemap_draw!
-/// Roc signature: { culled : Bool, gids : List(U64), layers : List({ gid_count : U64, gid_start : U64, height : U64, role : U8, visible : Bool, width : U64 }), map_tile_height : F32, map_tile_width : F32, max_col : U64, max_row : U64, min_col : U64, min_row : U64, origin_x : F32, origin_y : F32, selector_kind : U8, selector_value : U64, tilesets : List({ columns : U64, first_gid : U64, texture : Texture, tile_height : F32, tile_width : F32 }) } => {}
+/// Roc signature: { gids : List(U64), layers : List({ gid_count : U64, gid_start : U64, height : U64, role : [Drawn, Hidden, Solid], visible : Bool, width : U64 }), layers_selected : [All, Only(U64), WithRole([Drawn, Solid])], map_tile_height : F32, map_tile_width : F32, origin_x : F32, origin_y : F32, tilesets : List({ columns : U64, first_gid : U64, texture : Texture, tile_height : F32, tile_width : F32 }), within : [Cells({ max_col : U64, max_row : U64, min_col : U64, min_row : U64 }), EntireMap] } => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 pub extern fn roc_tilemap_draw_raw(arg0: HostTilemap_drawArgs) callconv(.c) void;
 
 /// Hosted symbol for Host.tilemap_load_tmx!
-/// Roc signature: { path : Str, store : Resource.Handle([StoreResource]) } => Try({ gids : List(U64), height : U64, layers : List({ gid_count : U64, gid_start : U64, height : U64, name : Str, opacity : F32, property_count : U64, property_start : U64, visible : Bool, width : U64 }), map_property_count : U64, map_property_start : U64, objects : List({ height : F32, id : U64, kind : U8, name : Str, point_count : U64, point_start : U64, property_count : U64, property_start : U64, rotation : F32, type_name : Str, width : F32, x : F32, y : F32 }), points : List({ x : F32, y : F32 }), properties : List({ bool_value : Bool, integer : I64, kind : U8, name : Str, number : F32, text : Str }), tile_height : F32, tile_properties : List({ gid : U64, property_count : U64, property_start : U64 }), tile_width : F32, tilesets : List({ columns : U64, first_gid : U64, image_height : F32, image_source : Str, image_width : F32, name : Str, property_count : U64, property_start : U64, tile_count : U64, tile_height : F32, tile_width : F32 }), width : U64 }, [NotFound, ParseFailed, PathInvalid, ReadFailed, Unsupported])
+/// Roc signature: { path : Str, store : Resource.Handle([StoreResource]) } => Try({ gids : List(U64), height : U64, layers : List({ gid_count : U64, gid_start : U64, height : U64, name : Str, opacity : F32, property_count : U64, property_start : U64, visible : Bool, width : U64 }), map_property_count : U64, map_property_start : U64, objects : List({ height : F32, id : U64, name : Str, point_count : U64, point_start : U64, property_count : U64, property_start : U64, rotation : F32, shape : [Ellipse, Point, Polygon, Rectangle], type_name : Str, width : F32, x : F32, y : F32 }), points : List({ x : F32, y : F32 }), properties : List({ name : Str, value : [Flag(Bool), Integer(I64), Number(F32), Text(Str)] }), tile_height : F32, tile_properties : List({ gid : U64, property_count : U64, property_start : U64 }), tile_width : F32, tilesets : List({ columns : U64, first_gid : U64, image_height : F32, image_source : Str, image_width : F32, name : Str, property_count : U64, property_start : U64, tile_count : U64, tile_height : F32, tile_width : F32 }), width : U64 }, [NotFound, ParseFailed, PathInvalid, ReadFailed, Unsupported])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);

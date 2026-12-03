@@ -74,6 +74,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # The host build uses the pinned script compiler for its installers.
+      - name: Install the script compiler for host builds
+        uses: ./.github/actions/setup-toolchain
+        with:
+          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
+          zig: "false"
+
       - name: Install Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -125,14 +132,6 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ROC_RAY_REQUIRE_MULTISAMPLING: "1"
         run: ./zig-out/bin/graphical-smoke.exe
-
-      # The Linux host build uses the pinned script compiler for its installers.
-      - name: Install the script compiler for Linux host builds
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
-          zig: "false"
 
       - name: Install Roc for the windowed capture probe
         uses: ./.github/actions/setup-toolchain

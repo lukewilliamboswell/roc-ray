@@ -21,8 +21,9 @@ def main(args: list[str]) -> int:
                 print(f"note: {note}", file=sys.stderr)
             # All tutorial stages are siblings under scratch/tutorial.
             platform_ref = packages.ref_for(packages.scratch_dir / "tutorial" / "app")
-            worker = ["roc-stable", str(driver), "--", "--staged", compiler, str(packages.scratch_dir), platform_ref, *names]
-            result = local_bundles.run_staged_worker(worker, cwd=root)
+            result = local_bundles.run_staged_roc_script(
+                driver, "--staged", compiler, str(packages.scratch_dir), platform_ref, *names, cwd=root,
+            )
             return result.returncode if result.returncode >= 0 else 128 - result.returncode
     except (local_bundles.LocalBundleError, OSError) as err:
         print(f"error: {err}", file=sys.stderr)

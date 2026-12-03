@@ -485,8 +485,9 @@ def serve_packages(
 
 def stage_source_with_roc(root: Path, destination: Path, *, env: dict[str, str] | None = None) -> Path:
     driver = root / "scripts" / "stage_platform_source.roc"
-    command = ["roc-stable", str(driver), "--", str(root), str(destination)]
-    result = run_staged_worker(command, cwd=root, env=env, capture_output=True, text=True)
+    result = run_staged_roc_script(
+        driver, str(root), str(destination), cwd=root, env=env, capture_output=True, text=True,
+    )
     if result.returncode != 0:
         detail = (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
         raise LocalBundleError(detail or f"{driver.name} exited with code {result.returncode}")
@@ -653,6 +654,13 @@ def run_staged_worker(
             return subprocess.CompletedProcess(command, worker.returncode, stdout, stderr)
         finally:
             terminate_worker(worker)
+
+
+def run_staged_roc_script(script: Path, *args: str, cwd: Path, **options) -> subprocess.CompletedProcess:
+    # A relative source keeps the pinned Windows watcher from trying to stat
+    # the bare `\\?\` prefix of an absolute verbatim script path.
+    source = script.relative_to(cwd) if IS_WINDOWS else script
+    return run_staged_worker(["roc-stable", str(source), "--", *args], cwd=cwd, **options)
 
 
 def _main(argv: list[str]) -> int:

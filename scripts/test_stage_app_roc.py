@@ -1,12 +1,14 @@
 """Compare the held application stager with the existing Python stager."""
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from local_bundles import (
     LocalBundleError,
     ServedPackages,
+    run_staged_roc_script,
     serve_packages,
     stage_app as stage_app_legacy,
 )
@@ -14,6 +16,22 @@ from stage_app_roc import stage_app
 
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class StagedRocScriptTest(unittest.TestCase):
+    def test_windows_watcher_receives_checkout_relative_source(self):
+        root = PureWindowsPath(r"\\?\C:\Tutorial checkout")
+        scratch = PureWindowsPath(r"\\?\C:\Tutorial staging")
+        script = root / "scripts" / "stage_platform_source.roc"
+
+        with patch("local_bundles.IS_WINDOWS", True), patch("local_bundles.run_staged_worker") as run:
+            run_staged_roc_script(script, str(root), str(scratch), cwd=root, capture_output=True)
+
+        run.assert_called_once_with(
+            ["roc-stable", r"scripts\stage_platform_source.roc", "--", str(root), str(scratch)],
+            cwd=root,
+            capture_output=True,
+        )
 
 
 def contents(directory: Path) -> dict[Path, bytes]:

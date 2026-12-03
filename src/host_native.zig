@@ -14879,6 +14879,16 @@ fn recordObservatoryBackendFacts(app_config: AppConfig, headless: bool) void {
         .kind = 3,
         .name = if (headless) "gpu_timing_unavailable_headless" else "gpu_timing_unavailable_raylib_no_nonstalling_query",
     });
+    // Keep a missing query distinct from a driver granting zero samples.
+    const samples = if (headless) null else raylib.defaultFramebufferSamples();
+    _ = session.recordGpu(.{
+        .cycle = 0,
+        .timestamp_ns = traceNowNs(),
+        .kind = 8,
+        .value_a = if (app_config.antialiasing == .prefer_msaa4x) raylib.msaa_hint_samples else 0,
+        .value_b = samples orelse 0,
+        .name = if (samples != null) "default_framebuffer_samples" else "default_framebuffer_samples_unavailable",
+    });
 }
 
 test "backend facts distinguish native headless and honest pacing profiles" {
@@ -14960,19 +14970,20 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     var input = InputState.init(roc_host);
     defer input.deinit();
 
-    raylib.setConfigFlags(raylib.windowConfigFlags(
-        app_config.resizing == .resizable,
-        app_config.display == .fullscreen,
-        app_config.antialiasing == .prefer_msaa4x,
-        app_config.frame_pacing.tag == .VSync,
-        app_config.visibility == .visible and !options.hidden,
-    ));
+    raylib.setConfigFlags(raylib.windowConfigFlags(.{
+        .resizable = app_config.resizing == .resizable,
+        .fullscreen = app_config.display == .fullscreen,
+        .prefer_msaa_4x = app_config.antialiasing == .prefer_msaa4x,
+        .vsync = app_config.frame_pacing.tag == .VSync,
+        .visible = app_config.visibility == .visible and !options.hidden,
+    }));
     raylib.initWindow(
         app_config.width,
         app_config.height,
         window_title.ptr,
     );
     defer raylib.closeWindow();
+    recordObservatoryBackendFacts(app_config, false);
     // Chained behind raylib's own callbacks, so it needs the window too. Every
     // key, button, wheel and character event between two polls is recorded
     // from here on; without the hook the host would be back to comparing two
@@ -15263,6 +15274,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     const frames = options.headless_frames;
     beginAppLifetime();
     resetHeadlessRuntime(app_config);
+    recordObservatoryBackendFacts(app_config, true);
     active_exit_key = startupExitKey(app_config.exit_key);
     defer deinitResources();
     // A failed or early-exiting run must not poison the next app lifetime.
@@ -15617,7 +15629,6 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
         task_finish_correlations = @as([task_finish_correlation_capacity]TaskFinishCorrelation, @splat(.{}));
         observatory_next_allocation_id = 1;
         allocation_identities.reset();
-        recordObservatoryBackendFacts(app_config, options.headless);
     }
     host_resource.setObserver(if (active_observatory != null) observeHostResource else null);
     defer host_resource.setObserver(null);

@@ -21,7 +21,9 @@ This script runs:
                     stubs out actually execute on every OS. Cases can script
                     keys and typed text, and assert output, exit code and files
                     written. Pixels are not compared; `zig build
-                    graphical-smoke` is the pixel-level test.
+                    graphical-smoke` is the pixel-level test. The MSAA probe
+                    also verifies PNG screenshot and recording output and the
+                    requested/granted sample counts in Observatory.
 - cli args        - Build and run the argv bridge probe
 - model alloc     - Measure what a frame costs a large collection in the model
 - task delivery   - Spawn one task per Msg variant and assert every message
@@ -613,6 +615,69 @@ def run_graphical_observatory_probe(
 
     print("ok" if not failures else "FAILED")
     return failures
+
+
+def run_msaa_capture_probe(
+    root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None
+) -> list[str]:
+    """Check a full screenshot, Half recording, and sample-count fact."""
+    if not has_display():
+        return []
+
+    print("\nRunning MSAA capture probe...")
+    entry = root / "test" / "msaa_capture" / "main.roc"
+    staged = local_bundles.stage_app(entry, packages, packages.scratch_dir / "msaa_capture")
+    if not run_cmd(
+        ["roc", "build", *ROC_BUILD_ARGS, staged.name, *LIMITS],
+        "build MSAA capture probe",
+        verbose,
+        cwd=staged.parent,
+    ):
+        return ["build MSAA capture probe"]
+    if dll_dir is not None:
+        _install_runtime_dlls(dll_dir, {staged.parent})
+
+    capture = staged.parent / "msaa.rrstats"
+    failures = _check_windowed_case(
+        staged.parent,
+        executable_for(staged),
+        {"args": [f"--host-stats-output={capture}"]},
+        {"frames": 601, "exit_code": 0, "timeout_seconds": 60},
+        verbose,
+    )
+    if failures:
+        return [f"MSAA capture probe: {failure}" for failure in failures]
+
+    try:
+        images = staged.parent / "captures"
+        full_size = _png_dimensions(images / "screenshot.png")
+        if full_size is None:
+            return ["MSAA screenshot is not a PNG"]
+        density, extra_width = divmod(full_size[0], 320)
+        if density == 0 or extra_width or full_size[1] != density * 240:
+            return [f"MSAA screenshot has invalid dimensions: {full_size}"]
+        half_size = (full_size[0] // 2, full_size[1] // 2)
+        frames = {path.name: _png_dimensions(path) for path in images.glob("half_*.png")}
+        if frames != {"half_00000.png": half_size, "half_00001.png": half_size}:
+            return [f"MSAA Half recording expected two {half_size} PNGs, found {frames}"]
+
+        db = sqlite3.connect(capture.as_uri() + "?mode=ro", uri=True)
+        try:
+            facts = db.execute(
+                "SELECT cycle, name, value_a, value_b FROM gpu_facts WHERE kind=8"
+            ).fetchall()
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error) as err:
+        return [f"read MSAA capture probe output: {err}"]
+
+    if len(facts) != 1 or facts[0][:3] != (0, "default_framebuffer_samples", 4) or facts[0][3] < 0:
+        return [f"MSAA Observatory sample counts are missing or invalid: {facts}"]
+    granted = facts[0][3]
+    if os.environ.get("GALLIUM_DRIVER") == "llvmpipe" and granted < 2:
+        return [f"MSAA probe requested 4 samples but llvmpipe granted {granted}"]
+    print(f"    requested 4 samples, granted {granted}; screenshot {full_size}, two Half frames {half_size}")
+    return []
 
 
 # Each undeclared use must stop the app, and the message must name the fix.
@@ -2132,16 +2197,18 @@ def _run_example_stages(
     elif args.skip_roc_build:
         print("\nSkipping windowed runtime (--skip-roc-build)")
     else:
+        dll_dir = Path(args.windowed_dll_dir).resolve() if args.windowed_dll_dir else None
         failed.extend(
             run_windowed_examples(
                 root,
                 built,
                 load_test_spec(root),
                 args.verbose,
-                Path(args.windowed_dll_dir).resolve() if args.windowed_dll_dir else None,
+                dll_dir,
             )
         )
         failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
+        failed.extend(run_msaa_capture_probe(root, packages, args.verbose, dll_dir))
 
     if args.skip_integration_probes:
         print("\nSkipping repository integration probes (--skip-integration-probes)")

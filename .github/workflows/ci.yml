@@ -90,6 +90,9 @@ jobs:
 
       - name: Run graphical smoke tests (Xvfb)
         if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
         run: xvfb-run -a zig build graphical-smoke
 
       - name: Run graphical smoke tests
@@ -331,6 +334,7 @@ jobs:
         timeout-minutes: 25
         env:
           ROC_RAY_WINDOWED_DLL_DIR: ${{ runner.os == 'Windows' && 'ci-gl' || '' }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
         run: |
           set -euo pipefail

@@ -2564,27 +2564,51 @@ pub fn setConfigFlags(flags: c_uint) void {
     rl.SetConfigFlags(flags);
 }
 
-/// Build raylib window config flags from Roc app config booleans.
-pub fn windowConfigFlags(resizable: bool, fullscreen: bool, msaa: bool, vsync: bool, visible: bool) c_uint {
+/// Window settings to apply before the graphics context is created.
+pub const WindowConfig = struct {
+    resizable: bool = false,
+    fullscreen: bool = false,
+    prefer_msaa_4x: bool = false,
+    vsync: bool = false,
+    visible: bool = true,
+};
+
+/// Sample count requested by raylib's FLAG_MSAA_4X_HINT.
+pub const msaa_hint_samples: u32 = 4;
+
+/// Build raylib window flags from the host's startup settings.
+pub fn windowConfigFlags(config: WindowConfig) c_uint {
     var flags: c_uint = @as(c_uint, @intCast(rl.FLAG_WINDOW_HIGHDPI));
-    if (resizable) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_RESIZABLE));
-    if (fullscreen) flags |= @as(c_uint, @intCast(rl.FLAG_FULLSCREEN_MODE));
+    if (config.resizable) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_RESIZABLE));
+    if (config.fullscreen) flags |= @as(c_uint, @intCast(rl.FLAG_FULLSCREEN_MODE));
     // Multisamples the default framebuffer only; a render texture stays
     // single-sampled, since LoadRenderTexture attaches a plain texture.
-    if (msaa) flags |= @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
-    if (vsync) flags |= @as(c_uint, @intCast(rl.FLAG_VSYNC_HINT));
+    if (config.prefer_msaa_4x) flags |= @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
+    if (config.vsync) flags |= @as(c_uint, @intCast(rl.FLAG_VSYNC_HINT));
     // A hidden window still renders on the GPU, so captures work normally.
     // This is not the same as the `--host-headless` stub backend, which draws
     // nothing at all, and it still needs a display server (use xvfb-run on a
     // machine without one).
-    if (!visible) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_HIDDEN));
+    if (!config.visible) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_HIDDEN));
     return flags;
 }
 
 test "window config flags request MSAA only when asked" {
     const msaa_flag = @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
-    try std.testing.expectEqual(@as(c_uint, 0), windowConfigFlags(false, false, false, false, true) & msaa_flag);
-    try std.testing.expectEqual(msaa_flag, windowConfigFlags(false, false, true, false, true) & msaa_flag);
+    try std.testing.expectEqual(@as(c_uint, 0), windowConfigFlags(.{}) & msaa_flag);
+    try std.testing.expectEqual(msaa_flag, windowConfigFlags(.{ .prefer_msaa_4x = true }) & msaa_flag);
+}
+
+/// Read the default framebuffer's sample count just after InitWindow, while
+/// the default framebuffer is still bound. Zero is a valid driver response.
+pub fn defaultFramebufferSamples() ?u32 {
+    if (!rl.IsWindowReady()) return null;
+    const address = rl.rlGetProcAddress("glGetIntegerv") orelse return null;
+    const get_integer: *const fn (c_uint, *c_int) callconv(.c) void = @ptrCast(@alignCast(address));
+    const gl_samples = 0x80A9;
+    var samples: c_int = -1;
+    get_integer(gl_samples, &samples);
+    return if (samples < 0) null else @intCast(samples);
 }
 
 /// Close the window. The input callbacks chained on it go with it.
@@ -3298,7 +3322,10 @@ pub const CaptureDownscaler = struct {
         const source = self.targets[0];
 
         // Read from framebuffer 0 explicitly: the presented frame is the one
-        // being recorded, whatever else may be bound.
+        // being recorded, whatever else may be bound. The 1:1 blit resolves a
+        // multisampled default framebuffer into a single-sampled texture.
+        // OpenGL requires equal rectangle sizes for this resolve. The passes
+        // below then scale the resolved texture.
         rl.rlBindFramebuffer(rl.RL_READ_FRAMEBUFFER, 0);
         rl.rlBindFramebuffer(rl.RL_DRAW_FRAMEBUFFER, source.id);
         rl.rlBlitFramebuffer(
@@ -3392,7 +3419,8 @@ pub fn flushRenderBatch() void {
 /// already upright, and alpha is forced opaque by the readback itself.
 ///
 /// Must be called before `endDrawing` swaps the buffers -- afterwards the back
-/// buffer's contents are undefined. Flushes the pending batch first.
+/// buffer's contents are undefined. Flushes the pending batch first. OpenGL
+/// permits direct readback from the default framebuffer with multisampling.
 pub fn captureFramebuffer() ?CaptureImage {
     flushRenderBatch();
     const image = rl.LoadImageFromScreen();

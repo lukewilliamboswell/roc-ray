@@ -21,7 +21,7 @@ import rr.Math
 Model : {
 	socket : Udp.Socket,
 	peer : Udp.Address,
-	listening : Bool,
+	listener : Listener,
 
 	## The peer's last known pointer, once one has arrived.
 	peer_pointer : Try(Math.Vec2, [NothingYet]),
@@ -36,11 +36,13 @@ Model : {
 	hint : Text.Prepared,
 }
 
+Listener : [ReadyToReceive, Receiving]
+
 Msg : [Arrived(List(Udp.Datagram)), ReceiveFailed(Udp.ReceiveError)]
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [FontUnavailable, ResourceLimit, BindFailed])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, BindFailed(Udp.BindError)])
 init! = App.init_for_args(
 	# Both instances, and a lone instance talking to itself, stay on this
 	# machine, so loopback is all the network this example declares.
@@ -52,18 +54,18 @@ init! = App.init_for_args(
 	|io| {
 		args = io.read_args!()
 		font = Draw.read_builtin_font!()
-		port = flag_port(args, "--udp-port", 0)
-		socket = io.udp().bind!({ ip: "127.0.0.1", port }) ? |_err| BindFailed
+		port = flag_port(args, { flag: "--udp-port", default_port: 0 })
+		socket = io.udp().bind!({ ip: "127.0.0.1", port }) ? BindFailed
 		local = socket.local_address()
 
 		# With no `--udp-peer`, the peer is this instance itself. The datagrams
 		# make a real round trip through the operating system, so a lone run
 		# exercises the same code two instances would.
-		peer_port = flag_port(args, "--udp-peer", local.port)
+		peer_port = flag_port(args, { flag: "--udp-peer", default_port: local.port })
 		Ok({
 			socket,
 			peer: { ip: "127.0.0.1", port: peer_port },
-			listening: Bool.False,
+			listener: ReadyToReceive,
 			peer_pointer: Err(NothingYet),
 			received: 0,
 			dropped: 0,
@@ -80,7 +82,7 @@ update! = |model, input, _io| {
 	# One listener at a time. It answered this cycle, or has never run, so
 	# start the next one; in between, datagrams wait in the operating system.
 	socket = model.socket
-	if !model.listening {
+	if model.listener == ReadyToReceive {
 		Task.spawn!(
 			input,
 			|| match socket.receive!({}) {
@@ -100,11 +102,22 @@ update! = |model, input, _io| {
 		Err(_) => model.dropped + 1
 	}
 
-	answered = !List.is_empty(input.messages)
 	next = List.fold(input.messages, { ..model, dropped }, apply_message)
-
-	Ok({ ..next, listening: !answered, pointer })
+	Ok({ ..next, listener: listener_after(input.messages), pointer })
 }
+
+listener_after : List(Msg) -> Listener
+listener_after = |messages|
+	match messages {
+		[] => Receiving
+		[_, ..] => ReadyToReceive
+	}
+
+## An outstanding receive keeps its slot.
+expect listener_after([]) == Receiving
+
+## A delivered result frees the receive slot for the next cycle.
+expect listener_after([Arrived([])]) == ReadyToReceive
 
 ## Fold one delivered message into the model.
 ##
@@ -116,15 +129,15 @@ apply_message = |model, message|
 	match message {
 		ReceiveFailed(_) => model
 		Arrived(datagrams) =>
-			match List.last(datagrams) {
+			match datagrams.last() {
 				Err(_) => model
 				Ok(datagram) =>
 					match decode(datagram.bytes) {
-						Err(_) => { ..model, received: model.received + List.len(datagrams) }
+						Err(_) => { ..model, received: model.received + datagrams.len() }
 						Ok(pointer) => {
 							..model,
 							peer_pointer: Ok(pointer),
-							received: model.received + List.len(datagrams),
+							received: model.received + datagrams.len(),
 						}
 					}
 			}
@@ -149,11 +162,10 @@ encode = |pointer| {
 ## input to be refused, not an error.
 decode : List(U8) -> Try(Math.Vec2, [Malformed])
 decode = |bytes|
-	if List.len(bytes) != 4 {
-		Err(Malformed)
-	} else {
-		byte = |index| U8.to_f32(List.get(bytes, index) ?? 0)
-		Ok({ x: byte(0) * 256 + byte(1), y: byte(2) * 256 + byte(3) })
+	match bytes {
+		[x_high, x_low, y_high, y_low] =>
+			Ok({ x: U8.to_f32(x_high) * 256 + U8.to_f32(x_low), y: U8.to_f32(y_high) * 256 + U8.to_f32(y_low) })
+		_ => Err(Malformed)
 	}
 
 ## Round-trip the pointer at the origin.
@@ -177,42 +189,37 @@ expect decode([1, 2, 3]) == Err(Malformed)
 ## Refuse an empty datagram.
 expect decode([]) == Err(Malformed)
 
-## The decimal argument following `flag`, or `fallback` when it is absent or is
-## not a port number.
-flag_port : List(Str), Str, U16 -> U16
-flag_port = |args, flag, fallback| {
-	var $found = fallback
-	var $index = 0
-	for arg in args {
-		if arg == flag and $index + 1 < List.len(args) {
-			text = List.get(args, $index + 1) ?? ""
-			bytes = Str.to_utf8(text)
-			if !List.is_empty(bytes) and List.all(bytes, |byte| byte >= 48 and byte <= 57) {
-				digits = List.fold(bytes, 0.U64, |acc, byte| acc * 10 + U8.to_u64(byte - 48))
-				if digits <= 65535 {
-					$found = U64.to_u16_wrap(digits)
-				}
+## The last valid decimal argument following the named flag.
+flag_port : List(Str), { flag : Str, default_port : U16 } -> U16
+flag_port = |args, options|
+	match args {
+		[name, .. as rest] if name == options.flag =>
+			match rest {
+				[text, .. as following] =>
+					match U16.from_str(text) {
+						Ok(port) => flag_port(following, { ..options, default_port: port })
+						Err(_) => flag_port(rest, options)
+					}
+				[] => options.default_port
 			}
-		}
-		$index = $index + 1
+		[_, .. as rest] => flag_port(rest, options)
+		[] => options.default_port
 	}
-	$found
-}
 
 ## Read an explicit port.
-expect flag_port(["--udp-port", "7001"], "--udp-port", 0) == 7001
+expect flag_port(["--udp-port", "7001"], { flag: "--udp-port", default_port: 0 }) == 7001
 
 ## Use the default when the number exceeds the port range.
-expect flag_port(["--udp-port", "70000"], "--udp-port", 0) == 0
+expect flag_port(["--udp-port", "70000"], { flag: "--udp-port", default_port: 0 }) == 0
 
 ## Use the default when the value contains a letter.
-expect flag_port(["--udp-port", "x"], "--udp-port", 5) == 5
+expect flag_port(["--udp-port", "x"], { flag: "--udp-port", default_port: 5 }) == 5
 
 ## Use the default when the flag has no value.
-expect flag_port(["--udp-port"], "--udp-port", 5) == 5
+expect flag_port(["--udp-port"], { flag: "--udp-port", default_port: 5 }) == 5
 
 ## Use the default when the flag is absent.
-expect flag_port([], "--udp-port", 5) == 5
+expect flag_port([], { flag: "--udp-port", default_port: 5 }) == 5
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
@@ -223,10 +230,10 @@ render! = |model, frame| {
 	# The peer's pointer first, so this instance's own crosshair stays on top
 	# of it when the two overlap -- which is exactly what a lone run looks like.
 	match model.peer_pointer {
-		Err(NothingYet) => draw_searching!(frame, size, model.received)
-		Ok(pointer) => draw_pointer!(frame, pointer, accent_peer, "peer", 22)
+		Err(NothingYet) => draw_searching!(frame, { size, received: model.received })
+		Ok(pointer) => draw_pointer!(frame, { pointer, color: accent_peer, label: "peer", radius: 22 })
 	}
-	draw_pointer!(frame, model.pointer, accent_local, "you", 13)
+	draw_pointer!(frame, { pointer: model.pointer, color: accent_local, label: "you", radius: 13 })
 
 	model.title.draw!(frame, { position: { x: 44, y: 36 }, color: ink })
 	model.subtitle.draw!(frame, { position: { x: 44, y: 72 }, color: muted })
@@ -260,8 +267,8 @@ draw_grid! = |frame, size| {
 }
 
 ## One pointer: a soft glow, a ring, and a crosshair with its name.
-draw_pointer! : Draw.Frame, Math.Vec2, Color.Rgba, Str, F32 => {}
-draw_pointer! = |frame, at, color, label, radius| {
+draw_pointer! : Draw.Frame, { pointer : Math.Vec2, color : Color.Rgba, label : Str, radius : F32 } => {}
+draw_pointer! = |frame, { pointer: at, color, label, radius }| {
 	frame.circle_gradient!({ center: at, radius: radius * 2.6, color_inner: Color.with_alpha(color, 40), color_outer: Color.with_alpha(color, 0) })
 	frame.circle!({ center: at, radius: radius, style: Draw.outlined(color, 2) })
 	frame.line!({ start: { x: at.x - radius - 8, y: at.y }, end: { x: at.x - radius + 2, y: at.y }, stroke: Stroke({ color: color, thickness: 1.5 }) })
@@ -271,8 +278,8 @@ draw_pointer! = |frame, at, color, label, radius| {
 
 ## Nothing has arrived yet: a comet turning on the received count, so the
 ## waiting state is visibly alive rather than a line of grey text.
-draw_searching! : Draw.Frame, Math.Size, U64 => {}
-draw_searching! = |frame, size, received| {
+draw_searching! : Draw.Frame, { size : Math.Size, received : U64 } => {}
+draw_searching! = |frame, { size, received }| {
 	center = { x: size.width * 0.5, y: size.height * 0.55 }
 	turn = U64.to_f32(received % 360) * 0.12
 	frame.circle!({ center: center, radius: 26, style: Draw.outlined(Color.with_alpha(accent_peer, 50), 1.5) })

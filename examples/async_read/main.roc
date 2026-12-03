@@ -32,15 +32,17 @@ Model : {
 	hint : Text.Prepared,
 }
 
-ReadState : [Waiting, Loaded(U64), Failed(Str)]
+ReadState : [Waiting, Loaded(U64), Failed(ReadProblem)]
 
 ## The bytes are an ordinary Roc list. Keeping or discarding the list also
 ## keeps or releases its storage; no manual cleanup is needed.
-BytesState : [Waiting, Held(List(U8)), Failed(Str)]
+BytesState : [Waiting, Held(List(U8)), Failed(ReadProblem)]
 
 ## File details (kind, size, and when it was last changed) are plain values,
 ## so the model keeps the line that describes them.
-MetaState : [Waiting, Described(Str), Failed(Str)]
+MetaState : [Waiting, Described(Files.Metadata), Failed(ReadProblem)]
+
+ReadProblem : [TextRead(Files.ReadTextError), BytesRead(Files.ReadBytesError), StatRead(Files.MetadataError)]
 
 Msg : [
 	SmallReadFinished(Try(Str, Files.ReadTextError)),
@@ -56,7 +58,7 @@ large_path = "examples/async_read/main.roc"
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [FontUnavailable, ResourceLimit, WorkingDirectoryUnavailable])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, WorkingDirectoryFailed(Files.OpenError)])
 init! = App.init(
 	{
 		title: "RocRay Async Read",
@@ -65,7 +67,7 @@ init! = App.init(
 		permissions: [WorkingDirectory(ReadOnly)],
 	},
 	|io| {
-		repo = io.files().open_working_directory_read!() ? |_| WorkingDirectoryUnavailable
+		repo = io.files().open_working_directory_read!() ? WorkingDirectoryFailed
 		font = Draw.read_builtin_font!()
 		Ok({
 			repo,
@@ -101,18 +103,25 @@ apply_message = |state, message|
 		MetadataFinished(result) => { ..state, meta: meta_state(result) }
 	}
 
-## Formats file details as the line shown in the app. `modified` is a
-## `Time.Timestamp`, so it can be displayed as a UTC date and time.
 meta_state : Try(Files.Metadata, Files.MetadataError) -> MetaState
 meta_state = |result|
 	match result {
-		Ok(meta) => Described("${describe_kind(meta.kind)}, ${U64.to_str(meta.size_bytes)} bytes, modified ${meta.modified.to_iso_8601()}")
-		Err(NotFound) => Failed("not found")
-		Err(AccessRefused) => Failed("not allowed to look")
-		Err(PermissionDenied) => Failed("outside the directory handle")
-		Err(PathInvalid) => Failed("path refused")
-		Err(ReadFailed) => Failed("stat failed")
-		Err(Unavailable) => Failed("stats unavailable")
+		Ok(meta) => Described(meta)
+		Err(error) => Failed(StatRead(error))
+	}
+
+string_state : Try(Str, Files.ReadTextError) -> ReadState
+string_state = |result|
+	match result {
+		Ok(contents) => Loaded(contents.count_utf8_bytes())
+		Err(error) => Failed(TextRead(error))
+	}
+
+bytes_state : Try(List(U8), Files.ReadBytesError) -> BytesState
+bytes_state = |result|
+	match result {
+		Ok(bytes) => Held(bytes)
+		Err(error) => Failed(BytesRead(error))
 	}
 
 describe_kind : Files.EntryKind -> Str
@@ -123,53 +132,40 @@ describe_kind = |kind|
 		Other => "something else"
 	}
 
-expect meta_state(Ok({ kind: File, size_bytes: 12, modified: Time.Timestamp.epoch }))
-	== Described("file, 12 bytes, modified 1970-01-01T00:00:00Z")
-
-## File details do not return retained data, so this operation has no `Busy`
-## result to handle.
-expect meta_state(Err(NotFound)) == Failed("not found")
-
-string_state : Try(Str, Files.ReadTextError) -> ReadState
-string_state = |result|
-	match result {
-		Ok(contents) => Loaded(Str.count_utf8_bytes(contents))
-		Err(NotFound) => Failed("not found")
-		Err(PermissionDenied) => Failed("outside the directory handle")
-		Err(PathInvalid) => Failed("path refused")
-		Err(ReadFailed) => Failed("read failed")
-		Err(Busy) => Failed("host busy")
-		Err(Unavailable) => Failed("reads unavailable")
-		Err(TooLarge) => Failed("too large to copy into a Str")
-		Err(NotUtf8) => Failed("not text")
+describe_problem : ReadProblem -> Str
+describe_problem = |problem|
+	match problem {
+		TextRead(NotFound) | BytesRead(NotFound) | StatRead(NotFound) => "not found"
+		TextRead(PermissionDenied) | BytesRead(PermissionDenied) | StatRead(PermissionDenied) => "outside the directory handle"
+		TextRead(PathInvalid) | BytesRead(PathInvalid) | StatRead(PathInvalid) => "path refused"
+		TextRead(ReadFailed) | BytesRead(ReadFailed) => "read failed"
+		TextRead(Busy) | BytesRead(Busy) => "host busy"
+		TextRead(Unavailable) | BytesRead(Unavailable) => "reads unavailable"
+		TextRead(TooLarge) => "too large to copy into a Str"
+		BytesRead(TooLarge) => "larger than the host will read"
+		TextRead(NotUtf8) => "not text"
+		StatRead(AccessRefused) => "not allowed to look"
+		StatRead(ReadFailed) => "stat failed"
+		StatRead(Unavailable) => "stats unavailable"
 	}
 
-bytes_state : Try(List(U8), Files.ReadBytesError) -> BytesState
-bytes_state = |result|
-	match result {
-		Ok(bytes) => Held(bytes)
-		Err(NotFound) => Failed("not found")
-		Err(PermissionDenied) => Failed("outside the directory handle")
-		Err(PathInvalid) => Failed("path refused")
-		Err(ReadFailed) => Failed("read failed")
-		Err(Busy) => Failed("host busy")
-		Err(Unavailable) => Failed("reads unavailable")
-		Err(TooLarge) => Failed("larger than the host will read")
-	}
+## Metadata reaches the presenter with its timestamp intact.
+expect describe_meta(meta_state(Ok({ kind: File, size_bytes: 12, modified: Time.Timestamp.epoch })))
+	== "file, 12 bytes, modified 1970-01-01T00:00:00Z"
 
-expect match bytes_state(Ok([1, 2, 3])) {
-	Held(bytes) => List.len(bytes) == 3
-	_ => Bool.False
-}
+## A missing file has the same outcome across read and stat effects.
+expect describe_problem(StatRead(NotFound)) == describe_problem(TextRead(NotFound))
 
-## `TooLarge` is the one error the two reads do not share a meaning for: a Str
-## has an inline limit that a `List(U8)` does not, so the same file can be too
-## large for one and fine for the other. Each says which limit it hit.
-expect string_state(Err(TooLarge)) == Failed("too large to copy into a Str")
-expect bytes_state(Err(TooLarge)) == Failed("larger than the host will read")
+## Successful bytes remain in the model.
+expect bytes_state(Ok([1, 2, 3])) == Held([1, 2, 3])
 
-## Each read has its own `Msg` variant, so two answers on one cycle land in two
-## fields rather than needing to be told apart.
+## The text limit is described in terms of the Str being built.
+expect describe_string(string_state(Err(TooLarge))) == "too large to copy into a Str"
+
+## A byte read reports its distinct host limit.
+expect describe_bytes(bytes_state(Err(TooLarge))) == "larger than the host will read"
+
+## Each read has its own Msg variant, so answers on one cycle update separate fields.
 expect
 	apply_message(
 		apply_message({ small: Waiting, large: Waiting, meta: Waiting }, SmallReadFinished(Ok("hello"))),
@@ -207,7 +203,7 @@ draw_row! : Draw.Frame, { y : F32, width : F32, accent : Color.Rgba, label : Str
 draw_row! = |frame, row| {
 	frame.rounded_rectangle!({ x: 44, y: row.y, width: row.width, height: 72, radius: 0.18, segments: 8, style: Draw.filled_and_outlined({ fill: card, outline: card_edge, thickness: 1 }) })
 	frame.rounded_rectangle!({ x: 44, y: row.y + 12, width: 4, height: 48, radius: 1, segments: 4, style: Draw.filled(row.accent) })
-	draw_indicator!(frame, { x: 86, y: row.y + 36 }, row.phase, row.accent, row.elapsed)
+	draw_indicator!(frame, { center: { x: 86, y: row.y + 36 }, phase: row.phase, accent: row.accent, elapsed: row.elapsed })
 	frame.text_at!({ position: { x: 116, y: row.y + 14 }, text: row.label, size: 17, color: ink })
 	frame.text_at!({ position: { x: 116 + 172, y: row.y + 16 }, text: row.path, size: 14, color: faint })
 	frame.text_at!({ position: { x: 116, y: row.y + 42 }, text: row.value, size: 15, color: phase_color(row.phase) })
@@ -215,8 +211,8 @@ draw_row! = |frame, row| {
 
 ## In flight: a comet of fading dots, driven by wall-clock elapsed time so a
 ## stalled frame loop would be obvious. Settled: a solid dot in a quiet ring.
-draw_indicator! : Draw.Frame, { x : F32, y : F32 }, Phase, Color.Rgba, F32 => {}
-draw_indicator! = |frame, center, phase, accent, elapsed|
+draw_indicator! : Draw.Frame, { center : Math.Vec2, phase : Phase, accent : Color.Rgba, elapsed : F32 } => {}
+draw_indicator! = |frame, { center, phase, accent, elapsed }|
 	match phase {
 		Pending =>
 			List.for_each!(
@@ -265,8 +261,13 @@ meta_phase = |state|
 		Failed(_) => Settled(accent_bad)
 	}
 
+## A pending read uses the animated indicator.
 expect string_phase(Waiting) == Pending
-expect string_phase(Failed("nope")) == Settled(accent_bad)
+
+## A refused read uses the error color.
+expect string_phase(Failed(TextRead(NotFound))) == Settled(accent_bad)
+
+## Data held in the model uses the bytes accent.
 expect bytes_phase(Held([1])) == Settled(accent_bytes)
 
 ## Grey while the task is in flight, then the colour the phase settled on.
@@ -313,21 +314,21 @@ describe_string = |state|
 	match state {
 		Waiting => "reading..."
 		Loaded(bytes) => "${U64.to_str(bytes)} bytes copied into a Str"
-		Failed(reason) => reason
+		Failed(reason) => describe_problem(reason)
 	}
 
 describe_bytes : BytesState -> Str
 describe_bytes = |state|
 	match state {
 		Waiting => "reading..."
-		Held(bytes) => "${U64.to_str(List.len(bytes))} bytes kept in an ordinary List(U8)"
-		Failed(reason) => reason
+		Held(bytes) => "${bytes.len().to_str()} bytes kept in an ordinary List(U8)"
+		Failed(reason) => describe_problem(reason)
 	}
 
 describe_meta : MetaState -> Str
 describe_meta = |state|
 	match state {
 		Waiting => "asking..."
-		Described(text) => text
-		Failed(reason) => reason
+		Described(meta) => "${describe_kind(meta.kind)}, ${meta.size_bytes.to_str()} bytes, modified ${meta.modified.to_iso_8601()}"
+		Failed(reason) => describe_problem(reason)
 	}

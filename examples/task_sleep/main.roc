@@ -10,6 +10,7 @@ import rr.Task
 import rr.Color
 import rr.Draw
 import rr.Text
+import rr.Stdout
 import rr.Trace
 import rr.Math
 
@@ -49,10 +50,10 @@ init! = App.init(
 	},
 )
 
-update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64), OutputFailed(Stdout.WriteError)])
 update! = |model, input, io| {
 	cycle = input.time.cycle_count
-	state = List.fold(input.messages, model.state, |current, message| apply_message(current, message, cycle))
+	state = List.fold(input.messages, model.state, |current, message| apply_message(current, { message, cycle }))
 	if cycle == 0 {
 		# Spawned from inside `update!`: the task waits on its sleep while the
 		# app keeps drawing, and `Woke` arrives on a later input.
@@ -66,17 +67,30 @@ update! = |model, input, io| {
 			},
 		)
 		# Printed from `update!` too, one line before any of the waiting starts.
-		_ = io.stdout().line!(start_line)
+		io.stdout().line!(start_line) ? OutputFailed
 	}
 
 	# Report once, on the cycle the message arrives. The line is queued here
 	# and written by the host, so `update!` never waits for the terminal.
-	if model.state == Waiting and state != Waiting {
-		_ = io.stdout().line!(report_line)
+	if is_first_wake({ previous: model.state, current: state }) {
+		io.stdout().line!(report_line) ? OutputFailed
 	}
 
 	Ok({ ..model, state, cycle, elapsed: model.elapsed + input.time.elapsed_seconds })
 }
+
+is_first_wake : { previous : State, current : State } -> Bool
+is_first_wake = |{ previous, current }|
+	match (previous, current) {
+		(Waiting, Woke(_)) => Bool.True
+		_ => Bool.False
+	}
+
+## The first delivered wake needs a terminal report.
+expect is_first_wake({ previous: Waiting, current: Woke({ arrived_on: 18 }) })
+
+## An already awake task is not reported again.
+expect !is_first_wake({ previous: Woke({ arrived_on: 18 }), current: Woke({ arrived_on: 18 }) })
 
 ## What `update!` prints on the cycle it spawns the sleeper.
 start_line : Str
@@ -88,10 +102,11 @@ start_line = "task_sleep: sleeping ${U64.to_str(sleep_millis)} ms on a task whil
 report_line : Str
 report_line = "task_sleep: slept ${U64.to_str(sleep_millis)} ms; the message came back while the frame loop kept drawing"
 
+## The terminal line reports the configured duration without a cycle count.
 expect report_line == "task_sleep: slept 1200 ms; the message came back while the frame loop kept drawing"
 
-apply_message : State, Msg, U64 -> State
-apply_message = |state, message, cycle|
+apply_message : State, { message : Msg, cycle : U64 } -> State
+apply_message = |state, { message, cycle }|
 	match message {
 		Woke =>
 			match state {
@@ -100,14 +115,15 @@ apply_message = |state, message, cycle|
 			}
 	}
 
-expect match apply_message(Waiting, Woke, 18) {
+## The wake stores the cycle that delivered it.
+expect match apply_message(Waiting, { message: Woke, cycle: 18 }) {
 	Woke({ arrived_on }) => arrived_on == 18
 	_ => Bool.False
 }
 
 ## The cycle the sleeper woke on is the first one that arrived, so a second
 ## message could not move it.
-expect apply_message(Woke({ arrived_on: 18 }), Woke, 25) == Woke({ arrived_on: 18 })
+expect apply_message(Woke({ arrived_on: 18 }), { message: Woke, cycle: 25 }) == Woke({ arrived_on: 18 })
 
 ## One full turn of a circle, in radians. The progress ring starts a quarter
 ## turn back from the right, so it grows clockwise from twelve o'clock.
@@ -138,11 +154,11 @@ render! = |model, frame| {
 
 	# The track, then the arc the sleeper has used up so far.
 	frame.circle!({ center, radius: ring_radius, style: Draw.outlined(Color.with_alpha(Color.white, 35), 3) })
-	draw_arc!(frame, center, progress)
+	draw_arc!(frame, { center, progress })
 
 	# A short trail of the orbiting comet: the same orbit sampled a few
 	# moments back, fading out behind the head.
-	draw_trail!(frame, center, model.elapsed)
+	draw_trail!(frame, { center, seconds: model.elapsed })
 	frame.circle!({ center: orbit(center, model.elapsed), radius: 14, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x88c0d0), outline: Color.white, thickness: 3 }) })
 
 	Ok({})
@@ -157,8 +173,8 @@ on_ring = |center, angle| { x: center.x + ring_radius * F32.cos(angle), y: cente
 orbit : Math.Vec2, F32 -> Math.Vec2
 orbit = |center, seconds| on_ring(center, seconds * 2)
 
-draw_trail! : Draw.Frame, Math.Vec2, F32 => {}
-draw_trail! = |frame, center, seconds| {
+draw_trail! : Draw.Frame, { center : Math.Vec2, seconds : F32 } => {}
+draw_trail! = |frame, { center, seconds }| {
 	for remaining in (1.U64..=8).iter_rev() {
 		fade = U64.to_f32(remaining) / 8
 		frame.circle!({ center: orbit(center, seconds - U64.to_f32(remaining) * 0.03), radius: 12 * fade, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0x88c0d0), F32.to_u8_wrap(90 * fade))) })
@@ -167,8 +183,8 @@ draw_trail! = |frame, center, seconds| {
 
 ## The progress arc, stepped by hand out of short segments so it needs nothing
 ## more than `frame.line!`.
-draw_arc! : Draw.Frame, Math.Vec2, F32 => {}
-draw_arc! = |frame, center, progress| {
+draw_arc! : Draw.Frame, { center : Math.Vec2, progress : F32 } => {}
+draw_arc! = |frame, { center, progress }| {
 	for step in 0.U64..<ring_segments {
 		if U64.to_f32(step) / U64.to_f32(ring_segments) >= progress {
 			break

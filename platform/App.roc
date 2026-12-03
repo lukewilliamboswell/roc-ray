@@ -115,7 +115,7 @@ App := [].{
 	## is an interval event rather than a latest value: it is empty on almost
 	## every cycle, and exactly one call to `update!` sees any given drop. At
 	## most 64 paths are delivered per cycle; a single drop with more has
-	## its extra paths discarded, and `dropped_overflow` says so.
+	## its extra paths discarded, and `dropped_status` says so.
 	Input(msg) := {
 		devices : Devices.Snapshot,
 		window : Window.Snapshot,
@@ -123,7 +123,7 @@ App := [].{
 		messages : List(msg),
 		capture : Capture.Status,
 		dropped : List(Dropped),
-		dropped_overflow : Bool,
+		dropped_status : Devices.Status,
 	}.{
 
 		## Return the complete structural input for platform-independent libraries.
@@ -175,7 +175,7 @@ App := [].{
 					messages: [],
 					capture: Idle,
 					dropped: [],
-					dropped_overflow: Bool.False,
+					dropped_status: Complete,
 				},
 			)
 
@@ -214,9 +214,9 @@ App := [].{
 		with_dropped = |Input.(sampled), dropped| Input.({ ..sampled, dropped: dropped })
 
 		## Say that this cycle's drop carried more paths than the host delivers,
-		## which is what `input.dropped_overflow` reports.
-		with_dropped_overflow : Input(msg), Bool -> Input(msg)
-		with_dropped_overflow = |Input.(sampled), overflowed| Input.({ ..sampled, dropped_overflow: overflowed })
+		## which is what `input.dropped_status` reports.
+		with_dropped_status : Input(msg), Devices.Status -> Input(msg)
+		with_dropped_status = |Input.(sampled), overflowed| Input.({ ..sampled, dropped_status: overflowed })
 	}
 
 	## The window size `Input.for_tests` reports. Ordinary rather than special:
@@ -615,7 +615,7 @@ expect neutral_input.capture == Idle
 expect neutral_input.dropped == []
 
 ## The neutral input has no drop overflow.
-expect !(neutral_input.dropped_overflow)
+expect neutral_input.dropped_status == Complete
 
 ## The neutral input uses the first cycle's timing.
 expect neutral_input.time == Time.first_cycle
@@ -668,13 +668,13 @@ expect neutral_input.with_messages([Tick]).window == neutral_input.window
 expect neutral_input.with_dropped([dropped_png]).dropped == [dropped_png]
 
 ## Setting dropped files preserves the overflow flag.
-expect neutral_input.with_dropped([dropped_png]).dropped_overflow == Bool.False
+expect neutral_input.with_dropped([dropped_png]).dropped_status == Complete
 
 ## A test input can mark dropped file overflow.
-expect neutral_input.with_dropped_overflow(Bool.True).dropped_overflow
+expect neutral_input.with_dropped_status(Overflowed).dropped_status == Overflowed
 
 ## Drop overflow can be set independently of dropped files.
-expect neutral_input.with_dropped_overflow(Bool.True).dropped == []
+expect neutral_input.with_dropped_status(Overflowed).dropped == []
 
 ## A finished capture preserves the cycle timing.
 expect neutral_input.with_capture(Finished({ frames: 30, bytes: 4096 })).time == neutral_input.time
@@ -689,12 +689,12 @@ expect
 		messages: [Tick],
 		capture: Idle,
 		dropped: [],
-		dropped_overflow: Bool.False,
+		dropped_status: Complete,
 	})
 		.messages
 		== [Tick]
 
-## A drop is stated the same way, and `dropped_overflow` travels with it.
+## A drop is stated the same way, and `dropped_status` travels with it.
 expect
 	App.Input.from_fields({
 		devices: Devices.none,
@@ -703,7 +703,7 @@ expect
 		messages: [],
 		capture: Idle,
 		dropped: [dropped_png],
-		dropped_overflow: Bool.True,
+		dropped_status: Overflowed,
 	})
 		.dropped
 		== [dropped_png]

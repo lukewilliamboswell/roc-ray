@@ -204,13 +204,13 @@ update! = |model, input, _io| {
 	# Ordinary focus handling: a click puts the keyboard wherever it landed.
 	focused = if (pressed) inside(mouse, text_field) else model.focused
 
-	# Ordinary text entry, from the two channels a keyboard has. Codepoints
-	# arrive on `text_input`; backspace is key state, and its edge is produced
+	# Ordinary text entry, from the two channels a keyboard has. Text
+	# arrives on `text_input`; backspace is key state, and its edge is produced
 	# by the same detector that gives a hardware key one.
 	typed = field_after_input(
 		model.typed,
 		focused,
-		List.len(devices.text_input),
+		devices.text_input.count_utf8_bytes(),
 		devices.is_key_pressed(KeyBackspace),
 	)
 
@@ -222,7 +222,7 @@ update! = |model, input, _io| {
 	Keys.set_source!(if (model.frame == backspace_frame) Keys.holding([KeyBackspace]) else Keys.holding([]))
 	next_char = typed_char(model.frame)
 	if !Str.is_empty(next_char) {
-		Keys.set_text!(Keys.typing(next_char))
+		Keys.set_text!(next_char)
 	}
 
 	if model.frame >= recorded_frames {

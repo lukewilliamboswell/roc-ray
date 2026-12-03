@@ -205,27 +205,17 @@ fn observeInputQueue(event: InputQueueObservation) u64 {
     return if (input_queue_observer) |observer| observer(event) else 0;
 }
 
-/// What one recorded event was. The numbering is the wire contract with
-/// `AppTransport.events_from_raw` in the platform input adapter.
-pub const InputEventKind = enum(u8) {
-    key_pressed = 0,
-    key_released = 1,
-    button_pressed = 2,
-    button_released = 3,
-    wheel = 4,
-    text = 5,
-};
+/// The backend's native event values. Host glue carries a closed union;
+/// queued characters stay as scalars until their UTF-8 Roc string is built.
+pub const InputEvent = union(enum) {
+    key_pressed: u64,
+    key_released: u64,
+    button_pressed: Click,
+    button_released: Click,
+    wheel: Vec2,
+    text: u32,
 
-/// One recorded event in the flat shape that crosses to Roc.
-///
-/// `code` is the key code, mouse button code or codepoint the kind implies;
-/// `x` and `y` are the pointer position for a click and the offsets for a
-/// wheel notch, and zero otherwise.
-pub const InputEventRecord = extern struct {
-    kind: u8,
-    code: u32,
-    x: f32,
-    y: f32,
+    const Click = struct { button: usize, position: Vec2 };
 };
 
 /// Which device an event came from, so a scripted source can shut out the
@@ -235,7 +225,7 @@ const InputClass = enum { keyboard, mouse, text };
 const LoggedEvent = struct {
     seq: u64,
     class: InputClass,
-    record: InputEventRecord,
+    record: InputEvent,
 };
 
 /// Global delivery order across both logs, so the hardware mouse and a
@@ -251,7 +241,7 @@ const EventLog = struct {
     high_water: usize = 0,
     oldest_at: u64 = 0,
 
-    fn append(self: *@This(), class: InputClass, record: InputEventRecord) void {
+    fn append(self: *@This(), class: InputClass, record: InputEvent) void {
         if (self.len == self.entries.len) {
             self.overflowed = true;
             _ = observeInputQueue(.{ .operation = .overflow, .buffer = self.buffer, .amount = 1, .current = self.len, .high_water = self.high_water, .capacity = self.entries.len, .oldest_at = self.oldest_at });
@@ -288,37 +278,33 @@ pub const EventSources = struct {
 
 /// One interval's events, and whether any were dropped past the capacity.
 pub const InputEvents = struct {
-    events: []const InputEventRecord,
+    events: []const InputEvent,
     overflowed: bool,
 };
 
 /// Stable scratch the taken events are returned in.
-var taken_events: [INPUT_EVENT_CAPACITY]InputEventRecord = undefined;
+var taken_events: [INPUT_EVENT_CAPACITY]InputEvent = undefined;
 
-fn keyRecord(code: usize, edge: InputEdge) InputEventRecord {
-    return .{
-        .kind = @backingInt(@as(InputEventKind, if (edge == .press) .key_pressed else .key_released)),
-        .code = @intCast(code),
-        .x = 0,
-        .y = 0,
+fn keyRecord(code: usize, edge: InputEdge) InputEvent {
+    return switch (edge) {
+        .press => .{ .key_pressed = code },
+        .release => .{ .key_released = code },
     };
 }
 
-fn buttonRecord(button: usize, edge: InputEdge, position: Vec2) InputEventRecord {
-    return .{
-        .kind = @backingInt(@as(InputEventKind, if (edge == .press) .button_pressed else .button_released)),
-        .code = @intCast(button),
-        .x = position.x,
-        .y = position.y,
+fn buttonRecord(button: usize, edge: InputEdge, position: Vec2) InputEvent {
+    return switch (edge) {
+        .press => .{ .button_pressed = .{ .button = button, .position = position } },
+        .release => .{ .button_released = .{ .button = button, .position = position } },
     };
 }
 
-fn wheelRecord(x_offset: f32, y_offset: f32) InputEventRecord {
-    return .{ .kind = @backingInt(InputEventKind.wheel), .code = 0, .x = x_offset, .y = y_offset };
+fn wheelRecord(x_offset: f32, y_offset: f32) InputEvent {
+    return .{ .wheel = .{ .x = x_offset, .y = y_offset } };
 }
 
-fn textRecord(codepoint: u32) InputEventRecord {
-    return .{ .kind = @backingInt(InputEventKind.text), .code = codepoint, .x = 0, .y = 0 };
+fn textRecord(codepoint: u32) InputEvent {
+    return .{ .text = codepoint };
 }
 
 fn sourceFeeds(sources: EventSources, source: InputSource) bool {
@@ -428,11 +414,8 @@ test "input queue observer reports item reserve release overflow and oldest age"
 const all_hardware = EventSources{ .keyboard = .hardware, .mouse = .hardware, .text = .hardware };
 const all_virtual = EventSources{ .keyboard = .virtual, .mouse = .virtual, .text = .virtual };
 
-fn expectEvent(record: InputEventRecord, kind: InputEventKind, code: u32, x: f32, y: f32) !void {
-    try std.testing.expectEqual(@backingInt(kind), record.kind);
-    try std.testing.expectEqual(code, record.code);
-    try std.testing.expectEqual(x, record.x);
-    try std.testing.expectEqual(y, record.y);
+fn expectEvent(actual: InputEvent, expected: InputEvent) !void {
+    return std.testing.expectEqualDeep(expected, actual);
 }
 
 test "events keep window-system delivery order across every source" {
@@ -449,12 +432,12 @@ test "events keep window-system delivery order across every source" {
     const taken = takeInputEvents(all_hardware);
     try std.testing.expect(!taken.overflowed);
     try std.testing.expectEqual(@as(usize, 6), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 65, 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 0, 12, 34);
-    try expectEvent(taken.events[2], .text, 'a', 0, 0);
-    try expectEvent(taken.events[3], .wheel, 0, 0, 1);
-    try expectEvent(taken.events[4], .button_released, 0, 15, 30);
-    try expectEvent(taken.events[5], .key_released, 65, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = 65 });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 12, .y = 34 } } });
+    try expectEvent(taken.events[2], .{ .text = 'a' });
+    try expectEvent(taken.events[3], .{ .wheel = .{ .x = 0, .y = 1 } });
+    try expectEvent(taken.events[4], .{ .button_released = .{ .button = 0, .position = .{ .x = 15, .y = 30 } } });
+    try expectEvent(taken.events[5], .{ .key_released = 65 });
 
     // Taken with the interval: the next one starts empty.
     try std.testing.expectEqual(@as(usize, 0), takeInputEvents(all_hardware).events.len);
@@ -475,10 +458,10 @@ test "the log keeps every tap where the bits keep one" {
 
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, key_e, 0, 0);
-    try expectEvent(taken.events[1], .key_released, key_e, 0, 0);
-    try expectEvent(taken.events[2], .key_pressed, key_e, 0, 0);
-    try expectEvent(taken.events[3], .key_released, key_e, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = key_e });
+    try expectEvent(taken.events[1], .{ .key_released = key_e });
+    try expectEvent(taken.events[2], .{ .key_pressed = key_e });
+    try expectEvent(taken.events[3], .{ .key_released = key_e });
 }
 
 test "past the capacity the list reports overflow while the coalesced view keeps recording" {
@@ -504,7 +487,7 @@ test "past the capacity the list reports overflow while the coalesced view keeps
     const taken = takeInputEvents(all_hardware);
     try std.testing.expect(taken.overflowed);
     try std.testing.expectEqual(INPUT_EVENT_CAPACITY, taken.events.len);
-    try expectEvent(taken.events[INPUT_EVENT_CAPACITY - 1], .key_pressed, 65, 0, 0);
+    try expectEvent(taken.events[INPUT_EVENT_CAPACITY - 1], .{ .key_pressed = 65 });
 
     // The flag travels with the interval that overflowed.
     try std.testing.expect(!takeInputEvents(all_hardware).overflowed);
@@ -533,10 +516,10 @@ test "each device takes events from its own source and the rest are discarded" {
     const taken = takeInputEvents(.{ .keyboard = .virtual, .mouse = .hardware, .text = .virtual });
     try std.testing.expect(!taken.overflowed);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 66, 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 1, 1, 2);
-    try expectEvent(taken.events[2], .text, 'v', 0, 0);
-    try expectEvent(taken.events[3], .key_released, 66, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = 66 });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 1, .position = .{ .x = 1, .y = 2 } } });
+    try expectEvent(taken.events[2], .{ .text = 'v' });
+    try expectEvent(taken.events[3], .{ .key_released = 66 });
 
     // The discarded events do not resurface when the source changes back.
     try std.testing.expectEqual(@as(usize, 0), takeInputEvents(all_hardware).events.len);
@@ -1059,9 +1042,9 @@ test "GLFW key actions become edges, except repeats and unknown keys" {
     // repeats, no unknown keys.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 3), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, key_a, 0, 0);
-    try expectEvent(taken.events[1], .key_released, key_a, 0, 0);
-    try expectEvent(taken.events[2], .button_pressed, 1, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = key_a });
+    try expectEvent(taken.events[1], .{ .key_released = key_a });
+    try expectEvent(taken.events[2], .{ .button_pressed = .{ .button = 1, .position = .{ .x = 0, .y = 0 } } });
 }
 
 test "a click carries the pointer position read at the moment it fired" {
@@ -1081,8 +1064,8 @@ test "a click carries the pointer position read at the moment it fired" {
 
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 2), taken.events.len);
-    try expectEvent(taken.events[0], .button_pressed, 0, 100, 40);
-    try expectEvent(taken.events[1], .button_released, 0, 180, 90);
+    try expectEvent(taken.events[0], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 100, .y = 40 } } });
+    try expectEvent(taken.events[1], .{ .button_released = .{ .button = 0, .position = .{ .x = 180, .y = 90 } } });
 }
 
 test "every event is forwarded to raylib's callback unchanged" {
@@ -1344,10 +1327,10 @@ test "a level transition with no recorded edge is logged so the list stays compl
 
     const taken = takeInputEvents(all_virtual);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 'S', 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 0, 7, 8);
-    try expectEvent(taken.events[2], .key_released, 'S', 0, 0);
-    try expectEvent(taken.events[3], .button_released, 0, 9, 10);
+    try expectEvent(taken.events[0], .{ .key_pressed = 'S' });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 7, .y = 8 } } });
+    try expectEvent(taken.events[2], .{ .key_released = 'S' });
+    try expectEvent(taken.events[3], .{ .button_released = .{ .button = 0, .position = .{ .x = 9, .y = 10 } } });
 
     // A recorded edge and the level agreeing is one event, not two.
     recordHardwareKeyEdge('S', .press);
@@ -1355,7 +1338,7 @@ test "a level transition with no recorded edge is logged so the list stays compl
     deriveKeyboardState(.hardware, &down);
     const once = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 1), once.events.len);
-    try expectEvent(once.events[0], .key_pressed, 'S', 0, 0);
+    try expectEvent(once.events[0], .{ .key_pressed = 'S' });
 }
 
 /// Sample all supported gamepads once for this frame.
@@ -1479,7 +1462,7 @@ test "wheel notches inside one interval are summed, then consumed" {
     // Each notch is its own event in the log.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 3), taken.events.len);
-    try expectEvent(taken.events[2], .wheel, 0, -0.5, -0.25);
+    try expectEvent(taken.events[2], .{ .wheel = .{ .x = -0.5, .y = -0.25 } });
 }
 
 /// One interval's typed text, and whether any of it was discarded.
@@ -1567,8 +1550,8 @@ test "typed text past the interval's capacity is reported, not silently cut" {
     // The log kept every character, including the one past the text cap.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(2 + TEXT_INPUT_CAPACITY + TEXT_INPUT_CAPACITY + 1, taken.events.len);
-    try expectEvent(taken.events[0], .text, 'h', 0, 0);
-    try expectEvent(taken.events[taken.events.len - 1], .text, 'x', 0, 0);
+    try expectEvent(taken.events[0], .{ .text = 'h' });
+    try expectEvent(taken.events[taken.events.len - 1], .{ .text = 'x' });
 }
 
 /// Return raylib's built-in font, which is not owned by a resource heap.

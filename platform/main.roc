@@ -270,14 +270,13 @@ import Sqlite
 import Cmd
 import Permission
 
-## Private device transport for one cycle. The adapter decodes raw events
-## and constructs the public `Devices.Snapshot`.
+## Private device transport for one cycle.
 InputFromHost : {
 	keys : List(U8), ## 349 packed state bytes, one per raylib key code 0-348
-	text_input : List(U32), ## Unicode codepoints typed this interval, at most 32
-	text_input_overflow : Bool, ## whether more than 32 were typed and the rest discarded
-	events : List(AppTransport.RawEvent), ## every event this interval in delivery order, at most 256
-	events_overflow : Bool, ## whether more than 256 arrived and the rest were discarded
+	text_input : Str, ## UTF-8 typed this interval, at most 32 Unicode scalars
+	text_input_status : Devices.Status, ## whether more than 32 were typed and the rest discarded
+	events : List(AppTransport.InputEvent), ## every event this interval in delivery order, at most 256
+	events_status : Devices.Status, ## whether more than 256 arrived and the rest were discarded
 	gamepads : {
 		available : List(U8), ## 4 availability bytes
 		buttons : List(U8), ## 4 * 18 packed button-state bytes
@@ -285,10 +284,6 @@ InputFromHost : {
 	},
 	mouse : {
 		buttons : List(U8), ## 7 packed state bytes, one per raylib mouse button code 0-6
-		left : Bool,
-		middle : Bool,
-		right : Bool,
-		wheel : F32,
 		wheel_x : F32,
 		wheel_y : F32,
 		delta_x : F32,
@@ -306,7 +301,7 @@ InputFromHost : {
 ## message before assembling `App.Input`.
 ##
 ## `dropped` is the cycle's file drops, already in the public `App.Dropped`
-## shape, and `dropped_overflow` says whether the host discarded paths past its
+## shape, and `dropped_status` says whether the host discarded paths past its
 ## per-cycle cap.
 InputFromHostCycle(msg) : {
 	devices : InputFromHost,
@@ -315,7 +310,7 @@ InputFromHostCycle(msg) : {
 	task_results : List(Host.TaskFinishedTask(msg)),
 	capture : AppTransport.AppRawCaptureStatus,
 	dropped : List(App.Dropped),
-	dropped_overflow : Bool,
+	dropped_status : Devices.Status,
 }
 
 app_config_for_host! : () => Try(AppConfig.HostConfig, I64)
@@ -325,35 +320,35 @@ app_config_for_host! = ||
 		Err(error) => stopped!("startup configuration", Str.inspect(error))
 	}
 
-## Reshape the flat sampled input into the public `Devices.Snapshot` record.
+## Reshape sampled input into the public `Devices.Snapshot` record.
 ##
-## The adapter takes gamepad connectivity from `gamepads.available`, decodes
-## each raw event into `Devices.Event`, and constructs the mouse snapshot.
+## The adapter takes gamepad connectivity from `gamepads.available`, resolves
+## event key names, and constructs the mouse snapshot.
 input_from_raw : InputFromHost -> Devices.Snapshot
 input_from_raw = |raw| {
 	keys: raw.keys,
 	text_input: raw.text_input,
-	text_input_overflow: raw.text_input_overflow,
-	events: AppTransport.events_from_raw(raw.events),
-	events_overflow: raw.events_overflow,
+	text_input_status: raw.text_input_status,
+	events: List.map(raw.events, AppTransport.input_event),
+	events_status: raw.events_status,
 	gamepads: {
 		connected: raw.gamepads.available,
 		buttons: raw.gamepads.buttons,
 		axes: raw.gamepads.axes,
 	},
-	mouse: Mouse.Snapshot.{ buttons: raw.mouse.buttons, left: raw.mouse.left, middle: raw.mouse.middle, right: raw.mouse.right, wheel: raw.mouse.wheel, wheel_x: raw.mouse.wheel_x, wheel_y: raw.mouse.wheel_y, delta_x: raw.mouse.delta_x, delta_y: raw.mouse.delta_y, x: raw.mouse.x, y: raw.mouse.y },
+	mouse: Mouse.Snapshot.{ buttons: raw.mouse.buttons, wheel_x: raw.mouse.wheel_x, wheel_y: raw.mouse.wheel_y, delta_x: raw.mouse.delta_x, delta_y: raw.mouse.delta_y, x: raw.mouse.x, y: raw.mouse.y },
 }
 
 ## Rebuild a public `App.Input` after unwrapping this cycle's task messages.
-app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, AppTransport.AppRawCaptureStatus, List(msg), List(App.Dropped), Bool -> App.Input(msg)
-app_input_from_raw = |devices, window, time, capture, messages, dropped, dropped_overflow| {
+app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, AppTransport.AppRawCaptureStatus, List(msg), List(App.Dropped), Devices.Status -> App.Input(msg)
+app_input_from_raw = |devices, window, time, capture, messages, dropped, dropped_status| {
 	devices: input_from_raw(devices),
 	window,
 	time,
 	messages,
 	capture: AppTransport.capture_status(capture),
 	dropped,
-	dropped_overflow,
+	dropped_status,
 }
 
 ## Run the app's startup callback with the platform's startup authority.
@@ -382,9 +377,9 @@ init_for_host! = |authority|
 ## that to under a hundred bytes per frame for a million-element `List(F32)`,
 ## under `scripts/test_model_allocation.py`.
 update_for_host! : Box(Model), InputFromHostCycle(Msg), Host.AppIo => Try(Box(Model), I64)
-update_for_host! = |boxed_model, { devices, window, time, task_results, capture, dropped, dropped_overflow }, authority| {
+update_for_host! = |boxed_model, { devices, window, time, task_results, capture, dropped, dropped_status }, authority| {
 	messages = receive_task_results(task_results)
-	input = app_input_from_raw(devices, window, time, capture, messages, dropped, dropped_overflow)
+	input = app_input_from_raw(devices, window, time, capture, messages, dropped, dropped_status)
 	model = Box.unbox(boxed_model)
 	match (program.update!)(model, input, App.Io.for_host(authority)) {
 		Ok(next) => Ok(Box.box(next))

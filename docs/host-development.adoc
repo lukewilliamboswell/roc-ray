@@ -23,7 +23,7 @@ event record is the worked example: the host fills
 (`InputEventKind` in `src/backend_raylib.zig`, `event_from_raw` in
 `platform/AppTransport.roc`) so neither can drift alone. A new field on
 `Devices.Snapshot` touches `InputFromHost` and `input_from_raw` in both
-platform headers, `Devices.none` and `Devices.empty`, and the ABI regeneration
+platform headers, `Devices.none`, and the ABI regeneration
 below.
 
 Every hosted effect has a phase set in `src/host_native.zig`

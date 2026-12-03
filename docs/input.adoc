@@ -50,11 +50,11 @@ the app; xref:app-model.adoc#app-model-closing[Closing the window] shows how to 
 
 === Typed text
 
-`devices.text_input` holds the Unicode codepoints typed since the previous
+`devices.text_input` holds the UTF-8 text typed since the previous
 input, in the order typed and according to the user's keyboard layout. Use it
 for a name entry box or a chat line, rather than working out characters from
-key presses. Up to 32 codepoints are delivered per input; if more were typed,
-the rest are discarded and `devices.text_input_overflow` is set.
+key presses. Up to 32 Unicode scalars are delivered per input; if more were typed,
+the rest are discarded and `devices.text_input_status` reports `Overflowed`.
 
 == The mouse
 
@@ -122,13 +122,13 @@ Event : [
     ButtonPressed(Mouse.Button, { x : F32, y : F32 }),
     ButtonReleased(Mouse.Button, { x : F32, y : F32 }),
     Wheel({ x : F32, y : F32 }),
-    Text(U32),
+    Text(Str),
 ]
 ----
 
 Each click includes the pointer position where it happened. The list holds up
 to 256 events per input; if more arrive, the rest are discarded and
-`devices.events_overflow` is set. The combined values (`is_key_pressed`, the
+`devices.events_status` reports `Overflowed`. The combined values (`is_key_pressed`, the
 wheel sum, `text_input`) are still updated when the list is full.
 
 [#input-time]
@@ -317,7 +317,7 @@ Whatever the pacing, read `elapsed_seconds` rather than assuming a rate.
 
 When the user drops files on the window, `input.dropped` lists them for that
 cycle, each with its path and the pointer position where it landed, and
-`input.dropped_overflow` is set if more arrived than the host keeps.
+`input.dropped_status` reports `Overflowed` if more arrived than the host keeps.
 
 A dropped path is only information; it does not give the app access to the
 file. To read the file, turn the path

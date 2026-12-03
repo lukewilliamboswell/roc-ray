@@ -10039,10 +10039,11 @@ fn currentRenderHeight() i32 {
     return @intCast(raylib.getRenderHeight());
 }
 
-fn hostedCaptureSetVirtualMouse(args: abi.HostCapture_set_virtual_mouseArgs) callconv(.c) void {
+fn hostedCaptureSetVirtualMouse(host: *RocHost, args: abi.HostCapture_set_virtual_mouseArgs) void {
     enforcePhase("Mouse.set_source!", during_update);
-    const effect = EffectScope.begin("Mouse.set_source!", 0);
+    const effect = EffectScope.begin("Mouse.set_source!", args.held.len() * @sizeOf(u64));
     defer effect.end();
+    defer args.decref(host);
     if (!args.active) {
         virtual_mouse_active = false;
         virtual_mouse_has_last = false;
@@ -10057,10 +10058,15 @@ fn hostedCaptureSetVirtualMouse(args: abi.HostCapture_set_virtual_mouseArgs) cal
     virtual_mouse_wheel = args.wheel;
     // The sum is the field above; the event list gets the notch as well.
     if (args.wheel != 0) raylib.recordVirtualWheel(0, args.wheel);
-    // Indices follow raylib's mouse button codes, which `Mouse` also uses.
-    virtual_mouse_buttons[0] = args.left;
-    virtual_mouse_buttons[1] = args.right;
-    virtual_mouse_buttons[2] = args.middle;
+    virtual_mouse_buttons = @splat(false);
+    for (args.held.items()) |code| {
+        if (code >= ffi.MOUSE_BUTTON_COUNT) @panic("invalid packed virtual mouse button");
+        virtual_mouse_buttons[@intCast(code)] = true;
+    }
+}
+
+fn exportedCaptureSetVirtualMouse(args: abi.HostCapture_set_virtual_mouseArgs) callconv(.c) void {
+    hostedCaptureSetVirtualMouse(activeHost(), args);
 }
 
 /// Movement since the previous virtual position, zero on the first frame.
@@ -10093,18 +10099,16 @@ fn applyVirtualKeys(active: bool, codes: []const u64) void {
     }
 }
 
-/// Queue scripted codepoints as the next input's text.
-///
-/// The excess past the interval's capacity is discarded and reported as an
-/// overflow, exactly as the hardware channel reports its own.
-fn applyVirtualText(codepoints: []const u32) void {
-    const kept = @min(codepoints.len, virtual_text.len);
-    @memcpy(virtual_text[0..kept], codepoints[0..kept]);
-    virtual_text_len = kept;
-    virtual_text_overflowed = codepoints.len > kept;
-    // Every codepoint goes to the event list in script order, the one past
-    // the text cap included: the list has its own, larger bound.
-    for (codepoints) |codepoint| raylib.recordVirtualText(codepoint);
+/// Queue valid UTF-8 text while recording each scalar against both limits.
+fn applyVirtualUtf8(text: []const u8) void {
+    var chars = (std.unicode.Utf8View.initUnchecked(text)).iterator();
+    var len: usize = 0;
+    while (chars.nextCodepoint()) |codepoint| : (len += 1) {
+        if (len < virtual_text.len) virtual_text[len] = codepoint;
+        raylib.recordVirtualText(codepoint);
+    }
+    virtual_text_len = @min(len, virtual_text.len);
+    virtual_text_overflowed = len > virtual_text.len;
 }
 
 /// Take the queued scripted text, or null when the frame's text is hardware's.
@@ -10150,15 +10154,15 @@ fn exportedCaptureSetVirtualKeys(args: abi.HostCapture_set_virtual_keysArgs) cal
     hostedCaptureSetVirtualKeys(activeHost(), args);
 }
 
-fn hostedCaptureSetVirtualText(host: *RocHost, text: abi.RocListWith(u32, false)) callconv(.c) void {
+fn hostedCaptureSetVirtualText(host: *RocHost, text: abi.RocStr) callconv(.c) void {
     enforcePhase("Keys.set_text!", during_update);
-    const effect = EffectScope.begin("Keys.set_text!", text.items().len * @sizeOf(u32));
+    const effect = EffectScope.begin("Keys.set_text!", text.asSlice().len);
     defer effect.end();
     defer text.decref(host);
-    applyVirtualText(text.items());
+    applyVirtualUtf8(text.asSlice());
 }
 
-fn exportedCaptureSetVirtualText(text: abi.RocListWith(u32, false)) callconv(.c) void {
+fn exportedCaptureSetVirtualText(text: abi.RocStr) callconv(.c) void {
     hostedCaptureSetVirtualText(activeHost(), text);
 }
 
@@ -11201,7 +11205,7 @@ comptime {
         @export(&capsExportedSetClipboardText, .{ .name = "roc_window_set_clipboard_text" });
         @export(&hostedSetExitKey, .{ .name = "roc_keys_set_exit_key" });
         @export(&capsExportedCaptureStartRecording, .{ .name = "roc_capture_start_recording" });
-        @export(&hostedCaptureSetVirtualMouse, .{ .name = "roc_capture_set_virtual_mouse" });
+        @export(&exportedCaptureSetVirtualMouse, .{ .name = "roc_capture_set_virtual_mouse" });
         @export(&exportedCaptureSetVirtualKeys, .{ .name = "roc_capture_set_virtual_keys" });
         @export(&exportedCaptureSetVirtualText, .{ .name = "roc_capture_set_virtual_text" });
         @export(&capsHostedCaptureStopRecording, .{ .name = "roc_capture_stop_recording" });
@@ -11277,7 +11281,6 @@ const InputState = struct {
     gamepad_available: ffi.GamepadAvailability,
     gamepad_buttons: ffi.GamepadButtons,
     gamepad_axes: ffi.GamepadAxes,
-    text_input: ffi.TextInput,
     /// This cycle's ordered events, taken once alongside the packed bits and
     /// borrowed from the backend's scratch until `hostState` copies them out.
     events: raylib.InputEvents = .{ .events = &.{}, .overflowed = false },
@@ -11290,12 +11293,10 @@ const InputState = struct {
             .gamepad_available = ffi.GamepadAvailability.init(roc_host),
             .gamepad_buttons = ffi.GamepadButtons.init(roc_host),
             .gamepad_axes = ffi.GamepadAxes.init(roc_host),
-            .text_input = ffi.TextInput.init(roc_host),
         };
     }
 
     fn deinit(self: *InputState) void {
-        self.text_input.decref();
         self.gamepad_axes.decref();
         self.gamepad_buttons.decref();
         self.gamepad_available.decref();
@@ -11304,7 +11305,6 @@ const InputState = struct {
     }
 
     fn retainForRoc(self: *InputState) void {
-        self.text_input.incref();
         self.keys.incref();
         self.mouse_buttons.incref();
         self.gamepad_available.incref();
@@ -11320,7 +11320,6 @@ const InputState = struct {
         mouse_wheel: raylib.Vec2,
         text_input: raylib.TextInput,
     ) InputSnapshot {
-        self.text_input.update(text_input.codepoints);
         self.retainForRoc();
         // Fresh each cycle and transferred whole, like the dropped files:
         // Roc releases it with the input.
@@ -11328,10 +11327,10 @@ const InputState = struct {
         self.events = .{ .events = &.{}, .overflowed = false };
         return .{
             .keys = self.keys.list,
-            .text_input = self.text_input.list,
-            .text_input_overflow = text_input.overflowed,
+            .text_input = inputText(self.roc_host, text_input.codepoints),
+            .text_input_status = inputStatus(text_input.overflowed),
             .events = events.list,
-            .events_overflow = events.overflowed,
+            .events_status = inputStatus(events.overflowed),
             .gamepads = .{
                 .available = self.gamepad_available.list,
                 .buttons = self.gamepad_buttons.list,
@@ -11339,10 +11338,6 @@ const InputState = struct {
             },
             .mouse = .{
                 .buttons = self.mouse_buttons.list,
-                .left = self.mouse_buttons.hasFlag(0, ffi.INPUT_HELD),
-                .middle = self.mouse_buttons.hasFlag(2, ffi.INPUT_HELD),
-                .right = self.mouse_buttons.hasFlag(1, ffi.INPUT_HELD),
-                .wheel = mouse_wheel.y,
                 .wheel_x = mouse_wheel.x,
                 .wheel_y = mouse_wheel.y,
                 .delta_x = mouse_delta.x,
@@ -11404,12 +11399,64 @@ const InputState = struct {
     }
 };
 
+fn inputStatus(overflowed: bool) @FieldType(InputSnapshot, "events_status") {
+    return if (overflowed) .overflowed else .complete;
+}
+
+fn encodeInputScalar(codepoint: u32, bytes: []u8) usize {
+    const scalar = std.math.cast(u21, codepoint) orelse @panic("input supplied an invalid Unicode scalar");
+    return std.unicode.utf8Encode(scalar, bytes) catch @panic("input supplied an invalid Unicode scalar");
+}
+
+fn inputText(roc_host: *RocHost, codepoints: []const u32) abi.RocStr {
+    var bytes: [raylib.TEXT_INPUT_CAPACITY * 4]u8 = undefined;
+    var len: usize = 0;
+    for (codepoints) |codepoint| len += encodeInputScalar(codepoint, bytes[len..]);
+    return abi.RocStr.fromSlice(bytes[0..len], roc_host);
+}
+
+fn inputMouseButton(code: usize) abi.DeviceStateMouseButton {
+    return switch (code) {
+        0 => .left,
+        1 => .right,
+        2 => .middle,
+        3 => .side,
+        4 => .extra,
+        5 => .forward,
+        6 => .back,
+        else => @panic("invalid recorded mouse button"),
+    };
+}
+
+fn inputEventForRoc(roc_host: *RocHost, event: raylib.InputEvent) InputEventRecord {
+    const Payload = abi.Update_for_hostArg1DevicesEventsPayload;
+    return switch (event) {
+        .key_pressed => |code| abiUnionPayload(InputEventRecord, .KeyPressed, "key_pressed", code),
+        .key_released => |code| abiUnionPayload(InputEventRecord, .KeyReleased, "key_released", code),
+        .button_pressed => |click| abiUnionPayload(InputEventRecord, .ButtonPressed, "button_pressed", @FieldType(Payload, "button_pressed"){
+            ._0 = inputMouseButton(click.button),
+            ._1 = .{ .x = click.position.x, .y = click.position.y },
+        }),
+        .button_released => |click| abiUnionPayload(InputEventRecord, .ButtonReleased, "button_released", @FieldType(Payload, "button_released"){
+            ._0 = inputMouseButton(click.button),
+            ._1 = .{ .x = click.position.x, .y = click.position.y },
+        }),
+        .wheel => |wheel| abiUnionPayload(InputEventRecord, .Wheel, "wheel", @FieldType(Payload, "wheel"){ .x = wheel.x, .y = wheel.y }),
+        .text => |codepoint| blk: {
+            var bytes: [4]u8 = undefined;
+            const len = encodeInputScalar(codepoint, &bytes);
+            const text = abi.RocStr.fromSlice(bytes[0..len], roc_host);
+            break :blk abiUnionPayload(InputEventRecord, .Text, "text", text);
+        },
+    };
+}
+
 /// One cycle's ordered input events on their way to `update!`.
 ///
 /// `list` is owned; handing it to Roc transfers it, exactly as a cycle's
 /// dropped files are transferred.
 const InputEventsList = struct {
-    list: abi.RocListWith(InputEventRecord, false),
+    list: abi.RocListWith(InputEventRecord, true),
     overflowed: bool,
 };
 
@@ -11421,14 +11468,14 @@ const InputEventsList = struct {
 /// word that something past it was discarded, carried through unchanged so
 /// an app that got a full list can tell whether it was the whole interval.
 fn inputEventsSnapshot(roc_host: *RocHost, events: raylib.InputEvents) InputEventsList {
-    if (events.events.len == 0) return .{ .list = abi.RocListWith(InputEventRecord, false).empty(), .overflowed = events.overflowed };
+    if (events.events.len == 0) return .{ .list = abi.RocListWith(InputEventRecord, true).empty(), .overflowed = events.overflowed };
 
     var buffer: [raylib.INPUT_EVENT_CAPACITY]InputEventRecord = undefined;
     for (events.events, buffer[0..events.events.len]) |record, *slot| {
-        slot.* = .{ .kind = record.kind, .code = record.code, .x = record.x, .y = record.y };
+        slot.* = inputEventForRoc(roc_host, record);
     }
     return .{
-        .list = abi.RocListWith(InputEventRecord, false).fromSlice(buffer[0..events.events.len], roc_host),
+        .list = abi.RocListWith(InputEventRecord, true).fromSlice(buffer[0..events.events.len], roc_host),
         .overflowed = events.overflowed,
     };
 }
@@ -11447,19 +11494,19 @@ test "events are copied out in order and the list is released with the input" {
     var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
     var roc_host = abi.makeRocHost(&roc_env);
 
-    const records = [_]raylib.InputEventRecord{
-        .{ .kind = 0, .code = 65, .x = 0, .y = 0 },
-        .{ .kind = 2, .code = 0, .x = 12.5, .y = 34 },
-        .{ .kind = 5, .code = 0x20ac, .x = 0, .y = 0 },
+    const records = [_]raylib.InputEvent{
+        .{ .key_pressed = 65 },
+        .{ .button_pressed = .{ .button = 0, .position = .{ .x = 12.5, .y = 34 } } },
+        .{ .text = 0x20ac },
     };
     const sampled = inputEventsSnapshot(&roc_host, .{ .events = &records, .overflowed = false });
     try std.testing.expectEqual(@as(usize, 3), sampled.list.len());
     const items = sampled.list.items();
-    try std.testing.expectEqual(@as(u8, 0), items[0].kind);
-    try std.testing.expectEqual(@as(u32, 65), items[0].code);
-    try std.testing.expectEqual(@as(f32, 12.5), items[1].x);
-    try std.testing.expectEqual(@as(f32, 34), items[1].y);
-    try std.testing.expectEqual(@as(u32, 0x20ac), items[2].code);
+    try std.testing.expectEqual(.KeyPressed, items[0].tag);
+    try std.testing.expectEqual(@as(u64, 65), items[0].payload_key_pressed());
+    try std.testing.expectEqual(@as(f32, 12.5), items[1].payload_button_pressed()._1.x);
+    try std.testing.expectEqual(@as(f32, 34), items[1].payload_button_pressed()._1.y);
+    try std.testing.expectEqualStrings("€", items[2].payload_text().asSlice());
     // The testing allocator is what checks the release: an unbalanced
     // refcount is a leak or a double free here, not a no-op.
     sampled.list.deinit(&roc_host);
@@ -11469,6 +11516,26 @@ test "events are copied out in order and the list is released with the input" {
     defer full.list.deinit(&roc_host);
     try std.testing.expect(full.overflowed);
     try std.testing.expectEqual(@as(usize, 3), full.list.len());
+}
+
+test "typed click and wheel payloads retain every native mouse button and both coordinates" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = abi.makeRocHost(&roc_env);
+    const buttons = [_]abi.DeviceStateMouseButton{ .left, .right, .middle, .side, .extra, .forward, .back };
+    for (buttons, 0..) |button, code| {
+        const pressed = inputEventForRoc(&roc_host, .{ .button_pressed = .{ .button = code, .position = .{ .x = -1, .y = 2 } } });
+        try std.testing.expectEqual(.ButtonPressed, pressed.tag);
+        try std.testing.expectEqual(button, pressed.payload_button_pressed()._0);
+        const released = inputEventForRoc(&roc_host, .{ .button_released = .{ .button = code, .position = .{ .x = 3, .y = -4 } } });
+        try std.testing.expectEqual(.ButtonReleased, released.tag);
+        try std.testing.expectEqual(button, released.payload_button_released()._0);
+        try std.testing.expectEqual(@as(f32, 3), released.payload_button_released()._1.x);
+        try std.testing.expectEqual(@as(f32, -4), released.payload_button_released()._1.y);
+    }
+    const wheel = inputEventForRoc(&roc_host, .{ .wheel = .{ .x = 0.5, .y = -1.25 } });
+    try std.testing.expectEqual(.Wheel, wheel.tag);
+    try std.testing.expectEqual(@as(f32, 0.5), wheel.payload_wheel().x);
+    try std.testing.expectEqual(@as(f32, -1.25), wheel.payload_wheel().y);
 }
 
 test "a scripted cycle's events reach the snapshot list in delivery order" {
@@ -11487,17 +11554,17 @@ test "a scripted cycle's events reach the snapshot list in delivery order" {
     const snapshot = input.hostState(0, 0, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 0 }, scripted_text);
     defer snapshot.decref(&roc_host);
 
-    try std.testing.expect(!snapshot.events_overflow);
+    try std.testing.expectEqual(.complete, snapshot.events_status);
     try std.testing.expectEqual(@as(usize, 5), snapshot.events.len());
     const items = snapshot.events.items();
-    try std.testing.expectEqual(@as(u8, 0), items[0].kind); // KeyPressed(Escape)
-    try std.testing.expectEqual(@as(u32, 256), items[0].code);
-    try std.testing.expectEqual(@as(u8, 1), items[1].kind); // KeyReleased(Escape)
-    try std.testing.expectEqual(@as(u8, 5), items[2].kind); // Text('h')
-    try std.testing.expectEqual(@as(u32, 'h'), items[2].code);
-    try std.testing.expectEqual(@as(u32, 'i'), items[3].code);
-    try std.testing.expectEqual(@as(u8, 0), items[4].kind); // KeyPressed(S): the held set changed
-    try std.testing.expectEqual(@as(u32, 'S'), items[4].code);
+    try std.testing.expectEqual(.KeyPressed, items[0].tag); // KeyPressed(Escape)
+    try std.testing.expectEqual(@as(u64, 256), items[0].payload_key_pressed());
+    try std.testing.expectEqual(.KeyReleased, items[1].tag); // KeyReleased(Escape)
+    try std.testing.expectEqual(.Text, items[2].tag); // Text('h')
+    try std.testing.expectEqualStrings("h", items[2].payload_text().asSlice());
+    try std.testing.expectEqualStrings("i", items[3].payload_text().asSlice());
+    try std.testing.expectEqual(.KeyPressed, items[4].tag); // KeyPressed(S): the held set changed
+    try std.testing.expectEqual(@as(u64, 'S'), items[4].payload_key_pressed());
     // And the bits agree with the list.
     try std.testing.expectEqual(ffi.INPUT_PRESSED | ffi.INPUT_RELEASED, input.keys.list.items()[256]);
     try std.testing.expectEqual(ffi.INPUT_HELD | ffi.INPUT_PRESSED, input.keys.list.items()['S']);
@@ -11919,6 +11986,8 @@ fn validateScript(spec: []const u8, keys: bool) ScriptError!void {
         if (keys) {
             var scratch = ScriptedKeyBuffers{};
             _ = try scriptedKeysAtCycle(spec, at, &scratch);
+        } else if (!std.unicode.utf8ValidateSlice(segment[colon + 1 ..])) {
+            return error.InvalidScript;
         }
     }
 }
@@ -11945,12 +12014,14 @@ fn applyInputScripts(options: RuntimeOptions, cycle: u64) void {
     if (options.text_script) |spec| {
         const typed = scriptSegment(spec, cycle) catch null;
         if (typed) |text| {
-            var codepoints: [raylib.TEXT_INPUT_CAPACITY]u32 = undefined;
-            const kept = @min(text.len, codepoints.len);
-            for (text[0..kept], 0..) |byte, i| codepoints[i] = byte;
-            applyVirtualText(codepoints[0..kept]);
+            applyVirtualUtf8(text);
         }
     }
+}
+
+test "a text script validates UTF-8 before input is sampled" {
+    try validateScript("3:¢€🎮", false);
+    try std.testing.expectError(error.InvalidScript, validateScript("3:\xff", false));
 }
 
 test "a key script holds only the cycles it names" {
@@ -12767,18 +12838,18 @@ test "drawing scope ends after its render result is produced" {
 }
 
 test "a virtual pointer derives movement deltas across frames" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = abi.makeRocHost(&roc_env);
     defer {
         virtual_mouse_active = false;
         virtual_mouse_has_last = false;
     }
 
-    hostedCaptureSetVirtualMouse(.{
+    hostedCaptureSetVirtualMouse(&roc_host, .{
         .active = true,
         .x = 100,
         .y = 50,
-        .left = false,
-        .middle = false,
-        .right = false,
+        .held = abi.RocListWith(u64, false).empty(),
         .wheel = 0,
     });
     // The first virtual frame has nothing to measure against, so it must not
@@ -12787,13 +12858,11 @@ test "a virtual pointer derives movement deltas across frames" {
     try std.testing.expectEqual(@as(f32, 0), virtualMouseDelta().y);
     recordVirtualMousePosition();
 
-    hostedCaptureSetVirtualMouse(.{
+    hostedCaptureSetVirtualMouse(&roc_host, .{
         .active = true,
         .x = 130,
         .y = 45,
-        .left = false,
-        .middle = false,
-        .right = false,
+        .held = abi.RocListWith(u64, false).empty(),
         .wheel = 0,
     });
     try std.testing.expectEqual(@as(f32, 30), virtualMouseDelta().x);
@@ -12801,13 +12870,13 @@ test "a virtual pointer derives movement deltas across frames" {
 }
 
 test "releasing the virtual pointer clears its buttons and history" {
-    hostedCaptureSetVirtualMouse(.{
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = abi.makeRocHost(&roc_env);
+    hostedCaptureSetVirtualMouse(&roc_host, .{
         .active = true,
         .x = 10,
         .y = 10,
-        .left = true,
-        .middle = false,
-        .right = true,
+        .held = abi.RocListWith(u64, false).fromSlice(&.{ 0, 1, 6 }, &roc_host),
         .wheel = 2,
     });
     try std.testing.expect(virtual_mouse_active);
@@ -12815,15 +12884,14 @@ test "releasing the virtual pointer clears its buttons and history" {
     // Index 1 is raylib's right button, 2 is middle.
     try std.testing.expect(virtual_mouse_buttons[1]);
     try std.testing.expect(!virtual_mouse_buttons[2]);
+    try std.testing.expect(virtual_mouse_buttons[6]);
     recordVirtualMousePosition();
 
-    hostedCaptureSetVirtualMouse(.{
+    hostedCaptureSetVirtualMouse(&roc_host, .{
         .active = false,
         .x = 0,
         .y = 0,
-        .left = false,
-        .middle = false,
-        .right = false,
+        .held = abi.RocListWith(u64, false).empty(),
         .wheel = 0,
     });
     try std.testing.expect(!virtual_mouse_active);
@@ -12879,7 +12947,7 @@ test "a key code past the packed state list is dropped rather than written" {
 test "scripted text is delivered once and its overflow is reported" {
     defer resetVirtualInput();
 
-    applyVirtualText(&.{ 'h', 'i' });
+    applyVirtualUtf8("hi");
     const short = takeVirtualText().?;
     try std.testing.expectEqualSlices(u32, &.{ 'h', 'i' }, short.codepoints);
     try std.testing.expect(!short.overflowed);
@@ -12887,16 +12955,16 @@ test "scripted text is delivered once and its overflow is reported" {
     // until something else is typed.
     try std.testing.expect(takeVirtualText() == null);
 
-    var long: [raylib.TEXT_INPUT_CAPACITY + 4]u32 = @splat('x');
+    var long: [raylib.TEXT_INPUT_CAPACITY + 4]u8 = @splat('x');
     long[0] = 'a';
-    applyVirtualText(&long);
+    applyVirtualUtf8(&long);
     const delivered = takeVirtualText().?;
     try std.testing.expectEqual(raylib.TEXT_INPUT_CAPACITY, delivered.codepoints.len);
     try std.testing.expectEqual(@as(u32, 'a'), delivered.codepoints[0]);
     try std.testing.expect(delivered.overflowed);
 
     // Exactly the capacity is not an overflow: everything typed arrived.
-    applyVirtualText(long[0..raylib.TEXT_INPUT_CAPACITY]);
+    applyVirtualUtf8(long[0..raylib.TEXT_INPUT_CAPACITY]);
     try std.testing.expect(!takeVirtualText().?.overflowed);
 }
 
@@ -15176,7 +15244,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
             mouse_wheel,
             text_input,
         );
-        if (input_snapshot.text_input_overflow and !raylib.recordedTextPressureAvailable()) recordInputOverflow("text input overflow", input_snapshot.text_input.len());
+        if (text_input.overflowed and !raylib.recordedTextPressureAvailable()) recordInputOverflow("text input overflow", text_input.codepoints.len);
         // raylib owns the dropped paths only until they are released, so they
         // are copied into Roc strings first and handed back immediately. The
         // pointer position is this cycle's, which is where the drop landed.
@@ -15210,7 +15278,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
             .task_results = staging.take(roc_host),
             .capture = captureStateForStep(),
             .dropped = dropped.files,
-            .dropped_overflow = dropped.overflowed,
+            .dropped_status = inputStatus(dropped.overflowed),
         });
         stats_update_ns = observatoryMeasurementElapsed(stats_update_start);
         recordObservatoryCallback(
@@ -15401,7 +15469,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
             mouse_wheel,
             text_input,
         );
-        if (input_snapshot.text_input_overflow) recordInputOverflow("text input overflow", input_snapshot.text_input.len());
+        if (text_input.overflowed) recordInputOverflow("text input overflow", text_input.codepoints.len);
 
         last_frame_nanos = timestamp_nanos;
         // A headless run has no real clock to expose: it exists to produce the
@@ -15428,7 +15496,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
             // A headless run has no window to drop a file onto, so the only
             // drops are the reproducible ones a `--host-drops` script names.
             .dropped = headless_dropped.files,
-            .dropped_overflow = headless_dropped.overflowed,
+            .dropped_status = inputStatus(headless_dropped.overflowed),
         });
         stats_update_ns = observatoryMeasurementElapsed(stats_update_start);
         recordObservatoryCallback(

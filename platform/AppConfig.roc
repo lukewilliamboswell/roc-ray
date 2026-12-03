@@ -238,10 +238,13 @@ expect AppConfig.to_host({ frame_pacing: Capped(0) }).map_ok(|_| {}) == Err(Inva
 expect AppConfig.to_host({ frame_pacing: Capped(-5) }).map_ok(|_| {}) == Err(InvalidFrameRate(-5))
 
 ## A raw zero cannot stand for a disabled exit key.
-expect AppConfig.to_host({ exit_key: ExitKey(Raw(0)) }).map_ok(|_| {}) == Err(InvalidExitKey(0))
+expect {
+	key = Keys.from_code(0) ?? crash "expected an unnamed key"
+	AppConfig.to_host({ exit_key: ExitKey(key) }).map_ok(|_| {}) == Err(InvalidExitKey(0))
+}
 
 ## A raw key beyond the snapshot range is refused.
-expect AppConfig.to_host({ exit_key: ExitKey(Raw(1000)) }).map_ok(|_| {}) == Err(InvalidExitKey(1000))
+expect Keys.from_code(1000) == Err(InvalidKeyCode(1000))
 
 ## A capture directory cannot escape its working directory.
 expect AppConfig.to_host({ output_dir: "../outside" }).map_ok(|_| {}) == Err(InvalidOutputDirectory("../outside"))

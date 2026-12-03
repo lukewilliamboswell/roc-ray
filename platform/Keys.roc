@@ -7,6 +7,7 @@
 ## needs.
 ##
 import Host
+import DeviceState
 
 Keys := [].{
 
@@ -121,7 +122,7 @@ Keys := [].{
 		KeyKpAdd,
 		KeyKpEnter,
 		KeyKpEqual,
-		Raw(U64),
+		Unnamed(KeyCode),
 	].{
 
 		## Compare two of these values.
@@ -129,6 +130,20 @@ Keys := [].{
 
 		## Hash the key for use in a set or as a dictionary key.
 		to_hash : _
+	}
+
+	## A validated code in the backend's packed keyboard table.
+	KeyCode :: U64.{
+
+		## Compare two validated codes.
+		is_eq : _
+
+		## Hash a validated code.
+		to_hash : _
+
+		## Resolve the key identified by this validated code.
+		to_key : KeyCode -> Key
+		to_key = |KeyCode.(code)| decode_key(code)
 	}
 
 	## Which key, if any, ends the app. `NoExitKey` disables the behaviour.
@@ -156,125 +171,11 @@ Keys := [].{
 			ExitKey(key) => U64.to_i32_wrap(Keys.key_code(key))
 		}
 
-	## Validate a raw raylib key code and name it.
-	##
-	## A code with a named key decodes to that key, so a value that came from
-	## the host -- a `Devices.Event` -- pattern-matches on `KeyA` exactly as
-	## one written in the app does. A code in range with no name is `Raw`.
-	from_code : U64 -> Try(Key, [InvalidKeyCode])
+	## Name a code from the backend's packed keyboard table.
+	## Named keys decode to their tags. Other in-range codes become `Unnamed`.
+	from_code : U64 -> Try(Key, [InvalidKeyCode(U64)])
 	from_code = |code|
-		match code {
-			4 => Ok(KeyAndroidBack)
-			5 => Ok(KeyAndroidMenu)
-			24 => Ok(KeyVolumeUp)
-			25 => Ok(KeyVolumeDown)
-			32 => Ok(KeySpace)
-			39 => Ok(KeyApostrophe)
-			44 => Ok(KeyComma)
-			45 => Ok(KeyMinus)
-			46 => Ok(KeyPeriod)
-			47 => Ok(KeySlash)
-			48 => Ok(Key0)
-			49 => Ok(Key1)
-			50 => Ok(Key2)
-			51 => Ok(Key3)
-			52 => Ok(Key4)
-			53 => Ok(Key5)
-			54 => Ok(Key6)
-			55 => Ok(Key7)
-			56 => Ok(Key8)
-			57 => Ok(Key9)
-			59 => Ok(KeySemicolon)
-			61 => Ok(KeyEqual)
-			65 => Ok(KeyA)
-			66 => Ok(KeyB)
-			67 => Ok(KeyC)
-			68 => Ok(KeyD)
-			69 => Ok(KeyE)
-			70 => Ok(KeyF)
-			71 => Ok(KeyG)
-			72 => Ok(KeyH)
-			73 => Ok(KeyI)
-			74 => Ok(KeyJ)
-			75 => Ok(KeyK)
-			76 => Ok(KeyL)
-			77 => Ok(KeyM)
-			78 => Ok(KeyN)
-			79 => Ok(KeyO)
-			80 => Ok(KeyP)
-			81 => Ok(KeyQ)
-			82 => Ok(KeyR)
-			83 => Ok(KeyS)
-			84 => Ok(KeyT)
-			85 => Ok(KeyU)
-			86 => Ok(KeyV)
-			87 => Ok(KeyW)
-			88 => Ok(KeyX)
-			89 => Ok(KeyY)
-			90 => Ok(KeyZ)
-			91 => Ok(KeyLeftBracket)
-			92 => Ok(KeyBackslash)
-			93 => Ok(KeyRightBracket)
-			96 => Ok(KeyGrave)
-			256 => Ok(KeyEscape)
-			257 => Ok(KeyEnter)
-			258 => Ok(KeyTab)
-			259 => Ok(KeyBackspace)
-			260 => Ok(KeyInsert)
-			261 => Ok(KeyDelete)
-			262 => Ok(KeyRight)
-			263 => Ok(KeyLeft)
-			264 => Ok(KeyDown)
-			265 => Ok(KeyUp)
-			266 => Ok(KeyPageUp)
-			267 => Ok(KeyPageDown)
-			268 => Ok(KeyHome)
-			269 => Ok(KeyEnd)
-			280 => Ok(KeyCapsLock)
-			281 => Ok(KeyScrollLock)
-			282 => Ok(KeyNumLock)
-			283 => Ok(KeyPrintScreen)
-			284 => Ok(KeyPause)
-			290 => Ok(KeyF1)
-			291 => Ok(KeyF2)
-			292 => Ok(KeyF3)
-			293 => Ok(KeyF4)
-			294 => Ok(KeyF5)
-			295 => Ok(KeyF6)
-			296 => Ok(KeyF7)
-			297 => Ok(KeyF8)
-			298 => Ok(KeyF9)
-			299 => Ok(KeyF10)
-			300 => Ok(KeyF11)
-			301 => Ok(KeyF12)
-			320 => Ok(KeyKp0)
-			321 => Ok(KeyKp1)
-			322 => Ok(KeyKp2)
-			323 => Ok(KeyKp3)
-			324 => Ok(KeyKp4)
-			325 => Ok(KeyKp5)
-			326 => Ok(KeyKp6)
-			327 => Ok(KeyKp7)
-			328 => Ok(KeyKp8)
-			329 => Ok(KeyKp9)
-			330 => Ok(KeyKpDecimal)
-			331 => Ok(KeyKpDivide)
-			332 => Ok(KeyKpMultiply)
-			333 => Ok(KeyKpSubtract)
-			334 => Ok(KeyKpAdd)
-			335 => Ok(KeyKpEnter)
-			336 => Ok(KeyKpEqual)
-			340 => Ok(KeyLeftShift)
-			341 => Ok(KeyLeftControl)
-			342 => Ok(KeyLeftAlt)
-			343 => Ok(KeyLeftSuper)
-			344 => Ok(KeyRightShift)
-			345 => Ok(KeyRightControl)
-			346 => Ok(KeyRightAlt)
-			347 => Ok(KeyRightSuper)
-			348 => Ok(KeyKbMenu)
-			_ => if (code < key_count) Ok(Raw(code)) else Err(InvalidKeyCode)
-		}
+		if (code < DeviceState.key_count) Ok(decode_key(code)) else Err(InvalidKeyCode(code))
 
 	## raylib key code for a key (index into the snapshot key-state list).
 	key_code : Key -> U64
@@ -389,7 +290,7 @@ Keys := [].{
 			KeyRightAlt => 346
 			KeyRightSuper => 347
 			KeyKbMenu => 348
-			Raw(code) => code
+			Unnamed(KeyCode.(code)) => code
 		}
 
 	## Each named key round-trips through its native key code.
@@ -398,7 +299,7 @@ Keys := [].{
 	## A raw key can be used as a dictionary key.
 	expect {
 		key : Key
-		key = Raw(7)
+		key = from_code(7) ?? crash "expected a valid unnamed key"
 		Dict.single(key, "raw key").get(key) == Ok("raw key")
 	}
 
@@ -418,16 +319,22 @@ Keys := [].{
 	expect from_code(65) == Ok(KeyA)
 
 	## Code zero has no named key.
-	expect from_code(0) == Ok(Raw(0))
+	expect match from_code(0) {
+		Ok(Unnamed(_)) => True
+		_ => False
+	}
 
 	## The keyboard menu key survives a code round trip.
 	expect from_code(key_code(KeyKbMenu)) == Ok(KeyKbMenu)
 
 	## An unnamed key survives a code round trip.
-	expect from_code(key_code(Raw(7))) == Ok(Raw(7))
+	expect {
+		key = from_code(7) ?? crash "expected a valid unnamed key"
+		key_code(key) == 7
+	}
 
 	## A code beyond the table is refused.
-	expect from_code(key_count) == Err(InvalidKeyCode)
+	expect from_code(DeviceState.key_count) == Err(InvalidKeyCode(DeviceState.key_count))
 
 	## Set which key ends the app.
 	##
@@ -453,7 +360,7 @@ Keys := [].{
 
 	## Whether a raw key code can serve as the application's exit key.
 	is_valid_exit_key_code : U64 -> Bool
-	is_valid_exit_key_code = |raw| raw > 0 and raw < key_count
+	is_valid_exit_key_code = |raw| raw > 0 and raw < DeviceState.key_count
 
 	## A named key may serve as the exit key.
 	expect is_valid_exit_key_code(key_code(KeyEscape))
@@ -462,7 +369,7 @@ Keys := [].{
 	expect !is_valid_exit_key_code(0)
 
 	## A raw key beyond the table cannot serve as an exit key.
-	expect !is_valid_exit_key_code(key_count)
+	expect !is_valid_exit_key_code(DeviceState.key_count)
 
 	## Where keyboard state comes from: the hardware, or a script.
 	##
@@ -506,49 +413,23 @@ Keys := [].{
 			Virtual(keys) => Host.capture_set_virtual_keys!({ active: Bool.True, keys: List.map(keys, key_code) })
 		}
 
-	## Codepoints for a string, ready for `Keys.set_text!`.
-	##
-	## `Keys.typing("hi")` is the two codepoints a keyboard would have queued
-	## had those two characters been typed, so the layout-dependent text channel
-	## is scripted with text rather than with key codes.
-	typing : Str -> List(U32)
-	typing = |text| codepoints(Str.to_utf8(text), 0, [])
-
-	## Empty text yields no codepoints.
-	expect Keys.typing("") == []
-
-	## ASCII text yields one codepoint per byte.
-	expect Keys.typing("hi") == [104, 105]
-
-	## Two-, three- and four-byte sequences: cent sign, euro sign, and an emoji.
-	expect Keys.typing("¢") == [0xa2]
-
-	## The euro sign decodes from three bytes.
-	expect Keys.typing("€") == [0x20ac]
-
-	## The game controller emoji decodes from four bytes.
-	expect Keys.typing("🎮") == [0x1f3ae]
-
-	## Mixed ASCII and multibyte text preserves its codepoint order.
-	expect Keys.typing("a€b") == [97, 0x20ac, 98]
-
 	## Enter text on the next host cycle as though it had been typed.
 	##
 	## Text is a separate channel from key state: it follows the active keyboard
 	## layout, so a scripted key code cannot produce it and this cannot produce
 	## key state. An app that reads both wants `Keys.set_source!` as well.
 	##
-	## The codepoints arrive on the next cycle's `input.devices.text_input` and
-	## are consumed by that input. Each input holds up to 32 codepoints.
-	## A longer script has the excess discarded and
-	## `text_input_overflow` set, exactly as for hardware input.
+	## Text arrives once on the next cycle in `input.devices.text_input`.
+	## Each input holds up to 32 Unicode scalars as UTF-8.
+	## The host discards excess text.
+	## `text_input_status` reports `Overflowed` for scripted and hardware input.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	##
 	## ```roc
-	## Keys.set_text!(Keys.typing("hello"))
+	## Keys.set_text!("hello")
 	## ```
-	set_text! : List(U32) => {}
+	set_text! : Str => {}
 	set_text! = |text| Host.capture_set_virtual_text!(text)
 }
 
@@ -665,81 +546,118 @@ every_key = [
 	KeyKbMenu,
 ]
 
-key_count : U64
-key_count = 349
-
-## Decode UTF-8 bytes to the codepoints they encode.
-##
-## `Str.to_utf8` returns well-formed UTF-8, so every continuation byte a lead
-## byte announces is really there. A byte that cannot start a sequence is
-## carried through as itself rather than rejected: no `Str` produces one, and a
-## scripted keystroke is not worth a `Try` for a case that cannot arise.
-codepoints : List(U8), U64, List(U32) -> List(U32)
-codepoints = |bytes, index, acc|
-	match List.get(bytes, index) {
-		Err(_) => acc
-		Ok(lead) => {
-			width = sequence_width(lead)
-			scalar = decode_sequence(bytes, index, lead, width)
-			codepoints(bytes, index + width, List.append(acc, scalar))
-		}
+## Resolve a code already validated by the platform or native keyboard sampler.
+decode_key : U64 -> Keys.Key
+decode_key = |code|
+	match code {
+		4 => KeyAndroidBack
+		5 => KeyAndroidMenu
+		24 => KeyVolumeUp
+		25 => KeyVolumeDown
+		32 => KeySpace
+		39 => KeyApostrophe
+		44 => KeyComma
+		45 => KeyMinus
+		46 => KeyPeriod
+		47 => KeySlash
+		48 => Key0
+		49 => Key1
+		50 => Key2
+		51 => Key3
+		52 => Key4
+		53 => Key5
+		54 => Key6
+		55 => Key7
+		56 => Key8
+		57 => Key9
+		59 => KeySemicolon
+		61 => KeyEqual
+		65 => KeyA
+		66 => KeyB
+		67 => KeyC
+		68 => KeyD
+		69 => KeyE
+		70 => KeyF
+		71 => KeyG
+		72 => KeyH
+		73 => KeyI
+		74 => KeyJ
+		75 => KeyK
+		76 => KeyL
+		77 => KeyM
+		78 => KeyN
+		79 => KeyO
+		80 => KeyP
+		81 => KeyQ
+		82 => KeyR
+		83 => KeyS
+		84 => KeyT
+		85 => KeyU
+		86 => KeyV
+		87 => KeyW
+		88 => KeyX
+		89 => KeyY
+		90 => KeyZ
+		91 => KeyLeftBracket
+		92 => KeyBackslash
+		93 => KeyRightBracket
+		96 => KeyGrave
+		256 => KeyEscape
+		257 => KeyEnter
+		258 => KeyTab
+		259 => KeyBackspace
+		260 => KeyInsert
+		261 => KeyDelete
+		262 => KeyRight
+		263 => KeyLeft
+		264 => KeyDown
+		265 => KeyUp
+		266 => KeyPageUp
+		267 => KeyPageDown
+		268 => KeyHome
+		269 => KeyEnd
+		280 => KeyCapsLock
+		281 => KeyScrollLock
+		282 => KeyNumLock
+		283 => KeyPrintScreen
+		284 => KeyPause
+		290 => KeyF1
+		291 => KeyF2
+		292 => KeyF3
+		293 => KeyF4
+		294 => KeyF5
+		295 => KeyF6
+		296 => KeyF7
+		297 => KeyF8
+		298 => KeyF9
+		299 => KeyF10
+		300 => KeyF11
+		301 => KeyF12
+		320 => KeyKp0
+		321 => KeyKp1
+		322 => KeyKp2
+		323 => KeyKp3
+		324 => KeyKp4
+		325 => KeyKp5
+		326 => KeyKp6
+		327 => KeyKp7
+		328 => KeyKp8
+		329 => KeyKp9
+		330 => KeyKpDecimal
+		331 => KeyKpDivide
+		332 => KeyKpMultiply
+		333 => KeyKpSubtract
+		334 => KeyKpAdd
+		335 => KeyKpEnter
+		336 => KeyKpEqual
+		340 => KeyLeftShift
+		341 => KeyLeftControl
+		342 => KeyLeftAlt
+		343 => KeyLeftSuper
+		344 => KeyRightShift
+		345 => KeyRightControl
+		346 => KeyRightAlt
+		347 => KeyRightSuper
+		348 => KeyKbMenu
+		_ => Unnamed(Keys.KeyCode.(code))
 	}
-
-## How many bytes the sequence starting with this byte occupies.
-sequence_width : U8 -> U64
-sequence_width = |lead|
-	if lead < 0xc0 {
-		1
-	} else if lead < 0xe0 {
-		2
-	} else if lead < 0xf0 {
-		3
-	} else {
-		4
-	}
-
-## An ASCII lead byte indicates one byte.
-expect sequence_width(0x41) == 1
-
-## A two-byte lead byte indicates two bytes.
-expect sequence_width(0xc2) == 2
-
-## A three-byte lead byte indicates three bytes.
-expect sequence_width(0xe2) == 3
-
-## A four-byte lead byte indicates four bytes.
-expect sequence_width(0xf0) == 4
-
-## Combine a lead byte with its continuation bytes.
-##
-## Each continuation byte holds six bits, so the value is a base-64 number
-## whose most significant digit is what the lead byte has left after its
-## length marker.
-decode_sequence : List(U8), U64, U8, U64 -> U32
-decode_sequence = |bytes, index, lead, width|
-	if width == 1 {
-		U8.to_u32(lead)
-	} else if width == 2 {
-		U8.to_u32(lead - 0xc0) * 64 + continuation(bytes, index + 1)
-	} else if width == 3 {
-		U8.to_u32(lead - 0xe0) * 4096 + continuation(bytes, index + 1) * 64 + continuation(bytes, index + 2)
-	} else {
-		U8.to_u32(lead - 0xf0) * 262144
-			+ continuation(bytes, index + 1) * 4096
-			+ continuation(bytes, index + 2) * 64
-			+ continuation(bytes, index + 3)
-	}
-
-## The six payload bits of a continuation byte, or zero where there is none.
-continuation : List(U8), U64 -> U32
-continuation = |bytes, index|
-	match List.get(bytes, index) {
-		Ok(byte) => U8.to_u32(byte % 64)
-		Err(_) => 0
-	}
-
-## A continuation byte contributes its lower six bits.
-expect continuation([0xa2], 0) == 0x22
-
-## A missing continuation byte contributes zero.
-expect continuation([], 0) == 0

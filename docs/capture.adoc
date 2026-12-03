@@ -137,7 +137,7 @@ same path as real input, so a recorded demo runs the app's ordinary code:
 [source,roc]
 ----
 Keys.set_source!(Keys.holding([KeyRight]))
-Keys.set_text!(Keys.typing("hello"))
+Keys.set_text!("hello")
 ----
 
 While a script drives a device, real input from that device is ignored.

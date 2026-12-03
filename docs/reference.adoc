@@ -81,9 +81,9 @@ the API reference.
 |===
 |What |Limit |At the limit
 |Tasks running at once |32 |Further spawns wait and start in submission order
-|Input events per cycle |256 |The rest are discarded and `events_overflow` is set
-|Typed codepoints per cycle |32 |The rest are discarded and `text_input_overflow` is set
-|Dropped files per cycle |64 |The rest are discarded and `dropped_overflow` is set
+|Input events per cycle |256 |The rest are discarded and `events_status` is `Overflowed`
+|Typed Unicode scalars per cycle |32 |The rest are discarded and `text_input_status` is `Overflowed`
+|Dropped files per cycle |64 |The rest are discarded and `dropped_status` is `Overflowed`
 |Gamepads sampled |4 |Further gamepads are not seen
 |===
 

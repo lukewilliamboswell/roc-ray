@@ -60,7 +60,7 @@ update! = |model, input, io| {
 	if input.devices.is_key_pressed(KeyS) {
 		_ = out.line!("key S")
 	}
-	typed = List.len(input.devices.text_input)
+	typed = input.devices.text_input.count_utf8_bytes()
 	if typed > 0 {
 		_ = out.line!("text ${U64.to_str(typed)}")
 	}

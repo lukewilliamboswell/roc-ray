@@ -5857,59 +5857,51 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_e20342da83229f51
-pub const __AnonStruct_e20342da83229f51 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_2edd80b53d994bc4
+pub const __AnonStruct_2edd80b53d994bc4 = if (@sizeOf(usize) == 4) extern struct {
+    held: RocListWith(u64, false),
     wheel: f32,
     x: f32,
     y: f32,
     active: bool,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.held.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.held.incref(amount);
     }
 } else extern struct {
+    held: RocListWith(u64, false),
     wheel: f32,
     x: f32,
     y: f32,
     active: bool,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.held.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.held.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_e20342da83229f51) != 16) @compileError("__AnonStruct_e20342da83229f51 size mismatch");
-        if (@alignOf(__AnonStruct_e20342da83229f51) != 4) @compileError("__AnonStruct_e20342da83229f51 alignment mismatch");
+        if (@sizeOf(__AnonStruct_2edd80b53d994bc4) != 40) @compileError("__AnonStruct_2edd80b53d994bc4 size mismatch");
+        if (@alignOf(__AnonStruct_2edd80b53d994bc4) != 8) @compileError("__AnonStruct_2edd80b53d994bc4 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_e20342da83229f51) != 16) @compileError("__AnonStruct_e20342da83229f51 size mismatch");
-        if (@alignOf(__AnonStruct_e20342da83229f51) != 4) @compileError("__AnonStruct_e20342da83229f51 alignment mismatch");
+        if (@sizeOf(__AnonStruct_2edd80b53d994bc4) != 28) @compileError("__AnonStruct_2edd80b53d994bc4 size mismatch");
+        if (@alignOf(__AnonStruct_2edd80b53d994bc4) != 4) @compileError("__AnonStruct_2edd80b53d994bc4 alignment mismatch");
     }
 }
 
@@ -6541,15 +6533,15 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_edca045523d7b852
-pub const __AnonStruct_edca045523d7b852 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_20283149fa8d0de7
+pub const __AnonStruct_20283149fa8d0de7 = if (@sizeOf(usize) == 4) extern struct {
     capture: __AnonStruct_681b090756070ab0,
     time: __AnonStruct_db5a281b648e1efe,
-    devices: __AnonStruct_da44ee0d0272ae2,
+    devices: __AnonStruct_1985b0bd876aaf4d,
     dropped: RocList(__AnonStruct_66bf628355bb7f8e),
     task_results: RocList(__AnonStruct_35c41f749bc927bb),
     window: __AnonStruct_d905f039c8a75547,
-    dropped_overflow: bool,
+    dropped_status: CompleteOrOverflowed,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6559,6 +6551,7 @@ pub const __AnonStruct_edca045523d7b852 = if (@sizeOf(usize) == 4) extern struct
         decrefListOf__AnonStruct_66bf628355bb7f8e(value.dropped, roc_host);
         decrefListOf__AnonStruct_35c41f749bc927bb(value.task_results, roc_host);
         value.window.decref(roc_host);
+        value.dropped_status.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -6570,15 +6563,16 @@ pub const __AnonStruct_edca045523d7b852 = if (@sizeOf(usize) == 4) extern struct
         value.dropped.incref(amount);
         value.task_results.incref(amount);
         value.window.incref(amount);
+        value.dropped_status.incref(amount);
     }
 } else extern struct {
     capture: __AnonStruct_681b090756070ab0,
     time: __AnonStruct_db5a281b648e1efe,
-    devices: __AnonStruct_da44ee0d0272ae2,
+    devices: __AnonStruct_1985b0bd876aaf4d,
     dropped: RocList(__AnonStruct_66bf628355bb7f8e),
     task_results: RocList(__AnonStruct_35c41f749bc927bb),
     window: __AnonStruct_d905f039c8a75547,
-    dropped_overflow: bool,
+    dropped_status: CompleteOrOverflowed,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6588,6 +6582,7 @@ pub const __AnonStruct_edca045523d7b852 = if (@sizeOf(usize) == 4) extern struct
         decrefListOf__AnonStruct_66bf628355bb7f8e(value.dropped, roc_host);
         decrefListOf__AnonStruct_35c41f749bc927bb(value.task_results, roc_host);
         value.window.decref(roc_host);
+        value.dropped_status.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -6599,17 +6594,18 @@ pub const __AnonStruct_edca045523d7b852 = if (@sizeOf(usize) == 4) extern struct
         value.dropped.incref(amount);
         value.task_results.incref(amount);
         value.window.incref(amount);
+        value.dropped_status.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_edca045523d7b852) != 336) @compileError("__AnonStruct_edca045523d7b852 size mismatch");
-        if (@alignOf(__AnonStruct_edca045523d7b852) != 8) @compileError("__AnonStruct_edca045523d7b852 alignment mismatch");
+        if (@sizeOf(__AnonStruct_20283149fa8d0de7) != 328) @compileError("__AnonStruct_20283149fa8d0de7 size mismatch");
+        if (@alignOf(__AnonStruct_20283149fa8d0de7) != 8) @compileError("__AnonStruct_20283149fa8d0de7 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_edca045523d7b852) != 224) @compileError("__AnonStruct_edca045523d7b852 size mismatch");
-        if (@alignOf(__AnonStruct_edca045523d7b852) != 8) @compileError("__AnonStruct_edca045523d7b852 alignment mismatch");
+        if (@sizeOf(__AnonStruct_20283149fa8d0de7) != 216) @compileError("__AnonStruct_20283149fa8d0de7 size mismatch");
+        if (@alignOf(__AnonStruct_20283149fa8d0de7) != 8) @compileError("__AnonStruct_20283149fa8d0de7 alignment mismatch");
     }
 }
 
@@ -6665,23 +6661,25 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_da44ee0d0272ae2
-pub const __AnonStruct_da44ee0d0272ae2 = if (@sizeOf(usize) == 4) extern struct {
-    events: RocListWith(__AnonStruct_59fc16acdd7d0c98, false),
+/// Element type for __AnonStruct_1985b0bd876aaf4d
+pub const __AnonStruct_1985b0bd876aaf4d = if (@sizeOf(usize) == 4) extern struct {
+    events: RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel),
     gamepads: __AnonStruct_1c8617e96852f779,
     keys: RocListWith(u8, false),
-    mouse: __AnonStruct_59adeb6b5341cc22,
-    text_input: RocListWith(u32, false),
-    events_overflow: bool,
-    text_input_overflow: bool,
+    mouse: __AnonStruct_cdbad30d7d39fb07,
+    text_input: RocStr,
+    events_status: CompleteOrOverflowed,
+    text_input_status: CompleteOrOverflowed,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.events.decref(roc_host);
+        decrefListOfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(value.events, roc_host);
         value.gamepads.decref(roc_host);
         value.keys.decref(roc_host);
         value.mouse.decref(roc_host);
         value.text_input.decref(roc_host);
+        value.events_status.decref(roc_host);
+        value.text_input_status.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -6692,23 +6690,27 @@ pub const __AnonStruct_da44ee0d0272ae2 = if (@sizeOf(usize) == 4) extern struct 
         value.keys.incref(amount);
         value.mouse.incref(amount);
         value.text_input.incref(amount);
+        value.events_status.incref(amount);
+        value.text_input_status.incref(amount);
     }
 } else extern struct {
-    events: RocListWith(__AnonStruct_59fc16acdd7d0c98, false),
+    events: RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel),
     gamepads: __AnonStruct_1c8617e96852f779,
     keys: RocListWith(u8, false),
-    mouse: __AnonStruct_59adeb6b5341cc22,
-    text_input: RocListWith(u32, false),
-    events_overflow: bool,
-    text_input_overflow: bool,
+    mouse: __AnonStruct_cdbad30d7d39fb07,
+    text_input: RocStr,
+    events_status: CompleteOrOverflowed,
+    text_input_status: CompleteOrOverflowed,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.events.decref(roc_host);
+        decrefListOfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(value.events, roc_host);
         value.gamepads.decref(roc_host);
         value.keys.decref(roc_host);
         value.mouse.decref(roc_host);
         value.text_input.decref(roc_host);
+        value.events_status.decref(roc_host);
+        value.text_input_status.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
@@ -6719,67 +6721,19 @@ pub const __AnonStruct_da44ee0d0272ae2 = if (@sizeOf(usize) == 4) extern struct 
         value.keys.incref(amount);
         value.mouse.incref(amount);
         value.text_input.incref(amount);
+        value.events_status.incref(amount);
+        value.text_input_status.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_da44ee0d0272ae2) != 208) @compileError("__AnonStruct_da44ee0d0272ae2 size mismatch");
-        if (@alignOf(__AnonStruct_da44ee0d0272ae2) != 8) @compileError("__AnonStruct_da44ee0d0272ae2 alignment mismatch");
+        if (@sizeOf(__AnonStruct_1985b0bd876aaf4d) != 200) @compileError("__AnonStruct_1985b0bd876aaf4d size mismatch");
+        if (@alignOf(__AnonStruct_1985b0bd876aaf4d) != 8) @compileError("__AnonStruct_1985b0bd876aaf4d alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_da44ee0d0272ae2) != 120) @compileError("__AnonStruct_da44ee0d0272ae2 size mismatch");
-        if (@alignOf(__AnonStruct_da44ee0d0272ae2) != 4) @compileError("__AnonStruct_da44ee0d0272ae2 alignment mismatch");
-    }
-}
-
-/// Element type for __AnonStruct_59fc16acdd7d0c98
-pub const __AnonStruct_59fc16acdd7d0c98 = if (@sizeOf(usize) == 4) extern struct {
-    code: u32,
-    x: f32,
-    y: f32,
-    kind: u8,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        _ = value;
-        _ = roc_host;
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        _ = value;
-        _ = amount;
-    }
-} else extern struct {
-    code: u32,
-    x: f32,
-    y: f32,
-    kind: u8,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        _ = value;
-        _ = roc_host;
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        _ = value;
-        _ = amount;
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_59fc16acdd7d0c98) != 16) @compileError("__AnonStruct_59fc16acdd7d0c98 size mismatch");
-        if (@alignOf(__AnonStruct_59fc16acdd7d0c98) != 4) @compileError("__AnonStruct_59fc16acdd7d0c98 alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_59fc16acdd7d0c98) != 16) @compileError("__AnonStruct_59fc16acdd7d0c98 size mismatch");
-        if (@alignOf(__AnonStruct_59fc16acdd7d0c98) != 4) @compileError("__AnonStruct_59fc16acdd7d0c98 alignment mismatch");
+        if (@sizeOf(__AnonStruct_1985b0bd876aaf4d) != 112) @compileError("__AnonStruct_1985b0bd876aaf4d size mismatch");
+        if (@alignOf(__AnonStruct_1985b0bd876aaf4d) != 4) @compileError("__AnonStruct_1985b0bd876aaf4d alignment mismatch");
     }
 }
 
@@ -6835,19 +6789,15 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_59adeb6b5341cc22
-pub const __AnonStruct_59adeb6b5341cc22 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_cdbad30d7d39fb07
+pub const __AnonStruct_cdbad30d7d39fb07 = if (@sizeOf(usize) == 4) extern struct {
     buttons: RocListWith(u8, false),
     delta_x: f32,
     delta_y: f32,
-    wheel: f32,
     wheel_x: f32,
     wheel_y: f32,
     x: f32,
     y: f32,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6863,14 +6813,10 @@ pub const __AnonStruct_59adeb6b5341cc22 = if (@sizeOf(usize) == 4) extern struct
     buttons: RocListWith(u8, false),
     delta_x: f32,
     delta_y: f32,
-    wheel: f32,
     wheel_x: f32,
     wheel_y: f32,
     x: f32,
     y: f32,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6886,12 +6832,12 @@ pub const __AnonStruct_59adeb6b5341cc22 = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_59adeb6b5341cc22) != 56) @compileError("__AnonStruct_59adeb6b5341cc22 size mismatch");
-        if (@alignOf(__AnonStruct_59adeb6b5341cc22) != 8) @compileError("__AnonStruct_59adeb6b5341cc22 alignment mismatch");
+        if (@sizeOf(__AnonStruct_cdbad30d7d39fb07) != 48) @compileError("__AnonStruct_cdbad30d7d39fb07 size mismatch");
+        if (@alignOf(__AnonStruct_cdbad30d7d39fb07) != 8) @compileError("__AnonStruct_cdbad30d7d39fb07 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_59adeb6b5341cc22) != 44) @compileError("__AnonStruct_59adeb6b5341cc22 size mismatch");
-        if (@alignOf(__AnonStruct_59adeb6b5341cc22) != 4) @compileError("__AnonStruct_59adeb6b5341cc22 alignment mismatch");
+        if (@sizeOf(__AnonStruct_cdbad30d7d39fb07) != 36) @compileError("__AnonStruct_cdbad30d7d39fb07 size mismatch");
+        if (@alignOf(__AnonStruct_cdbad30d7d39fb07) != 4) @compileError("__AnonStruct_cdbad30d7d39fb07 alignment mismatch");
     }
 }
 
@@ -13256,6 +13202,209 @@ comptime {
     }
 }
 
+/// Payload struct for ButtonPressed variant.
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload = if (@sizeOf(usize) == 4) extern struct {
+    _1: __AnonStruct_2818a50bdccefb1e,
+    _0: DeviceStateMouseButton,
+} else extern struct {
+    _1: __AnonStruct_2818a50bdccefb1e,
+    _0: DeviceStateMouseButton,
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload) != 12) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload) != 4) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload) != 12) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload) != 4) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload alignment mismatch");
+    }
+}
+
+/// Payload struct for ButtonReleased variant.
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload = if (@sizeOf(usize) == 4) extern struct {
+    _1: __AnonStruct_2818a50bdccefb1e,
+    _0: DeviceStateMouseButton,
+} else extern struct {
+    _1: __AnonStruct_2818a50bdccefb1e,
+    _0: DeviceStateMouseButton,
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload) != 12) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload) != 4) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload) != 12) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload) != 4) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload alignment mismatch");
+    }
+}
+
+/// Tag discriminant for ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel.
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelTag = enum(u8) {
+    ButtonPressed = 0,
+    ButtonReleased = 1,
+    KeyPressed = 2,
+    KeyReleased = 3,
+    Text = 4,
+    Wheel = 5,
+};
+
+/// Payload union for ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel.
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelPayload = extern union {
+    button_pressed: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload,
+    button_released: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload,
+    key_pressed: u64,
+    key_released: u64,
+    text: RocStr,
+    wheel: __AnonStruct_2818a50bdccefb1e,
+};
+
+/// Tag union: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(8),
+    tag: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelTag,
+    pub fn payload_button_pressed(self: *const @This()) ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload {
+        const ptr: *const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_button_released(self: *const @This()) ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload {
+        const ptr: *const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_key_pressed(self: *const @This()) u64 {
+        const ptr: *const u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_key_released(self: *const @This()) u64 {
+        const ptr: *const u64 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_text(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_wheel(self: *const @This()) __AnonStruct_2818a50bdccefb1e {
+        const ptr: *const __AnonStruct_2818a50bdccefb1e = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(self, amount);
+    }
+} else extern struct {
+    payload: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelPayload,
+    tag: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelTag,
+    pub fn payload_button_pressed(self: *const @This()) ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressedPayload {
+        return self.payload.button_pressed;
+    }
+    pub fn payload_button_released(self: *const @This()) ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleasedPayload {
+        return self.payload.button_released;
+    }
+    pub fn payload_key_pressed(self: *const @This()) u64 {
+        return self.payload.key_pressed;
+    }
+    pub fn payload_key_released(self: *const @This()) u64 {
+        return self.payload.key_released;
+    }
+    pub fn payload_text(self: *const @This()) RocStr {
+        return self.payload.text;
+    }
+    pub fn payload_wheel(self: *const @This()) __AnonStruct_2818a50bdccefb1e {
+        return self.payload.wheel;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel) != 32) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel) != 8) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel alignment mismatch");
+        if (@offsetOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel, "tag") != 24) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel) != 16) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel size mismatch");
+        if (@alignOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel) != 8) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel alignment mismatch");
+        if (@offsetOf(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel, "tag") != 12) @compileError("ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel tag offset mismatch");
+    }
+}
+
+/// Tag union: DeviceState.MouseButton
+pub const DeviceStateMouseButton = enum(u8) {
+    back = 0,
+    extra = 1,
+    forward = 2,
+    left = 3,
+    middle = 4,
+    right = 5,
+    side = 6,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(DeviceStateMouseButton) != 1) @compileError("DeviceStateMouseButton size mismatch");
+        if (@alignOf(DeviceStateMouseButton) != 1) @compileError("DeviceStateMouseButton alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(DeviceStateMouseButton) != 1) @compileError("DeviceStateMouseButton size mismatch");
+        if (@alignOf(DeviceStateMouseButton) != 1) @compileError("DeviceStateMouseButton alignment mismatch");
+    }
+}
+
+/// Tag union: CompleteOrOverflowed
+pub const CompleteOrOverflowed = enum(u8) {
+    complete = 0,
+    overflowed = 1,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(CompleteOrOverflowed) != 1) @compileError("CompleteOrOverflowed size mismatch");
+        if (@alignOf(CompleteOrOverflowed) != 1) @compileError("CompleteOrOverflowed alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(CompleteOrOverflowed) != 1) @compileError("CompleteOrOverflowed size mismatch");
+        if (@alignOf(CompleteOrOverflowed) != 1) @compileError("CompleteOrOverflowed alignment mismatch");
+    }
+}
+
 /// Return type record for Host.draw_frame_size!
 /// Fields ordered by compiler-emitted ABI offsets.
 pub const HostDraw_frame_sizeRetRecord = if (@sizeOf(usize) == 4) extern struct {
@@ -13881,68 +14030,60 @@ comptime {
 }
 
 /// Arguments for Host.capture_set_virtual_mouse!
-/// Roc signature: { active : Bool, left : Bool, middle : Bool, right : Bool, wheel : F32, x : F32, y : F32 } => {}
+/// Roc signature: { active : Bool, held : List(U64), wheel : F32, x : F32, y : F32 } => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostCapture_set_virtual_mouseArgs = if (@sizeOf(usize) == 4) extern struct {
+    held: RocListWith(u64, false),
     wheel: f32,
     x: f32,
     y: f32,
     active: bool,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.held.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.held.incref(amount);
     }
 } else extern struct {
+    held: RocListWith(u64, false),
     wheel: f32,
     x: f32,
     y: f32,
     active: bool,
-    left: bool,
-    middle: bool,
-    right: bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.held.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.held.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostCapture_set_virtual_mouseArgs) != 16) @compileError("HostCapture_set_virtual_mouseArgs size mismatch");
-        if (@alignOf(HostCapture_set_virtual_mouseArgs) != 4) @compileError("HostCapture_set_virtual_mouseArgs alignment mismatch");
+        if (@sizeOf(HostCapture_set_virtual_mouseArgs) != 40) @compileError("HostCapture_set_virtual_mouseArgs size mismatch");
+        if (@alignOf(HostCapture_set_virtual_mouseArgs) != 8) @compileError("HostCapture_set_virtual_mouseArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostCapture_set_virtual_mouseArgs) != 16) @compileError("HostCapture_set_virtual_mouseArgs size mismatch");
+        if (@sizeOf(HostCapture_set_virtual_mouseArgs) != 28) @compileError("HostCapture_set_virtual_mouseArgs size mismatch");
         if (@alignOf(HostCapture_set_virtual_mouseArgs) != 4) @compileError("HostCapture_set_virtual_mouseArgs alignment mismatch");
     }
 }
 
 /// Arguments for Host.capture_set_virtual_text!
-/// Roc signature: List(U32) => {}
+/// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostCapture_set_virtual_textArgs = extern struct {
-    arg0: RocListWith(u32, false),
+    arg0: RocStr,
 };
 
 /// Arguments for Host.capture_start_recording!
@@ -17318,7 +17459,7 @@ pub const HostCapture_screenshotErr = AlreadyPendingOrBusyOrPathEscapesOutputDir
 pub const HostCapture_screenshot_textureArg1 = __AnonStruct_aa2779af0bb79965;
 pub const HostCapture_screenshot_textureErr = BudgetExceededOrBusyOrOutOfMemoryOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrReadbackFailedOrTargetUnavailableOrUnavailableOrWriteFailed;
 pub const HostCapture_set_virtual_keysArg0 = __AnonStruct_c3425bb1e3730c6e;
-pub const HostCapture_set_virtual_mouseArg0 = __AnonStruct_e20342da83229f51;
+pub const HostCapture_set_virtual_mouseArg0 = __AnonStruct_2edd80b53d994bc4;
 pub const HostCapture_start_recordingArg1 = __AnonStruct_96bd4e483c462501;
 pub const HostCapture_start_recordingErr = AlreadyRecordingOrBusyOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrUnavailableOrUnsupportedFormatOrWriteFailed;
 pub const HostCapture_stop_recordingErr = BudgetExceededOrBusyOrNotRecordingOrPermissionDeniedOrReadbackFailedOrTargetUnavailableOrUnavailable;
@@ -17583,13 +17724,21 @@ pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType411;
 pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType411Payload;
 pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType411Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
-pub const Update_for_hostArg1 = __AnonStruct_edca045523d7b852;
+pub const Update_for_hostArg1 = __AnonStruct_20283149fa8d0de7;
 pub const Update_for_hostArg1Capture = __AnonStruct_681b090756070ab0;
 pub const Update_for_hostArg1Time = __AnonStruct_db5a281b648e1efe;
-pub const Update_for_hostArg1Devices = __AnonStruct_da44ee0d0272ae2;
-pub const Update_for_hostArg1DevicesEvents = __AnonStruct_59fc16acdd7d0c98;
+pub const Update_for_hostArg1Devices = __AnonStruct_1985b0bd876aaf4d;
+pub const Update_for_hostArg1DevicesEvents = ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel;
+pub const Update_for_hostArg1DevicesEventsPayload = ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelPayload;
+pub const Update_for_hostArg1DevicesEventsTag = ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelTag;
+pub const Update_for_hostArg1DevicesEventsButtonPressed = DeviceStateMouseButton;
+pub const Update_for_hostArg1DevicesEventsButtonReleased = DeviceStateMouseButton;
+pub const Update_for_hostArg1DevicesEventsWheel = __AnonStruct_2818a50bdccefb1e;
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonPressed = DeviceStateMouseButton;
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelButtonReleased = DeviceStateMouseButton;
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelWheel = __AnonStruct_2818a50bdccefb1e;
 pub const Update_for_hostArg1DevicesGamepads = __AnonStruct_1c8617e96852f779;
-pub const Update_for_hostArg1DevicesMouse = __AnonStruct_59adeb6b5341cc22;
+pub const Update_for_hostArg1DevicesMouse = __AnonStruct_cdbad30d7d39fb07;
 pub const Update_for_hostArg1Dropped = __AnonStruct_66bf628355bb7f8e;
 pub const Update_for_hostArg1DroppedPosition = __AnonStruct_2818a50bdccefb1e;
 pub const Update_for_hostArg1TaskResults = __AnonStruct_35c41f749bc927bb;
@@ -19744,8 +19893,8 @@ pub const __AnonStruct_9642f7bb5fa5bc40Release = struct {
     }
 };
 
-pub const __AnonStruct_e20342da83229f51Release = struct {
-    pub fn release(value: __AnonStruct_e20342da83229f51, roc_host: *RocHost) void {
+pub const __AnonStruct_2edd80b53d994bc4Release = struct {
+    pub fn release(value: __AnonStruct_2edd80b53d994bc4, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20221,8 +20370,8 @@ fn increfUpdate_for_hostResult(value: Update_for_hostResult, amount: isize) void
     }
 }
 
-pub const __AnonStruct_edca045523d7b852Release = struct {
-    pub fn release(value: __AnonStruct_edca045523d7b852, roc_host: *RocHost) void {
+pub const __AnonStruct_20283149fa8d0de7Release = struct {
+    pub fn release(value: __AnonStruct_20283149fa8d0de7, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20233,14 +20382,60 @@ pub const __AnonStruct_681b090756070ab0Release = struct {
     }
 };
 
-pub const __AnonStruct_da44ee0d0272ae2Release = struct {
-    pub fn release(value: __AnonStruct_da44ee0d0272ae2, roc_host: *RocHost) void {
+pub const __AnonStruct_1985b0bd876aaf4dRelease = struct {
+    pub fn release(value: __AnonStruct_1985b0bd876aaf4d, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_59fc16acdd7d0c98Release = struct {
-    pub fn release(value: __AnonStruct_59fc16acdd7d0c98, roc_host: *RocHost) void {
+fn decrefButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(value: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .ButtonPressed => {
+            const payload = value.payload_button_pressed();
+            payload._0.decref(roc_host);
+            payload._1.decref(roc_host);
+        },
+        .ButtonReleased => {
+            const payload = value.payload_button_released();
+            payload._0.decref(roc_host);
+            payload._1.decref(roc_host);
+        },
+        .KeyPressed => {},
+        .KeyReleased => {},
+        .Text => {
+            value.payload_text().decref(roc_host);
+        },
+        .Wheel => {
+            value.payload_wheel().decref(roc_host);
+        },
+    }
+}
+
+fn increfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(value: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel, amount: isize) void {
+    switch (value.tag) {
+        .ButtonPressed => {
+            const payload = value.payload_button_pressed();
+            payload._0.incref(amount);
+            payload._1.incref(amount);
+        },
+        .ButtonReleased => {
+            const payload = value.payload_button_released();
+            payload._0.incref(amount);
+            payload._1.incref(amount);
+        },
+        .KeyPressed => {},
+        .KeyReleased => {},
+        .Text => {
+            value.payload_text().incref(amount);
+        },
+        .Wheel => {
+            value.payload_wheel().incref(amount);
+        },
+    }
+}
+
+pub const ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelRelease = struct {
+    pub fn release(value: ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20251,8 +20446,8 @@ pub const __AnonStruct_1c8617e96852f779Release = struct {
     }
 };
 
-pub const __AnonStruct_59adeb6b5341cc22Release = struct {
-    pub fn release(value: __AnonStruct_59adeb6b5341cc22, roc_host: *RocHost) void {
+pub const __AnonStruct_cdbad30d7d39fb07Release = struct {
+    pub fn release(value: __AnonStruct_cdbad30d7d39fb07, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20375,6 +20570,14 @@ pub fn decrefListOfHostShaderUniformValue(value: RocList(HostShaderUniformValue)
 /// is read, so concurrent owners cannot skip or duplicate element teardown.
 pub fn decrefListOfClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory(value: RocList(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory), roc_host: *RocHost) void {
     value.deinitWith(ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease, roc_host);
+}
+
+/// Release one owned reference to a `RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel)`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel(value: RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel), roc_host: *RocHost) void {
+    value.deinitWith(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelRelease, roc_host);
 }
 
 /// Release one owned reference to a `RocList(__AnonStruct_66bf628355bb7f8e)`.
@@ -20508,6 +20711,7 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_8de8550a76ed0c76) return __AnonStruct_8de8550a76ed0c76Release;
     if (T == RocListWith(__AnonStruct_579f93ecc4b905bc, false)) return RocListSpineRelease(RocListWith(__AnonStruct_579f93ecc4b905bc, false));
     if (T == __AnonStruct_4590bf705de0ab84) return __AnonStruct_4590bf705de0ab84Release;
+    if (T == __AnonStruct_2edd80b53d994bc4) return __AnonStruct_2edd80b53d994bc4Release;
     if (T == __AnonStruct_c3425bb1e3730c6e) return __AnonStruct_c3425bb1e3730c6eRelease;
     if (T == __AnonStruct_96bd4e483c462501) return __AnonStruct_96bd4e483c462501Release;
     if (T == __AnonStruct_aa2779af0bb79965) return __AnonStruct_aa2779af0bb79965Release;
@@ -20524,12 +20728,13 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectory) return ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryRelease;
     if (T == __AnonStruct_3299be1b424acd7a) return __AnonStruct_3299be1b424acd7aRelease;
     if (T == __AnonStruct_90b065c31c582eeb) return __AnonStruct_90b065c31c582eebRelease;
-    if (T == __AnonStruct_edca045523d7b852) return __AnonStruct_edca045523d7b852Release;
-    if (T == __AnonStruct_da44ee0d0272ae2) return __AnonStruct_da44ee0d0272ae2Release;
-    if (T == RocListWith(__AnonStruct_59fc16acdd7d0c98, false)) return RocListSpineRelease(RocListWith(__AnonStruct_59fc16acdd7d0c98, false));
+    if (T == __AnonStruct_20283149fa8d0de7) return __AnonStruct_20283149fa8d0de7Release;
+    if (T == __AnonStruct_1985b0bd876aaf4d) return __AnonStruct_1985b0bd876aaf4dRelease;
+    if (T == RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel)) return RocListRelease(RocList(ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel), ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelRelease);
+    if (T == ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheel) return ButtonPressedOrButtonReleasedOrKeyPressedOrKeyReleasedOrTextOrWheelRelease;
     if (T == __AnonStruct_1c8617e96852f779) return __AnonStruct_1c8617e96852f779Release;
     if (T == RocListWith(f32, false)) return RocListSpineRelease(RocListWith(f32, false));
-    if (T == __AnonStruct_59adeb6b5341cc22) return __AnonStruct_59adeb6b5341cc22Release;
+    if (T == __AnonStruct_cdbad30d7d39fb07) return __AnonStruct_cdbad30d7d39fb07Release;
     if (T == RocList(__AnonStruct_66bf628355bb7f8e)) return RocListRelease(RocList(__AnonStruct_66bf628355bb7f8e), __AnonStruct_66bf628355bb7f8eRelease);
     if (T == __AnonStruct_66bf628355bb7f8e) return __AnonStruct_66bf628355bb7f8eRelease;
     if (T == RocList(__AnonStruct_35c41f749bc927bb)) return RocListRelease(RocList(__AnonStruct_35c41f749bc927bb), __AnonStruct_35c41f749bc927bbRelease);
@@ -20791,15 +20996,18 @@ pub extern fn roc_capture_screenshot_texture(arg0: u64, arg1: __AnonStruct_aa277
 pub extern fn roc_capture_set_virtual_keys(arg0: HostCapture_set_virtual_keysArgs) callconv(.c) void;
 
 /// Hosted symbol for Host.capture_set_virtual_mouse!
-/// Roc signature: { active : Bool, left : Bool, middle : Bool, right : Bool, wheel : F32, x : F32, y : F32 } => {}
-pub extern fn roc_capture_set_virtual_mouse(arg0: HostCapture_set_virtual_mouseArgs) callconv(.c) void;
-
-/// Hosted symbol for Host.capture_set_virtual_text!
-/// Roc signature: List(U32) => {}
+/// Roc signature: { active : Bool, held : List(U64), wheel : F32, x : F32, y : F32 } => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
-pub extern fn roc_capture_set_virtual_text(arg0: RocListWith(u32, false)) callconv(.c) void;
+pub extern fn roc_capture_set_virtual_mouse(arg0: HostCapture_set_virtual_mouseArgs) callconv(.c) void;
+
+/// Hosted symbol for Host.capture_set_virtual_text!
+/// Roc signature: Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+pub extern fn roc_capture_set_virtual_text(arg0: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.capture_start_recording!
 /// Roc signature: Resource.Authority, { cursor : U8, every_nth : U32, format : U8, fps : I32, max_frames : U64, path : Str, quality : U8, scale_denominator : U32, scale_numerator : U32, timing : U8 } => Try({}, [AlreadyRecording, Busy, PathEscapesOutputDir, PathInvalid, PermissionDenied, Unavailable, UnsupportedFormat, WriteFailed])
@@ -21651,4 +21859,4 @@ pub extern fn render_for_host(arg0: RocBox) callconv(.c) Render_for_hostResult;
 pub extern fn run_task_for_host(arg0: RocErasedCallable) callconv(.c) RocErasedCallable;
 
 /// Entrypoint: update_for_host!
-pub extern fn update_for_host(arg0: RocBox, arg1: __AnonStruct_edca045523d7b852, arg2: u64) callconv(.c) Update_for_hostResult;
+pub extern fn update_for_host(arg0: RocBox, arg1: __AnonStruct_20283149fa8d0de7, arg2: u64) callconv(.c) Update_for_hostResult;

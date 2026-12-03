@@ -398,10 +398,10 @@ below hold independently of frame timing.
 |===
 |Field |Kind |Source |Capacity and coalescing
 |`keys` held bit, `mouse` held bits, `mouse` position and delta |State sample |raylib's level at the cycle boundary |Latest value
-|`events` |Interval event |Window-system key, mouse-button, scroll and character callbacks |256 per interval, in delivery order across all four sources, each click with the pointer position it landed at; `events_overflow` set when more arrived and the rest were discarded; auto-repeat is not an event
+|`events` |Interval event |Window-system key, mouse-button, scroll and character callbacks |256 per interval, in delivery order across all four sources, each click with the pointer position it landed at; `events_status` reports `Overflowed` when more arrived and the rest were discarded; auto-repeat is not an event
 |`keys` and `mouse.buttons` pressed and released bits |Interval event, coalesced |The same callbacks |Per key or button, at least one press and at least one release since the previous input; several of one key coalesce into one bit. The bits coalesce; the list does not
 |`mouse` wheel |Interval event, coalesced |Window-system scroll callback |Every notch in the interval summed; each notch is also an `events` entry
-|`text_input` |Interval event |Window-system character callback |32 codepoints in the order typed; `text_input_overflow` set when more arrived and the rest were discarded; each character is also an `events` entry, ordered relative to the key edges around it
+|`text_input` |Interval event |Window-system character callback |32 Unicode scalars as UTF-8 in the order typed; `text_input_status` reports `Overflowed` when more arrived and the rest were discarded; each character is also an `events` entry, ordered relative to the key edges around it
 |`gamepads` held bits and axes |State sample |raylib's per-cycle gamepad poll |Latest value
 |`gamepads` pressed and released bits |Sampled edge |Comparison of two consecutive polls |Intentionally lossy: a press and release between two polls is not seen; there is no callback to record from, and gamepads never appear in `events`
 |===

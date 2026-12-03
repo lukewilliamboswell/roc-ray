@@ -239,7 +239,7 @@ stop the app with that exit code. `+{ ..model, pointer: ... }+` is a copy of
 |`time` |This cycle's timing, including `elapsed_seconds` for animation; see xref:input.adoc#input-time[Time]
 |`messages` |The results of tasks that finished since the last cycle; see xref:tasks.adoc#tasks[Tasks: operations that wait]
 |`capture` |The status of any recording in progress
-|`dropped`, `dropped_overflow` |Files dropped on the window this cycle
+|`dropped`, `dropped_status` |Files dropped on the window this cycle
 |===
 
 `update!` may call host effects directly: play a sound, resize the window,

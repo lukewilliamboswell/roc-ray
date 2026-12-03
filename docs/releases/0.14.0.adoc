@@ -94,4 +94,14 @@ Escape to quit.
 |`Timestamp.difference_nanos(from, to)` |`Timestamp.difference_nanos({ from, to })` |Name both ends of the signed difference.
 |`Err(InvalidNanosecond)` from `Timestamp.from_parts` |`Err(InvalidNanosecond(value))` |Read the invalid fractional second in nanoseconds.
 |Order timestamps using their epoch counts |`timestamp.compare(other)` |Use the `Before`, `Same`, or `After` result.
+|`Raw(code)` |`Keys.from_code(code)` |Use the named variant for a known code or `Unnamed` with a validated opaque key code.
+|`Devices.empty` |`Devices.none` |The neutral snapshot supports all test builders.
+|`events_overflow`, `text_input_overflow`, and `dropped_overflow` Bools |`events_status`, `text_input_status`, and `dropped_status` |Match `Complete` or `Overflowed` per channel.
+|`with_events_overflow`, `with_text_input_overflow`, and `with_dropped_overflow` |`with_events_status`, `with_text_input_status`, and `with_dropped_status` |State status with the same tags.
+|`Mouse.Source.Virtual` with `left`, `middle`, and `right` |`Virtual({ x, y, held: [Left], wheel })` |List any mouse buttons the scripted source should hold.
+|`mouse.left`, `mouse.middle`, `mouse.right`, and `mouse.wheel` |`mouse.is_button_down(button)` and `mouse.wheel_delta().y` |Query the sampled button states and vertical wheel movement.
+|`text_input` and `with_text_input` with codepoint lists, and `Text(U32)` |UTF-8 `Str` for each |Coalesced text keeps up to 32 Unicode scalars and each ordered `Text` event carries one.
+|`Keys.set_text!(Keys.typing(text))` |`Keys.set_text!(text)` |Script UTF-8 text directly.
+|`Devices.none.with_events` with any event count |The same builder bounded to 256 events |Matches the host capacity and reports `Overflowed` when it discards the tail.
+|`Gamepad.Button.Unknown` |A named gamepad button |The placeholder had no native button.
 |===

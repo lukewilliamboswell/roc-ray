@@ -3,13 +3,10 @@
 ## Read through snapshot methods such as `input.devices.mouse.position()`.
 ##
 import Host
+import DeviceState
 
 MouseSnapshot := {
 	buttons : List(U8),
-	left : Bool,
-	middle : Bool,
-	right : Bool,
-	wheel : F32,
 	wheel_x : F32,
 	wheel_y : F32,
 	delta_x : F32,
@@ -20,18 +17,18 @@ MouseSnapshot := {
 
 	## Whether a button is held at the cycle boundary.
 	is_button_down : MouseSnapshot, Mouse.Button -> Bool
-	is_button_down = |mouse, button| button_state(mouse.buttons, button, 1)
+	is_button_down = |mouse, button| button_state(mouse.buttons, button, DeviceState.held)
 
 	## Whether a button was pressed at least once since the previous input.
 	## A click that began and ended between two cycles still counts.
 	## The ordered record of every click and its position is in
 	## `Devices.Snapshot.events`.
 	is_button_pressed : MouseSnapshot, Mouse.Button -> Bool
-	is_button_pressed = |mouse, button| button_state(mouse.buttons, button, 2)
+	is_button_pressed = |mouse, button| button_state(mouse.buttons, button, DeviceState.pressed)
 
 	## Whether a button was released at least once since the previous input.
 	is_button_released : MouseSnapshot, Mouse.Button -> Bool
-	is_button_released = |mouse, button| button_state(mouse.buttons, button, 4)
+	is_button_released = |mouse, button| button_state(mouse.buttons, button, DeviceState.released)
 
 	## Current cursor position in logical drawing coordinates.
 	position : MouseSnapshot -> { x : F32, y : F32 }
@@ -74,29 +71,21 @@ Mouse := [].{
 	}
 
 	## Standard mouse buttons sampled by the platform.
-	Button := [Left, Right, Middle, Side, Extra, Forward, Back].{
-
-		## Compare two of these values, so a `Devices.Event` can be compared
-		## and a click can be matched against a remembered button.
-		is_eq : _
-
-		## Hash the button for use in a set or as a dictionary key.
-		to_hash : _
-	}
+	Button : DeviceState.MouseButton
 
 	## Pointer input comes from `Hardware` or from a `Virtual` sample of
 	## position, buttons, and wheel movement. `Mouse.set_source!` selects the
 	## source the host samples for the next cycle.
-	Source := [Hardware, Virtual({ x : F32, y : F32, left : Bool, middle : Bool, right : Bool, wheel : F32 })]
+	Source := [Hardware, Virtual({ x : F32, y : F32, held : List(Button), wheel : F32 })]
 
 	## A virtual pointer at a position, with no button held.
 	virtual_at : { x : F32, y : F32 } -> Source
-	virtual_at = |pos| Virtual({ x: pos.x, y: pos.y, left: Bool.False, middle: Bool.False, right: Bool.False, wheel: 0 })
+	virtual_at = |pos| Virtual({ x: pos.x, y: pos.y, held: [], wheel: 0 })
 
 	## A virtual pointer at a position with the left button held, so the next
 	## input reports a press there.
 	virtual_click_at : { x : F32, y : F32 } -> Source
-	virtual_click_at = |pos| Virtual({ x: pos.x, y: pos.y, left: Bool.True, middle: Bool.False, right: Bool.False, wheel: 0 })
+	virtual_click_at = |pos| Virtual({ x: pos.x, y: pos.y, held: [Left], wheel: 0 })
 
 	## A mouse button can be used as a dictionary key.
 	expect {
@@ -106,19 +95,19 @@ Mouse := [].{
 	}
 
 	## The left button has the expected native code.
-	expect button_code(Left) == 0
+	expect DeviceState.mouse_button_code(Left) == 0
 
 	## The back button has the expected native code.
-	expect button_code(Back) == 6
+	expect DeviceState.mouse_button_code(Back) == 6
 
 	## The decoder reads all three packed button bits.
 	expect {
 		buttons = [7]
 
 		actual =
-			\\held: ${Str.inspect(button_state(buttons, Left, 1))}
-			\\pressed: ${Str.inspect(button_state(buttons, Left, 2))}
-			\\released: ${Str.inspect(button_state(buttons, Left, 4))}
+			\\held: ${Str.inspect(button_state(buttons, Left, DeviceState.held))}
+			\\pressed: ${Str.inspect(button_state(buttons, Left, DeviceState.pressed))}
+			\\released: ${Str.inspect(button_state(buttons, Left, DeviceState.released))}
 
 		expected =
 			\\held: True
@@ -131,7 +120,7 @@ Mouse := [].{
 	## Receiver methods report cursor, wheel, and button state.
 	expect {
 		mouse : Snapshot
-		mouse = { buttons: [7], left: True, middle: False, right: False, wheel: -2, wheel_x: 1, wheel_y: -2, delta_x: 3, delta_y: 4, x: 10, y: 20 }
+		mouse = { buttons: [7], wheel_x: 1, wheel_y: -2, delta_x: 3, delta_y: 4, x: 10, y: 20 }
 
 		actual =
 			\\position: ${Str.inspect(mouse.position())}
@@ -154,8 +143,8 @@ Mouse := [].{
 	set_source! : Source => {}
 	set_source! = |source|
 		match source {
-			Hardware => Host.capture_set_virtual_mouse!({ active: Bool.False, x: 0, y: 0, left: Bool.False, middle: Bool.False, right: Bool.False, wheel: 0 })
-			Virtual(state) => Host.capture_set_virtual_mouse!({ active: Bool.True, x: state.x, y: state.y, left: state.left, middle: state.middle, right: state.right, wheel: state.wheel })
+			Hardware => Host.capture_set_virtual_mouse!({ active: Bool.False, x: 0, y: 0, held: [], wheel: 0 })
+			Virtual(state) => Host.capture_set_virtual_mouse!({ active: Bool.True, x: state.x, y: state.y, held: List.map(state.held, DeviceState.mouse_button_code), wheel: state.wheel })
 		}
 
 	## Cursor visibility and capture policy, applied atomically as one tagged
@@ -242,21 +231,9 @@ Mouse := [].{
 	}
 }
 
-button_code : Mouse.Button -> U64
-button_code = |button|
-	match button {
-		Left => 0
-		Right => 1
-		Middle => 2
-		Side => 3
-		Extra => 4
-		Forward => 5
-		Back => 6
-	}
-
 button_state : List(U8), Mouse.Button, U8 -> Bool
 button_state = |states, button, mask|
-	match List.get(states, button_code(button)) {
+	match List.get(states, DeviceState.mouse_button_code(button)) {
 		Ok(state) => U8.bitwise_and(state, mask) != 0
 		Err(_) => False
 	}

@@ -1422,9 +1422,7 @@ Host := [].{
 		active : Bool,
 		x : F32,
 		y : F32,
-		left : Bool,
-		middle : Bool,
-		right : Bool,
+		held : List(U64),
 		wheel : F32,
 	}
 
@@ -1442,9 +1440,9 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	capture_set_virtual_keys! : CaptureVirtualKeys => {}
 
-	## Queue codepoints for one delivery on the next frame.
+	## Queue UTF-8 text for one delivery on the next frame.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	capture_set_virtual_text! : List(U32) => {}
+	capture_set_virtual_text! : Str => {}
 
 	## Failures while arming a recording.
 	CaptureStartError : [PermissionDenied, AlreadyRecording, Busy, PathEscapesOutputDir, PathInvalid, Unavailable, UnsupportedFormat, WriteFailed]

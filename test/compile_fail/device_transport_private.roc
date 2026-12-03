@@ -2,14 +2,14 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
 import rr.Draw
-import rr.Devices
+import rr.AppTransport
 
-Model : { raw : List(Devices.RawEvent) }
+Model : {}
 
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init({}, |io| Ok({ raw: [] }))
+init! = App.init({}, |_io| Ok({}))
 
 Msg : []
 

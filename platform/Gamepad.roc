@@ -1,3 +1,5 @@
+import DeviceState
+
 ## Gamepad state for one sampled input snapshot.
 ##
 ## The host samples up to four gamepads once per host cycle. Queries are pure
@@ -37,17 +39,17 @@ GamepadView :: { snapshot : Gamepad.Snapshot, gamepad : Gamepad.Id }.{
 
 	## Whether a button is currently held.
 	is_button_down : GamepadView, Gamepad.Button -> Bool
-	is_button_down = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 1)
+	is_button_down = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.held)
 
 	## Whether a button went from up to down between the previous sample and
 	## this one. Sampled, so a press and release inside one cycle is lost.
 	is_button_pressed : GamepadView, Gamepad.Button -> Bool
-	is_button_pressed = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 2)
+	is_button_pressed = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.pressed)
 
 	## Whether a button went from down to up between the previous sample and
 	## this one, with the same caveat as `is_button_pressed`.
 	is_button_released : GamepadView, Gamepad.Button -> Bool
-	is_button_released = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 4)
+	is_button_released = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.released)
 
 	## Read an axis from this input's latest sample. Stick axes are normally in
 	## [-1, 1]. The native host reports trigger axes in [-1, 1], where -1 is released.
@@ -92,7 +94,6 @@ Gamepad := [].{
 	## Standard gamepad buttons. Face directions are layout-neutral rather than
 	## assuming Xbox, PlayStation, or Nintendo labels.
 	Button := [
-		Unknown,
 		DpadUp,
 		DpadRight,
 		DpadDown,
@@ -212,12 +213,6 @@ Gamepad := [].{
 
 }
 
-button_count : U64
-button_count = 18
-
-axis_count : U64
-axis_count = 6
-
 index : Gamepad.Id -> U64
 index = |gamepad|
 	match gamepad {
@@ -230,7 +225,6 @@ index = |gamepad|
 button_code : Gamepad.Button -> U64
 button_code = |button|
 	match button {
-		Unknown => 0
 		DpadUp => 1
 		DpadRight => 2
 		DpadDown => 3
@@ -263,7 +257,7 @@ axis_code = |axis|
 
 button_state : Gamepad.Snapshot, Gamepad.Id, Gamepad.Button, U8 -> Bool
 button_state = |snapshot, gamepad, button, mask| {
-	flat_index = index(gamepad) * button_count + button_code(button)
+	flat_index = index(gamepad) * DeviceState.gamepad_button_count + button_code(button)
 	match List.get(snapshot.buttons, flat_index) {
 		Ok(value) => U8.bitwise_and(value, mask) != 0
 		Err(_) => False
@@ -272,7 +266,7 @@ button_state = |snapshot, gamepad, button, mask| {
 
 axis_value : Gamepad.Snapshot, Gamepad.Id, Gamepad.Axis -> F32
 axis_value = |snapshot, gamepad, axis_name| {
-	flat_index = index(gamepad) * axis_count + axis_code(axis_name)
+	flat_index = index(gamepad) * DeviceState.gamepad_axis_count + axis_code(axis_name)
 	match List.get(snapshot.axes, flat_index) {
 		Ok(value) => value
 		Err(_) => 0

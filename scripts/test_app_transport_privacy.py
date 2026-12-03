@@ -54,7 +54,11 @@ CASES = (
     ),
     (
         ROOT / "test" / "compile_fail" / "device_transport_private.roc",
-        ("type not exposed", "RawEvent"),
+        ("package module is private", "`rr.AppTransport`"),
+    ),
+    (
+        ROOT / "test" / "compile_fail" / "key_code_manufacture.roc",
+        ("cannot use opaque nominal type", "instance of Keys.KeyCode"),
     ),
     (
         ROOT / "test" / "compile_fail" / "resource_module_private.roc",

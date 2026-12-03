@@ -47,7 +47,7 @@ This script runs:
                     bytes, the sender address, and that a parked receive lets
                     the frame loop keep running (test/udp).
 - virtual keys    - Script a keyboard and typed text and assert the edges and
-                    codepoints the next cycle is handed (test/virtual_keys).
+                    UTF-8 text the next cycle is handed (test/virtual_keys).
 - subprocess      - Run six commands through the machine's own shell from a
                     task and assert the output, the deadline, the output caps,
                     the error naming, and that the frame loop kept going
@@ -1569,9 +1569,10 @@ def run_virtual_keys_probe(
     never reached it would still pass every other stage. The probe installs a
     virtual source and queues text on one cycle and asserts what the next cycle
     was handed: exactly one pressed edge for a newly held key, a plain down
-    while it stays held, released when the script lets go, and the codepoints
-    delivered on one cycle and gone from the next. Exit 3 means a property did
-    not hold; exit 4 means the script never reached its verdict.
+    while it stays held, released when the script lets go, and the UTF-8 text
+    delivered on one cycle and gone from the next. It also checks both channel
+    limits. Exit 3 means a property did not hold. Exit 4 means the script never
+    reached its verdict.
     """
     fixture = root / "test" / "virtual_keys" / "main.roc"
     if not fixture.is_file():

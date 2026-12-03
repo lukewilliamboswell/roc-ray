@@ -33,6 +33,7 @@
 import Keys
 import Mouse
 import Gamepad
+import DeviceState
 
 Devices := [].{
 
@@ -52,18 +53,15 @@ Devices := [].{
 		## `is_key_down`/`is_key_pressed`/`is_key_released` methods.
 		keys : List(U8),
 
-		## Unicode codepoints typed since the previous input, in the order
+		## UTF-8 text typed since the previous input, in the order
 		## typed. This is distinct from physical key state and respects the
-		## active keyboard layout. At most 32 codepoints are delivered per
-		## input; a longer burst has the rest discarded and `text_input_overflow`
-		## set. Order relative to the key edges of the same interval is not
-		## defined.
-		text_input : List(U32),
+		## active keyboard layout. At most 32 Unicode scalars are delivered
+		## per input. Use the ordered `events` to relate text to key edges.
+		text_input : Str,
 
-		## Whether more than 32 codepoints were typed in this interval, so
-		## `text_input` is the first 32 of them rather than all. Clear means
-		## nothing was lost.
-		text_input_overflow : Bool,
+		## `Overflowed` when additional Unicode scalars arrived past the
+		## 32 retained in `text_input`.
+		text_input_status : Status,
 
 		## Every key edge, click, wheel notch and typed character since the
 		## previous input, in the order the window system delivered them,
@@ -73,16 +71,15 @@ Devices := [].{
 		## 32, this holds text in order relative to the key edges around it;
 		## a click includes the pointer position where it happened. At most 256
 		## events per input; past that the rest are discarded and
-		## `events_overflow` is set, while the bits, the wheel sum and
+		## `events_status` reports `Overflowed`, while the bits, the wheel sum and
 		## `text_input` keep recording regardless, so the coalesced view is
 		## complete even when the list is not. Gamepad buttons are sampled and
 		## never appear here.
 		events : List(Event),
 
-		## Whether more than 256 events arrived in this interval, so `events`
-		## is the first 256 of them rather than all. Clear means the list is
-		## the whole interval.
-		events_overflow : Bool,
+		## `Overflowed` when additional events arrived past the 256
+		## retained in `events`.
+		events_status : Status,
 
 		## Gamepad input sampled once per host-cycle input. The held bits and
 		## axes are state samples; the pressed and released bits are derived by
@@ -101,17 +98,17 @@ Devices := [].{
 
 		## Whether a key is held at the cycle boundary.
 		is_key_down : Snapshot, Keys.Key -> Bool
-		is_key_down = |input, key| key_state(input.keys, key, held)
+		is_key_down = |input, key| key_state(input.keys, key, DeviceState.held)
 
 		## Whether a key was pressed at least once since the previous input. A
 		## tap between cycles reports both a press and a release. The ordered
 		## record of every press is in this snapshot's `events`.
 		is_key_pressed : Snapshot, Keys.Key -> Bool
-		is_key_pressed = |input, key| key_state(input.keys, key, pressed)
+		is_key_pressed = |input, key| key_state(input.keys, key, DeviceState.pressed)
 
 		## Whether a key was released at least once since the previous input.
 		is_key_released : Snapshot, Keys.Key -> Bool
-		is_key_released = |input, key| key_state(input.keys, key, released)
+		is_key_released = |input, key| key_state(input.keys, key, DeviceState.released)
 
 		## Resolve a gamepad slot in this input's sampled snapshot. The returned
 		## pad is snapshot-scoped; query it now rather than retaining it in the
@@ -127,9 +124,9 @@ Devices := [].{
 		## `Devices.none.with_key_pressed(KeySpace).with_key_down(KeyLeftShift)`.
 		##
 		## Only a snapshot with the host's packed list lengths can hold these.
-		## Start from `Devices.none`, not `Devices.empty`.
+		## Start from `Devices.none`.
 		with_key_down : Snapshot, Keys.Key -> Snapshot
-		with_key_down = |input, key| with_key_state(input, key, held)
+		with_key_down = |input, key| with_key_state(input, key, DeviceState.held)
 
 		## Say that one key went down this cycle, as
 		## `Devices.none.with_key_pressed(KeySpace)`.
@@ -137,7 +134,7 @@ Devices := [].{
 		## A key pressed this cycle is also held, which is how the host packs it,
 		## so this satisfies `is_key_down` as well as `is_key_pressed`.
 		with_key_pressed : Snapshot, Keys.Key -> Snapshot
-		with_key_pressed = |input, key| with_key_state(input, key, U8.bitwise_or(held, pressed))
+		with_key_pressed = |input, key| with_key_state(input, key, U8.bitwise_or(DeviceState.held, DeviceState.pressed))
 
 		## Say that one key came up this cycle, as
 		## `Devices.none.with_key_released(KeySpace)`.
@@ -145,7 +142,7 @@ Devices := [].{
 		## A key released this cycle is no longer held, which is how the host
 		## packs it, so `is_key_released` is true and `is_key_down` is false.
 		with_key_released : Snapshot, Keys.Key -> Snapshot
-		with_key_released = |input, key| with_key_state(input, key, released)
+		with_key_released = |input, key| with_key_state(input, key, DeviceState.released)
 
 		## Place the pointer, as `Devices.none.with_mouse_position({ x: 40, y: 12 })`.
 		with_mouse_position : Snapshot, { x : F32, y : F32 } -> Snapshot
@@ -170,68 +167,58 @@ Devices := [].{
 		with_mouse_wheel : Snapshot, { x : F32, y : F32 } -> Snapshot
 		with_mouse_wheel = |input, wheel| Snapshot.{
 			..snapshot_fields(input),
-			mouse: Mouse.Snapshot.{ ..mouse_fields(input.mouse), wheel: wheel.y, wheel_x: wheel.x, wheel_y: wheel.y },
+			mouse: Mouse.Snapshot.{ ..mouse_fields(input.mouse), wheel_x: wheel.x, wheel_y: wheel.y },
 		}
 
 		## Say that one mouse button is held. The `with_mouse_button_*` family
 		## states the complete state of the button it names, exactly as the
 		## `with_key_*` family does.
 		with_mouse_button_down : Snapshot, Mouse.Button -> Snapshot
-		with_mouse_button_down = |input, button| with_mouse_button_state(input, button, held)
+		with_mouse_button_down = |input, button| with_mouse_button_state(input, button, DeviceState.held)
 
 		## Say that one mouse button went down this cycle. A button pressed this
 		## cycle is also held.
 		with_mouse_button_pressed : Snapshot, Mouse.Button -> Snapshot
-		with_mouse_button_pressed = |input, button| with_mouse_button_state(input, button, U8.bitwise_or(held, pressed))
+		with_mouse_button_pressed = |input, button| with_mouse_button_state(input, button, U8.bitwise_or(DeviceState.held, DeviceState.pressed))
 
 		## Say that one mouse button came up this cycle. A button released this
 		## cycle is no longer held.
 		with_mouse_button_released : Snapshot, Mouse.Button -> Snapshot
-		with_mouse_button_released = |input, button| with_mouse_button_state(input, button, released)
+		with_mouse_button_released = |input, button| with_mouse_button_state(input, button, DeviceState.released)
 
-		## Say that these codepoints were typed this cycle, in order, as
-		## `Devices.none.with_text_input([72, 105])` for typing "Hi".
-		##
-		## As the host does, at most 32 codepoints are kept; a longer burst keeps
-		## the first 32 and sets `text_input_overflow`. The key bits and the
-		## event record are not derived from it: a test that wants them to
-		## agree states them too, as the host would have.
-		with_text_input : Snapshot, List(U32) -> Snapshot
-		with_text_input = |input, codepoints| Snapshot.{
-			..snapshot_fields(input),
-			text_input: List.take_first(codepoints, text_input_capacity),
-			text_input_overflow: List.len(codepoints) > text_input_capacity,
+		## Set the interval's UTF-8 text. As with the host, only the first
+		## 32 Unicode scalars are kept. The event record is set independently.
+		with_text_input : Snapshot, Str -> Snapshot
+		with_text_input = |input, text| {
+			kept = text_prefix(text.to_utf8(), 0, 0)
+			if kept >= text.count_utf8_bytes() {
+				Snapshot.{ ..snapshot_fields(input), text_input: text, text_input_status: Complete }
+			} else {
+				prefix = text.drop_last_bytes(text.count_utf8_bytes() - kept) ?? crash "Devices.with_text_input: invalid UTF-8 boundary"
+				Snapshot.{ ..snapshot_fields(input), text_input: prefix, text_input_status: Overflowed }
+			}
 		}
 
-		## Say whether typed text was cut at the interval's capacity, which is
-		## what `text_input_overflow` reports.
-		with_text_input_overflow : Snapshot, Bool -> Snapshot
-		with_text_input_overflow = |input, overflow| Snapshot.{
-			..snapshot_fields(input),
-			text_input_overflow: overflow,
-		}
+		## State whether typed text reached the interval's capacity.
+		with_text_input_status : Snapshot, Status -> Snapshot
+		with_text_input_status = |input, status| Snapshot.{ ..snapshot_fields(input), text_input_status: status }
 
-		## State the interval's event record, as
-		## `Devices.none.with_events([KeyPressed(KeySpace), KeyReleased(KeySpace)])`.
-		##
-		## The bits are not derived from it: a test that wants both views to
-		## agree states both, as the host would have. Unlike the `with_key_*`
-		## methods this works on `Devices.empty` too, since a list has no
-		## fixed length to fit.
+		## Set the interval's ordered events. The first 256 are retained;
+		## the status indicates whether the tail exceeded that capacity.
 		with_events : Snapshot, List(Event) -> Snapshot
 		with_events = |input, events| Snapshot.{
 			..snapshot_fields(input),
-			events: events,
+			events: List.take_first(events, event_capacity),
+			events_status: if (List.len(events) > event_capacity) Overflowed else Complete,
 		}
 
-		## Say whether the event record was cut at its capacity, which is what
-		## `events_overflow` reports.
-		with_events_overflow : Snapshot, Bool -> Snapshot
-		with_events_overflow = |input, overflow| Snapshot.{
-			..snapshot_fields(input),
-			events_overflow: overflow,
-		}
+		## State whether the event log reached the interval's capacity.
+		with_events_status : Snapshot, Status -> Snapshot
+		with_events_status = |input, status| Snapshot.{ ..snapshot_fields(input), events_status: status }
 	}
+
+	## Whether the interval delivered every item in a bounded input channel.
+	Status : [Complete, Overflowed]
 
 	## One input event, as the window system delivered it.
 	##
@@ -248,43 +235,24 @@ Devices := [].{
 		ButtonPressed(Mouse.Button, { x : F32, y : F32 }),
 		ButtonReleased(Mouse.Button, { x : F32, y : F32 }),
 		Wheel({ x : F32, y : F32 }),
-		Text(U32),
+		Text(Str),
 	]
 
-	## A neutral snapshot with the host's own packed list lengths, for tests.
-	##
-	## `empty` and `none` return the same result for every query -- nothing held,
-	## nothing typed, pointer at the origin, no gamepad connected. They differ in
-	## what they are made of. `empty`'s packed lists are empty, which is all a
-	## model seed needs and costs nothing. `none`'s are the lengths the host
-	## actually samples: 349 key bytes, 7 mouse-button bytes, 4 gamepad
-	## availability bytes, 4 x 18 gamepad button bytes, and 4 x 6 axes. That is
-	## what makes it writable, so the `with_key_*` and `with_mouse_*` methods
-	## have somewhere to put a bit.
-	##
-	## ```roc
-	## devices = Devices.none.with_key_pressed(KeyEscape)
-	## ```
-	##
-	## Seed a model with `empty`; build a test's input from `none`.
+	## The neutral snapshot, with the host's packed list lengths.
 	none : Snapshot
 	none = {
-		keys: List.repeat(0, key_state_len),
-		text_input: [],
-		text_input_overflow: Bool.False,
+		keys: List.repeat(0, DeviceState.key_count),
+		text_input: "",
+		text_input_status: Complete,
 		events: [],
-		events_overflow: Bool.False,
+		events_status: Complete,
 		gamepads: {
-			connected: List.repeat(0, gamepad_count),
-			buttons: List.repeat(0, gamepad_count * gamepad_button_count),
-			axes: List.repeat(0, gamepad_count * gamepad_axis_count),
+			connected: List.repeat(0, DeviceState.gamepad_count),
+			buttons: List.repeat(0, DeviceState.gamepad_count * DeviceState.gamepad_button_count),
+			axes: List.repeat(0, DeviceState.gamepad_count * DeviceState.gamepad_axis_count),
 		},
 		mouse: {
-			buttons: List.repeat(0, mouse_button_state_len),
-			left: Bool.False,
-			middle: Bool.False,
-			right: Bool.False,
-			wheel: 0,
+			buttons: List.repeat(0, DeviceState.mouse_button_count),
 			wheel_x: 0,
 			wheel_y: 0,
 			delta_x: 0,
@@ -294,140 +262,43 @@ Devices := [].{
 		},
 	}
 
-	## A snapshot in which nothing is pressed, nothing was typed, the pointer is
-	## at the origin, and no gamepad is connected.
-	##
-	## Use this to initialize models before the first device snapshot is sampled.
-	## `Devices.none` is the same observation with the host's packed list lengths,
-	## which is what a test that wants to say "SPACE was pressed" needs.
-	empty : Snapshot
-	empty = {
-		keys: [],
-		text_input: [],
-		text_input_overflow: Bool.False,
-		events: [],
-		events_overflow: Bool.False,
-		gamepads: {
-			connected: [],
-			buttons: [],
-			axes: [],
-		},
-		mouse: {
-			buttons: [],
-			left: Bool.False,
-			middle: Bool.False,
-			right: Bool.False,
-			wheel: 0,
-			wheel_x: 0,
-			wheel_y: 0,
-			delta_x: 0,
-			delta_y: 0,
-			x: 0,
-			y: 0,
-		},
-	}
-
-	## The empty snapshot has no held key.
-	expect !(Devices.empty.is_key_down(KeyW))
-
-	## The empty snapshot reports no key press.
-	expect !(Devices.empty.is_key_pressed(KeyEscape))
-
-	## The empty snapshot reports no key release.
-	expect !(Devices.empty.is_key_released(KeySpace))
-
-	## An empty snapshot has no connected gamepad.
-	expect match Devices.empty.gamepad(One) {
-		Disconnected => True
-		Connected(_) => False
-	}
-
-	## The empty mouse has no held left button.
-	expect !(Devices.empty.mouse.is_button_down(Left))
-
-	## The empty mouse records no left press.
-	expect !(Devices.empty.mouse.is_button_pressed(Left))
-
-	## The empty mouse records no right release.
-	expect !(Devices.empty.mouse.is_button_released(Right))
-
-	## The empty pointer starts at the origin.
-	expect Devices.empty.mouse.position() == { x: 0, y: 0 }
-
-	## The empty pointer has no movement.
-	expect Devices.empty.mouse.delta() == { x: 0, y: 0 }
-
-	## The empty wheel has no movement.
-	expect Devices.empty.mouse.wheel_delta() == { x: 0, y: 0 }
-
-	## The empty snapshot has no text.
-	expect List.len(Devices.empty.text_input) == 0
-
-	## The empty snapshot reports no text overflow.
-	expect !(Devices.empty.text_input_overflow)
-
-	## The empty snapshot has no device events.
-	expect Devices.empty.events == []
-
-	## The empty snapshot reports no event overflow.
-	expect !(Devices.empty.events_overflow)
 }
 
-## Held bit in a packed key or mouse-button state byte.
-## Mirrors `INPUT_HELD` in `src/roc_ffi.zig`.
-held : U8
-held = 1
+## The native recorder keeps at most this many events each interval.
+event_capacity : U64
+event_capacity = 256
 
-## Pressed-this-cycle bit. Mirrors `INPUT_PRESSED` in `src/roc_ffi.zig`.
-pressed : U8
-pressed = 2
+## Maximum Unicode scalars in the interval's coalesced UTF-8 text.
+text_input_capacity : U64
+text_input_capacity = 32
 
-## Released-this-cycle bit. Mirrors `INPUT_RELEASED` in `src/roc_ffi.zig`.
-released : U8
-released = 4
-
-## Packed key-state bytes the host samples, one per raylib key code 0-348.
-## Mirrors `KEY_COUNT` in `src/roc_ffi.zig` and `DevicesFromHost` in `main.roc`.
-key_state_len : U64
-key_state_len = 349
-
-## Packed mouse-button bytes, one per raylib mouse button code 0-6.
-## Mirrors `MOUSE_BUTTON_COUNT` in `src/roc_ffi.zig`.
-mouse_button_state_len : U64
-mouse_button_state_len = 7
-
-## Gamepad slots sampled per cycle. Mirrors `GAMEPAD_COUNT`.
-gamepad_count : U64
-gamepad_count = 4
-
-## Packed button bytes per gamepad. Mirrors `GAMEPAD_BUTTON_COUNT`.
-gamepad_button_count : U64
-gamepad_button_count = 18
-
-## Sampled axes per gamepad. Mirrors `GAMEPAD_AXIS_COUNT`.
-gamepad_axis_count : U64
-gamepad_axis_count = 6
+## Find the end of the prefix without splitting a UTF-8 sequence.
+## In a Str, every byte whose high bits are not 10 starts a scalar.
+text_prefix : List(U8), U64, U64 -> U64
+text_prefix = |bytes, index, count|
+	match List.get(bytes, index) {
+		Err(_) => index
+		Ok(byte) if U8.bitwise_and(byte, 0xc0) == 0x80 => text_prefix(bytes, index + 1, count)
+		Ok(_) if count == text_input_capacity => index
+		Ok(_) => text_prefix(bytes, index + 1, count + 1)
+	}
 
 ## Copy a nominal snapshot's fields into a record for updates by the test
 ## builders.
 snapshot_fields : Devices.Snapshot -> {
 	keys : List(U8),
-	text_input : List(U32),
-	text_input_overflow : Bool,
+	text_input : Str,
+	text_input_status : Devices.Status,
 	events : List(Devices.Event),
-	events_overflow : Bool,
+	events_status : Devices.Status,
 	gamepads : Gamepad.Snapshot,
 	mouse : Mouse.Snapshot,
 }
-snapshot_fields = |input| { keys: input.keys, text_input: input.text_input, text_input_overflow: input.text_input_overflow, events: input.events, events_overflow: input.events_overflow, gamepads: input.gamepads, mouse: input.mouse }
+snapshot_fields = |input| { keys: input.keys, text_input: input.text_input, text_input_status: input.text_input_status, events: input.events, events_status: input.events_status, gamepads: input.gamepads, mouse: input.mouse }
 
 ## The same, for the sampled mouse state nested inside it.
 mouse_fields : Mouse.Snapshot -> {
 	buttons : List(U8),
-	left : Bool,
-	middle : Bool,
-	right : Bool,
-	wheel : F32,
 	wheel_x : F32,
 	wheel_y : F32,
 	delta_x : F32,
@@ -435,19 +306,14 @@ mouse_fields : Mouse.Snapshot -> {
 	x : F32,
 	y : F32,
 }
-mouse_fields = |mouse| { buttons: mouse.buttons, left: mouse.left, middle: mouse.middle, right: mouse.right, wheel: mouse.wheel, wheel_x: mouse.wheel_x, wheel_y: mouse.wheel_y, delta_x: mouse.delta_x, delta_y: mouse.delta_y, x: mouse.x, y: mouse.y }
+mouse_fields = |mouse| { buttons: mouse.buttons, wheel_x: mouse.wheel_x, wheel_y: mouse.wheel_y, delta_x: mouse.delta_x, delta_y: mouse.delta_y, x: mouse.x, y: mouse.y }
 
-## Write one packed state byte, leaving a list that is too short alone.
-##
-## A snapshot whose lists are shorter than the host's -- `Devices.empty`, whose
-## lists are empty -- has nowhere to put the byte, so it comes back unchanged.
-## That is why the methods document starting from `Devices.none`, and why the
-## expects below check a decode rather than only an encode.
+## Set a byte in a snapshot whose packed layout matches the host.
 set_byte : List(U8), U64, U8 -> List(U8)
 set_byte = |bytes, index, value|
 	match List.set(bytes, index, value) {
 		Ok(updated) => updated
-		Err(_) => bytes
+		Err(_) => crash "Devices snapshot is missing a packed state slot. Start from Devices.none."
 	}
 
 ## Read one packed state bit for a key.
@@ -465,74 +331,40 @@ with_key_state = |input, key, state| Devices.Snapshot.{
 	keys: set_byte(input.keys, Keys.key_code(key), state),
 }
 
-## Replace one mouse button's packed state byte, keeping the three convenience
-## held flags in the mouse snapshot in sync.
-##
-## The host derives `left`, `middle`, and `right` from the held bit of buttons
-## 0, 2, and 1, so a snapshot that set only the packed byte would disagree with
-## itself in a way no real sample ever does.
+## Replace one mouse button's packed state byte.
 with_mouse_button_state : Devices.Snapshot, Mouse.Button, U8 -> Devices.Snapshot
-with_mouse_button_state = |input, button, state| {
-	buttons = set_byte(input.mouse.buttons, mouse_button_code(button), state)
-	Devices.Snapshot.{
-		..snapshot_fields(input),
-		mouse: Mouse.Snapshot.{
-			..mouse_fields(input.mouse),
-			buttons: buttons,
-			left: button_held(buttons, 0),
-			middle: button_held(buttons, 2),
-			right: button_held(buttons, 1),
-		},
-	}
+with_mouse_button_state = |input, button, state| Devices.Snapshot.{
+	..snapshot_fields(input),
+	mouse: Mouse.Snapshot.{
+		..mouse_fields(input.mouse),
+		buttons: set_byte(input.mouse.buttons, DeviceState.mouse_button_code(button), state),
+	},
 }
-
-button_held : List(U8), U64 -> Bool
-button_held = |buttons, index|
-	match List.get(buttons, index) {
-		Ok(state) => U8.bitwise_and(state, held) != 0
-		Err(_) => Bool.False
-	}
-
-## raylib's mouse button code, which is the index into the packed byte list.
-##
-## The private input adapter decodes these codes. Its round-trip tests check
-## the decoder against this module's snapshot constructors for every button.
-mouse_button_code : Mouse.Button -> U64
-mouse_button_code = |button|
-	match button {
-		Left => 0
-		Right => 1
-		Middle => 2
-		Side => 3
-		Extra => 4
-		Forward => 5
-		Back => 6
-	}
 
 ## Every mouse button, so the round-trip expects cover the whole table.
 every_mouse_button : List(Mouse.Button)
 every_mouse_button = [Left, Right, Middle, Side, Extra, Forward, Back]
 
 ## `none` holds exactly what the host samples, so a `List.set` into it lands.
-expect List.len(Devices.none.keys) == key_state_len
+expect List.len(Devices.none.keys) == DeviceState.key_count
 
 ## The neutral mouse has one state byte per button.
-expect List.len(Devices.none.mouse.buttons) == mouse_button_state_len
+expect List.len(Devices.none.mouse.buttons) == DeviceState.mouse_button_count
 
 ## The neutral snapshot samples one connection per gamepad.
-expect List.len(Devices.none.gamepads.connected) == gamepad_count
+expect List.len(Devices.none.gamepads.connected) == DeviceState.gamepad_count
 
 ## The neutral snapshot samples every button on every gamepad.
-expect List.len(Devices.none.gamepads.buttons) == gamepad_count * gamepad_button_count
+expect List.len(Devices.none.gamepads.buttons) == DeviceState.gamepad_count * DeviceState.gamepad_button_count
 
 ## The neutral snapshot samples every axis on every gamepad.
-expect List.len(Devices.none.gamepads.axes) == gamepad_count * gamepad_axis_count
+expect List.len(Devices.none.gamepads.axes) == DeviceState.gamepad_count * DeviceState.gamepad_axis_count
 
 ## The key list is exactly long enough for the highest raylib key code, which is
 ## what pins its length to the host's rather than to a number written twice.
-expect Keys.key_code(KeyKbMenu) == key_state_len - 1
+expect Keys.key_code(KeyKbMenu) == DeviceState.key_count - 1
 
-## A neutral snapshot returns the same result for every query as `empty` does.
+## No key is held in a neutral snapshot.
 expect !(Devices.none.is_key_down(KeyW))
 
 ## A neutral key records no press.
@@ -568,8 +400,8 @@ expect Devices.none.mouse.wheel_delta() == { x: 0, y: 0 }
 ## The decoder reads all three packed state bits.
 expect {
 	sample : Devices.Snapshot
-	sample = Devices.Snapshot.{ ..snapshot_fields(Devices.empty), keys: [7] }
-	key = Raw(0)
+	sample = Devices.Snapshot.{ ..snapshot_fields(Devices.none), keys: [7] }
+	key = Keys.from_code(0) ?? crash "expected an unnamed key"
 
 	actual =
 		\\held: ${Str.inspect(sample.is_key_down(key))}
@@ -613,7 +445,10 @@ expect !(Devices.none.with_key_pressed(KeySpace).is_key_pressed(KeyEscape))
 expect Devices.none.with_key_pressed(KeyKbMenu).is_key_pressed(KeyKbMenu)
 
 ## A raw key can be marked pressed.
-expect Devices.none.with_key_pressed(Raw(0)).is_key_pressed(Raw(0))
+expect {
+	key = Keys.from_code(0) ?? crash "expected an unnamed key"
+	Devices.none.with_key_pressed(key).is_key_pressed(key)
+}
 
 ## Keys are independent bytes, so the methods compose.
 expect {
@@ -654,66 +489,52 @@ expect !(Devices.none.with_mouse_button_pressed(Left).mouse.is_button_pressed(Ri
 ## The back and forward buttons have distinct state.
 expect !(Devices.none.with_mouse_button_pressed(Back).mouse.is_button_pressed(Forward))
 
-## The three convenience booleans follow the packed bytes, because the host
-## derives them from exactly those bits.
-expect Devices.none.with_mouse_button_down(Left).mouse.left
-
-## Holding the right button sets the right convenience field.
-expect Devices.none.with_mouse_button_down(Right).mouse.right
-
-## Holding the middle button sets the middle convenience field.
-expect Devices.none.with_mouse_button_down(Middle).mouse.middle
-
-## Holding the left button leaves the right field false.
-expect !(Devices.none.with_mouse_button_down(Left).mouse.right)
-
-## Releasing the left button clears the left convenience field.
-expect !(Devices.none.with_mouse_button_released(Left).mouse.left)
-
-## Holding the side button leaves the left field false.
-expect !(Devices.none.with_mouse_button_down(Side).mouse.left)
-
-## The event record is stated directly, on either kind of snapshot.
+## A neutral snapshot has no ordered events.
 expect Devices.none.events == []
 
 ## The ordered list preserves the sequence of edges.
 expect Devices.none.with_events([KeyPressed(KeySpace), KeyReleased(KeySpace)]).events == [KeyPressed(KeySpace), KeyReleased(KeySpace)]
 
-## An empty snapshot can be given a text event.
-expect Devices.empty.with_events([Text(97)]).events == [Text(97)]
-
-## Event overflow can be stated separately from events.
-expect Devices.none.with_events_overflow(Bool.True).events_overflow
-
-## Setting events preserves the overflow flag.
-expect !(Devices.none.with_events([Wheel({ x: 0, y: 1 })]).events_overflow)
-
 ## Setting packed key state works alongside recorded events.
 expect Devices.none.with_events([KeyPressed(KeyR)]).with_key_pressed(KeyR).is_key_pressed(KeyR)
 
-## Text overflow is an ordinary flag on the sample, clear until stated.
-expect !(Devices.none.text_input_overflow)
+## A neutral snapshot reports both channels complete.
+expect { events: Devices.none.events_status, text: Devices.none.text_input_status } == { events: Complete, text: Complete }
 
-## Text overflow can be set explicitly.
-expect Devices.none.with_text_input_overflow(Bool.True).text_input_overflow
+## Exactly 256 events fit without overflow.
+expect Devices.none.with_events(List.repeat(Text("€"), 256)).events_status == Complete
 
-## Typed codepoints are preserved in order.
-expect Devices.none.with_text_input([72, 105]).text_input == [72, 105]
+## Events past the limit are discarded with an overflow marker.
+expect {
+	items = List.repeat(Text("€"), 255)
+	sample = Devices.none.with_events(List.concat(items, [Text("🎮"), Text("past the limit")]))
+	{ length: List.len(sample.events), last: List.last(sample.events), status: sample.events_status }
+		== { length: 256, last: Ok(Text("🎮")), status: Overflowed }
+}
 
-## Typing within capacity leaves the overflow flag clear.
-expect !(Devices.none.with_text_input([72, 105]).text_input_overflow)
+## Text uses the same scalar cap regardless of UTF-8 byte length.
+expect {
+	text = "🎮".repeat(32)
+	sample = Devices.none.with_text_input(text)
+	{ text: sample.text_input, status: sample.text_input_status } == { text, status: Complete }
+}
 
-## Text beyond capacity is truncated.
-expect Devices.none.with_text_input(List.repeat(97, 40)).text_input == List.repeat(97, 32)
+## The 33rd scalar is discarded without splitting the last four-byte scalar.
+expect {
+	text = "🎮".repeat(32)
+	sample = Devices.none.with_text_input("${text}a")
+	{ text: sample.text_input, status: sample.text_input_status } == { text, status: Overflowed }
+}
 
-## Text beyond capacity sets the overflow flag.
-expect Devices.none.with_text_input(List.repeat(97, 40)).text_input_overflow
-
-## The text overflow flag can be cleared.
-expect !(Devices.none.with_text_input_overflow(Bool.True).with_text_input_overflow(Bool.False).text_input_overflow)
+## Coalesced text capacity is independent of the event record.
+expect {
+	sample = Devices.none.with_events([Text("€")]).with_text_input("🎮".repeat(33))
+	{ events: sample.events, events_status: sample.events_status, text_status: sample.text_input_status }
+		== { events: [Text("€")], events_status: Complete, text_status: Overflowed }
+}
 
 ## Text overflow preserves packed key state.
-expect Devices.none.with_text_input_overflow(Bool.True).with_key_pressed(KeyR).is_key_pressed(KeyR)
+expect Devices.none.with_text_input_status(Overflowed).with_key_pressed(KeyR).is_key_pressed(KeyR)
 
 ## Pointer, movement, and wheel are ordinary scalars on the sample.
 expect Devices.none.with_mouse_position({ x: 40, y: 12 }).mouse.position() == { x: 40, y: 12 }
@@ -723,9 +544,6 @@ expect Devices.none.with_mouse_delta({ x: 3, y: -4 }).mouse.delta() == { x: 3, y
 
 ## The test snapshot can state wheel movement.
 expect Devices.none.with_mouse_wheel({ x: 0, y: 2 }).mouse.wheel_delta() == { x: 0, y: 2 }
-
-## The vertical scalar agrees with the wheel movement.
-expect Devices.none.with_mouse_wheel({ x: 0, y: 2 }).mouse.wheel == 2
 
 ## Mouse methods compose with each other and with the key ones.
 expect {
@@ -748,5 +566,11 @@ expect {
 	actual == expected
 }
 
-## The most codepoints the host delivers in one input. Mirrored in the host.
-text_input_capacity = 32.U64
+## Fixture status can be stated explicitly when only the retained events are known.
+expect Devices.none.with_events_status(Overflowed).events_status == Overflowed
+
+## Fixture text status can be reset for the next interval.
+expect Devices.none.with_text_input_status(Overflowed).with_text_input_status(Complete).text_input_status == Complete
+
+## An interval with no typed text has an empty string.
+expect Devices.none.text_input == ""

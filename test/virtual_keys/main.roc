@@ -10,7 +10,7 @@ import rr.Keys
 ## arrive still passes the suite. This probe asserts on the values themselves.
 ## It installs a source on one cycle and checks what the next cycle was handed:
 ## exactly one `is_key_pressed` for a newly held key, a plain `is_key_down` while it
-## stays held, `is_key_released` when the script lets go, and queued codepoints
+## stays held, `is_key_released` when the script lets go, and queued UTF-8 text
 ## delivered on one cycle and gone from the next.
 ##
 ## The one-cycle lag is the property, not an accident. The host samples input at
@@ -27,19 +27,13 @@ Msg : []
 
 program = { init!, update!, render! }
 
-## Cycles the script covers. Nothing is scripted from the last one: it exists to
-## observe the release edge the handover back to hardware must have produced.
+## Cycles needed to observe key release and both text capacities.
 scripted_cycles : U64
-scripted_cycles = 4
+scripted_cycles = 5
 
-## The text the script types, and the codepoints it has to arrive as.
+## Typed text includes one-, two-, three-, and four-byte scalars.
 typed : Str
-typed = "INPUT_PAYLOAD_SECRET_178"
-
-typed_codepoints : List(U32)
-typed_codepoints = [73, 78, 80, 85, 84, 95, 80, 65, 89, 76, 79, 65, 68, 95, 83, 69, 67, 82, 69, 84, 95, 49, 55, 56]
-
-expect Keys.typing(typed) == typed_codepoints
+typed = "INPUT_PAYLOAD_SECRET_178¢€🎮"
 
 init! : App.Init(Model, [])
 init! = App.init({ title: "virtual keys" }, |_io| Ok({ outcome: Pending }))
@@ -50,7 +44,7 @@ update! = |model, program_input, _io| {
 	cycle = program_input.time.cycle_count
 
 	outcome =
-		match check(cycle, input, input.text_input) {
+		match check(cycle, input) {
 			Ok({}) => if (cycle + 1 >= scripted_cycles) Passed else Pending
 			Err(reason) => FailedWith(reason)
 		}
@@ -74,33 +68,30 @@ script! : U64 => {}
 script! = |cycle|
 	if cycle == 0 {
 		Keys.set_source!(Keys.holding([KeySpace]))
-		Keys.set_text!(Keys.typing(typed))
+		Keys.set_text!(typed)
 	} else if cycle == 1 {
 		# Space stays held while a second key joins it, so one key's steady
 		# `down` and another's fresh `pressed` are asserted on the same cycle.
 		Keys.set_source!(Keys.holding([KeySpace, KeyLeftShift]))
 	} else if cycle == 2 {
 		Keys.set_source!(Hardware)
+		Keys.set_text!("🎮".repeat(33))
+	} else if cycle == 3 {
+		Keys.set_text!("€".repeat(257))
 	} else {
 		{}
 	}
 
 ## Everything the input must show on a given cycle of the script.
 ##
-## Text is passed alongside the snapshot it came from rather than read off it,
-## because `Devices.none` has receivers for key state and none for text, and the
-## expectations below have to be able to state both.
-##
-## Pure, so those expectations check the checker itself: one that accepted
-## anything would let a host delivering nothing pass.
-check : U64, Devices.Snapshot, List(U32) -> Try({}, Str)
-check = |cycle, input, text|
+check : U64, Devices.Snapshot -> Try({}, Str)
+check = |cycle, input|
 	if cycle == 0 {
 		# Nothing is scripted yet and a headless run has no hardware, so the
 		# keyboard has to be silent rather than holding something left over.
 		if input.is_key_down(KeySpace) {
 			Err("cycle 0: space was down before anything was scripted")
-		} else if !List.is_empty(text) {
+		} else if !input.text_input.is_empty() {
 			Err("cycle 0: text arrived before anything was typed")
 		} else {
 			Ok({})
@@ -112,8 +103,8 @@ check = |cycle, input, text|
 			Err("cycle 1: a held key was not down")
 		} else if input.is_key_released(KeySpace) {
 			Err("cycle 1: a held key reported a release")
-		} else if text != typed_codepoints {
-			Err("cycle 1: typed text did not arrive as its codepoints")
+		} else if input.text_input != typed {
+			Err("cycle 1: typed text did not arrive as UTF-8")
 		} else {
 			Ok({})
 		}
@@ -124,11 +115,13 @@ check = |cycle, input, text|
 			Err("cycle 2: a key still in the source stopped being down")
 		} else if !input.is_key_pressed(KeyLeftShift) {
 			Err("cycle 2: a key added to the source produced no pressed edge")
-		} else if !List.is_empty(text) {
+		} else if !input.text_input.is_empty() {
 			Err("cycle 2: text was delivered twice")
 		} else {
 			Ok({})
 		}
+	} else if cycle == 4 {
+		check_capacity(input, "€", 256, Overflowed)
 	} else if !input.is_key_released(KeySpace) {
 		Err("cycle 3: handing back to hardware produced no release edge")
 	} else if !input.is_key_released(KeyLeftShift) {
@@ -136,26 +129,54 @@ check = |cycle, input, text|
 	} else if input.is_key_down(KeySpace) {
 		Err("cycle 3: a released key was still down")
 	} else {
-		Ok({})
+		check_capacity(input, "🎮", 33, Complete)
 	}
 
-## A silent keyboard passes cycle 0 and fails every cycle that expects an edge.
-expect check(0, Devices.none, []) == Ok({})
-expect check(1, Devices.none, typed_codepoints) != Ok({})
-expect check(2, Devices.none, []) != Ok({})
-expect check(3, Devices.none, []) != Ok({})
+## Verify text and event limits independently on the same input interval.
+check_capacity : Devices.Snapshot, Str, U64, Devices.Status -> Try({}, Str)
+check_capacity = |input, scalar, count, status| {
+	text_events = input.events.keep_if(
+		|event| match event {
+			Text(_) => True
+			_ => False
+		},
+	)
+	if input.text_input != scalar.repeat(32) {
+		Err("the text prefix split or omitted a scalar")
+	} else if input.text_input_status != Overflowed {
+		Err("the text capacity was not reported")
+	} else if text_events != List.repeat(Text(scalar), count) {
+		Err("the ordered text events differ from the retained prefix")
+	} else if input.events_status != status {
+		Err("the ordered event capacity was not reported independently")
+	} else {
+		Ok({})
+	}
+}
 
-## Stray text on the first cycle is caught, and missing text on the second is
-## caught even when every key edge is right.
-expect check(0, Devices.none, typed_codepoints) != Ok({})
-expect check(1, Devices.none.with_key_pressed(KeySpace), []) != Ok({})
-expect check(1, Devices.none.with_key_pressed(KeySpace), typed_codepoints) == Ok({})
+## A silent keyboard passes before any text or keys are scripted.
+expect check(0, Devices.none) == Ok({})
 
-## The second cycle wants space merely down, not pressed again.
-expect check(2, Devices.none.with_key_pressed(KeySpace).with_key_pressed(KeyLeftShift), []) != Ok({})
-expect check(2, Devices.none.with_key_down(KeySpace).with_key_pressed(KeyLeftShift), []) == Ok({})
+## Missing text is caught even with the correct key edge.
+expect check(1, Devices.none.with_key_pressed(KeySpace)) != Ok({})
 
-expect check(3, Devices.none.with_key_released(KeySpace).with_key_released(KeyLeftShift), []) == Ok({})
+## The initial press and text arrive together.
+expect check(1, Devices.none.with_key_pressed(KeySpace).with_text_input(typed)) == Ok({})
+
+## Holding space must not repeat its press edge.
+expect check(2, Devices.none.with_key_pressed(KeySpace).with_key_pressed(KeyLeftShift)) != Ok({})
+
+## Space stays down while shift is pressed for the first time.
+expect check(2, Devices.none.with_key_down(KeySpace).with_key_pressed(KeyLeftShift)) == Ok({})
+
+## Overflowed text and complete events are separate outcomes.
+expect {
+	input = Devices.none.with_text_input("🎮".repeat(33)).with_events(List.repeat(Text("🎮"), 33))
+	check_capacity(input, "🎮", 33, Complete) == Ok({})
+}
+
+## A missing event is caught even when the text prefix is correct.
+expect check_capacity(Devices.none.with_text_input("🎮".repeat(33)), "🎮", 33, Complete) != Ok({})
 
 render! : Model, _ => Try({}, [Exit(I64)])
 render! = |_model, _frame| Ok({})

@@ -33,7 +33,7 @@ Model : {
 	## the snapshot, so here the snapshot genuinely is the model.
 	##
 	## `init!` cannot supply one: `App.Io` is authority, and nothing has
-	## been sampled before the first cycle. `Devices.empty` is that "nothing" as a
+	## been sampled before the first cycle. `Devices.none` is that "nothing" as a
 	## value -- every list empty, the pointer at the origin, and every method
 	## answering `False` rather than crashing.
 	devices : Devices.Snapshot,
@@ -114,7 +114,7 @@ init! = App.init(
 			},
 			typed: "",
 			clipboard_status: "clipboard idle",
-			devices: Devices.empty,
+			devices: Devices.none,
 			picked: Err(Unavailable),
 			events_line: "events: none yet",
 		})
@@ -136,16 +136,12 @@ clipboard_help = "Type, then Ctrl+C copies and Ctrl+V pastes | Ctrl+X clears"
 window_help : Str
 window_help = "Ctrl+E re-arms Esc as the exit key | Ctrl+M sets a 640x480 minimum"
 
-## Decode this frame's codepoints into text. Restricted to printable ASCII so
-## the example stays short -- those codepoints are their own UTF-8 bytes.
-ascii_typed : List(U32) -> Str
-ascii_typed = |codepoints|
-	Str.from_utf8_lossy(
-		List.map(
-			List.keep_if(codepoints, |code| code >= 32 and code < 127),
-			|code| U32.to_u8_wrap(code),
-		),
-	)
+## Keep printable ASCII for the inspector's font.
+ascii_typed : Str -> Str
+ascii_typed = |text| {
+	bytes = text.to_utf8().keep_if(|byte| byte >= 32 and byte < 127)
+	Str.from_utf8(bytes) ?? crash "expected printable ASCII"
+}
 
 ## Every host effect this app uses is an ordinary call. Reading the clipboard
 ## answers immediately -- the windowing backend hands over a pointer on the
@@ -221,7 +217,7 @@ update! = |model, input, io| {
 		if List.is_empty(devices.events) {
 			model.events_line
 		} else {
-			line = describe_events(devices.events, devices.events_overflow)
+			line = describe_events(devices.events, devices.events_status)
 			_ = io.stdout().line!(line)
 			line
 		}
@@ -243,7 +239,7 @@ event_label = |event|
 		ButtonPressed(button, at) => "ButtonPressed(${button_label(button)} at ${F32.to_str(at.x)},${F32.to_str(at.y)})"
 		ButtonReleased(button, at) => "ButtonReleased(${button_label(button)} at ${F32.to_str(at.x)},${F32.to_str(at.y)})"
 		Wheel(delta) => "Wheel(${F32.to_str(delta.x)},${F32.to_str(delta.y)})"
-		Text(codepoint) => "Text(${U32.to_str(codepoint)})"
+		Text(text) => "Text(${Str.inspect(text)})"
 	}
 
 button_label : Mouse.Button -> Str
@@ -259,18 +255,18 @@ button_label = |button|
 	}
 
 ## The whole record on one line, in delivery order, with the overflow flag.
-describe_events : List(Devices.Event), Bool -> Str
-describe_events = |events, overflowed| {
+describe_events : List(Devices.Event), Devices.Status -> Str
+describe_events = |events, status| {
 	labels = Str.join_with(List.map(events, event_label), " ")
-	if (overflowed) "events: ${labels} (overflowed)" else "events: ${labels}"
+	if (status == Overflowed) "events: ${labels} (overflowed)" else "events: ${labels}"
 }
 
 expect event_label(KeyPressed(KeyA)) == "KeyPressed(65)"
 expect event_label(ButtonReleased(Left, { x: 12, y: 34 })) == "ButtonReleased(Left at 12,34)"
 expect event_label(Wheel({ x: 0, y: 1 })) == "Wheel(0,1)"
-expect event_label(Text(104)) == "Text(104)"
-expect describe_events([KeyPressed(KeyA), KeyReleased(KeyA), Text(104)], Bool.False) == "events: KeyPressed(65) KeyReleased(65) Text(104)"
-expect describe_events([Text(104)], Bool.True) == "events: Text(104) (overflowed)"
+expect event_label(Text("h")) == "Text(\"h\")"
+expect describe_events([KeyPressed(KeyA), KeyReleased(KeyA), Text("h")], Complete) == "events: KeyPressed(65) KeyReleased(65) Text(\"h\")"
+expect describe_events([Text("h")], Overflowed) == "events: Text(\"h\") (overflowed)"
 
 ## Say what the eyedropper found, or why it found nothing.
 ##
@@ -413,7 +409,7 @@ render! = |model, frame| {
 	gamepad_connected = gamepad_input.connected
 	left_stick = gamepad_input.left_stick
 	gamepad_action_pressed = gamepad_input.action_pressed
-	text_entered = List.len(devices.text_input) > 0
+	text_entered = !devices.text_input.is_empty()
 	mouse_moved = mouse_delta.x != 0 or mouse_delta.y != 0
 	wheel_moved = wheel_delta.x != 0 or wheel_delta.y != 0
 	stick_moved = F32.abs(left_stick.x) > 0.1 or F32.abs(left_stick.y) > 0.1

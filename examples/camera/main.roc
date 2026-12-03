@@ -87,7 +87,7 @@ update! = |model, input, _io| {
 	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
 
 	player = move_player(model.player, devices, dt)
-	zoom = Math.clamp(model.zoom + devices.mouse.wheel * 0.1, 0.5, 2.5)
+	zoom = Math.clamp(model.zoom + devices.mouse.wheel_delta().y * 0.1, 0.5, 2.5)
 	rotation_dir = axis(devices.is_key_down(KeyQ), devices.is_key_down(KeyE))
 	rotation = if (devices.is_key_pressed(KeyR)) 0 else model.rotation + rotation_dir * 90 * dt
 

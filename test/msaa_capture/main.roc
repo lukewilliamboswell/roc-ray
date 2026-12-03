@@ -8,11 +8,11 @@ import rr.Color
 import rr.Draw
 import rr.Task
 
-Model : [RequestScreenshot, WaitingForScreenshot, Recording]
+Model : [ZeroFrameRecording, WaitingForScreenshot, Recording]
 
 Msg : [ScreenshotFinished(Try({}, Capture.ScreenshotError))]
 
-Verdict : [Passed, ScreenshotFailed, RecordingStartFailed, RecordingFailed, TimedOut]
+Verdict : [Passed, ScreenshotFailed, RecordingStartFailed, RecordingFailed, TimedOut, ZeroFrameRecordingFailed]
 
 program = { init!, update!, render! }
 
@@ -28,16 +28,23 @@ exit_code = |verdict|
 		RecordingStartFailed => 2
 		RecordingFailed => 3
 		TimedOut => 4
+		ZeroFrameRecordingFailed => 5
 	}
 
 recording =
-	Capture.default
-		.with_path("half.png")
-		.with_format(Png)
-		.with_scale(Half)
-		.with_max_frames(recorded_frames)
+	Capture.recording({
+		path: "half.png",
+		format: Png,
+		limit: Frames(recorded_frames),
+	}) ?? crash "msaa_capture: invalid fixed recording properties"
 
-init! : App.Init(Model, [])
+zero_frames =
+	Capture.recording({
+		path: "empty.gif",
+		limit: Frames(0),
+	}) ?? crash "msaa_capture: invalid zero-frame recording properties"
+
+init! : App.Init(Model, [AlreadyRecording, PermissionDenied])
 init! = App.init(
 	{
 		title: "RocRay MSAA Capture Probe",
@@ -46,7 +53,10 @@ init! = App.init(
 		frame_pacing: Capped(120),
 		output_dir: "captures",
 	},
-	|_io| Ok(RequestScreenshot),
+	|io| {
+		io.capture().start!(zero_frames)?
+		Ok(ZeroFrameRecording)
+	},
 )
 
 next_action : Model, U64, List(Msg), Capture.Status -> [Wait, TakeScreenshot, StartRecording, End(Verdict)]
@@ -55,7 +65,11 @@ next_action = |model, cycle, messages, status|
 		End(TimedOut)
 	} else {
 		match model {
-			RequestScreenshot => TakeScreenshot
+			ZeroFrameRecording =>
+				match status {
+					Finished({ frames: 0, bytes: 0 }) => TakeScreenshot
+					_ => End(ZeroFrameRecordingFailed)
+				}
 			WaitingForScreenshot =>
 				match List.first(messages) {
 					Ok(ScreenshotFinished(Ok({}))) => StartRecording
@@ -76,8 +90,11 @@ next_action = |model, cycle, messages, status|
 		}
 	}
 
-## The probe starts by requesting one screenshot.
-expect next_action(RequestScreenshot, 0, [], Idle) == TakeScreenshot
+## A zero-frame capture finishes without bytes before the screenshot is requested.
+expect next_action(ZeroFrameRecording, 0, [], Finished({ frames: 0, bytes: 0 })) == TakeScreenshot
+
+## A zero-frame capture that writes bytes fails the probe.
+expect next_action(ZeroFrameRecording, 0, [], Finished({ frames: 0, bytes: 1 })) == End(ZeroFrameRecordingFailed)
 
 ## Wait for the screenshot message before opening the recording.
 expect next_action(WaitingForScreenshot, 1, [], Idle) == Wait

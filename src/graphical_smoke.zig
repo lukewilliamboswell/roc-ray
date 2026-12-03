@@ -518,7 +518,7 @@ fn expectCode(actual: u8, expected: u8) !void {
     }
 }
 
-/// Read pixels back the way `Capture.pixel_at!` and `Capture.read_region!` do,
+/// Read pixels back the way `Capture.read_pixel!` and `Capture.read_region!` do,
 /// and assert the exact colours and the exact orientation.
 ///
 /// The host slices both readbacks with `capture.pixelAt` and

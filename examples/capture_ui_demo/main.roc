@@ -89,14 +89,12 @@ expect backspace_frame < recorded_frames
 ## so the recording shows where every scripted click lands.
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("ui_demo.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(recorded_frames)
-		.with_scale(Full)
-		.with_timing(FixedStep)
-		.with_cursor(DrawCursor)
+	Capture.recording({
+		path: "ui_demo.gif",
+		limit: Frames(recorded_frames),
+		scale: Full,
+		cursor: DrawCursor,
+	}) ?? crash "capture_ui_demo: invalid fixed recording properties"
 
 ## A hidden window whose captures go into `captures/`.
 startup_config : App.Config
@@ -112,7 +110,7 @@ startup_config = {
 ## starts it. `PermissionDenied` is in the error list only because
 ## `Capture.Writer.start!` can return it; the `io` that `init!` receives always
 ## has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init(
 	startup_config,
 	|io| {

@@ -1440,18 +1440,18 @@ Host := [].{
 	draw_triangle_lines! : DrawTriangleLines => {}
 
 	## Capture interface
-	## Flattened recording request.
+	## Validated recording request.
 	CaptureStartRecording : {
 		path : Str,
-		format : U8,
+		format : [Png, Gif, WebM],
 		fps : I32,
-		max_frames : U64,
+		limit : [Frames(U64), UntilStopped],
 		scale_numerator : U32,
 		scale_denominator : U32,
 		every_nth : U32,
-		timing : U8,
-		cursor : U8,
-		quality : U8,
+		timing : [RealTime, FixedStep],
+		cursor : [NoCursor, DrawCursor],
+		quality : [Fast, Balanced, Best],
 	}
 
 	## A finalized recording: the frames it holds and the file's size.
@@ -1461,16 +1461,10 @@ Host := [].{
 	}
 
 	## Failures while finalizing a running recording.
-	CaptureStopError : [PermissionDenied, BudgetExceeded, Busy, NotRecording, ReadbackFailed, TargetUnavailable, Unavailable]
+	CaptureStopError : [PermissionDenied, NotRecording, AlreadyRecording, BudgetExceeded, PathInvalid, PathEscapesOutputDir, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed]
 
 	## Scripted pointer state; inactive returns control to hardware.
-	CaptureVirtualMouse : {
-		active : Bool,
-		x : F32,
-		y : F32,
-		held : List(U64),
-		wheel : F32,
-	}
+	CaptureVirtualMouse : [Hardware, Virtual({ x : F32, y : F32, held : List(U64), wheel : F32 })]
 
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	capture_set_virtual_mouse! : CaptureVirtualMouse => {}
@@ -1478,10 +1472,7 @@ Host := [].{
 	## Scripted held keys; inactive returns control to hardware.
 	##
 	## The host derives edges between consecutive states.
-	CaptureVirtualKeys : {
-		active : Bool,
-		keys : List(U64),
-	}
+	CaptureVirtualKeys : [Hardware, Virtual({ keys : List(U64) })]
 
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	capture_set_virtual_keys! : CaptureVirtualKeys => {}
@@ -1491,7 +1482,7 @@ Host := [].{
 	capture_set_virtual_text! : Str => {}
 
 	## Failures while arming a recording.
-	CaptureStartError : [PermissionDenied, AlreadyRecording, Busy, PathEscapesOutputDir, PathInvalid, Unavailable, UnsupportedFormat, WriteFailed]
+	CaptureStartError : [PermissionDenied, AlreadyRecording, BudgetExceeded, PathEscapesOutputDir, PathInvalid, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed]
 
 	## Arm recording and latch its result for the next `Input`.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -1521,13 +1512,8 @@ Host := [].{
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
 	capture_screenshot_texture! : Resource.Authority, CaptureTextureShot => Try({}, CaptureTextureShotError)
 
-	## Flattened screen-or-target source.
-	##
-	## `screen` selects the last frame; otherwise `target` is used.
-	CapturePixelSource : {
-		target : TextureRenderTarget,
-		screen : Bool,
-	}
+	## The last presented frame or a render target.
+	CapturePixelSource : [Screen, Target(TextureRenderTarget)]
 
 	## One RGBA pixel.
 	CapturePixel : {
@@ -1549,7 +1535,7 @@ Host := [].{
 
 	## Read one pixel synchronously.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	capture_pixel_at! : CapturePixelProbe => Try(CapturePixel, CapturePixelError)
+	capture_read_pixel! : CapturePixelProbe => Try(CapturePixel, CapturePixelError)
 
 	## A source-relative pixel rectangle.
 	CaptureRegionProbe : {

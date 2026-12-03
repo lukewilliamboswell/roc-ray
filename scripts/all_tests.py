@@ -630,7 +630,7 @@ def run_graphical_observatory_probe(
 def run_msaa_capture_probe(
     root: Path, packages: local_bundles.ServedPackages, verbose: bool, dll_dir: Path | None
 ) -> list[str]:
-    """Check a full screenshot, Half recording, and sample-count fact."""
+    """Check zero frames, a full screenshot, a Half recording, and the sample count."""
     if not has_display():
         return []
 
@@ -662,6 +662,8 @@ def run_msaa_capture_probe(
 
     try:
         images = staged.parent / "captures"
+        if (images / "empty.gif").exists():
+            return ["MSAA zero-frame recording created an empty.gif"]
         full_size = _png_dimensions(images / "screenshot.png")
         if full_size is None:
             return ["MSAA screenshot is not a PNG"]

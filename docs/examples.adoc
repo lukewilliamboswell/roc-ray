@@ -205,8 +205,8 @@ The window stays hidden, a scripted demo plays through the app's normal input
 path, and the recording is written to `examples/gallery/<directory>.gif`. The
 app exits once the file is written. Every one of these apps follows the same
 shape: a `demo_recording` value, started in `init!` when the argument is
-present, and a pure `demo_finished` that ends the run when `input.capture`
-reports the recording `Finished` or `Failed`.
+present. Calling `input.capture.exit_when_finished()?` ends the run with
+the recording’s outcome.
 
 == Permissions in the examples
 

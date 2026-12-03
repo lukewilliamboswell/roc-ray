@@ -68,13 +68,11 @@ demo_frames = 150.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("top_down.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Quarter)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "top_down.gif",
+		limit: Frames(demo_frames),
+		scale: Quarter,
+	}) ?? crash "top_down: invalid fixed recording properties"
 
 ## Declares the one directory the game reads, then selects an interactive
 ## window or a hidden one that records the demo.
@@ -92,15 +90,6 @@ top_down_config = |args| {
 		output_dir: "examples/gallery",
 	} else base
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 ## Loads resources and level data before starting music and the first world.
 init! : App.Init(Model, _)
@@ -206,7 +195,7 @@ update! = |model, input, _io| {
 		play_event!(model.assets, model.level, model.world, world, event)
 	}
 	if model.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 	Ok({ ..model, world, demo_frame: model.demo_frame + 1 })
 }

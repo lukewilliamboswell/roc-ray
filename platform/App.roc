@@ -384,7 +384,7 @@ App := [].{
 
 		## Select capture authority without performing an effect.
 		capture : Io -> Capture.Writer
-		capture = |Io.(authority)| Capture.Writer.for_host(authority)
+		capture = |Io.(authority)| Capture.Writer.from_host(authority)
 
 		## Select environment access.
 		environment : Io -> Environment

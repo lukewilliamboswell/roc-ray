@@ -36,13 +36,11 @@ recorded_frames = 75.U64
 ## however long each frame took to encode.
 plot_recording : Capture.Recording
 plot_recording =
-	Capture.default
-		.with_path("plot.webm")
-		.with_format(WebM)
-		.with_fps(25)
-		.with_max_frames(recorded_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "plot.webm",
+		format: WebM,
+		limit: Frames(recorded_frames),
+	}) ?? crash "capture_plot: invalid fixed recording properties"
 
 ## A hidden window whose captures go into `captures/`.
 startup_config : App.Config
@@ -58,7 +56,7 @@ startup_config = {
 ## starts it. `PermissionDenied` is in the error list only because
 ## `Capture.Writer.start!` can return it; the `io` that `init!` receives always
 ## has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init(
 	startup_config,
 	|io| {

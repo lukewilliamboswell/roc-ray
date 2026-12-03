@@ -27,7 +27,7 @@ extern fn rocray_gif_begin(width: c_int, height: c_int, write_func: WriteFunc, w
 extern fn rocray_gif_frame(pixels: [*]u8, centiseconds_per_frame: c_int, quality: c_int, pitch_in_bytes: c_int) c_int;
 extern fn rocray_gif_end() c_int;
 
-/// Translate a `capture.quality_*` code into msf_gif's palette search depth.
+/// Translate a capture quality into msf_gif's palette search depth.
 ///
 /// msf_gif takes a depth from 1 (coarsest) to 16 (finest), setting how many
 /// bits of each colour channel survive quantization: 16 is 5r/6g/5b, 12 is
@@ -50,12 +50,11 @@ extern fn rocray_gif_end() c_int;
 /// frame full of gradients, where it is worth roughly a fifth of the encode
 /// time and half the file size. 16 is what msf_gif's own examples and raylib's
 /// recorder use, so `Best` reproduces this host's previous output exactly.
-pub fn paletteDepth(quality: u8) c_int {
-    return switch (capture.normalizeQuality(quality)) {
-        capture.quality_fast => 6,
-        capture.quality_best => 16,
-        // `normalizeQuality` has already folded anything unrecognized to here.
-        else => 12,
+pub fn paletteDepth(quality: capture.Quality) c_int {
+    return switch (quality) {
+        .fast => 6,
+        .best => 16,
+        .balanced => 12,
     };
 }
 
@@ -179,7 +178,7 @@ pub fn open(
     width: u32,
     height: u32,
     fps: i32,
-    quality: u8,
+    quality: capture.Quality,
 ) Error!void {
     if (width == 0 or height == 0) return Error.EncodeFailed;
 
@@ -236,21 +235,16 @@ test "centisecondsPerFrame falls back for non-positive rates" {
 }
 
 test "paletteDepth maps each quality onto a distinct msf_gif depth" {
-    try std.testing.expectEqual(@as(c_int, 6), paletteDepth(capture.quality_fast));
-    try std.testing.expectEqual(@as(c_int, 12), paletteDepth(capture.quality_balanced));
-    try std.testing.expectEqual(@as(c_int, 16), paletteDepth(capture.quality_best));
+    try std.testing.expectEqual(@as(c_int, 6), paletteDepth(.fast));
+    try std.testing.expectEqual(@as(c_int, 12), paletteDepth(.balanced));
+    try std.testing.expectEqual(@as(c_int, 16), paletteDepth(.best));
 }
 
 test "paletteDepth stays inside the range msf_gif accepts" {
     // msf_gif clamps to 1..16 internally, so a depth outside it would silently
     // become a different level than the one this table claims.
-    for ([_]u8{ capture.quality_fast, capture.quality_balanced, capture.quality_best }) |value| {
+    for ([_]capture.Quality{ .fast, .balanced, .best }) |value| {
         const depth = paletteDepth(value);
         try std.testing.expect(depth >= 1 and depth <= 16);
     }
-}
-
-test "paletteDepth folds an unknown quality onto the default" {
-    try std.testing.expectEqual(paletteDepth(capture.quality_balanced), paletteDepth(3));
-    try std.testing.expectEqual(paletteDepth(capture.quality_balanced), paletteDepth(255));
 }

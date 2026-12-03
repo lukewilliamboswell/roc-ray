@@ -2202,7 +2202,10 @@ fn hostedCaptureScreenshotTexture(roc_host: *RocHost, args: abi.HostCapture_scre
 }
 
 fn hostedCaptureStartRecording(roc_host: *RocHost, args: abi.HostCapture_start_recordingArg1) callconv(.c) abi.HostCapture_start_recordingResult {
-    return captureWriteResult(abi.HostCapture_start_recordingResult, hostedCaptureStartRecordingCode(roc_host, args));
+    const Result = abi.HostCapture_start_recordingResult;
+    const code = hostedCaptureStartRecordingCode(roc_host, args);
+    if (code == capture.err_none) return abiTryEmptyOk(Result);
+    return abiTryErr(Result, captureRecordingError(abi.HostCapture_start_recordingErr, code));
 }
 
 fn hostedCaptureScreenshotCode(roc_host: *RocHost, path_arg: abi.RocStr) u8 {
@@ -2513,8 +2516,8 @@ const ReadbackPixels = struct {
 /// Does not touch the source's render-target reference: both callers own that
 /// for the whole call and release it on every path, so a refused read cannot
 /// keep a target alive and a taken one cannot drop it early.
-fn resolveReadbackSource(source: abi.HostCapture_pixel_atArg0Source, err: *u8) ?ReadbackPixels {
-    if (source.screen) {
+fn resolveReadbackSource(source: abi.ScreenOrTarget, err: *u8) ?ReadbackPixels {
+    if (source.tag == .Screen) {
         // Every read re-arms the snapshot, including one that fails for want
         // of it: that is what makes the read after this one succeed.
         screen_snapshot_requested = true;
@@ -2531,7 +2534,7 @@ fn resolveReadbackSource(source: abi.HostCapture_pixel_atArg0Source, err: *u8) ?
 
     // Resolved before the headless answer, so a released target or the
     // `Draw.RenderTexture.stub` a pure test holds reads the same either way.
-    const resource = render_texture_heap.get(source.target.handle.*) orelse {
+    const resource = render_texture_heap.get(source.payload_target().handle.*) orelse {
         err.* = capture.err_target_unavailable;
         return null;
     };
@@ -2578,9 +2581,9 @@ fn resolveReadbackSource(source: abi.HostCapture_pixel_atArg0Source, err: *u8) ?
 
 /// Name a readback code in `Capture`'s pixel vocabulary.
 ///
-/// `pixel_at!` and `read_region!` fail for the same reasons and share one
+/// `read_pixel!` and `read_region!` fail for the same reasons and share one
 /// union; only the payload of a success differs.
-fn capturePixelError(code: u8) abi.HostCapture_pixel_atErr {
+fn capturePixelError(code: u8) abi.HostCapture_read_pixelErr {
     return switch (code) {
         capture.err_busy => .busy,
         capture.err_budget_exceeded => .budget_exceeded,
@@ -2596,31 +2599,31 @@ fn captureReadFailure(comptime Result: type, effect: *EffectScope, err: u8) Resu
     return abiTryErr(Result, capturePixelError(err));
 }
 
-/// `Capture.pixel_at!`: one pixel's colour, with nothing allocated to carry it.
+/// `Capture.read_pixel!`: one pixel's colour, with nothing allocated to carry it.
 ///
 /// Synchronous rather than waiting. The screen comes from a snapshot the host
 /// already holds and a render target is read through the graphics context this
 /// thread owns, so there is nothing here to park on.
-fn hostedCapturePixelAt(roc_host: *RocHost, args: abi.HostCapture_pixel_atArgs) abi.HostCapture_pixel_atResult {
-    enforcePhase("Capture.pixel_at!", during_update);
-    var effect = EffectScope.begin("Capture.pixel_at!", 0);
+fn hostedCaptureReadPixel(roc_host: *RocHost, args: abi.HostCapture_read_pixelArgs) abi.HostCapture_read_pixelResult {
+    enforcePhase("Capture.read_pixel!", during_update);
+    var effect = EffectScope.begin("Capture.read_pixel!", 0);
     defer effect.end();
-    defer releaseResourceBox(roc_host, args.source.target.handle);
+    defer if (args.source.tag == .Target) releaseResourceBox(roc_host, args.source.payload_target().handle);
 
     var err: u8 = capture.err_readback_failed;
-    const pixels = resolveReadbackSource(args.source, &err) orelse return captureReadFailure(abi.HostCapture_pixel_atResult, &effect, err);
+    const pixels = resolveReadbackSource(args.source, &err) orelse return captureReadFailure(abi.HostCapture_read_pixelResult, &effect, err);
     defer pixels.deinit();
 
     const bounds = capture.validatePoint(args.x, args.y, pixels.width, pixels.height);
-    if (bounds != capture.err_none) return captureReadFailure(abi.HostCapture_pixel_atResult, &effect, bounds);
+    if (bounds != capture.err_none) return captureReadFailure(abi.HostCapture_read_pixelResult, &effect, bounds);
 
     const channels = capture.pixelAt(pixels.bytes, pixels.width, args.x, args.y);
     effect.setDrawMetrics(1, 4);
-    return abiTryOk(abi.HostCapture_pixel_atResult, abi.HostCapture_pixel_atOk{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] });
+    return abiTryOk(abi.HostCapture_read_pixelResult, abi.HostCapture_read_pixelOk{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] });
 }
 
-fn exportedCapturePixelAt(args: abi.HostCapture_pixel_atArgs) callconv(.c) abi.HostCapture_pixel_atResult {
-    return hostedCapturePixelAt(activeHost(), args);
+fn exportedCaptureReadPixel(args: abi.HostCapture_read_pixelArgs) callconv(.c) abi.HostCapture_read_pixelResult {
+    return hostedCaptureReadPixel(activeHost(), args);
 }
 
 /// `Capture.read_region!`: a rectangle of RGBA8 bytes, handed over rather than
@@ -2635,7 +2638,7 @@ fn hostedCaptureReadRegion(roc_host: *RocHost, args: abi.HostCapture_read_region
     enforcePhase("Capture.read_region!", during_update);
     var effect = EffectScope.begin("Capture.read_region!", 0);
     defer effect.end();
-    defer releaseResourceBox(roc_host, args.source.target.handle);
+    defer if (args.source.tag == .Target) releaseResourceBox(roc_host, args.source.payload_target().handle);
 
     const region = capture.Region{ .x = args.x, .y = args.y, .width = args.width, .height = args.height };
 
@@ -4037,7 +4040,7 @@ fn drawByteCount(comptime Element: type, count: usize) u64 {
 /// readback, and render-target change. Classification uses public effect names
 /// only and never examines an application payload.
 fn drawDetailKind(name: []const u8) ?u8 {
-    if (std.mem.indexOf(u8, name, "read_region") != null or std.mem.indexOf(u8, name, "pixel_at") != null or std.mem.indexOf(u8, name, "screenshot") != null) return 4;
+    if (std.mem.indexOf(u8, name, "read_region") != null or std.mem.indexOf(u8, name, "read_pixel") != null or std.mem.indexOf(u8, name, "screenshot") != null) return 4;
     if (std.mem.indexOf(u8, name, "with_render_texture") != null) return 5;
     if (std.mem.indexOf(u8, name, "instances") != null or std.mem.eql(u8, name, "Tilemap.draw!")) return 1;
     if (std.mem.indexOf(u8, name, "update_texture") != null or std.mem.indexOf(u8, name, "from_bytes") != null or std.mem.eql(u8, name, "Draw.decode_font!")) return 2;
@@ -9997,22 +10000,42 @@ fn framePathForIndex(buffer: []u8, path: []const u8, index: u64) ?[]const u8 {
 /// code preserves the hosted ABI and supports direct tests.
 fn hostedCaptureStartRecordingCode(roc_host: *RocHost, args: abi.HostCapture_start_recordingArg1) u8 {
     enforcePhase("Capture.Writer.start!", during_update);
-    const effect = EffectScope.begin("Capture.Writer.start!", 0);
+    var effect = EffectScope.begin("Capture.Writer.start!", 0);
     defer effect.end();
     defer args.path.decref(roc_host);
     const result = startCaptureRecording(.{
         .path = args.path.asSlice(),
-        .format = args.format,
+        .format = switch (args.format) {
+            .png => capture.format_png,
+            .gif => capture.format_gif,
+            .web_m => capture.format_webm,
+        },
         .fps = args.fps,
-        .max_frames = args.max_frames,
+        .max_frames = switch (args.limit.tag) {
+            .Frames => args.limit.payload_frames(),
+            .UntilStopped => null,
+        },
         .scale_numerator = args.scale_numerator,
         .scale_denominator = args.scale_denominator,
         .every_nth = args.every_nth,
-        .timing = args.timing,
-        .cursor = args.cursor,
-        .quality = args.quality,
+        .timing = switch (args.timing) {
+            .fixed_step => capture.timing_fixed_step,
+            .real_time => capture.timing_real_time,
+        },
+        .cursor = switch (args.cursor) {
+            .draw_cursor => capture.cursor_draw,
+            .no_cursor => capture.cursor_none,
+        },
+        .quality = switch (args.quality) {
+            .fast => .fast,
+            .balanced => .balanced,
+            .best => .best,
+        },
     });
-    if (result != capture.err_none) capture_session.refuse(result);
+    if (result != capture.err_none) {
+        effect.setOutcome(.refused);
+        capture_session.refuse(result);
+    }
     return result;
 }
 
@@ -10051,6 +10074,12 @@ fn startCaptureRecording(request: capture.Request) u8 {
         return capture.err_path_invalid;
     }
     capture_recording_bytes = 0;
+
+    // No image or video container is opened for a zero-frame recording.
+    if (capture_session.reachedFrameCap()) {
+        _ = capture_session.stop();
+        return capture.err_none;
+    }
 
     // A format that writes one container for the whole recording opens it now,
     // so a bad path or an unwritable directory is reported by `start!` rather
@@ -10193,10 +10222,15 @@ fn currentRenderHeight() i32 {
 
 fn hostedCaptureSetVirtualMouse(host: *RocHost, args: abi.HostCapture_set_virtual_mouseArgs) void {
     enforcePhase("Mouse.set_source!", during_update);
-    const effect = EffectScope.begin("Mouse.set_source!", args.held.len() * @sizeOf(u64));
+    const source = args.arg0;
+    defer source.decref(host);
+    const bytes = switch (source.tag) {
+        .Hardware => 0,
+        .Virtual => source.payload_virtual().held.len() * @sizeOf(u64),
+    };
+    const effect = EffectScope.begin("Mouse.set_source!", bytes);
     defer effect.end();
-    defer args.decref(host);
-    if (!args.active) {
+    if (source.tag == .Hardware) {
         virtual_mouse_active = false;
         virtual_mouse_has_last = false;
         virtual_mouse_buttons = @splat(false);
@@ -10204,14 +10238,15 @@ fn hostedCaptureSetVirtualMouse(host: *RocHost, args: abi.HostCapture_set_virtua
         return;
     }
 
+    const state = source.payload_virtual();
     virtual_mouse_active = true;
-    virtual_mouse_x = args.x;
-    virtual_mouse_y = args.y;
-    virtual_mouse_wheel = args.wheel;
+    virtual_mouse_x = state.x;
+    virtual_mouse_y = state.y;
+    virtual_mouse_wheel = state.wheel;
     // The sum is the field above; the event list gets the notch as well.
-    if (args.wheel != 0) raylib.recordVirtualWheel(0, args.wheel);
+    if (state.wheel != 0) raylib.recordVirtualWheel(0, state.wheel);
     virtual_mouse_buttons = @splat(false);
-    for (args.held.items()) |code| {
+    for (state.held.items()) |code| {
         if (code >= ffi.MOUSE_BUTTON_COUNT) @panic("invalid packed virtual mouse button");
         virtual_mouse_buttons[@intCast(code)] = true;
     }
@@ -10296,10 +10331,12 @@ fn resetVirtualInput() void {
 
 fn hostedCaptureSetVirtualKeys(host: *RocHost, args: abi.HostCapture_set_virtual_keysArgs) callconv(.c) void {
     enforcePhase("Keys.set_source!", during_update);
-    const effect = EffectScope.begin("Keys.set_source!", args.keys.items().len * @sizeOf(u64));
+    const source = args.arg0;
+    defer source.decref(host);
+    const codes = if (source.tag == .Virtual) source.payload_virtual().keys.items() else &.{};
+    const effect = EffectScope.begin("Keys.set_source!", codes.len * @sizeOf(u64));
     defer effect.end();
-    defer args.keys.decref(host);
-    applyVirtualKeys(args.active, args.keys.items());
+    applyVirtualKeys(source.tag == .Virtual, codes);
 }
 
 fn exportedCaptureSetVirtualKeys(args: abi.HostCapture_set_virtual_keysArgs) callconv(.c) void {
@@ -10321,28 +10358,24 @@ fn exportedCaptureSetVirtualText(text: abi.RocStr) callconv(.c) void {
 fn hostedCaptureStopRecording() callconv(.c) abi.HostCapture_stop_recordingResult {
     const Result = abi.HostCapture_stop_recordingResult;
     enforcePhase("Capture.Writer.stop!", during_update);
-    const effect = EffectScope.begin("Capture.Writer.stop!", 0);
+    var effect = EffectScope.begin("Capture.Writer.stop!", 0);
     defer effect.end();
     const frames = capture_session.captured_frames;
     const stop_result = capture_session.stop();
-    if (stop_result == capture.err_not_recording)
+    if (stop_result == capture.err_not_recording) {
+        effect.setOutcome(.refused);
         return abiTryErr(Result, abi.HostCapture_stop_recordingErr.not_recording);
+    }
 
-    // Finalize even when the session already failed: the frames captured
-    // before the failure are still worth a readable file.
+    // Finalize even when the session already failed: the captured frames may
+    // still be readable.
     const close_result = closeCaptureSink(true);
     const err = if (stop_result != capture.err_none) stop_result else close_result;
     if (err != capture.err_none) {
-        const Union = abi.HostCapture_stop_recordingErr;
-        const named: Union = switch (err) {
-            capture.err_not_recording => .not_recording,
-            capture.err_budget_exceeded => .budget_exceeded,
-            capture.err_busy => .busy,
-            capture.err_unavailable => .unavailable,
-            capture.err_target_unavailable => .target_unavailable,
-            else => .readback_failed,
-        };
-        return abiTryErr(Result, named);
+        effect.setOutcome(.runtime_error);
+        capture_session.status = .failed;
+        capture_session.failure = err;
+        return abiTryErr(Result, captureRecordingError(abi.HostCapture_stop_recordingErr, err));
     }
     return abiTryOk(Result, abi.HostCapture_stop_recordingOk{ .frames = frames, .bytes = capture_recording_bytes });
 }
@@ -10356,22 +10389,26 @@ fn hostedCaptureStopRecording() callconv(.c) abi.HostCapture_stop_recordingResul
 fn captureStateForStep() CaptureFromHost {
     return switch (capture_session.status) {
         .idle => .{ .payload = undefined, .tag = .Idle },
-        .active => abiUnionPayload(CaptureFromHost, .Active, "active", abi.ActiveOrFailedOrFinishedOrIdleActive{
+        .active => abiUnionPayload(CaptureFromHost, .Active, "active", abi.CaptureStatusActive{
             .frames = capture_session.captured_frames,
             .dropped = capture_session.dropped_frames,
         }),
-        .failed => abiUnionPayload(CaptureFromHost, .Failed, "failed", abi.ActiveOrFailedOrFinishedOrIdleFailed{
+        .failed => abiUnionPayload(CaptureFromHost, .Failed, "failed", abi.CaptureStatusFailed{
             .frames = capture_session.captured_frames,
             .reason = captureFailureReason(capture_session.failure),
         }),
-        .finished => abiUnionPayload(CaptureFromHost, .Finished, "finished", abi.ActiveOrFailedOrFinishedOrIdleFinished{
+        .finished => abiUnionPayload(CaptureFromHost, .Finished, "finished", abi.CaptureStatusFinished{
             .frames = capture_session.captured_frames,
             .bytes = capture_recording_bytes,
         }),
     };
 }
 
-fn captureFailureReason(code: capture.Failure) @FieldType(abi.ActiveOrFailedOrFinishedOrIdleFailed, "reason") {
+fn captureFailureReason(code: capture.Failure) @FieldType(abi.CaptureStatusFailed, "reason") {
+    return captureRecordingError(@FieldType(abi.CaptureStatusFailed, "reason"), code);
+}
+
+fn captureRecordingError(comptime RecordingError: type, code: capture.Failure) RecordingError {
     return switch (code) {
         capture.err_already_recording => .already_recording,
         capture.err_budget_exceeded => .budget_exceeded,
@@ -10400,10 +10437,10 @@ test "capture samples every state and carries each native recording failure" {
     capture_session.dropped_frames = 3;
     const active = captureStateForStep();
     try std.testing.expectEqual(.Active, active.tag);
-    try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleActive{ .frames = 12, .dropped = 3 }, active.payload_active());
+    try std.testing.expectEqualDeep(abi.CaptureStatusActive{ .frames = 12, .dropped = 3 }, active.payload_active());
 
     capture_session.status = .failed;
-    const Reason = @FieldType(abi.ActiveOrFailedOrFinishedOrIdleFailed, "reason");
+    const Reason = @FieldType(abi.CaptureStatusFailed, "reason");
     const codes = [_]struct { code: capture.Failure, reason: Reason }{
         .{ .code = capture.err_already_recording, .reason = .already_recording },
         .{ .code = capture.err_budget_exceeded, .reason = .budget_exceeded },
@@ -10418,7 +10455,7 @@ test "capture samples every state and carries each native recording failure" {
         capture_session.failure = test_case.code;
         const failed = captureStateForStep();
         try std.testing.expectEqual(.Failed, failed.tag);
-        try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleFailed{
+        try std.testing.expectEqualDeep(abi.CaptureStatusFailed{
             .frames = 12,
             .reason = test_case.reason,
         }, failed.payload_failed());
@@ -10428,7 +10465,59 @@ test "capture samples every state and carries each native recording failure" {
     capture_recording_bytes = 4096;
     const finished = captureStateForStep();
     try std.testing.expectEqual(.Finished, finished.tag);
-    try std.testing.expectEqualDeep(abi.ActiveOrFailedOrFinishedOrIdleFinished{ .frames = 12, .bytes = 4096 }, finished.payload_finished());
+    try std.testing.expectEqualDeep(abi.CaptureStatusFinished{ .frames = 12, .bytes = 4096 }, finished.payload_finished());
+}
+
+test "a zero-frame recording neither opens a sink nor advances the capture counters" {
+    const old_session = capture_session;
+    const old_bytes = capture_recording_bytes;
+    defer {
+        capture_session = old_session;
+        capture_recording_bytes = old_bytes;
+    }
+    capture_session = .{};
+    capture_recording_bytes = 9;
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = abi.makeRocHost(&roc_env);
+    for ([_]abi.GifOrPngOrWebM{ .png, .gif, .web_m }) |format| {
+        const result = hostedCaptureStartRecording(&roc_host, .{
+            .path = abi.RocStr.fromSlice("zero-frame-recording", &roc_host),
+            .limit = abiUnionPayload(abi.FramesOrUntilStopped, .Frames, "frames", @as(u64, 0)),
+            .format = format,
+            .fps = 25,
+            .scale_numerator = 1,
+            .scale_denominator = 2,
+            .every_nth = 3,
+            .timing = .fixed_step,
+            .cursor = .draw_cursor,
+            .quality = .best,
+        });
+        try std.testing.expectEqual(.Ok, result.tag);
+        try std.testing.expect(!capture_session.shouldCaptureFrame());
+        try std.testing.expectEqual(@as(u64, 0), capture_session.source_frames);
+        try std.testing.expectEqual(@as(u64, 0), capture_session.dropped_frames);
+        try std.testing.expect(!capture_gif_open and !capture_webm_open);
+        const finished = captureStateForStep();
+        try std.testing.expectEqual(.Finished, finished.tag);
+        try std.testing.expectEqualDeep(abi.CaptureStatusFinished{ .frames = 0, .bytes = 0 }, finished.payload_finished());
+    }
+}
+
+test "stop reports the actual recording failure and preserves the sampled reason" {
+    const old_session = capture_session;
+    defer capture_session = old_session;
+    capture_session = .{};
+    const idle = hostedCaptureStopRecording();
+    try std.testing.expectEqual(.Err, idle.tag);
+    try std.testing.expectEqual(.not_recording, idle.payload_err());
+
+    capture_session = .{ .status = .failed, .failure = capture.err_write_failed, .captured_frames = 3 };
+    const failed = hostedCaptureStopRecording();
+    try std.testing.expectEqual(.Err, failed.tag);
+    try std.testing.expectEqual(.write_failed, failed.payload_err());
+    const state = captureStateForStep();
+    try std.testing.expectEqual(.Failed, state.tag);
+    try std.testing.expectEqualDeep(abi.CaptureStatusFailed{ .frames = 3, .reason = .write_failed }, state.payload_failed());
 }
 
 /// Find the terminator without scanning arbitrary backend data. Stop at the
@@ -11356,7 +11445,7 @@ comptime {
         @export(&capsHostedCaptureStopRecording, .{ .name = "roc_capture_stop_recording" });
         @export(&capsExportedCaptureScreenshot, .{ .name = "roc_capture_screenshot" });
         @export(&capsExportedCaptureScreenshotTexture, .{ .name = "roc_capture_screenshot_texture" });
-        @export(&exportedCapturePixelAt, .{ .name = "roc_capture_pixel_at" });
+        @export(&exportedCaptureReadPixel, .{ .name = "roc_capture_read_pixel" });
         @export(&exportedCaptureReadRegion, .{ .name = "roc_capture_read_region" });
         @export(&hostedSuggestWindowSize, .{ .name = "roc_window_suggest_size" });
         @export(&hostedSetTargetFps, .{ .name = "roc_window_set_target_fps" });
@@ -12725,7 +12814,8 @@ fn finishRecordingAtFrameCap() void {
     _ = capture_session.stop();
     const closed = closeCaptureSink(true);
     if (closed != capture.err_none) {
-        std.log.err("could not finalize the recording at its frame cap (capture error {d})", .{closed});
+        capture_session.status = .failed;
+        capture_session.failure = closed;
     }
 }
 
@@ -12985,6 +13075,15 @@ test "drawing scope ends after its render result is produced" {
     try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3 }, probe.events[0..probe.count]);
 }
 
+const VirtualMouse = @FieldType(abi.HostCapture_set_virtual_mouseArgs, "arg0");
+const VirtualMouseState = @typeInfo(@TypeOf(VirtualMouse.payload_virtual)).@"fn".return_type.?;
+
+fn setTestVirtualMouse(roc_host: *RocHost, state: VirtualMouseState) void {
+    hostedCaptureSetVirtualMouse(roc_host, .{
+        .arg0 = abiUnionPayload(VirtualMouse, .Virtual, "virtual", state),
+    });
+}
+
 test "a virtual pointer derives movement deltas across frames" {
     var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
     var roc_host = abi.makeRocHost(&roc_env);
@@ -12993,8 +13092,7 @@ test "a virtual pointer derives movement deltas across frames" {
         virtual_mouse_has_last = false;
     }
 
-    hostedCaptureSetVirtualMouse(&roc_host, .{
-        .active = true,
+    setTestVirtualMouse(&roc_host, .{
         .x = 100,
         .y = 50,
         .held = abi.RocListWith(u64, false).empty(),
@@ -13006,8 +13104,7 @@ test "a virtual pointer derives movement deltas across frames" {
     try std.testing.expectEqual(@as(f32, 0), virtualMouseDelta().y);
     recordVirtualMousePosition();
 
-    hostedCaptureSetVirtualMouse(&roc_host, .{
-        .active = true,
+    setTestVirtualMouse(&roc_host, .{
         .x = 130,
         .y = 45,
         .held = abi.RocListWith(u64, false).empty(),
@@ -13020,8 +13117,7 @@ test "a virtual pointer derives movement deltas across frames" {
 test "releasing the virtual pointer clears its buttons and history" {
     var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
     var roc_host = abi.makeRocHost(&roc_env);
-    hostedCaptureSetVirtualMouse(&roc_host, .{
-        .active = true,
+    setTestVirtualMouse(&roc_host, .{
         .x = 10,
         .y = 10,
         .held = abi.RocListWith(u64, false).fromSlice(&.{ 0, 1, 6 }, &roc_host),
@@ -13035,13 +13131,7 @@ test "releasing the virtual pointer clears its buttons and history" {
     try std.testing.expect(virtual_mouse_buttons[6]);
     recordVirtualMousePosition();
 
-    hostedCaptureSetVirtualMouse(&roc_host, .{
-        .active = false,
-        .x = 0,
-        .y = 0,
-        .held = abi.RocListWith(u64, false).empty(),
-        .wheel = 0,
-    });
+    hostedCaptureSetVirtualMouse(&roc_host, .{ .arg0 = .{ .tag = .Hardware, .payload = undefined } });
     try std.testing.expect(!virtual_mouse_active);
     try std.testing.expect(!virtual_mouse_has_last);
     try std.testing.expect(!virtual_mouse_buttons[0]);
@@ -16366,11 +16456,9 @@ fn installTestScreenSnapshot(width: u32, height: u32) !void {
     };
 }
 
-/// A readback source naming the screen. The target field still has to carry a
-/// handle, so it carries the same resource-free one `Draw.RenderTexture.stub`
-/// does; nothing resolves it.
-fn screenReadbackSource() abi.HostCapture_pixel_atArg0Source {
-    return .{ .target = .{ .handle = &invalid_texture_box.payload, .height = 0, .width = 0 }, .screen = true };
+/// A readback source naming the screen.
+fn screenReadbackSource() abi.ScreenOrTarget {
+    return .{ .tag = .Screen, .payload = undefined };
 }
 
 test "a screen readback answers with the snapshot's own pixels, top-down" {
@@ -16388,8 +16476,8 @@ test "a screen readback answers with the snapshot's own pixels, top-down" {
 
     try installTestScreenSnapshot(4, 3);
 
-    const read = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 2, .y = 1 });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Ok, read.tag);
+    const read = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 2, .y = 1 });
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Ok, read.tag);
     try std.testing.expectEqual(@as(u8, 2), read.payload_ok().r);
     try std.testing.expectEqual(@as(u8, 1), read.payload_ok().g);
     try std.testing.expectEqual(@as(u8, 7), read.payload_ok().b);
@@ -16439,13 +16527,13 @@ test "a readback outside its source is refused rather than clamped" {
     // Clamping would hand back a plausible colour from the wrong pixel, which
     // is precisely what a colour picker must not be given.
     for ([_][2]i32{ .{ 4, 0 }, .{ 0, 3 }, .{ -1, 0 }, .{ 0, -1 } }) |point| {
-        const read = hostedCapturePixelAt(&roc_host, .{
+        const read = hostedCaptureReadPixel(&roc_host, .{
             .source = screenReadbackSource(),
             .x = point[0],
             .y = point[1],
         });
-        try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, read.tag);
-        try std.testing.expectEqual(abi.HostCapture_pixel_atErr.region_out_of_bounds, read.payload_err());
+        try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, read.tag);
+        try std.testing.expectEqual(abi.HostCapture_read_pixelErr.region_out_of_bounds, read.payload_err());
     }
 
     for ([_]capture.Region{
@@ -16518,9 +16606,9 @@ test "a screen readback with no presented frame is unavailable and arms the next
     // `init!` runs before the frame loop has presented anything, and so does
     // the first `update!`. There is no colour to invent, and the ask is what
     // makes the following frame keep one.
-    const read = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, read.tag);
-    try std.testing.expectEqual(abi.HostCapture_pixel_atErr.unavailable, read.payload_err());
+    const read = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, read.tag);
+    try std.testing.expectEqual(abi.HostCapture_read_pixelErr.unavailable, read.payload_err());
     try std.testing.expect(screen_snapshot_requested);
 
     const region = hostedCaptureReadRegion(&roc_host, .{
@@ -16549,16 +16637,16 @@ test "screen readback distinguishes oversized sources from temporary capture pre
     }
 
     try std.testing.expectEqual(@as(u64, 0), reserveScreenSnapshot(8192, 4097));
-    const oversized = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, oversized.tag);
-    try std.testing.expectEqual(abi.HostCapture_pixel_atErr.budget_exceeded, oversized.payload_err());
+    const oversized = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, oversized.tag);
+    try std.testing.expectEqual(abi.HostCapture_read_pixelErr.budget_exceeded, oversized.payload_err());
 
     var taken: u64 = 0;
     try std.testing.expectEqual(capture.err_none, still_budget.admit(8192, 4096, &taken));
     try std.testing.expectEqual(@as(u64, 0), reserveScreenSnapshot(4, 4));
-    const busy = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, busy.tag);
-    try std.testing.expectEqual(abi.HostCapture_pixel_atErr.busy, busy.payload_err());
+    const busy = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, busy.tag);
+    try std.testing.expectEqual(abi.HostCapture_read_pixelErr.busy, busy.payload_err());
     try std.testing.expect(screen_snapshot_requested);
 
     still_budget.release(taken);
@@ -16580,24 +16668,24 @@ test "a render-target readback reports what the handle resolves to" {
 
     // The `stub` a pure test holds, and a handle of the wrong kind: neither
     // names a live target, and both are runtime data rather than a crash.
-    const stubbed = hostedCapturePixelAt(&roc_host, .{
-        .source = .{ .target = .{ .handle = &invalid_texture_box.payload, .height = 0, .width = 0 }, .screen = false },
+    const stubbed = hostedCaptureReadPixel(&roc_host, .{
+        .source = abiUnionPayload(abi.ScreenOrTarget, .Target, "target", abi.Texture{ .handle = &invalid_texture_box.payload, .height = 0, .width = 0 }),
         .x = 0,
         .y = 0,
     });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, stubbed.tag);
-    try std.testing.expectEqual(abi.HostCapture_pixel_atErr.target_unavailable, stubbed.payload_err());
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, stubbed.tag);
+    try std.testing.expectEqual(abi.HostCapture_read_pixelErr.target_unavailable, stubbed.payload_err());
 
     // A headless target holds nothing: every draw into it was a no-op, so
     // there is no pixel to report, exactly as there is no file to export.
     const target = storeRenderTexture(.headless).?;
-    const headless = hostedCapturePixelAt(&roc_host, .{
-        .source = .{ .target = .{ .handle = target, .height = 8, .width = 16 }, .screen = false },
+    const headless = hostedCaptureReadPixel(&roc_host, .{
+        .source = abiUnionPayload(abi.ScreenOrTarget, .Target, "target", abi.Texture{ .handle = target, .height = 8, .width = 16 }),
         .x = 0,
         .y = 0,
     });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Err, headless.tag);
-    try std.testing.expectEqual(abi.HostCapture_pixel_atErr.unavailable, headless.payload_err());
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Err, headless.tag);
+    try std.testing.expectEqual(abi.HostCapture_read_pixelErr.unavailable, headless.payload_err());
 
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
     try std.testing.expectEqual(@as(usize, 0), render_texture_heap.active());
@@ -16649,8 +16737,8 @@ test "a full byte-list heap refuses a region read before it reads any pixels" {
     try std.testing.expectEqual(@as(usize, 0), file_bytes_delivery_reservations.count);
 
     // A single pixel needs no slot, so the same moment still answers it.
-    const point = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
-    try std.testing.expectEqual(abi.HostCapture_pixel_atResultTag.Ok, point.tag);
+    const point = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
+    try std.testing.expectEqual(abi.HostCapture_read_pixelResultTag.Ok, point.tag);
 
     for (held) |item| item.decref(&roc_host);
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
@@ -16674,9 +16762,9 @@ test "a pixel readback called from render! is rejected" {
         active_roc_host = null;
     }
 
-    _ = hostedCapturePixelAt(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
+    _ = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
     const point_violation = last_phase_violation orelse return error.OperationWasNotRejected;
-    try std.testing.expectEqualStrings("Capture.pixel_at!", point_violation.operation);
+    try std.testing.expectEqualStrings("Capture.read_pixel!", point_violation.operation);
     try std.testing.expect(point_violation.allowed.eql(during_update));
     try std.testing.expectEqual(Phase.render, point_violation.actual);
 

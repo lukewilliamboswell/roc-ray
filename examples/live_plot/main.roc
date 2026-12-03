@@ -498,13 +498,10 @@ demo_frames = 150.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("live_plot.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "live_plot.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "live_plot: invalid fixed recording properties"
 
 ## Declares the working directory, read-only, then selects an interactive
 ## window or a hidden one that records the demo.
@@ -527,15 +524,6 @@ live_plot_config = |args| {
 		output_dir: "examples/gallery",
 	} else base
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 ## A small built-in tree for reproducible capture. Each file still enters as a
 ## `FileRead` message and goes through the ordinary bounded parser.
@@ -1786,7 +1774,7 @@ update! = |model, input, _io| {
 	}
 
 	# Decided before the zone closes, so an exit still ends the trace zone.
-	finished = if (model.demo) demo_finished(input.capture) else Ok({})
+	finished = if (model.demo) input.capture.exit_when_finished() else Ok({})
 	Trace.end!(update_zone)
 	finished?
 	Ok({ ..refetched, queue: ready.queue })

@@ -100,7 +100,7 @@ platform ""
 		"roc_audio_set_music_volume_raw": Host.audio_set_music_volume!,
 		"roc_audio_stop_music_raw": Host.audio_stop_music!,
 		"roc_audio_stop_raw": Host.audio_stop_sound!,
-		"roc_capture_pixel_at": Host.capture_pixel_at!,
+		"roc_capture_read_pixel": Host.capture_read_pixel!,
 		"roc_capture_read_region": Host.capture_read_region!,
 		"roc_capture_screenshot": Host.capture_screenshot!,
 		"roc_capture_screenshot_texture": Host.capture_screenshot_texture!,

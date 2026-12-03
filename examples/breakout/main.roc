@@ -46,13 +46,10 @@ demo_frames = 150.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("breakout.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "breakout.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "breakout: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 breakout_config : List(Str) -> App.Config
@@ -70,7 +67,7 @@ breakout_config = |args| {
 ##
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, PermissionDenied, ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [AlreadyRecording, DurationOutOfRange(Audio.DurationError), FontUnavailable, PermissionDenied, ResourceLimit, SoundGenerationFailed])
 init! = App.init_for_args(
 	breakout_config,
 	|io| {
@@ -107,15 +104,6 @@ demo_controls = |world| {
 	}
 }
 
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
-
 ## Interprets one pure gameplay event as its corresponding sound effect.
 play_event! : GameAssets, Game.Event => {}
 play_event! = |assets, event|
@@ -146,7 +134,7 @@ update! = |model, input, _io| {
 	}
 
 	if model.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 	Ok({ ..model, world, elapsed: model.elapsed + dt })
 }
@@ -179,7 +167,3 @@ expect {
 	(world, events) = Game.update({ ..playing, ball }, no_controls, 0)
 	world.state == GameOver and world.lives == 0 and List.len(events) == 1
 }
-
-## The demo keeps running while the recording is active, and ends with it.
-expect demo_finished(Active({ frames: 10, dropped: 0 })) == Ok({})
-expect demo_finished(Finished({ frames: 150, bytes: 4096 })) == Err(Exit(0))

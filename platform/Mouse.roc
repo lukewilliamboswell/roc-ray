@@ -143,8 +143,8 @@ Mouse := [].{
 	set_source! : Source => {}
 	set_source! = |source|
 		match source {
-			Hardware => Host.capture_set_virtual_mouse!({ active: Bool.False, x: 0, y: 0, held: [], wheel: 0 })
-			Virtual(state) => Host.capture_set_virtual_mouse!({ active: Bool.True, x: state.x, y: state.y, held: List.map(state.held, DeviceState.mouse_button_code), wheel: state.wheel })
+			Hardware => Host.capture_set_virtual_mouse!(Hardware)
+			Virtual(state) => Host.capture_set_virtual_mouse!(Virtual({ x: state.x, y: state.y, held: List.map(state.held, DeviceState.mouse_button_code), wheel: state.wheel }))
 		}
 
 	## Cursor visibility and capture policy, applied atomically as one tagged

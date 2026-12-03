@@ -67,13 +67,10 @@ demo_frames = 100.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("generated_assets.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "generated_assets.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "generated_assets: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 generated_assets_config : List(Str) -> App.Config
@@ -86,15 +83,6 @@ generated_assets_config = |args| {
 		output_dir: "examples/gallery",
 	} else base
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 ## The brush is quiet next to the tone it is generated from. Named once, because
 ## every `Play` edit has to state it: a `Playback` carries volume, pitch, and pan
@@ -128,7 +116,7 @@ initial_pixels = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
+init! : App.Init(Model, [AlreadyRecording, DurationOutOfRange(Audio.DurationError), FontUnavailable, NotMutable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
@@ -353,7 +341,7 @@ update! = |model, input, _io| {
 	) ?? {}
 
 	if model.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 	Ok({ ..next.model, mouse, demo_frame: model.demo_frame + 1 })
 }

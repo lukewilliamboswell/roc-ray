@@ -92,13 +92,10 @@ demo_frames = 150.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("responsive_ui.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "responsive_ui.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "responsive_ui: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 responsive_config : List(Str) -> App.Config
@@ -129,18 +126,9 @@ demo_input = |devices, cycle|
 		_ => devices
 	}
 
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
-
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init_for_args(
 	responsive_config,
 	|io| {
@@ -384,7 +372,7 @@ update! = |model, input, _io| {
 	display = if (devices.is_key_pressed(KeyM)) next_monitor!(model) else { monitors: model.monitors, choice: model.monitor_choice }
 
 	if model.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 	Ok({ ..model, selection, mouse, simulation_nanos: input.time.simulation_nanos, monitors: display.monitors, monitor_choice: display.choice })
 }

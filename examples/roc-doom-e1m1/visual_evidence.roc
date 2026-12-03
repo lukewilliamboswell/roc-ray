@@ -68,6 +68,16 @@ program = { init!, update!, render! }
 assets_dir : Str
 assets_dir = "assets"
 
+evidence_recording : Bool -> Capture.Recording
+evidence_recording = |long_evidence|
+	Capture.recording({
+		path: if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm",
+		format: WebM,
+		fps: 35,
+		limit: UntilStopped,
+		scale: Full,
+	}) ?? crash "roc-doom-e1m1: invalid fixed recording properties"
+
 init! : App.Init(Model, _)
 init! = App.init_for_args(
 	|args| {
@@ -88,16 +98,7 @@ init! = App.init_for_args(
 		if evidence {
 			{
 				..config,
-				recording: Record(
-					Capture.default
-						.with_path(if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
-						.with_format(WebM)
-						.with_fps(35)
-						.with_max_frames(0)
-						.with_scale(Full)
-						.with_timing(FixedStep)
-						.with_cursor(NoCursor),
-				),
+				recording: Record(evidence_recording(long_evidence)),
 			}
 		} else {
 			config
@@ -107,16 +108,7 @@ init! = App.init_for_args(
 		args = startup.read_args!()
 		evidence_active = List.contains(args, "--capture-evidence")
 		if evidence_active {
-			startup.capture().start!(
-				Capture.default
-					.with_path(if (List.contains(args, "--long-evidence")) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
-					.with_format(WebM)
-					.with_fps(35)
-					.with_max_frames(0)
-					.with_scale(Full)
-					.with_timing(FixedStep)
-					.with_cursor(NoCursor),
-			)?
+			startup.capture().start!(evidence_recording(List.contains(args, "--long-evidence")))?
 		}
 		store = Assets.open!(startup.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		world_atlas = Assets.load_texture!(store, "freedoom/generated/e1m1/world_atlas.png")?
@@ -237,7 +229,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.saved >= required {
 		# Finalize explicitly and wait for the following sampled status. This
 		# makes a successful exit proof that the shareable WebM was closed.
-		capture.stop!()?
+		capture.stop!() ? |_| Exit(4)
 		Ok({ ..model, evidence: { ..model.evidence, stage: 26 } })
 	} else if input.time.cycle_count > 1400 {
 		Err(Exit(2))

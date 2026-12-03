@@ -408,8 +408,8 @@ Keys := [].{
 	set_source! : Source => {}
 	set_source! = |source|
 		match source {
-			Hardware => Host.capture_set_virtual_keys!({ active: Bool.False, keys: [] })
-			Virtual(keys) => Host.capture_set_virtual_keys!({ active: Bool.True, keys: List.map(keys, key_code) })
+			Hardware => Host.capture_set_virtual_keys!(Hardware)
+			Virtual(keys) => Host.capture_set_virtual_keys!(Virtual({ keys: List.map(keys, key_code) }))
 		}
 
 	## Enter text on the next host cycle as though it had been typed.

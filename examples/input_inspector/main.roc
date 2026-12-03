@@ -183,7 +183,7 @@ update! = |model, input, io| {
 	# allocation, which a one-pixel region would not manage, and the pointer
 	# outside the window is `RegionOutOfBounds` rather than a nearby colour.
 	pointer = devices.mouse.position()
-	picked = Capture.pixel_at!(Screen, { x: F32.to_i32_wrap(pointer.x), y: F32.to_i32_wrap(pointer.y) })
+	picked = Capture.read_pixel!(Screen, { x: F32.to_i32_wrap(pointer.x), y: F32.to_i32_wrap(pointer.y) })
 
 	# The record, as opposed to the bits the chips show: every edge, click,
 	# notch and character in the order it happened. A cycle with nothing in

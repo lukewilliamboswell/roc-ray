@@ -65,6 +65,24 @@ config = |args|
 		_ => {}
 	}
 
+check_recording! : Capture.Writer => Try({}, [Failed(Str)])
+check_recording! = |capture| {
+	recording = Capture.recording({ path: "recording.gif" }) ?? crash "capabilities: invalid fixed recording properties"
+	if capture.start!(recording) != Ok({}) {
+		return Err(Failed("capture did not start"))
+	}
+	if capture.start!(recording) != Err(AlreadyRecording) {
+		return Err(Failed("capture did not refuse a duplicate start"))
+	}
+	if capture.stop!() != Ok({}) {
+		return Err(Failed("capture did not stop the original recording"))
+	}
+	if capture.stop!() != Err(NotRecording) {
+		return Err(Failed("capture did not report that the recording had already stopped"))
+	}
+	Ok({})
+}
+
 denied : Try(a, [PermissionDenied, ..]) -> Bool
 denied = |result| match result {
 	Err(PermissionDenied) => Bool.True
@@ -123,11 +141,10 @@ scoped! = |io| {
 		io.stdout().line!("OWN_STDOUT_WRITTEN") == Ok({})
 			and !denied(io.sqlite().open_memory!({}))
 			and !denied(Assets.open!(bundle, IgnoreManifest))
-			and !denied(io.capture().start!(Capture.default))
-			and !denied(io.capture().stop!())
 	if !own {
 		return Err(Failed("an app-scoped effect was refused"))
 	}
+	check_recording!(io.capture())?
 	work = io.files().open_working_directory!() ? |_| Failed("the declared working directory did not open")
 	# Declared facilities, targets outside their scopes: refused, nothing done.
 	outside =

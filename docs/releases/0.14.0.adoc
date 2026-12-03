@@ -132,6 +132,11 @@ Escape to quit.
 | `Draw.center_in_rect(rect, size)` | Compute the center in layout code or use text alignment. | Choose the appropriate position where the layout is computed.
 | `Draw.ScopeError` | Match `ScopeLimit` and `ScopeUnavailable` where the effect exposes them. | Use each scope's own error row.
 |`Trace.sample_i64!(label, value, unit)` and `Trace.sample_f64!(label, value, unit)` |`Trace.sample_i64!(label, { value, unit })` and `Trace.sample_f64!(label, { value, unit })` |Name the sample fields and pass the unit as a tag.
+| `Capture.default.with_*(...)` and recording getters | `Capture.recording({ path, ... })?` | Build a validated recording in one call. Use `limit: Frames(n)` or `UntilStopped` and `keep: EveryFrame` or `EveryNth(n)`.
+| `Capture.pixel_at!(source, point)` | `Capture.read_pixel!(source, point)` | Read one pixel beside `read_region!`.
+| `start!` returning only `PermissionDenied` | Handle `Capture.StartError` | A second start returns `AlreadyRecording` and leaves the active recording running.
+| An ignored recording stop result | Handle `Capture.StopError` from `io.capture().stop!()` | The effect reports an absent recording or a failure while completing it.
+| A recording demo's status-to-exit match | `input.capture.exit_when_finished()?` | End with exit code 0 on success or 1 on failure.
 |`Capture.FailureReason.Unknown` |A concrete `Capture.FailureReason` |Recording status carries the host's typed failure.
 |`Keys.exit_key_code(setting)` |`Keys.validate_exit_key(setting)` |Validate the key and preserve the disabled setting as a tag.
 |`Keys.is_valid_exit_key_code(code)` |Use `Keys.from_code(code)` and `Keys.validate_exit_key(ExitKey(key))` |Report the invalid code when construction or exit-key validation fails.

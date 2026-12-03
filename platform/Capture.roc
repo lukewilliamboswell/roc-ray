@@ -15,7 +15,7 @@
 ## frame, and `screenshot_texture!` writes an offscreen render texture.
 ## Recording state is sampled into `input.capture` each cycle.
 ##
-## `pixel_at!` and `read_region!` return pixels from the last presented frame
+## `read_pixel!` and `read_region!` return pixels from the last presented frame
 ## or a render texture without writing a file. Both are refused in `render!`.
 ##
 import Host
@@ -24,104 +24,24 @@ import Resource
 import Color
 import Draw
 
-capture_format_code = |value|
-	match value {
-		Png => 0
-		Gif => 1
-		WebM => 2
-	}
-
-capture_timing_code = |value|
-	match value {
-		RealTime => 0
-		FixedStep => 1
-	}
-
-capture_cursor_code = |value|
-	match value {
-		NoCursor => 0
-		DrawCursor => 1
-	}
-
-capture_quality_code = |value|
-	match value {
-		Fast => 0
-		Balanced => 1
-		Best => 2
-	}
-
-capture_scale_ratio = |value|
-	match value {
-		Full => { numerator: 1, denominator: 1 }
-		Half => { numerator: 1, denominator: 2 }
-		Quarter => { numerator: 1, denominator: 4 }
-		Ratio(r) =>
-			if r.numerator == 0 or r.denominator == 0 {
-				{ numerator: 1, denominator: 1 }
-			} else {
-				{ numerator: r.numerator, denominator: r.denominator }
-			}
-	}
-
-# TODO(follow up): Restore derived equality when Roc handles it through type aliases
-# without looping during compilation (nightly-2026-09-18-1d982dc).
 CaptureFormat := [Png, Gif, WebM].{
-
-	## Compare two of these values.
-	is_eq : CaptureFormat, CaptureFormat -> Bool
-	is_eq = |a, b| match (a, b) {
-		(Png, Png) => Bool.True
-		(Gif, Gif) => Bool.True
-		(WebM, WebM) => Bool.True
-		_ => Bool.False
-	}
+	is_eq : _
 }
 
 CaptureScale := [Full, Half, Quarter, Ratio({ numerator : U32, denominator : U32 })].{
-
-	## Compare two of these values.
-	is_eq : CaptureScale, CaptureScale -> Bool
-	is_eq = |a, b| match (a, b) {
-		(Full, Full) => Bool.True
-		(Half, Half) => Bool.True
-		(Quarter, Quarter) => Bool.True
-		(Ratio(left), Ratio(right)) => left.numerator == right.numerator and left.denominator == right.denominator
-		_ => Bool.False
-	}
+	is_eq : _
 }
 
 CaptureTiming := [RealTime, FixedStep].{
-
-	## Compare two of these values.
-	is_eq : CaptureTiming, CaptureTiming -> Bool
-	is_eq = |a, b| match (a, b) {
-		(RealTime, RealTime) => Bool.True
-		(FixedStep, FixedStep) => Bool.True
-		_ => Bool.False
-	}
+	is_eq : _
 }
 
 CaptureCursor := [NoCursor, DrawCursor].{
-
-	## Compare two of these values.
-	is_eq : CaptureCursor, CaptureCursor -> Bool
-	is_eq = |a, b| match (a, b) {
-		(NoCursor, NoCursor) => Bool.True
-		(DrawCursor, DrawCursor) => Bool.True
-		_ => Bool.False
-	}
+	is_eq : _
 }
 
 CaptureQuality := [Fast, Balanced, Best].{
-
-	## Compare two of these values.
-	is_eq : CaptureQuality, CaptureQuality -> Bool
-	is_eq = |a, b| match (a, b) {
-		(Fast, Fast) => Bool.True
-		(Balanced, Balanced) => Bool.True
-		(Best, Best) => Bool.True
-		_ => Bool.False
-	}
+	is_eq : _
 }
 
 Capture := [].{
@@ -131,7 +51,7 @@ Capture := [].{
 	## `Png` writes a numbered still per captured frame. `Gif` and `WebM` each
 	## write a single animated file, encoded incrementally as frames arrive --
 	## so memory stays bounded by one frame and the length of a recording is
-	## limited only by `max_frames` and by disk space.
+	## limited only by `limit` and by disk space.
 	##
 	## `CaptureFormat` in the signature is the module-private nominal this
 	## aliases; `Capture.Format` is the name to write.
@@ -167,110 +87,81 @@ Capture := [].{
 	## frames. `Fast` uses a coarser palette and may show visible banding.
 	Quality : CaptureQuality
 
-	## A validated recording request. Its fields cannot be updated directly;
-	## use its `with_*` methods so the invariants are preserved.
-	Recording :: {
+	## The maximum number of frames handed to the encoder, or manual stop.
+	## A zero-frame recording completes without capturing a frame.
+	Limit : [Frames(U64), UntilStopped]
+
+	## Record each frame, or one in every group of the given size.
+	Keep : [EveryFrame, EveryNth(U32)]
+
+	## Properties validated together by `recording`.
+	RecordingProps := {
 		path : Files.RelativePath,
-		format : CaptureFormat,
-		fps : I32,
-		max_frames : U64,
-		scale : CaptureScale,
-		every_nth : U32,
-		timing : CaptureTiming,
-		cursor : CaptureCursor,
-		quality : CaptureQuality,
+		format : Format ?? Gif,
+		fps : U32 ?? 25,
+		limit : Limit ?? Frames(300),
+		scale : Scale ?? Half,
+		keep : Keep ?? EveryFrame,
+		timing : Timing ?? FixedStep,
+		cursor : Cursor ?? NoCursor,
+		quality : Quality ?? Balanced,
 	}.{
-
-		## Compare two of these values.
 		is_eq : _
+	}
 
-		## Return a recording written to a different path.
-		##
-		## The path is validated relative to the app's configured output directory.
-		with_path : Recording, Files.RelativePath -> Recording
-		with_path = |rec, value| { ..rec, path: value }
+	## A validated recording request.
+	Recording :: RecordingProps.{
+		is_eq : _
+	}
 
-		## Return a recording written in a different format.
-		with_format : Recording, Format -> Recording
-		with_format = |rec, value| { ..rec, format: value }
+	## Why a recording's properties cannot be used.
+	RecordingError : [
+		InvalidFps(U32),
+		InvalidStride(U32),
+		InvalidScale({ numerator : U32, denominator : U32 }),
+	]
 
-		## Return a recording played back at a different frame rate. A
-		## non-positive rate falls back to the 25 FPS default.
-		with_fps : Recording, I32 -> Recording
-		with_fps = |rec, value| { ..rec, fps: normalize_fps(value) }
-
-		## Return a recording that stops after this many captured frames. `0`
-		## records until `io.capture().stop!()` is called or the app exits.
-		with_max_frames : Recording, U64 -> Recording
-		with_max_frames = |rec, value| { ..rec, max_frames: value }
-
-		## Return a recording captured at a different scale.
-		with_scale : Recording, Scale -> Recording
-		with_scale = |rec, value| { ..rec, scale: value }
-
-		## Return a recording that keeps only every nth rendered frame. `0` and
-		## `1` both keep every frame.
-		with_every_nth : Recording, U32 -> Recording
-		with_every_nth = |rec, value| { ..rec, every_nth: normalize_every_nth(value) }
-
-		## Return a recording using a different simulation timing strategy.
-		with_timing : Recording, Timing -> Recording
-		with_timing = |rec, value| { ..rec, timing: value }
-
-		## Return a recording that does or does not draw a pointer glyph.
-		with_cursor : Recording, Cursor -> Recording
-		with_cursor = |rec, value| { ..rec, cursor: value }
-
-		## Return a recording encoded at a different quality.
-		with_quality : Recording, Quality -> Recording
-		with_quality = |rec, value| { ..rec, quality: value }
-
-		## Inspect the output path.
-		path : Recording -> Files.RelativePath
-		path = |rec| rec.path
-
-		## Inspect the selected format.
-		format : Recording -> Format
-		format = |rec| rec.format
-
-		## Inspect the playback frame rate.
-		fps : Recording -> I32
-		fps = |rec| rec.fps
-
-		## Inspect the frame cap. `0` means the recording is unbounded.
-		max_frames : Recording -> U64
-		max_frames = |rec| rec.max_frames
-
-		## Inspect the capture scale.
-		scale : Recording -> Scale
-		scale = |rec| rec.scale
-
-		## Inspect the frame stride.
-		every_nth : Recording -> U32
-		every_nth = |rec| rec.every_nth
-
-		## Inspect the simulation timing strategy.
-		timing : Recording -> Timing
-		timing = |rec| rec.timing
-
-		## Inspect whether a pointer glyph is drawn.
-		cursor : Recording -> Cursor
-		cursor = |rec| rec.cursor
-
-		## Inspect the encoder quality.
-		quality : Recording -> Quality
-		quality = |rec| rec.quality
+	## Validate a recording before requesting it from the host. The rate must
+	## fit in a positive signed 32-bit integer. A custom scale must be positive
+	## and no greater than one, and an explicit frame stride must be positive.
+	recording : RecordingProps -> Try(Recording, RecordingError)
+	recording = |props| {
+		if props.fps == 0 or props.fps > 2147483647 {
+			return Err(InvalidFps(props.fps))
+		}
+		stride = frame_stride(props.keep)
+		if stride == 0 {
+			return Err(InvalidStride(stride))
+		}
+		ratio = scale_ratio(props.scale)
+		if ratio.numerator == 0 or ratio.denominator == 0 or ratio.numerator > ratio.denominator {
+			return Err(InvalidScale(ratio))
+		}
+		Ok(Recording.(props))
 	}
 
 	## Live recording state, sampled onto every `App.Input` as `input.capture`.
 	##
 	## `Finished` remains observable after automatic finalization at the frame cap.
-	Status : [
+	Status := [
 		Idle,
 		Active({ frames : U64, dropped : U64 }),
 		Finished({ frames : U64, bytes : U64 }),
 		Failed({ frames : U64, reason : FailureReason }),
-	]
+	].{
+		is_eq : _
+
+		## Exit a recording demo after a definitive result. Keep running while
+		## it starts or records. A failed recording exits with code 1.
+		exit_when_finished : Status -> Try({}, [Exit(I64)])
+		exit_when_finished = |status|
+			match status {
+				Idle => Ok({})
+				Active(_) => Ok({})
+				Finished(_) => Err(Exit(0))
+				Failed(_) => Err(Exit(1))
+			}
+	}
 
 	## Why a recording is not running.
 	##
@@ -287,24 +178,6 @@ Capture := [].{
 		WriteFailed,
 		EncodeFailed,
 	]
-
-	## A 25 FPS half-scale GIF of at most 300 frames, using fixed-step timing
-	## and balanced encoder quality.
-	##
-	## Sized so a full-screen recording stays well inside the host's in-memory
-	## encoding budget and produces a file small enough to embed in a README.
-	default : Recording
-	default = {
-		path: "recording.gif",
-		format: Gif,
-		fps: 25,
-		max_frames: 300,
-		scale: Half,
-		every_nth: 1,
-		timing: FixedStep,
-		cursor: NoCursor,
-		quality: Balanced,
-	}
 
 	## Why a screenshot did not become a file.
 	##
@@ -384,7 +257,7 @@ Capture := [].{
 	## bytes, so a colour picker should ask for a point.
 	##
 	## ```roc
-	## picked = match Capture.pixel_at!(Screen, { x: 40, y: 24 }) {
+	## picked = match Capture.read_pixel!(Screen, { x: 40, y: 24 }) {
 	##     Ok(color) => color
 	##     Err(_) => Color.black
 	## }
@@ -405,10 +278,10 @@ Capture := [].{
 	## A headless run has no pixels of any kind and returns `Unavailable`, so an
 	## app that reads pixels has to say what it does without them before it can
 	## run under `--host-headless`.
-	pixel_at! : Source, { x : I32, y : I32 } => Try(Color.Rgba, PixelReadError)
-	pixel_at! = |source, point| {
+	read_pixel! : Source, { x : I32, y : I32 } => Try(Color.Rgba, PixelReadError)
+	read_pixel! = |source, point| {
 		# closed error union to open error union
-		match Host.capture_pixel_at!({ source: pixel_source(source), x: point.x, y: point.y }) {
+		match Host.capture_read_pixel!({ source: pixel_source(source), x: point.x, y: point.y }) {
 			Ok(pixel) => Ok(Color.rgba(pixel.r, pixel.g, pixel.b, pixel.a))
 			Err(BudgetExceeded) => Err(BudgetExceeded)
 			Err(Busy) => Err(Busy)
@@ -440,7 +313,7 @@ Capture := [].{
 	##
 	## The bound is `Capture.max_readback_bytes`: a region above it is
 	## `BudgetExceeded`. The
-	## per-call and per-frame costs are the ones `pixel_at!` describes; this is
+	## per-call and per-frame costs are the ones `read_pixel!` describes; this is
 	## not a per-frame operation on a whole window.
 	read_region! : Source, Region => Try(List(U8), PixelReadError)
 	read_region! = |source, region| {
@@ -472,13 +345,23 @@ Capture := [].{
 	max_readback_bytes : U64
 	max_readback_bytes = 128 * 1024 * 1024
 
+	## Refusals a start reports directly.
+	StartError : [AlreadyRecording, PermissionDenied]
+
+	## A stop can report an earlier recording failure or an error while
+	## finalizing its file.
+	StopError : [
+		PermissionDenied, NotRecording, AlreadyRecording, BudgetExceeded,
+		PathInvalid, PathEscapesOutputDir, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed,
+	]
+
 	## Opaque capture authority supplied by App.Io. Captures are the app's own
 	## output, confined beneath its output directory, and need no declaration.
 	Writer :: Resource.Authority.{
 
 		## Private platform construction; no application can manufacture the argument.
-		for_host : Resource.Authority -> Writer
-		for_host = |authority| Writer.(authority)
+		from_host : Resource.Authority -> Writer
+		from_host = |authority| Writer.(authority)
 
 		## Write one PNG of the app's rendered output.
 		##
@@ -543,98 +426,61 @@ Capture := [].{
 		## Frames accumulate until the recording hits its frame cap, `Capture.Writer.stop!`
 		## is called, or the app exits -- all three finalize the file.
 		##
-		## A rejected start appears as `Failed` in `input.capture` on the next cycle;
-		## the call itself reports nothing, so the recording's outcome is observed
-		## the same way whichever phase started it.
-		start! : Writer, Recording => Try({}, [PermissionDenied])
-		start! = |Writer.(authority), recording| perform_start!(authority, recording)
+		## A rejected start appears as `Failed` in `input.capture` on the next cycle.
+		## This call returns `PermissionDenied` for invalid authority or
+		## `AlreadyRecording` when it leaves an active recording running.
+		start! : Writer, Recording => Try({}, StartError)
+		start! = |Writer.(authority), request| perform_start!(authority, request)
 
 		## Finish the current recording and write its file.
 		##
 		## Legal in `init!`, `update!`, and tasks; refused in `render!`. An encode and
 		## a file write would otherwise land in the middle of drawing a frame.
 		##
-		## Stopping while idle does nothing. The next input reports the frame count
-		## and file size as `Finished`.
-		stop! : Writer => Try({}, [PermissionDenied])
+		## Stopping without a running recording returns `NotRecording`. A successful
+		## stop reports the frame count and file size as `Finished` in the next input.
+		stop! : Writer => Try({}, StopError)
 		stop! = |Writer.(authority)| perform_stop!(authority)
 
 	}
 
 }
 
-normalize_fps : I32 -> I32
-normalize_fps = |value| if (value > 0) value else 25
+## A recording can choose its path and use the default settings.
+expect Capture.recording({ path: "demo.gif" }).is_ok()
 
-## `0` and `1` both mean "keep every frame"; the host divides by this value.
-normalize_every_nth : U32 -> U32
-normalize_every_nth = |value| if (value > 0) value else 1
+## Zero frames and manual stop produce different recording requests.
+expect Capture.recording({ path: "demo.gif", limit: Frames(0) }) != Capture.recording({ path: "demo.gif", limit: UntilStopped })
 
-## The default recording format is GIF.
-expect Capture.default.format() == Gif
+## A zero recording rate is rejected.
+expect Capture.recording({ path: "demo.gif", fps: 0 }) == Err(InvalidFps(0))
 
-## The default recording runs at 25 frames per second.
-expect Capture.default.fps() == 25
+## A recording rate outside the encoder's signed range is rejected.
+expect Capture.recording({ path: "demo.gif", fps: 2147483648 }) == Err(InvalidFps(2147483648))
 
-## The default recording keeps up to 300 frames.
-expect Capture.default.max_frames() == 300
+## An explicit zero stride is rejected.
+expect Capture.recording({ path: "demo.gif", keep: EveryNth(0) }) == Err(InvalidStride(0))
 
-## The default recording uses half scale.
-expect Capture.default.scale() == Half
+## A zero numerator is rejected.
+expect Capture.recording({ path: "demo.gif", scale: Ratio({ numerator: 0, denominator: 4 }) }) == Err(InvalidScale({ numerator: 0, denominator: 4 }))
 
-## The default recording keeps every frame.
-expect Capture.default.every_nth() == 1
+## A zero denominator is rejected.
+expect Capture.recording({ path: "demo.gif", scale: Ratio({ numerator: 1, denominator: 0 }) }) == Err(InvalidScale({ numerator: 1, denominator: 0 }))
 
-## The default recording uses fixed simulation steps.
-expect Capture.default.timing() == FixedStep
+## An upscaling ratio is rejected.
+expect Capture.recording({ path: "demo.gif", scale: Ratio({ numerator: 3, denominator: 2 }) }) == Err(InvalidScale({ numerator: 3, denominator: 2 }))
 
-## The default recording omits the cursor.
-expect Capture.default.cursor() == NoCursor
+## An idle demo keeps running.
+expect Capture.Status.exit_when_finished(Idle) == Ok({})
 
-## The default recording uses balanced quality.
-expect Capture.default.quality() == Balanced
+## An active demo keeps running.
+expect Capture.Status.exit_when_finished(Active({ frames: 10, dropped: 0 })) == Ok({})
 
-## The default recording has a GIF output path.
-expect Capture.default.path() == "recording.gif"
+## A finished demo exits successfully.
+expect Capture.Status.exit_when_finished(Finished({ frames: 150, bytes: 4096 })) == Err(Exit(0))
 
-## An explicit output path is retained.
-expect Capture.default.with_path("out/demo.gif").path() == "out/demo.gif"
-
-## The recording can choose WebM.
-expect Capture.default.with_format(WebM).format() == WebM
-
-## A positive recording frame rate is retained.
-expect Capture.default.with_fps(50).fps() == 50
-
-## A zero recording frame rate currently uses 25 fps.
-expect Capture.default.with_fps(0).fps() == 25
-
-## A negative recording frame rate currently uses 25 fps.
-expect Capture.default.with_fps(-5).fps() == 25
-
-## A zero recording frame limit is retained.
-expect Capture.default.with_max_frames(0).max_frames() == 0
-
-## The recording can choose full scale.
-expect Capture.default.with_scale(Full).scale() == Full
-
-## The sampling interval keeps every third frame.
-expect Capture.default.with_every_nth(3).every_nth() == 3
-
-## A zero sampling interval currently keeps every frame.
-expect Capture.default.with_every_nth(0).every_nth() == 1
-
-## The recording can use real-time pacing.
-expect Capture.default.with_timing(RealTime).timing() == RealTime
-
-## The recording can include the cursor.
-expect Capture.default.with_cursor(DrawCursor).cursor() == DrawCursor
-
-## The recording can select fast encoding.
-expect Capture.default.with_quality(Fast).quality() == Fast
-
-## The recording can select best quality.
-expect Capture.default.with_quality(Best).quality() == Best
+## A failed demo exits unsuccessfully.
+expect Capture.Status.exit_when_finished(Failed({ frames: 5, reason: WriteFailed })) == Err(Exit(1))
 
 ## Different capture formats compare unequal.
 expect CaptureFormat.is_eq(Png, Gif) == Bool.False
@@ -663,65 +509,12 @@ expect !CaptureCursor.is_eq(NoCursor, DrawCursor)
 ## Encoding quality changes equality.
 expect !CaptureQuality.is_eq(Fast, Best)
 
-## Flatten a `Source` onto the pair the host ABI carries.
-##
-## The unread half is `Draw.RenderTexture.stub`, a resource-free value the host
-## never resolves, so the record always has a target to carry and the host
-## never has to read a field that means nothing.
 pixel_source : Capture.Source -> Host.CapturePixelSource
 pixel_source = |source|
 	match source {
-		Screen => { target: Draw.RenderTexture.stub.for_host(), screen: Bool.True }
-		Target(target) => { target: target.for_host(), screen: Bool.False }
+		Screen => Screen
+		Target(target) => Target(target.for_host())
 	}
-
-## PNG marshals to the host's format code.
-expect capture_format_code(Png) == 0
-
-## GIF marshals to the host's format code.
-expect capture_format_code(Gif) == 1
-
-## WebM marshals to the host's format code.
-expect capture_format_code(WebM) == 2
-
-## Real-time pacing marshals to the host's timing code.
-expect capture_timing_code(RealTime) == 0
-
-## Fixed-step pacing marshals to the host's timing code.
-expect capture_timing_code(FixedStep) == 1
-
-## An omitted cursor marshals to the host's cursor code.
-expect capture_cursor_code(NoCursor) == 0
-
-## A drawn cursor marshals to the host's cursor code.
-expect capture_cursor_code(DrawCursor) == 1
-
-## Fast quality marshals to the host's quality code.
-expect capture_quality_code(Fast) == 0
-
-## Balanced quality marshals to the host's quality code.
-expect capture_quality_code(Balanced) == 1
-
-## Best quality marshals to the host's quality code.
-expect capture_quality_code(Best) == 2
-
-## Full scale marshals to a ratio of one to one.
-expect capture_scale_ratio(Full) == { numerator: 1, denominator: 1 }
-
-## Half scale marshals to a ratio of one to two.
-expect capture_scale_ratio(Half) == { numerator: 1, denominator: 2 }
-
-## Quarter scale marshals to a ratio of one to four.
-expect capture_scale_ratio(Quarter) == { numerator: 1, denominator: 4 }
-
-## A valid custom scale retains both values.
-expect capture_scale_ratio(Ratio({ numerator: 2, denominator: 3 })) == { numerator: 2, denominator: 3 }
-
-## A zero scale denominator currently marshals as full scale.
-expect capture_scale_ratio(Ratio({ numerator: 1, denominator: 0 })) == { numerator: 1, denominator: 1 }
-
-## A zero scale numerator currently marshals as full scale.
-expect capture_scale_ratio(Ratio({ numerator: 0, denominator: 4 })) == { numerator: 1, denominator: 1 }
 
 ## Private authority-taking implementations.
 perform_screenshot! : Resource.Authority, Files.RelativePath => Try({}, Capture.ScreenshotError)
@@ -757,37 +550,98 @@ perform_screenshot_texture! = |authority, target, path| {
 	}
 }
 
-perform_start! : Resource.Authority, Capture.Recording => Try({}, [PermissionDenied])
-perform_start! = |authority, recording| {
-	ratio = capture_scale_ratio(recording.scale())
-	# The host latches the refusal for the next `Input` to report, so there
-	# is nothing to answer with here.
-	result = Host.capture_start_recording!(
-		authority,
-		{
-			path: recording.path().to_str(),
-			format: capture_format_code(recording.format()),
-			fps: recording.fps(),
-			max_frames: recording.max_frames(),
-			scale_numerator: ratio.numerator,
-			scale_denominator: ratio.denominator,
-			every_nth: recording.every_nth(),
-			timing: capture_timing_code(recording.timing()),
-			cursor: capture_cursor_code(recording.cursor()),
-			quality: capture_quality_code(recording.quality()),
+frame_stride : Capture.Keep -> U32
+frame_stride = |keep|
+	match keep {
+		EveryFrame => 1
+		EveryNth(n) => n
+	}
+
+scale_ratio : Capture.Scale -> { numerator : U32, denominator : U32 }
+scale_ratio = |scale|
+	match scale {
+		Full => { numerator: 1, denominator: 1 }
+		Half => { numerator: 1, denominator: 2 }
+		Quarter => { numerator: 1, denominator: 4 }
+		Ratio(value) => value
+	}
+
+## Every frame advances the encoder.
+expect frame_stride(EveryFrame) == 1
+
+## A stride keeps the configured fraction of frames.
+expect frame_stride(EveryNth(3)) == 3
+
+## Full scale preserves both axes.
+expect scale_ratio(Full) == { numerator: 1, denominator: 1 }
+
+## Half scale divides both axes by two.
+expect scale_ratio(Half) == { numerator: 1, denominator: 2 }
+
+## Quarter scale divides both axes by four.
+expect scale_ratio(Quarter) == { numerator: 1, denominator: 4 }
+
+## Custom scaling passes both ratio components unchanged.
+expect scale_ratio(Ratio({ numerator: 2, denominator: 3 })) == { numerator: 2, denominator: 3 }
+
+perform_start! : Resource.Authority, Capture.Recording => Try({}, Capture.StartError)
+perform_start! = |authority, Capture.Recording.(props)| {
+	ratio = scale_ratio(props.scale)
+	request : Host.CaptureStartRecording
+	request = {
+		path: props.path.to_str(),
+		format: match props.format {
+			Png => Png
+			Gif => Gif
+			WebM => WebM
 		},
-	)
-	match result {
+		fps: U32.to_i32_wrap(props.fps),
+		limit: props.limit,
+		scale_numerator: ratio.numerator,
+		scale_denominator: ratio.denominator,
+		every_nth: frame_stride(props.keep),
+		timing: match props.timing {
+			RealTime => RealTime
+			FixedStep => FixedStep
+		},
+		cursor: match props.cursor {
+			NoCursor => NoCursor
+			DrawCursor => DrawCursor
+		},
+		quality: match props.quality {
+			Fast => Fast
+			Balanced => Balanced
+			Best => Best
+		},
+	}
+	match Host.capture_start_recording!(authority, request) {
+		Ok({}) => Ok({})
 		Err(PermissionDenied) => Err(PermissionDenied)
-		_ => Ok({})
+		Err(AlreadyRecording) => Err(AlreadyRecording)
+		# These refusals are latched for the next input.capture sample.
+		Err(BudgetExceeded) => Ok({})
+		Err(PathEscapesOutputDir) => Ok({})
+		Err(PathInvalid) => Ok({})
+		Err(UnsupportedFormat) => Ok({})
+		Err(OutOfMemory) => Ok({})
+		Err(WriteFailed) => Ok({})
+		Err(EncodeFailed) => Ok({})
 	}
 }
 
-perform_stop! : Resource.Authority => Try({}, [PermissionDenied])
+perform_stop! : Resource.Authority => Try({}, Capture.StopError)
 perform_stop! = |authority| {
-	result = Host.capture_stop_recording!(authority)
-	match result {
+	match Host.capture_stop_recording!(authority) {
+		Ok(_) => Ok({})
 		Err(PermissionDenied) => Err(PermissionDenied)
-		_ => Ok({})
+		Err(NotRecording) => Err(NotRecording)
+		Err(AlreadyRecording) => Err(AlreadyRecording)
+		Err(BudgetExceeded) => Err(BudgetExceeded)
+		Err(PathEscapesOutputDir) => Err(PathEscapesOutputDir)
+		Err(PathInvalid) => Err(PathInvalid)
+		Err(UnsupportedFormat) => Err(UnsupportedFormat)
+		Err(OutOfMemory) => Err(OutOfMemory)
+		Err(WriteFailed) => Err(WriteFailed)
+		Err(EncodeFailed) => Err(EncodeFailed)
 	}
 }

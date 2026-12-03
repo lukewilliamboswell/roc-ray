@@ -58,13 +58,10 @@ demo_frames = 125.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("postcard_studio.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "postcard_studio.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "postcard_studio: invalid fixed recording properties"
 
 ## Selects an interactive window that exports into `postcards/`, or a hidden
 ## one that records the demo into the gallery.
@@ -96,18 +93,9 @@ demo_sun = |cycle| {
 	{ x: 110 + phase * 500, y: 145 + F32.abs(phase * 2 - 1) * 90 }
 }
 
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
-
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, RenderTextureLoadFailed])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit, RenderTextureLoadFailed])
 init! = App.init_for_args(
 	postcard_config,
 	|io| {
@@ -175,7 +163,7 @@ update! = |model, input, io| {
 	}
 
 	if resolved.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 	Ok(next)
 }

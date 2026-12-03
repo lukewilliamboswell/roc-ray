@@ -95,13 +95,11 @@ demo_frames = 125.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("particles.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Quarter)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "particles.gif",
+		limit: Frames(demo_frames),
+		scale: Quarter,
+	}) ?? crash "particles: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 particles_config : List(Str) -> App.Config
@@ -126,15 +124,6 @@ demo_emitter = |cycle| {
 	phase = U64.to_f32(cycle) * 0.055
 	{ x: 400 + F32.sin(phase) * 170, y: 205 + F32.cos(phase * 0.7) * 45 }
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 sprite_source : Math.Rect
 sprite_source = Math.rect(0, 0, 8, 8)
@@ -175,7 +164,7 @@ initial_particles = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, TextureGenerationFailed])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit, TextureGenerationFailed])
 init! = App.init_for_args(
 	particles_config,
 	|io| {
@@ -217,7 +206,7 @@ update! = |model, input, _io| {
 	Trace.end!(step_zone)
 
 	if model.demo {
-		demo_finished(input.capture)?
+		input.capture.exit_when_finished()?
 	}
 
 	instance_zone = Trace.begin!("prepare particle instances")

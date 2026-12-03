@@ -50,6 +50,7 @@ PLATFORM_DISPLAY_NAME = "roc-ray"
 PHASE_SENTENCES = (
     # Changes host state.
     "Legal in `init!`, `update!`, and tasks; refused in `render!`.",
+    "Legal in `init!`, `update!`, and tasks. Refused in `render!`.",
     # Waits.
     "Legal in `init!`, where it blocks startup, and in tasks, where it parks "
     "the task; refused in `update!` and `render!`.",

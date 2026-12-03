@@ -92,7 +92,7 @@ Audio := [].{
 		## Read the current playback state of this sound. `Unavailable` means
 		## the handle no longer resolves or is a test stub.
 		##
-		## Legal in any callback, including `render!`.
+		## Legal in any callback, `render!` included.
 		read_playback_state! : Sound => PlaybackState
 		read_playback_state! = |Sound.(sound)| Host.audio_is_sound_playing!(sound)
 
@@ -168,7 +168,7 @@ Audio := [].{
 		## Read the current playback state. `Unavailable` covers a released
 		## or stub resource.
 		##
-		## Legal in any callback, including `render!`.
+		## Legal in any callback, `render!` included.
 		read_playback_state! : Music => PlaybackState
 		read_playback_state! = |Music.(music)| Host.audio_is_music_playing!(music)
 

@@ -355,6 +355,36 @@ class PackageExamplesTests(unittest.TestCase):
             self.assertIn(f'platform "{NEXT_URL}"', pong)
 
 
+class BundleArtifactWorkerTests(unittest.TestCase):
+    def test_accepts_only_newly_built_executables(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scratch = root / "stage"
+            scratch.mkdir()
+            executable = "main.exe" if os.name == "nt" else "main"
+            pong = root / "examples" / "pong"
+            snake = root / "examples" / "snake"
+            for example in (pong, snake):
+                example.mkdir(parents=True)
+                (example / "main.roc").write_text(APP_HEADER.format(ref=BUNDLE_URL), encoding="utf-8")
+            (pong / executable).write_bytes(b"stale executable")
+            (pong / "build").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            (snake / "build").write_text(
+                f"from pathlib import Path\nPath({executable!r}).write_bytes(b'new executable')\n",
+                encoding="utf-8",
+            )
+            result = run_roc(
+                "test_bundle_artifact.roc", "--", "staged", str(root), str(scratch),
+                sys.executable, "http://127.0.0.1:8765/default.tar.zst", "dev", "pong", "snake",
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("Building:", result.stdout)
+            self.assertIn("Bundle test failed:\n  - pong: build did not write", result.stdout)
+            self.assertNotIn("  - snake", result.stdout)
+            self.assertEqual(b"stale executable", (pong / executable).read_bytes())
+            self.assertEqual([], list(scratch.rglob(executable)))
+
+
 class ExamplesArchiveWorkerTests(unittest.TestCase):
     def test_reports_successful_compiler_without_executable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

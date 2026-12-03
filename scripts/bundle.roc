@@ -368,7 +368,7 @@ missing_host = |path| "missing required bundle input: ${path.display()}\nhint: r
 
 path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"
 
-copy_error = |CopyErr(detail)| "could not copy ${detail.source.display()} to ${detail.destination.display()}: ${detail.error.to_str()}"
+copy_error = |CopyErr(detail)| "could not copy ${detail.source.display()} to ${detail.destination.display()} (${detail.operation}): ${detail.error.to_str()}"
 
 ## The old x11 name keeps resolving to the default package.
 expect ["default", "x11", "wayland", "other"].map(selected_package) == [Ok(Default), Ok(Default), Ok(Wayland), Err("unknown platform package 'other' (expected default or wayland)")]

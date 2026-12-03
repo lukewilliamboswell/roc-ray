@@ -97,13 +97,19 @@ check_all! = |{ root, scratch, compiler, url, optimize, names }| {
 			CheckVersion(_) => version!(compiler)?
 		}
 		args = BundleArtifact.build_args({ optimize, plan, version })
-		ran = Cmd.new(compiler).args(args.map(OsStr.from_str)).cwd(dir).inherit_stdio().run!()
-		output = ran ? |error| describe_command_error({ program: compiler.display(), args }, error)
-		if output.status != Exited(0) {
-			$failures = $failures.append(name)
-		}
 		built_file = dir.join(executable)
 		if built_file.is_file!() ? describe_path {
+			built_file.delete!() ? describe_path
+		}
+		ran = Cmd.new(compiler).args(args.map(OsStr.from_str)).cwd(dir).inherit_stdio().run!()
+		output = ran ? |error| describe_command_error({ program: compiler.display(), args }, error)
+		wrote_executable = built_file.is_file!() ? describe_path
+		if output.status != Exited(0) {
+			$failures = $failures.append(name)
+		} else if !wrote_executable {
+			$failures = $failures.append("${name}: build did not write ${built_file.display()}")
+		}
+		if wrote_executable {
 			built_file.delete!() ? describe_path
 		}
 	}

@@ -472,10 +472,11 @@ pub fn build(b: *std.Build) void {
         asset_manifest_tests.setCwd(b.path("."));
         test_step.dependOn(&asset_manifest_tests.step);
 
-        // Run Roc tests (check, fmt, test, build)
+        // Run the shared Roc example and integration suite against the built hosts.
         const roc_tests = b.addSystemCommand(&.{
             "python3",
             "scripts/all_tests.py",
+            "--roc-driver",
             "--skip-platform-build",
         });
         roc_tests.setCwd(b.path(".")); // Run from project root

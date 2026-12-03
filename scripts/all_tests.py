@@ -2344,11 +2344,12 @@ def _run_examples_with_roc(
 ) -> list[str]:
     """Run the held runtime worker while the existing staging context is alive."""
     work = packages.scratch_dir
-    worker = work / ("test_example_runtime.exe" if IS_WINDOWS else "test_example_runtime")
+    name = "probe_graphical_observatory" if mode == "graphical" else "test_example_runtime"
+    worker = work / (f"{name}.exe" if IS_WINDOWS else name)
     if not worker.is_file():
-        source = root / "scripts" / "test_example_runtime.roc"
+        source = root / "scripts" / f"{name}.roc"
         if not _build_roc_worker(source, worker, args.verbose, args.roc_runtime_tooling_env):
-            return ["build Roc example runtime worker"]
+            return [f"build Roc worker {name}"]
     manifest = {
         "examples": [
             {"name": example_name(example), "cwd": str(example.parent),
@@ -2368,7 +2369,8 @@ def _run_examples_with_roc(
     request = work / f"runtime-{mode}.json"
     report = work / f"runtime-{mode}-report.json"
     request.write_text(json.dumps(manifest), encoding="utf-8")
-    if local_bundles.run_staged_worker([str(worker), mode, str(request), str(report)]).returncode != 0:
+    worker_mode = "run" if mode == "graphical" else mode
+    if local_bundles.run_staged_worker([str(worker), worker_mode, str(request), str(report)]).returncode != 0:
         return [f"Roc {mode} runtime worker"]
     return json.loads(report.read_text(encoding="utf-8"))
 
@@ -2387,6 +2389,8 @@ def _build_roc_worker(source: Path, output: Path, verbose: bool, env: dict[str, 
 def _run_roc_integration_probes(
     args: argparse.Namespace, root: Path, packages: local_bundles.ServedPackages,
 ) -> list[str]:
+    import check_http_model_probes
+
     suffix = ".exe" if IS_WINDOWS else ""
     tools = root / "scripts"
     scratch = packages.scratch_dir
@@ -2430,6 +2434,17 @@ def _run_roc_integration_probes(
         remaining = [item for item in plan if item["name"] not in first_names]
         if check_integration_probes.run_probes(root, packages, worker, remaining, **options):
             failures.append("Roc task, device, and hosted effect integration probes")
+
+    source = tools / "test_http_model_probes.roc"
+    worker = scratch / f"http_model_probes{suffix}"
+    if _build_roc_worker(source, worker, args.verbose, args.roc_runtime_tooling_env):
+        settings = argparse.Namespace(
+            root=root, roc="roc", optimize=opt, timeout=timeout, verbose=args.verbose,
+            model_mode="check", frames=120, warmup=10,
+        )
+        failures.extend(check_http_model_probes.run_probes(packages, settings, worker, ["model_inplace", "http_fetch"]))
+    else:
+        failures.append("build Roc HTTP and model allocation worker")
     return failures
 
 
@@ -2557,8 +2572,11 @@ def _run_built_stages(
             failed.extend(_run_examples_with_roc(args, root, built, packages, "windowed", spec, dll_dir))
         else:
             failed.extend(run_windowed_examples(root, built, spec, args.verbose, dll_dir))
-        if not args.roc_example_runtime:
+        if args.roc_driver:
+            failed.extend(_run_examples_with_roc(args, root, built, packages, "graphical"))
+        elif not args.roc_example_runtime:
             failed.extend(run_graphical_observatory_probe(root, built, args.verbose))
+        if not args.roc_example_runtime:
             failed.extend(run_msaa_capture_probe(
                 root, packages, args.verbose, dll_dir, roc_verifier=args.roc_driver,
                 tooling_env=args.roc_runtime_tooling_env,
@@ -2568,10 +2586,7 @@ def _run_built_stages(
         print("\nSkipping repository integration probes (--skip-integration-probes)")
     elif not (args.skip_runtime or args.skip_roc_build):
         if args.roc_driver:
-            failed.extend(_run_roc_integration_probes(args, root, packages))
-            failed.extend(run_model_allocation_check(root, packages, args.verbose))
-            failed.extend(test_http_client.run_http_client_test(packages, args.verbose))
-            return failed
+            return failed + _run_roc_integration_probes(args, root, packages)
         failed.extend(run_capability_probe(root, packages, args.verbose))
         failed.extend(run_cli_args_integration(root, packages, args.verbose))
         failed.extend(run_observatory_probe(root, packages, args.verbose))

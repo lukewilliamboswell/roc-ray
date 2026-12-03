@@ -3,7 +3,7 @@
 ##
 ## The platform, its examples and its tests name no compiler; they are checked
 ## with the latest nightly. Only the scripts under `scripts/` are written for
-## one compiler, `roc-stable`, the nightly `Blueprint.roc` fetches.
+## one compiler, `roc-stable`, which `Blueprint.roc` fetches.
 Pins := [].{
 
 	Problem : [
@@ -66,13 +66,24 @@ Pins := [].{
 			[] => Err(NoHeader)
 		}
 
-	## The nightly tag that the text of `Blueprint.roc` fetches as `roc-stable`.
+	## The numbered version or nightly tag fetched as `roc-stable`.
 	stable_tag : Str -> Try(Str, [NoStableCompiler])
-	stable_tag = |blueprint|
-		match quoted_after(blueprint, "Fetch(\"roc-stable\", Recipes.roc_nightly(\"") {
-			Ok(tag) => Ok(tag)
-			Err(Missing) => Err(NoStableCompiler)
+	stable_tag = |blueprint| {
+		active = Str.join_with(blueprint.split_on("\n").drop_if(is_comment), "\n")
+		binding = match active.split_on("Fetch(\"roc-stable\", ") {
+			[_, argument] => argument
+			_ => return Err(NoStableCompiler)
 		}
+		body = match binding {
+			_ if binding.starts_with("Recipes.roc_release(\"") => binding.drop_prefix("Recipes.roc_release(\"")
+			_ if binding.starts_with("Recipes.roc_nightly(\"") => binding.drop_prefix("Recipes.roc_nightly(\"")
+			_ => return Err(NoStableCompiler)
+		}
+		match body.split_first("\"))") {
+			Ok({ before, .. }) if !before.is_empty() and !before.contains("\"") => Ok(before)
+			_ => Err(NoStableCompiler)
+		}
+	}
 
 	## The release named by the `roc` field of a file's header: the braces of
 	## an `app` or `package` header, or the `packages` braces of a `platform`
@@ -146,18 +157,6 @@ header_fields = |source| {
 is_comment : Str -> Bool
 is_comment = |line| line.trim().starts_with("#")
 
-# The text after the only occurrence of `prefix`, up to the next double quote.
-quoted_after : Str, Str -> Try(Str, [Missing])
-quoted_after = |text, prefix|
-	match Str.split_on(text, prefix) {
-		[_, after] =>
-			match Str.split_first(after, "\"") {
-				Ok({ before, .. }) if before != "" => Ok(before)
-				_ => Err(Missing)
-			}
-		_ => Err(Missing)
-	}
-
 # The text between a value's only pair of double quotes.
 quoted : Str -> Try(Str, [NotQuoted])
 quoted = |value|
@@ -205,6 +204,23 @@ expect Pins.stable_tag("# `roc-stable` is fetched below\n") == Err(NoStableCompi
 
 ## An empty recipe tag is missing.
 expect Pins.stable_tag("Fetch(\"roc-stable\", Recipes.roc_nightly(\"\"))") == Err(NoStableCompiler)
+
+## A numbered release supplies the version expected in script headers.
+expect Pins.stable_tag("Programs([Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))])") == Ok("0.1.0")
+
+## A commented recipe cannot supply a pin or override the active one.
+expect {
+	comment = " # Fetch(\"roc-stable\", Recipes.roc_nightly(\"old\"))\n"
+	numbered = "Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))"
+	[Pins.stable_tag(comment), Pins.stable_tag(comment.concat(numbered))] == [Err(NoStableCompiler), Ok("0.1.0")]
+}
+
+## Each repo has one script compiler binding, with a complete literal recipe.
+expect {
+	numbered = "Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))"
+	nightly = "Fetch(\"roc-stable\", Recipes.roc_nightly(\"nightly-2026-11-24-ff5e544\"))"
+	[Pins.stable_tag(numbered.concat("\n").concat(nightly)), Pins.stable_tag("Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"")] == [Err(NoStableCompiler), Err(NoStableCompiler)]
+}
 
 ## The script header names its nightly compiler.
 expect Pins.roc_pin(script) == Ok("nightly-2026-10-23-18478ff")

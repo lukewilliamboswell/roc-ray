@@ -15,9 +15,9 @@ import src/Run
 ## The platform, its examples and its tests carry no `roc` header field and are
 ## tested with the latest nightly; the repository has no `.roc-version` and no
 ## `.github/roc-nightly.json`. Every script under `scripts/` runs on
-## `roc-stable`, the nightly `Blueprint.roc` fetches: its first line is the
+## `roc-stable`, the compiler `Blueprint.roc` fetches: its first line is the
 ## `roc-stable` shebang, and a `roc` field, where a script has one, names that
-## same nightly.
+## same compiler.
 ##
 ## It reads the files Git tracks or would add, and runs no compiler.
 main! : List(OsStr) => Try({}, [Exit(I32)])
@@ -44,7 +44,7 @@ describe : CheckError -> Str
 describe = |error|
 	match error {
 		ProcessError(cause) => Run.describe(cause)
-		NoStableCompiler => "Blueprint.roc does not fetch roc-stable with Recipes.roc_nightly(\"<tag>\")"
+		NoStableCompiler => "Blueprint.roc must fetch roc-stable once using Recipes.roc_release or Recipes.roc_nightly"
 		CompilerPins(problems) => "compiler pins\n  ${Str.join_with(problems.map(Pins.describe), "\n  ")}"
 		FileLookupFailed(path, cause) => "could not inspect ${path}. ${cause.to_str()}"
 		NotARegularFile(path) => "expected a regular file at ${path}"

@@ -52,7 +52,7 @@ import Url
 ## **UDP**
 ##
 ## - `UdpBind(port)`: bind a socket to one local port.
-## - `UdpPeer(address, port)`: send datagrams to one IPv4 peer, written as a
+## - `UdpPeer({ address, port })`: send datagrams to one IPv4 peer, written as a
 ##   dotted quad such as `"192.168.1.20"`. Also permits binding an ephemeral
 ##   port (port `0`) to talk to it.
 ## - `UdpLoopback`: bind and send on any port of any address in `127.0.0.0/8`,
@@ -105,7 +105,7 @@ Permission := [
 	HttpOrigin(Url),
 	HttpAny,
 	UdpBind(U16),
-	UdpPeer(Str, U16),
+	UdpPeer({ address : Str, port : U16 }),
 	UdpLoopback,
 	UdpAny,
 	Command(Str),

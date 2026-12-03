@@ -106,13 +106,13 @@ update! = |model, input, _io| {
     if !model.listening {
         Task.spawn!(
             input,
-            || match Udp.Socket.receive!(socket, Udp.default_receive) {
+            || match socket.receive!({}) {
                 Ok(datagrams) => Arrived(datagrams)
                 Err(err) => ReceiveFailed(err)
             },
         )
     }
-    dropped = match Udp.Socket.send!(socket, model.peer, position_bytes(input)) {
+    dropped = match socket.send!(model.peer, position_bytes(input)) {
         Ok({}) => model.dropped
         Err(_) => model.dropped + 1
     }
@@ -127,20 +127,29 @@ Here `position_bytes` is the app's own encoder.
   `init!`, `update!`, and tasks.
 * `send!` queues one datagram and returns at once, reporting a full queue as an
   error rather than waiting.
-* `receive!` waits until at least one datagram arrives, then returns every
-  datagram that had arrived, in order, up to a fixed maximum per call. Start the next
-  receive after its message arrives.
+* `socket.receive!({})` waits up to one second for the first datagram, then
+  returns an arrival-ordered batch of up to 64 datagrams. Start the next
+  receive after its message arrives. Use `timeout: Milliseconds(n)` to set a
+  deadline, `Milliseconds(0)` to poll already buffered traffic, or
+  `WaitForever` to wait until traffic arrives or shutdown cancels the task.
+  An empty poll returns `Timeout`. Set `max_datagrams` from 1 to 64 to limit
+  the batch size. Zero returns `InvalidMaxDatagrams(0)`, and a request above
+  64 returns `LimitExceedsMax({ requested, max })`.
 
-Addresses are IPv4 literals, such as `"127.0.0.1"`; there is no name lookup,
-because resolving a name waits and `bind!` and `send!` never do. UDP itself
-guarantees neither delivery, order, nor uniqueness, and the operating system
-may drop datagrams when its buffer is full. The app must design its own
-framing, retransmission, and session state.
+An endpoint pairs a `Udp.Ip` with a port, as in
+`{ ip: "127.0.0.1", port: 8000 }`. The compiler checks address literals.
+Use `Udp.Ip.from_str(text)` for a runtime value and handle `InvalidAddress`
+if the string is malformed. Use `ip.to_str()` to display the dotted quad.
+UDP itself guarantees neither delivery, order, nor uniqueness, and the
+operating system may drop datagrams when its buffer is full. The app must
+design its own framing, retransmission, and session state.
 
-Declare `UdpBind(port)` for each port the app binds, `UdpPeer(address, port)`
-for each peer it sends to, or `UdpLoopback` for traffic that stays on this
-machine. A port below 1024 usually needs operating-system privileges; without
-them, binding reports `AccessRefused`. Broadcast and multicast are not enabled.
+Declare `UdpBind(port)` for each port the app binds,
+`UdpPeer({ address, port })` for each peer it sends to, or `UdpLoopback` for
+traffic that stays on this machine. A port below 1024 usually needs
+operating-system privileges. Without them, binding reports `AccessRefused`.
+A stub socket refuses sends and receives with `PermissionDenied`. Broadcast
+and multicast are disabled.
 
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/udp_cursor/main.roc[UDP Cursor] runs two instances that show
 each other's pointer.

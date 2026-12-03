@@ -278,7 +278,7 @@ permission_for_host = |permission|
 		HttpOrigin(url) => HttpOrigin(url.origin())
 		HttpAny => HttpAny
 		UdpBind(port) => UdpBind(port)
-		UdpPeer(address, port) => UdpPeer({ address, port })
+		UdpPeer(peer) => UdpPeer(peer)
 		UdpLoopback => UdpLoopback
 		UdpAny => UdpAny
 		Command(program) => Command(program)
@@ -307,7 +307,7 @@ expect permission_for_host(HttpOrigin("http://[::1]:8080/example"))
 	== HttpOrigin("http://[0:0:0:0:0:0:0:1]:8080")
 
 ## A UDP peer permission retains the address and port.
-expect permission_for_host(UdpPeer("127.0.0.1", 9000)) == UdpPeer({ address: "127.0.0.1", port: 9000 })
+expect permission_for_host(UdpPeer({ address: "127.0.0.1", port: 9000 })) == UdpPeer({ address: "127.0.0.1", port: 9000 })
 
 ## A directory grant retains its path and access mode.
 expect permission_for_host(Directory("/srv/data", ReadWrite)) == Directory({ path: "/srv/data", mode: ReadWrite })

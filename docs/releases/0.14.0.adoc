@@ -77,6 +77,14 @@ Escape to quit.
 |`timeout_ms: 0` to disable the timer |`timeout: NoDeadline` |Zero milliseconds expires before connecting.
 |`get!` and `get_with!` |`get_json!` and `get_json_with!` |Name the body decoding operation.
 |`InvalidUrl` from the text and JSON getters |Handle `Url.parse` when constructing a dynamic `Url` |The getters send validated URLs directly.
+|`Udp.Address.ip` as a `Str` |Use an IPv4 literal or parse runtime text with `Udp.Ip.from_str(text)`. |Invalid addresses fail at construction instead of at bind or send.
+|`InvalidAddress` from UDP bind or send |Handle `InvalidAddress` from `Udp.Ip.from_str(text)`. |Bind and send take validated endpoints.
+|Direct construction of a `Udp.Socket` |Use `io.udp().bind!(address)` or `Udp.Socket.stub`. |Only the platform constructs a live socket.
+|`UdpPeer(address, port)` |`UdpPeer({ address, port })` |Name the peer's address and port.
+|`timeout_ms: n` in UDP receive options |`timeout: Milliseconds(n)` |The value names the deadline unit. Use `{}` for the one-second default.
+|`timeout_ms: 0` to wait indefinitely for a UDP datagram |`timeout: WaitForever` |`Milliseconds(0)` polls already buffered datagrams.
+|UDP receive counts clamped to 1–64 |Handle `InvalidMaxDatagrams(0)` or `LimitExceedsMax({ requested, max })`. |Invalid counts are reported before waiting.
+|`Unavailable` from UDP sends or receives on a stub |`PermissionDenied` |A stub has no authority to send or receive.
 |`key_down`, `key_pressed`, `key_released`, and their `Keys` statics |`input.devices.is_key_down(key)`, `is_key_pressed(key)`, and `is_key_released(key)` |Read keyboard state from the device snapshot.
 |`button_down`, `button_pressed`, and `button_released` |`is_button_down(button)`, `is_button_pressed(button)`, and `is_button_released(button)` |Read button state from the mouse snapshot or a connected gamepad view.
 |`key_up` and `button_up` |`!input.devices.is_key_down(key)` and `!mouse.is_button_down(button)` |Gamepad views also support negating `is_button_down(button)`.

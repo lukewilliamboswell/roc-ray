@@ -2944,18 +2944,13 @@ fn exportedCmdRun(args: abi.HostCmd_runArg1) callconv(.c) abi.HostCmd_runResult 
 /// phase afterwards, exactly as `Task.spawn!` does.
 fn hostedUdpBind(host: *RocHost, args: abi.HostUdp_bindArg1) callconv(.c) abi.HostUdp_bindResult {
     enforcePhase("Udp.bind!", during_load);
-    var effect = EffectScope.begin("Udp.bind!", args.ip.asSlice().len);
+    var effect = EffectScope.begin("Udp.bind!", @sizeOf(u32));
     defer effect.end();
     defer args.decref(host);
     const scope = PhaseScope.enter(active_phase);
     defer scope.leave();
 
-    const ip = udp_effect.parseIp4(args.ip.asSlice()) orelse {
-        effect.setOutcome(.runtime_error);
-        return udpBindFailure(udp_effect.ERR_INVALID_ADDRESS);
-    };
-
-    const socket = switch (udp_effect.bind(ip, args.port)) {
+    const socket = switch (udp_effect.bind(args.ip, args.port)) {
         .ok => |value| value,
         .err => |code| {
             effect.setOutcome(.runtime_error);
@@ -2989,7 +2984,6 @@ fn exportedUdpBind(args: abi.HostUdp_bindArg1) callconv(.c) abi.HostUdp_bindResu
 fn udpBindFailure(code: u8) abi.HostUdp_bindResult {
     const Union = abi.HostUdp_bindErr;
     return abiTryErr(abi.HostUdp_bindResult, switch (code) {
-        udp_effect.ERR_INVALID_ADDRESS => abiUnion(Union, .invalid_address),
         udp_effect.ERR_RESOURCE_LIMIT => abiUnion(Union, .resource_limit),
         udp_effect.ERR_ADDRESS_IN_USE => abiUnion(Union, .address_in_use),
         udp_effect.ERR_ADDRESS_UNAVAILABLE => abiUnion(Union, .address_unavailable),
@@ -3006,7 +3000,7 @@ fn udpBindFailure(code: u8) abi.HostUdp_bindResult {
 /// which another task's Roc code could run in the middle of an update.
 fn hostedUdpSendCode(host: *RocHost, args: abi.HostUdp_sendArgs) u8 {
     enforcePhase("Udp.send!", during_update);
-    var effect = EffectScope.begin("Udp.send!", args.ip.asSlice().len +| args.bytes.items().len);
+    var effect = EffectScope.begin("Udp.send!", @sizeOf(u32) +| args.bytes.items().len);
     defer effect.end();
     defer args.decref(host);
 
@@ -3014,23 +3008,18 @@ fn hostedUdpSendCode(host: *RocHost, args: abi.HostUdp_sendArgs) u8 {
     const socket = udp_socket_heap.get(args.socket.*) orelse {
         effect.setValidationElapsed(validation_started);
         effect.setOutcome(.refused);
-        return udp_effect.ERR_UNAVAILABLE;
-    };
-    const ip = udp_effect.parseIp4(args.ip.asSlice()) orelse {
-        effect.setValidationElapsed(validation_started);
-        effect.setOutcome(.runtime_error);
-        return udp_effect.ERR_INVALID_ADDRESS;
+        return if (args.socket.* == INVALID_RESOURCE_TOKEN) udp_effect.ERR_NOT_PERMITTED else udp_effect.ERR_UNAVAILABLE;
     };
     // A socket exists only because a declared bind admitted it, so UDP is
     // declared by now and a peer outside the declarations is a refusal.
-    if (!admitDeclared("Udp.Socket.send!", .udp, active_policy.admitUdpPeer(ip, args.port))) {
+    if (!admitDeclared("Udp.Socket.send!", .udp, active_policy.admitUdpPeer(args.ip, args.port))) {
         effect.setValidationElapsed(validation_started);
         effect.setOutcome(.refused);
         return udp_effect.ERR_NOT_PERMITTED;
     }
     effect.setValidationElapsed(validation_started);
     const external_started = observatoryMeasurementStart();
-    const result = udp_effect.send(socket, ip, args.port, args.bytes.items());
+    const result = udp_effect.send(socket, args.ip, args.port, args.bytes.items());
     effect.setExternalElapsed(external_started);
     if (result != 0) effect.setOutcome(.runtime_error);
     return result;
@@ -3047,7 +3036,6 @@ fn udpSendResult(code: u8) abi.HostUdp_sendResult {
     return switch (code) {
         0 => abiTryEmptyOk(Result),
         udp_effect.ERR_UNAVAILABLE => abiTryErr(Result, Union.unavailable),
-        udp_effect.ERR_INVALID_ADDRESS => abiTryErr(Result, Union.invalid_address),
         udp_effect.ERR_ACCESS_REFUSED => abiTryErr(Result, Union.access_refused),
         udp_effect.ERR_NOT_PERMITTED => abiTryErr(Result, Union.permission_denied),
         udp_effect.ERR_TOO_LARGE => abiTryErr(Result, Union.too_large),
@@ -3075,6 +3063,8 @@ fn exportedUdpSend(args: abi.HostUdp_sendArgs) callconv(.c) abi.HostUdp_sendResu
 /// once it is complete, so a cancelled or failed receive cannot leave a
 /// half-built Roc value behind.
 fn hostedUdpReceive(host: *RocHost, args: abi.HostUdp_receiveArgs) callconv(.c) abi.HostUdp_receiveResult {
+    const Result = abi.HostUdp_receiveResult;
+    const Error = abi.HostUdp_receiveErr;
     enforcePhase("Udp.receive!", during_wait);
     var effect = EffectScope.begin("Udp.receive!", 0);
     defer effect.end();
@@ -3082,7 +3072,26 @@ fn hostedUdpReceive(host: *RocHost, args: abi.HostUdp_receiveArgs) callconv(.c) 
 
     const socket = udp_socket_heap.get(args.socket.*) orelse {
         effect.setOutcome(.refused);
-        return udpReceiveFailure(udp_effect.ERR_UNAVAILABLE);
+        const code = if (args.socket.* == INVALID_RESOURCE_TOKEN) udp_effect.ERR_NOT_PERMITTED else udp_effect.ERR_UNAVAILABLE;
+        return udpReceiveFailure(code);
+    };
+
+    if (args.max_datagrams == 0) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnionPayload(Error, .InvalidMaxDatagrams, "invalid_max_datagrams", args.max_datagrams));
+    }
+    const max = udp_effect.max_datagrams_per_batch;
+    if (args.max_datagrams > max) {
+        effect.setOutcome(.refused);
+        const limit: abi.HostUdp_receiveErrLimitExceedsMax = .{ .requested = args.max_datagrams, .max = max };
+        return abiTryErr(Result, abiUnionPayload(Error, .LimitExceedsMax, "limit_exceeds_max", limit));
+    }
+    const wait: struct { timeout: zio.Timeout, park_hint_ms: ?u64 } = switch (args.timeout.tag) {
+        .Milliseconds => duration: {
+            const ms = args.timeout.payload_milliseconds();
+            break :duration .{ .timeout = .fromMilliseconds(ms), .park_hint_ms = if (ms == 0) null else ms };
+        },
+        .WaitForever => .{ .timeout = .none, .park_hint_ms = 0 },
     };
 
     const allocator = allocatorFromHost(host);
@@ -3091,20 +3100,16 @@ fn hostedUdpReceive(host: *RocHost, args: abi.HostUdp_receiveArgs) callconv(.c) 
     var payload: std.ArrayList(u8) = .empty;
     defer payload.deinit(allocator);
 
-    const scope = WaitScope.enter();
-    defer scope.leave();
-    const park = AppTasks.observePark("udp receive", args.timeout_ms);
     const external_started = observatoryMeasurementStart();
-    const outcome = udp_effect.receive(
-        socket,
-        args.timeout_ms,
-        args.max_datagrams,
-        &slices,
-        &payload,
-        allocator,
-    );
+    const outcome = outcome: {
+        const scope = if (wait.park_hint_ms != null) WaitScope.enter() else null;
+        defer if (scope) |parked| parked.leave();
+        const park = if (wait.park_hint_ms) |ms| AppTasks.observePark("udp receive", ms) else null;
+        defer if (park) |token| AppTasks.observeResume(token, "udp receive");
+
+        break :outcome udp_effect.receive(socket, wait.timeout, args.max_datagrams, &slices, &payload, allocator);
+    };
     effect.setExternalElapsed(external_started);
-    AppTasks.observeResume(park, "udp receive");
 
     const batch = switch (outcome) {
         .ok => |value| value,
@@ -3126,15 +3131,15 @@ fn exportedUdpReceive(args: abi.HostUdp_receiveArgs) callconv(.c) abi.HostUdp_re
     return hostedUdpReceive(activeHost(), args);
 }
 
-/// A receive that produced no datagrams, carrying only its code.
-/// A receive that produced no batch, named in `Udp.receive!`'s vocabulary.
+/// Name a receive failure without an attached limit.
 fn udpReceiveFailure(code: u8) abi.HostUdp_receiveResult {
     const Union = abi.HostUdp_receiveErr;
     return abiTryErr(abi.HostUdp_receiveResult, switch (code) {
-        udp_effect.ERR_TIMEOUT => abiUnion(Union, .timeout),
-        udp_effect.ERR_ALREADY_RECEIVING => abiUnion(Union, .already_receiving),
-        udp_effect.ERR_UNAVAILABLE => abiUnion(Union, .unavailable),
-        else => abiUnion(Union, .receive_failed),
+        udp_effect.ERR_TIMEOUT => abiUnion(Union, .Timeout),
+        udp_effect.ERR_ALREADY_RECEIVING => abiUnion(Union, .AlreadyReceiving),
+        udp_effect.ERR_NOT_PERMITTED => abiUnion(Union, .PermissionDenied),
+        udp_effect.ERR_UNAVAILABLE => abiUnion(Union, .Unavailable),
+        else => abiUnion(Union, .ReceiveFailed),
     });
 }
 
@@ -13045,7 +13050,7 @@ fn testTaskReceive(body: *TestTaskBody) void {
     var payload: std.ArrayList(u8) = .empty;
     defer payload.deinit(std.testing.allocator);
 
-    switch (udp_effect.receive(body.socket, 2000, 8, &slices, &payload, std.testing.allocator)) {
+    switch (udp_effect.receive(body.socket, .fromMilliseconds(2000), 8, &slices, &payload, std.testing.allocator)) {
         .ok => |batch| {
             body.datagrams = batch.slices.len;
             if (batch.slices.len == 0) return;
@@ -13084,7 +13089,7 @@ const TestSocketPair = struct {
     receiver: udp_effect.Socket,
 
     fn open() !TestSocketPair {
-        const loopback = udp_effect.parseIp4("127.0.0.1").?;
+        const loopback: u32 = 0x7f000001;
         const sender = switch (udp_effect.bind(loopback, 0)) {
             .ok => |socket| socket,
             .err => |code| {
@@ -13388,13 +13393,13 @@ test "the socket ceiling is a refusal an app can bind its way back out of" {
 
     var handles: [MAX_LIVE_UDP_SOCKETS]*u64 = undefined;
     for (&handles) |*handle| {
-        const bound = hostedUdpBind(&roc_host, .{ .ip = abi.RocStr.fromSlice("127.0.0.1", &roc_host), .port = 0 });
+        const bound = hostedUdpBind(&roc_host, .{ .ip = 0x7f000001, .port = 0 });
         try std.testing.expectEqual(abi.HostUdp_bindResultTag.Ok, bound.tag);
         handle.* = bound.payload_ok().handle;
     }
     try std.testing.expectEqual(MAX_LIVE_UDP_SOCKETS, udp_socket_heap.active());
 
-    const refused = hostedUdpBind(&roc_host, .{ .ip = abi.RocStr.fromSlice("127.0.0.1", &roc_host), .port = 0 });
+    const refused = hostedUdpBind(&roc_host, .{ .ip = 0x7f000001, .port = 0 });
     try std.testing.expectEqual(abi.HostUdp_bindResultTag.Err, refused.tag);
     try std.testing.expectEqual(abi.HostUdp_bindErr.resource_limit, refused.payload_err());
     try std.testing.expectEqual(MAX_LIVE_UDP_SOCKETS, udp_socket_heap.active());
@@ -13402,27 +13407,33 @@ test "the socket ceiling is a refusal an app can bind its way back out of" {
     // Release one. The slot is retired rather than free, so the next bind is
     // what finishes the destruction -- which is exactly the case that would
     // fail if `insert` did not drain its own heap first.
+    const retired_token = handles[0].*;
     releaseResourceBox(&roc_host, handles[0]);
-    const reused = hostedUdpBind(&roc_host, .{ .ip = abi.RocStr.fromSlice("127.0.0.1", &roc_host), .port = 0 });
+    const reused = hostedUdpBind(&roc_host, .{ .ip = 0x7f000001, .port = 0 });
     try std.testing.expectEqual(abi.HostUdp_bindResultTag.Ok, reused.tag);
     handles[0] = reused.payload_ok().handle;
 
+    // A released token no longer resolves even after its slot is rebound.
+    const stale = allocateTestResourceStub(&roc_host);
+    stale.* = retired_token;
+    const sent = hostedUdpSend(&roc_host, .{
+        .socket = retainTestResourceBox(stale),
+        .ip = reused.payload_ok().ip,
+        .port = reused.payload_ok().port,
+        .bytes = abi.RocListWith(u8, false).fromSlice("ping", &roc_host),
+    });
+    try std.testing.expectEqual(abi.HostUdp_sendResultTag.Err, sent.tag);
+    try std.testing.expectEqual(abi.HostUdp_sendErr.unavailable, sent.payload_err());
+    const received = hostedUdpReceive(&roc_host, .{
+        .socket = stale,
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 0)),
+        .max_datagrams = 1,
+    });
+    try std.testing.expectEqual(abi.HostUdp_receiveResultTag.Err, received.tag);
+    try std.testing.expectEqual(abi.HostUdp_receiveErrTag.Unavailable, received.payload_err().tag);
+
     for (handles) |handle| releaseResourceBox(&roc_host, handle);
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
-    try std.testing.expectEqual(@as(usize, 0), udp_socket_heap.active());
-}
-
-test "a bad address is refused before any descriptor is opened" {
-    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
-    var roc_host = routingTestHost(&roc_env);
-    const startup = PhaseScope.enter(.startup);
-    defer startup.leave();
-
-    for ([_][]const u8{ "::1", "localhost", "999.0.0.1", "" }) |text| {
-        const result = hostedUdpBind(&roc_host, .{ .ip = abi.RocStr.fromSlice(text, &roc_host), .port = 0 });
-        try std.testing.expectEqual(abi.HostUdp_bindResultTag.Err, result.tag);
-        try std.testing.expectEqual(abi.HostUdp_bindErr.invalid_address, result.payload_err());
-    }
     try std.testing.expectEqual(@as(usize, 0), udp_socket_heap.active());
 }
 
@@ -16777,11 +16788,7 @@ fn capsExportedStdioWriteBytes(authority: u64, stream: u8, bytes_arg: abi.RocLis
 fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) abi.HostUdp_bindResult {
     const name = "Udp.Network.bind!";
     enforcePhase(name, during_update);
-    // An address that does not parse is left for the bind to report as
-    // `InvalidAddress`, once UDP is known to be declared at all.
-    const admission: permissions.Admission = if (udp_effect.parseIp4(args.ip.asSlice())) |ip|
-        active_policy.admitUdpBind(ip, args.port)
-    else if (active_policy.declares(.udp)) .allow else .undeclared;
+    const admission = active_policy.admitUdpBind(args.ip, args.port);
     if (!authorityIsLive(authority) or !admitDeclared(name, .udp, admission)) {
         return refuseEffect(abi.HostUdp_bindResult, name, .{args});
     }
@@ -17086,7 +17093,7 @@ test "a target outside every declared scope is refused with PermissionDenied and
     command.program = abi.RocStr.fromSlice("an-undeclared-program-with-a-long-name", &roc_host);
     try expectPermissionDenied(capsExportedCmdRun(live, command));
     var bind = deniedTestArgument(abi.HostUdp_bindArg1);
-    bind.ip = abi.RocStr.fromSlice("127.0.0.1", &roc_host);
+    bind.ip = 0x7f000001;
     bind.port = 40001;
     try expectPermissionDenied(capsExportedUdpBind(live, bind));
     if (builtin.os.tag == .windows) {

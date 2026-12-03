@@ -115,7 +115,7 @@ Declare each facility as narrowly as possible.
 |Declaration |Permits
 
 |`UdpBind(port)` |Binding a socket to one local port
-|`UdpPeer(address, port)` |Sending datagrams to one IPv4 peer, written as a dotted quad such as `"192.168.1.20"`. Also permits binding an ephemeral port (port `0`) to talk to it.
+|`UdpPeer({ address, port })` |Sending datagrams to one IPv4 peer, written as a dotted quad such as `"192.168.1.20"`. Also permits binding an ephemeral port (port `0`) to talk to it.
 |`UdpLoopback` |Binding and sending on any port of any address in `127.0.0.0/8`: networking between programs on this machine and nothing beyond
 |`UdpAny` |Binding any port and sending to any peer
 |===

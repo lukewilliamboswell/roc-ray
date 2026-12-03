@@ -372,7 +372,7 @@ fn facilityOf(kind: Kind) Facility {
 pub fn fix(facility: Facility) []const u8 {
     return switch (facility) {
         .http => "Declare the origin it talks to: permissions: [HttpOrigin(\"https://example.com\")].",
-        .udp => "Declare the port it binds and the peers it sends to: permissions: [UdpBind(port), UdpPeer(\"192.168.1.20\", port)], or UdpLoopback for this machine only.",
+        .udp => "Declare the port it binds and the peers it sends to: permissions: [UdpBind(port), UdpPeer({ address: \"192.168.1.20\", port })], or UdpLoopback for this machine only.",
         .command => "Declare the executable it runs: permissions: [Command(\"name\")].",
         .env => "Declare the variable it reads: permissions: [EnvVar(\"NAME\")].",
         .clipboard_read => "Declare clipboard reads: permissions: [ClipboardRead].",

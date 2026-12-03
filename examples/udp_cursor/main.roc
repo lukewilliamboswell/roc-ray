@@ -53,7 +53,7 @@ init! = App.init_for_args(
 		font = Draw.read_builtin_font!()
 		port = flag_port(args, "--udp-port", 0)
 		socket = io.udp().bind!({ ip: "127.0.0.1", port }) ? |_err| BindFailed
-		local = Udp.Socket.local_address(socket)
+		local = socket.local_address()
 
 		# With no `--udp-peer`, the peer is this instance itself. The datagrams
 		# make a real round trip through the operating system, so a lone run
@@ -82,7 +82,7 @@ update! = |model, input, _io| {
 	if !model.listening {
 		Task.spawn!(
 			input,
-			|| match Udp.Socket.receive!(socket, Udp.default_receive) {
+			|| match socket.receive!({}) {
 				Ok(datagrams) => Arrived(datagrams)
 				Err(err) => ReceiveFailed(err)
 			},
@@ -94,7 +94,7 @@ update! = |model, input, _io| {
 	# never left, which for a position update is the right outcome: the next
 	# frame carries a newer one anyway.
 	pointer = Draw.Vector2.{ x: input.devices.mouse.x, y: input.devices.mouse.y }
-	dropped = match Udp.Socket.send!(model.socket, model.peer, encode(pointer)) {
+	dropped = match socket.send!(model.peer, encode(pointer)) {
 		Ok({}) => model.dropped
 		Err(_) => model.dropped + 1
 	}
@@ -155,8 +155,13 @@ decode = |bytes|
 		Ok({ x: byte(0) * 256 + byte(1), y: byte(2) * 256 + byte(3) })
 	}
 
+## Round-trip the pointer at the origin.
 expect decode(encode({ x: 0, y: 0 })) == Ok({ x: 0, y: 0 })
+
+## Round-trip a typical pointer position.
 expect decode(encode({ x: 640, y: 360 })) == Ok({ x: 640, y: 360 })
+
+## Round-trip a pointer at the far edge of the window.
 expect decode(encode({ x: 1919, y: 1079 })) == Ok({ x: 1919, y: 1079 })
 
 ## Sub-pixel positions truncate; the pointer is drawn on a whole pixel anyway.
@@ -164,7 +169,11 @@ expect decode(encode({ x: 12.75, y: 4.25 })) == Ok({ x: 12, y: 4 })
 
 ## Off-screen clamps instead of wrapping, so a pointer never jumps to the far side.
 expect decode(encode({ x: -50, y: 999999 })) == Ok({ x: 0, y: 65535 })
+
+## Refuse a truncated pointer.
 expect decode([1, 2, 3]) == Err(Malformed)
+
+## Refuse an empty datagram.
 expect decode([]) == Err(Malformed)
 
 ## The decimal argument following `flag`, or `fallback` when it is absent or is
@@ -189,10 +198,19 @@ flag_port = |args, flag, fallback| {
 	$found
 }
 
+## Read an explicit port.
 expect flag_port(["--udp-port", "7001"], "--udp-port", 0) == 7001
+
+## Use the default when the number exceeds the port range.
 expect flag_port(["--udp-port", "70000"], "--udp-port", 0) == 0
+
+## Use the default when the value contains a letter.
 expect flag_port(["--udp-port", "x"], "--udp-port", 5) == 5
+
+## Use the default when the flag has no value.
 expect flag_port(["--udp-port"], "--udp-port", 5) == 5
+
+## Use the default when the flag is absent.
 expect flag_port([], "--udp-port", 5) == 5
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -212,12 +230,12 @@ render! = |model, frame| {
 	model.title.draw!(frame, { pos: { x: 44, y: 36 }, color: ink })
 	model.subtitle.draw!(frame, { pos: { x: 44, y: 72 }, color: muted })
 
-	local = Udp.Socket.local_address(model.socket)
+	local = model.socket.local_address()
 	frame.rounded_rectangle!({ x: 44, y: 112, width: 384, height: 96, radius: 0.12, segments: 8, style: Draw.filled_and_outlined(card, card_edge, 1) })
 	frame.text_at!({ pos: { x: 64, y: 126 }, text: "bound", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 64, y: 144 }, text: "127.0.0.1:${U16.to_str(local.port)}", size: 17, color: accent_local })
+	frame.text_at!({ pos: { x: 64, y: 144 }, text: "${local.ip.to_str()}:${local.port.to_str()}", size: 17, color: accent_local })
 	frame.text_at!({ pos: { x: 232, y: 126 }, text: "peer", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 232, y: 144 }, text: "127.0.0.1:${U16.to_str(model.peer.port)}", size: 17, color: accent_peer })
+	frame.text_at!({ pos: { x: 232, y: 144 }, text: "${model.peer.ip.to_str()}:${model.peer.port.to_str()}", size: 17, color: accent_peer })
 	frame.text_at!({ pos: { x: 64, y: 178 }, text: "${U64.to_str(model.received)} received", size: 14, color: muted })
 	frame.text_at!({ pos: { x: 232, y: 178 }, text: "${U64.to_str(model.dropped)} not sent", size: 14, color: if (model.dropped == 0) muted else accent_bad })
 

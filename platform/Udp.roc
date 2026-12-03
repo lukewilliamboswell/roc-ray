@@ -15,13 +15,13 @@
 ##     if !model.listening {
 ##         Task.spawn!(
 ##             input,
-##             || match Udp.Socket.receive!(socket, Udp.default_receive) {
+##             || match socket.receive!({}) {
 ##                 Ok(datagrams) => Arrived(datagrams)
 ##                 Err(err) => ReceiveFailed(err)
 ##             },
 ##         )
 ##     }
-##     dropped = match Udp.Socket.send!(socket, model.peer, position_bytes(input)) {
+##     dropped = match socket.send!(model.peer, position_bytes(input)) {
 ##         Ok({}) => model.dropped
 ##         Err(_) => model.dropped + 1
 ##     }
@@ -40,10 +40,8 @@
 ## Framing, retransmission, serialization, discovery, and session state are the
 ## app's or a package's. This module moves bytes and nothing else.
 ##
-## Addresses are IPv4 literals. An IPv6 address is `InvalidAddress`, and there
-## is no name resolution: `bind!` and `send!` take a dotted-quad string, never
-## a hostname, because resolving a name waits and neither of these effects
-## does.
+## Endpoints use a validated IPv4 address. A dotted-quad literal is checked
+## by the compiler, while runtime text is parsed by `Udp.Ip.from_str`.
 ##
 ## An app binds only the ports it declared with `UdpBind` and sends
 ## only to the peers it declared with `UdpPeer`; `UdpAny`
@@ -58,49 +56,77 @@ import Host
 
 Udp := [].{
 
-	## An IPv4 endpoint. `ip` is a dotted-quad literal such as `"127.0.0.1"`.
-	##
-	## Compare the `from` of a datagram you received rather than rebuilding it:
-	## this is a plain record, so two values are equal when their text is.
-	Address : { ip : Str, port : U16 }
+	## A validated dotted-quad IPv4 address.
+	Ip :: U32.{
+
+		## Parse four decimal octets, each between zero and 255.
+		##
+		## Multi-digit octets must start with a nonzero digit.
+		from_str : Str -> Try(Ip, [InvalidAddress])
+		from_str = |text|
+			match text.split_on(".") {
+				[a, b, c, d] => {
+					first = parse_octet(a)?
+					second = parse_octet(b)?
+					third = parse_octet(c)?
+					fourth = parse_octet(d)?
+					Ok(Ip.(first.shl_wrap(24) + second.shl_wrap(16) + third.shl_wrap(8) + fourth))
+				}
+				_ => Err(InvalidAddress)
+			}
+
+		## Check a dotted-quad literal at compile time.
+		from_quote : Str -> Try(Ip, [BadQuotedBytes(Str)])
+		from_quote = |text| from_str(text).map_err(|_| BadQuotedBytes("Invalid dotted-quad IPv4 address: ${text}"))
+
+		## Convert an IPv4 address to its canonical dotted quad.
+		to_str : Ip -> Str
+		to_str = |Ip.(word)| {
+			octet = |shift| word.shr_zf_wrap(shift).to_u8_wrap().to_str()
+			"${octet(24)}.${octet(16)}.${octet(8)}.${octet(0)}"
+		}
+
+		## Compare IPv4 addresses.
+		is_eq : _
+
+		## Hash an IPv4 address.
+		to_hash : _
+	}
+
+	## An IPv4 endpoint, such as `{ ip: "127.0.0.1", port: 8000 }`.
+	Address : { ip : Ip, port : U16 }
 
 	## One received datagram, and the address it came from. Reply to `from`:
 	##
 	## ```roc
 	## reply! : Udp.Socket, Udp.Datagram, List(U8) => Try({}, Udp.SendError)
-	## reply! = |socket, datagram, bytes| Udp.Socket.send!(socket, datagram.from, bytes)
+	## reply! = |socket, datagram, bytes| socket.send!(datagram.from, bytes)
 	## ```
 	Datagram : { from : Address, bytes : List(U8) }
 
-	## Per-receive limits.
+	## Per-receive options. Omit fields to use a one-second deadline and a
+	## batch of up to sixty-four datagrams.
 	##
-	## `timeout_ms` is how long to wait for the first datagram; `0` waits
-	## forever, which only makes sense in a task the app is content to leave
-	## parked until shutdown. `max_datagrams` caps the batch, and the host
-	## clamps it to sixty-four -- past that the rest simply stay buffered for
-	## the next receive.
-	##
-	## A plain record; build one with `{ ..Udp.default_receive, timeout_ms: 200 }`
-	## rather than a chain of `with_*` calls.
-	ReceiveConfig : { timeout_ms : U64, max_datagrams : U32 }
+	## `Milliseconds(0)` polls for already buffered traffic. `WaitForever`
+	## keeps the task parked until a datagram arrives or shutdown cancels it.
+	## `max_datagrams` accepts counts from one to sixty-four.
+	ReceiveConfig := {
+		timeout : [Milliseconds(U64), WaitForever] ?? Milliseconds(1000),
+		max_datagrams : U32 ?? 64,
+	}
 
-	## One second, and up to sixty-four datagrams.
-	##
-	## The deadline is short enough that a listener respawned every frame keeps
-	## its socket's queue drained even when a peer goes quiet, and long enough
-	## not to churn tasks at idle.
+	## One second and up to sixty-four datagrams.
 	default_receive : ReceiveConfig
-	default_receive = { timeout_ms: 1000, max_datagrams: 64 }
+	default_receive = {}
 
 	## Why a socket was not bound.
 	##
 	## `AddressInUse` is another socket already holding the port,
 	## `AddressUnavailable` is an address that is not one of this machine's,
 	## and `ResourceLimit` is this platform's own ceiling of eight open
-	## sockets. `InvalidAddress` is a string that is not a dotted-quad IPv4
-	## literal. `PermissionDenied` is a port the app did not declare, and
+	## sockets. `PermissionDenied` is a port the app did not declare, and
 	## `AccessRefused` is the operating system refusing the bind.
-	BindError : [InvalidAddress, AddressInUse, AddressUnavailable, AccessRefused, PermissionDenied, ResourceLimit, Unavailable]
+	BindError : [AddressInUse, AddressUnavailable, AccessRefused, PermissionDenied, ResourceLimit, Unavailable]
 
 	## Why a datagram was not handed to the kernel.
 	##
@@ -108,17 +134,27 @@ Udp := [].{
 	## and the app is sending faster than the network link can transmit. `TooLarge` is a
 	## payload over `max_datagram_bytes`, refused rather than truncated,
 	## because a truncated datagram decodes into wrong data. None of these mean
-	## the peer received anything, and no code means it did -- UDP does not
-	## report that. `PermissionDenied` is a peer the app did not declare, and
-	## `AccessRefused` is the operating system refusing the send.
-	SendError : [InvalidAddress, TooLarge, WouldBlock, Unreachable, AccessRefused, PermissionDenied, SendFailed, Unavailable]
+	## the peer received anything. `PermissionDenied` is a peer the app did
+	## not declare or a stub socket. `AccessRefused` is the operating system
+	## refusing the send.
+	SendError : [TooLarge, WouldBlock, Unreachable, AccessRefused, PermissionDenied, SendFailed, Unavailable]
 
 	## Why a receive produced no datagrams.
 	##
 	## `Timeout` is the deadline expiring with nothing having arrived, which is
 	## an ordinary quiet moment rather than a failure. `AlreadyReceiving` is a
 	## second task trying to receive on a socket that already has one parked.
-	ReceiveError : [Timeout, AlreadyReceiving, ReceiveFailed, Unavailable]
+	## A resource-free socket returns `PermissionDenied`. `InvalidMaxDatagrams`
+	## reports zero and `LimitExceedsMax` reports a request above sixty-four.
+	ReceiveError : [
+		AlreadyReceiving,
+		InvalidMaxDatagrams(U32),
+		LimitExceedsMax({ requested : U32, max : U32 }),
+		PermissionDenied,
+		ReceiveFailed,
+		Timeout,
+		Unavailable,
+	]
 
 	## The largest payload one datagram may hold: 65535 bytes of IPv4 packet
 	## less the 20-byte IP header and the 8-byte UDP header. A send over this
@@ -135,7 +171,7 @@ Udp := [].{
 	## The handle is reference counted: copy it freely, and when the last copy
 	## goes -- out of the model, out of a task's captures, or at shutdown --
 	## the socket is closed. There is nothing to remember to close.
-	Socket := { handle : Resource.Socket, local : Address }.{
+	Socket :: { handle : Resource.Socket, local : Address }.{
 
 		## The address this socket is actually bound to, including the port the
 		## operating system chose when `bind!` was given `0`.
@@ -155,17 +191,15 @@ Udp := [].{
 		##
 		## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 		send! : Socket, Address, List(U8) => Try({}, SendError)
-		send! = |Socket.(socket), to, bytes| {
+		send! = |Socket.(socket), { ip: Ip.(ip), port }, bytes| {
 			result = Host.udp_send!({
 				socket: socket.handle,
-				ip: to.ip,
-				port: to.port,
+				ip,
+				port,
 				bytes,
 			})
-			# closed error union to open error union
 			match result {
 				Ok({}) => Ok({})
-				Err(InvalidAddress) => Err(InvalidAddress)
 				Err(AccessRefused) => Err(AccessRefused)
 				Err(PermissionDenied) => Err(PermissionDenied)
 				Err(SendFailed) => Err(SendFailed)
@@ -176,12 +210,13 @@ Udp := [].{
 			}
 		}
 
-		## Wait for datagrams, and return every one that was ready.
+		## Wait for the first datagram, then drain a bounded batch.
 		##
-		## Parks until the first datagram arrives or `timeout_ms` expires, then
+		## Parks until the first datagram arrives or `timeout` expires, then
 		## returns it together with whatever else is already buffered, in
-		## arrival order, up to `max_datagrams`. `Err(Timeout)` means nothing
-		## arrived in time, which is a quiet moment rather than a failure.
+		## arrival order. The batch stops at `max_datagrams` or once it reaches
+		## 256 KiB of payload. The last datagram may take it past that threshold.
+		## `Err(Timeout)` means nothing arrived before the deadline.
 		##
 		## One receive at a time per socket: a second one while another task is
 		## parked is `AlreadyReceiving`.
@@ -192,13 +227,15 @@ Udp := [].{
 		receive! = |Socket.(socket), config| {
 			result = Host.udp_receive!({
 				socket: socket.handle,
-				timeout_ms: config.timeout_ms,
+				timeout: config.timeout,
 				max_datagrams: config.max_datagrams,
 			})
-			# closed error union to open error union
 			match result {
 				Ok(batch) => Ok(decode_batch(batch.slices, batch.payload))
 				Err(AlreadyReceiving) => Err(AlreadyReceiving)
+				Err(InvalidMaxDatagrams(count)) => Err(InvalidMaxDatagrams(count))
+				Err(LimitExceedsMax(limit)) => Err(LimitExceedsMax(limit))
+				Err(PermissionDenied) => Err(PermissionDenied)
 				Err(ReceiveFailed) => Err(ReceiveFailed)
 				Err(Timeout) => Err(Timeout)
 				Err(Unavailable) => Err(Unavailable)
@@ -207,12 +244,8 @@ Udp := [].{
 
 		## Resource-free socket value for pure tests.
 		##
-		## The handle never resolves to an open socket, so every effect made
-		## through it fails as `Unavailable` -- `Err(Unavailable)` from `send!`
-		## and from `receive!` -- the same way a call through a closed socket
-		## does. It exists for the app that keeps a socket in its model, to let
-		## a pure `expect` build that model. Do not use it to test delivery or
-		## resource lifetime.
+		## Effects made through this resource-free value return `PermissionDenied`.
+		## Use it to construct a model in a pure `expect`.
 		stub : Socket
 		stub = Socket.({ handle: Resource.Handle.stub({}), local: { ip: "0.0.0.0", port: 0 } })
 	}
@@ -241,29 +274,108 @@ Udp := [].{
 
 }
 
-## Rebuild the datagrams from the flat batch the host delivered.
+## Rebuild the flat batch and give each datagram its own backing storage.
+## A shared slice would keep the entire batch alive with any one message.
 decode_batch : List(Host.UdpDatagramSlice), List(U8) -> List(Udp.Datagram)
 decode_batch = |slices, payload|
 	List.map(
 		slices,
 		|slice| {
-			from: { ip: format_ip(slice.ip), port: slice.port },
-			bytes: List.sublist(payload, { start: slice.start, len: slice.len }),
+			from: { ip: Udp.Ip.(slice.ip), port: slice.port },
+			bytes: payload.sublist({ start: slice.start, len: slice.len }).release_excess_capacity(),
 		},
 	)
 
-## Format a host-order IPv4 word as a dotted quad.
-format_ip : U32 -> Str
-format_ip = |ip| {
-	octet = |shift| U8.to_str(U32.to_u8_wrap(U32.shr_zf_wrap(ip, shift)))
-	"${octet(24)}.${octet(16)}.${octet(8)}.${octet(0)}"
+## Parse one canonical decimal octet.
+parse_octet : Str -> Try(U32, [InvalidAddress])
+parse_octet = |text| {
+	bytes = text.to_utf8()
+	match bytes {
+		[] | ['0', _, ..] => Err(InvalidAddress)
+		_ =>
+			if bytes.len() <= 3 and bytes.all(|byte| byte >= '0' and byte <= '9') {
+				U8.from_str(text).map_ok(U8.to_u32).map_err(|_| InvalidAddress)
+			} else {
+				Err(InvalidAddress)
+			}
+	}
 }
 
-expect format_ip(0x7f000001) == "127.0.0.1"
-expect format_ip(0) == "0.0.0.0"
-expect format_ip(0xffffffff) == "255.255.255.255"
-expect format_ip(0xc0a80101) == "192.168.1.1"
-expect format_ip(0x08080808) == "8.8.8.8"
+## Loopback round-trips through the address formatter.
+expect {
+	ip = Udp.Ip.from_str("127.0.0.1")?
+	ip.to_str() == "127.0.0.1"
+}
+
+## The unspecified IPv4 address round-trips.
+expect {
+	ip = Udp.Ip.from_str("0.0.0.0")?
+	ip.to_str() == "0.0.0.0"
+}
+
+## The largest IPv4 word round-trips.
+expect {
+	ip = Udp.Ip.from_str("255.255.255.255")?
+	ip.to_str() == "255.255.255.255"
+}
+
+## The address's octets keep their order.
+expect {
+	ip = Udp.Ip.from_str("192.168.1.1")?
+	ip.to_str() == "192.168.1.1"
+}
+
+## Parsed and quoted addresses compare equally and share a hash.
+expect {
+	parsed = Udp.Ip.from_str("8.8.8.8")?
+	quoted : Udp.Ip
+	quoted = "8.8.8.8"
+	actual =
+		\\equal: ${Str.inspect(parsed == quoted)}
+		\\lookup: ${Str.inspect(Dict.single(parsed, "found").get(quoted))}
+	expected =
+		\\equal: True
+		\\lookup: Ok("found")
+	actual == expected
+}
+
+## A hostname is rejected by the IPv4 parser.
+expect Udp.Ip.from_str("localhost") == Err(InvalidAddress)
+
+## IPv6 spellings are rejected by the IPv4 parser.
+expect Udp.Ip.from_str("::1") == Err(InvalidAddress)
+
+## An empty string has no IPv4 octets.
+expect Udp.Ip.from_str("") == Err(InvalidAddress)
+
+## An address must have all four octets.
+expect Udp.Ip.from_str("127.0.0") == Err(InvalidAddress)
+
+## Surplus octets are invalid.
+expect Udp.Ip.from_str("127.0.0.1.1") == Err(InvalidAddress)
+
+## An octet is required after the last dot.
+expect Udp.Ip.from_str("127.0.0.") == Err(InvalidAddress)
+
+## An octet must fit in eight bits.
+expect Udp.Ip.from_str("256.0.0.1") == Err(InvalidAddress)
+
+## Very long decimals fail before attempting a conversion.
+expect Udp.Ip.from_str("127.0.0.99999999999999999999999") == Err(InvalidAddress)
+
+## An octet is decimal digits only.
+expect Udp.Ip.from_str("+1.0.0.1") == Err(InvalidAddress)
+
+## Leading zeroes are rejected for multi-digit octets.
+expect Udp.Ip.from_str("010.0.0.1") == Err(InvalidAddress)
+
+## The quoted-literal hook reports what it could not parse.
+expect {
+	match Udp.Ip.from_quote("1.0.0.256") {
+		Err(BadQuotedBytes(message)) => message.contains("1.0.0.256")
+		Ok(_) => False
+	}
+}
 
 ## Each datagram in a batch keeps its own bytes and its own sender: a decode
 ## that shared one slice, or lost the address, would make every reply go to the
@@ -274,26 +386,25 @@ expect {
 			{ ip: 0x7f000001, port: 5000, start: 0, len: 4 },
 			{ ip: 0xc0a80102, port: 5001, start: 4, len: 3 },
 		],
-		[112, 105, 110, 103, 112, 111, 110],
+		Str.to_utf8("pingpon"),
 	)
 	batch
 		== [
-			{ from: { ip: "127.0.0.1", port: 5000 }, bytes: [112, 105, 110, 103] },
-			{ from: { ip: "192.168.1.2", port: 5001 }, bytes: [112, 111, 110] },
+			{ from: { ip: "127.0.0.1", port: 5000 }, bytes: Str.to_utf8("ping") },
+			{ from: { ip: "192.168.1.2", port: 5001 }, bytes: Str.to_utf8("pon") },
 		]
 }
 
+## An empty host batch decodes to an empty list.
 expect decode_batch([], []) == []
 
 ## Private authority-taking implementations.
 perform_bind! : Resource.Authority, Udp.Address => Try(Udp.Socket, Udp.BindError)
-perform_bind! = |authority, address| {
-	# closed error union to open error union
-	match Host.udp_bind!(authority, { ip: address.ip, port: address.port }) {
-		Ok(bound) => Ok(Udp.Socket.({ handle: bound.handle, local: { ip: format_ip(bound.ip), port: bound.port } }))
+perform_bind! = |authority, { ip: Udp.Ip.(ip), port }| {
+	match Host.udp_bind!(authority, { ip, port }) {
+		Ok(bound) => Ok(Udp.Socket.({ handle: bound.handle, local: { ip: Udp.Ip.(bound.ip), port: bound.port } }))
 		Err(AddressInUse) => Err(AddressInUse)
 		Err(AddressUnavailable) => Err(AddressUnavailable)
-		Err(InvalidAddress) => Err(InvalidAddress)
 		Err(AccessRefused) => Err(AccessRefused)
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(ResourceLimit) => Err(ResourceLimit)

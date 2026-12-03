@@ -85,6 +85,10 @@ CASES = (
         ("cannot use opaque nominal type", "instance of Sqlite.Db"),
     ),
     (
+        ROOT / "test" / "compile_fail" / "udp_socket_manufacture.roc",
+        ("cannot use opaque nominal type", "instance of Udp.Socket"),
+    ),
+    (
         ROOT / "test" / "compile_fail" / "program_module_removed.roc",
         ("package module is private", "`rr.Program`"),
     ),

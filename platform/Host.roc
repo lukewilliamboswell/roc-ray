@@ -724,9 +724,9 @@ Host := [].{
 	stdio_write_bytes! : Resource.Authority, U8, List(U8) => Try({}, StdioWriteError)
 
 	## Udp interface
-	## Bind a dotted-quad IPv4 literal; port `0` requests an assigned port.
+	## Bind a host-order IPv4 word; port `0` requests an assigned port.
 	UdpBindArgs : {
-		ip : Str,
+		ip : U32,
 		port : U16,
 	}
 
@@ -738,20 +738,20 @@ Host := [].{
 	}
 
 	## Failures while opening and binding a socket.
-	UdpBindError : [AccessRefused, AddressInUse, AddressUnavailable, InvalidAddress, PermissionDenied, ResourceLimit, Unavailable]
+	UdpBindError : [AccessRefused, AddressInUse, AddressUnavailable, PermissionDenied, ResourceLimit, Unavailable]
 
-	## One outgoing datagram. `ip` is a dotted-quad IPv4 literal.
+	## One outgoing datagram. `ip` is a host-order IPv4 word.
 	UdpSendArgs : {
 		socket : Resource.Socket,
-		ip : Str,
+		ip : U32,
 		port : U16,
 		bytes : List(U8),
 	}
 
-	## Receive request; zero timeout means none, and the host caps the batch.
+	## Receive request with a typed deadline and an explicit batch limit.
 	UdpReceiveArgs : {
 		socket : Resource.Socket,
-		timeout_ms : U64,
+		timeout : [Milliseconds(U64), WaitForever],
 		max_datagrams : U32,
 	}
 
@@ -770,7 +770,15 @@ Host := [].{
 	}
 
 	## Failures while waiting for datagrams.
-	UdpReceiveError : [AlreadyReceiving, ReceiveFailed, Timeout, Unavailable]
+	UdpReceiveError : [
+		AlreadyReceiving,
+		InvalidMaxDatagrams(U32),
+		LimitExceedsMax({ requested : U32, max : U32 }),
+		PermissionDenied,
+		ReceiveFailed,
+		Timeout,
+		Unavailable,
+	]
 
 	## Open and bind one IPv4 UDP socket.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -780,7 +788,7 @@ Host := [].{
 	## `NoRoute` is what `Udp` exposes as `Unreachable`; it is spelled
 	## differently here because `roc glue` lowers a tag to a Zig enum member
 	## and `unreachable` is a Zig keyword.
-	UdpSendError : [AccessRefused, InvalidAddress, NoRoute, PermissionDenied, SendFailed, TooLarge, Unavailable, WouldBlock]
+	UdpSendError : [AccessRefused, NoRoute, PermissionDenied, SendFailed, TooLarge, Unavailable, WouldBlock]
 
 	## Send one datagram.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.

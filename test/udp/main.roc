@@ -97,7 +97,8 @@ init! = App.init_for_args(
 		args = io.read_args!()
 		mode = if (List.contains(args, "--udp-expect-timeout")) ExpectTimeout else RoundTrip
 		match (io.udp().bind!(loopback(0)), io.udp().bind!(loopback(0))) {
-			(Ok(socket_a), Ok(socket_b)) =>
+			(Ok(socket_a), Ok(socket_b)) => {
+				verify_receive_admission!(socket_a, socket_b)?
 				Ok({
 					mode,
 					socket_a,
@@ -106,6 +107,7 @@ init! = App.init_for_args(
 					state: Idle,
 					outcome: Pending,
 				})
+			}
 
 			_ => Err(Exit(3))
 		}
@@ -115,6 +117,34 @@ init! = App.init_for_args(
 ## A loopback address with the given port. Port 0 asks for an ephemeral one.
 loopback : U16 -> Udp.Address
 loopback = |port| { ip: "127.0.0.1", port }
+
+## Check refusals before work is admitted and both outcomes of a zero-time poll.
+verify_receive_admission! : Udp.Socket, Udp.Socket => Try({}, [Exit(I64)])
+verify_receive_admission! = |sender, receiver| {
+	destination = receiver.local_address()
+	if (Udp.Socket.stub.send!(destination, ping_bytes) != Err(PermissionDenied)) return Err(Exit(3))
+	if (Udp.Socket.stub.receive!({}) != Err(PermissionDenied)) return Err(Exit(3))
+	if (receiver.receive!({ max_datagrams: 0 }) != Err(InvalidMaxDatagrams(0))) return Err(Exit(3))
+	if (receiver.receive!({ max_datagrams: 65 }) != Err(LimitExceedsMax({ requested: 65, max: 64 }))) return Err(Exit(3))
+
+	poll : Udp.ReceiveConfig
+	poll = { timeout: Milliseconds(0) }
+	if (receiver.receive!(poll) != Err(Timeout)) return Err(Exit(3))
+	sender.send!(destination, ping_bytes) ? |_| Exit(3)
+	# A successful send can return before the loopback packet reaches the
+	# receiving queue. Give the kernel time between polls.
+	expected = [{ from: sender.local_address(), bytes: expected_ping }]
+	var $remaining = timeout_ms
+	while $remaining > 0 {
+		match receiver.receive!(poll) {
+			Ok(datagrams) => return if (datagrams == expected) Ok({}) else Err(Exit(3))
+			Err(Timeout) => Task.sleep!(1)
+			Err(_) => return Err(Exit(3))
+		}
+		$remaining = $remaining - 1
+	}
+	Err(Exit(3))
+}
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
@@ -171,15 +201,15 @@ start! : Model, App.Input(Msg), U64 => U64
 start! = |model, input, cycle| {
 	match model.mode {
 		RoundTrip => {
-			listen!(input, model.socket_b, cycle)
+			listen!(input, model.socket_b, cycle, WaitForever)
 			# The task has not run yet, so nothing is parked on B when this
 			# datagram is sent. It waits in the kernel until the task does run,
 			# which is exactly what the module documents.
-			_ = Udp.Socket.send!(model.socket_a, Udp.Socket.local_address(model.socket_b), ping_bytes)
+			_ = model.socket_a.send!(model.socket_b.local_address(), ping_bytes)
 			{}
 		}
 
-		ExpectTimeout => listen!(input, model.socket_a, cycle)
+		ExpectTimeout => listen!(input, model.socket_a, cycle, Milliseconds(timeout_ms))
 	}
 	cycle
 }
@@ -187,12 +217,12 @@ start! = |model, input, cycle| {
 ## Park one task on a socket, remembering which socket it was so the judgement
 ## can tell the two apart, and which cycle it started on so the park itself can
 ## be measured.
-listen! : App.Input(Msg), Udp.Socket, U64 => {}
-listen! = |input, socket, cycle| {
-	local = Udp.Socket.local_address(socket)
+listen! : App.Input(Msg), Udp.Socket, U64, [Milliseconds(U64), WaitForever] => {}
+listen! = |input, socket, cycle, timeout| {
+	local = socket.local_address()
 	Task.spawn!(
 		input,
-		|| match Udp.Socket.receive!(socket, { timeout_ms, max_datagrams: 16 }) {
+		|| match socket.receive!({ timeout, max_datagrams: 16 }) {
 			Ok(datagrams) => Received(local, datagrams, cycle)
 			Err(err) => ReceiveFailed(local, err, cycle)
 		},
@@ -217,7 +247,10 @@ expected_ping = [112, 105, 110, 103]
 expected_pong : List(U8)
 expected_pong = [112, 111, 110, 103]
 
+## The ping oracle spells the intended wire payload.
 expect expected_ping == Str.to_utf8("ping")
+
+## The pong oracle spells the intended wire payload.
 expect expected_pong == Str.to_utf8("pong")
 
 ## Act on one delivered message and say where the run stands afterwards.
@@ -266,8 +299,8 @@ react! = |model, input, message, cycle, current|
 ## Check one delivered batch and, when it was the ping, answer it.
 reply! : Model, App.Input(Msg), Udp.Address, List(Udp.Datagram), U64, U64 => { outcome : Outcome, state : State }
 reply! = |model, input, local, datagrams, cycle, started| {
-	address_a = Udp.Socket.local_address(model.socket_a)
-	address_b = Udp.Socket.local_address(model.socket_b)
+	address_a = model.socket_a.local_address()
+	address_b = model.socket_b.local_address()
 	match List.first(datagrams) {
 		Err(_) => { outcome: FailedWith("a receive answered Ok with no datagrams"), state: model.state }
 		Ok(datagram) =>
@@ -287,7 +320,7 @@ reply! = |model, input, local, datagrams, cycle, started| {
 					{ outcome: FailedWith("B received the wrong bytes"), state: model.state }
 				} else if datagram.from != address_a {
 					{
-						outcome: FailedWith("B was told the ping came from ${datagram.from.ip}:${U16.to_str(datagram.from.port)}"),
+						outcome: FailedWith("B was told the ping came from ${datagram.from.ip.to_str()}:${U16.to_str(datagram.from.port)}"),
 						state: model.state,
 					}
 				} else {
@@ -295,15 +328,15 @@ reply! = |model, input, local, datagrams, cycle, started| {
 					# not to A's known address: a receive that reported the
 					# wrong sender would still have carried the right bytes,
 					# and only a reply that has to use `from` catches it.
-					listen!(input, model.socket_a, cycle)
-					_ = Udp.Socket.send!(model.socket_b, datagram.from, pong_bytes)
+					listen!(input, model.socket_a, cycle, WaitForever)
+					_ = model.socket_b.send!(datagram.from, pong_bytes)
 					{ outcome: Pending, state: AwaitingPong }
 				}
 			} else if datagram.bytes != expected_pong {
 				{ outcome: FailedWith("A received the wrong bytes"), state: model.state }
 			} else if datagram.from != address_b {
 				{
-					outcome: FailedWith("A was told the pong came from ${datagram.from.ip}:${U16.to_str(datagram.from.port)}"),
+					outcome: FailedWith("A was told the pong came from ${datagram.from.ip.to_str()}:${U16.to_str(datagram.from.port)}"),
 					state: model.state,
 				}
 			} else {

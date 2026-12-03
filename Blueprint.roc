@@ -136,6 +136,7 @@ config = [
 	Task("test-driver-roc", [Use("test-probes"), Run(["python3", "scripts/all_tests.py", "--roc-driver"])]),
 	Task("test-doom-performance", [Use("scripts"), Run(["scripts/test_doom_performance.roc"])]),
 	Task("test-doom-visual", [Use("doom-visual"), Run(["scripts/test_doom_visual.roc"])]),
+	Task("render-doom-midi", [Use("scripts"), Run(["scripts/render_doom_midi.roc"])]),
 	Task("check-examples-as-written", [Use("scripts"), Run(["scripts/check_examples_as_written.roc"])]),
 	Task("audit-macos-archives", [Use("scripts"), Run(["scripts/audit_macos_archives.roc", "--"])]),
 	Task("build-macos-interfaces", [Use("scripts"), Run(["scripts/build_macos_interfaces.roc"])]),

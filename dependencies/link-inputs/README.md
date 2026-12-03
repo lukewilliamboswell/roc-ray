@@ -65,9 +65,18 @@ and producer workflow.
 
 Producer inputs are `link_inputs.zig`, `vendor/{raylib,msf_gif,libvpx,sqlite}`,
 the committed x64v1glibc CRT objects and stub sources, `platform/targets/windows-def`,
-`scripts/link_input_release.py`, and `.github/workflows/link-inputs.yml`. Their
+`scripts/build_raylib_wayland.py`, `scripts/link_input_release.py`, and
+`.github/workflows/link-inputs.yml`. Their
 committed git tree is the lock's `input_fingerprint`. Once any of them changes,
 an ordinary build reports the lock as stale until a new release is adopted.
+
+Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.0 at
+its pinned source commit, checks the source archive's SHA-256, and compiles
+the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
+install `build-essential`, `cmake`, `pkg-config`, `libegl1-mesa-dev`,
+`libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`, and
+`wayland-protocols` alongside Zig and Python. Ordinary builds use the locked
+release and need no Wayland build tools.
 
 1. Make the change on a branch of this repository, not a fork, and open a PR.
    Iterate locally with the producer commands:

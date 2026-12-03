@@ -32,13 +32,13 @@ on:
       - platform/targets/windows-def/**
       - platform/main.roc
       - platform/main-wayland.roc
+      - scripts/build_raylib_wayland.py
       - scripts/link_input_release.py
       - scripts/link_inputs.py
       - scripts/test_link_inputs.py
       - .github/workflows/link-inputs.yml
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: link-inputs-${{ github.ref }}
@@ -66,6 +66,8 @@ jobs:
     name: Build every profile twice
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +76,11 @@ jobs:
         with:
           version: 0.17.1
           use-cache: false
+      - name: Install Wayland raylib build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config \
+            libegl1-mesa-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - name: Test the producer and consumer contracts
         run: python3 -m unittest scripts/test_link_inputs.py
       - name: Build and compose the candidate twice from clean state
@@ -103,6 +110,8 @@ jobs:
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,6 +133,8 @@ jobs:
         os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: read
     env:
       ROC_BUILD_OPT: dev
     defaults:
@@ -157,19 +168,7 @@ jobs:
         run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
       - name: Build against the Wayland candidate
         if: runner.os == 'Linux'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          import scripts.all_tests as tests
-
-          root = Path(".").resolve()
-          failures = tests.run_wayland_bundle_test(root, root / "examples/hello_world/main.roc", False)
-          if failures:
-              for failure in failures:
-                  print(f"FAILED: {failure}")
-              raise SystemExit(1)
-          PY
+        run: blueprint run check-wayland-bundle
 
   release-candidate:
     name: Attest and expose the candidate

@@ -603,13 +603,18 @@ pub const Profile = enum {
         };
     }
 
-    /// The prebuilt raylib archive this profile links.
-    fn raylibArchive(self: Profile) []const u8 {
+    /// The raylib archive this profile links. Wayland is built as a producer
+    /// input because the upstream Linux archive uses X11.
+    fn raylibArchive(self: Profile, b: *std.Build) std.Build.LazyPath {
         return switch (self) {
-            .x64mac, .arm64mac => "vendor/raylib/macos/libraylib.a",
-            .@"x64v1glibc-x11" => "vendor/raylib/linux-x64/libraylib.a",
-            .@"x64v1glibc-wayland" => "vendor/raylib/linux-x64-wayland/libraylib.a",
-            .x64win => "vendor/raylib/windows-x64/raylib.lib",
+            .x64mac, .arm64mac => b.path("vendor/raylib/macos/libraylib.a"),
+            .@"x64v1glibc-x11" => b.path("vendor/raylib/linux-x64/libraylib.a"),
+            .@"x64v1glibc-wayland" => blk: {
+                const build = b.addSystemCommand(&.{"python3"});
+                build.addFileArg(b.path("scripts/build_raylib_wayland.py"));
+                break :blk build.addOutputFileArg("libraylib.a");
+            },
+            .x64win => b.path("vendor/raylib/windows-x64/raylib.lib"),
         };
     }
 };
@@ -637,7 +642,7 @@ pub fn addProducerStep(b: *std.Build) *std.Build.Step {
             }
         }.file;
 
-        install(b, step, b.path(profile.raylibArchive()), b.fmt("{s}/{s}", .{ dir, roc_target.raylibFilename() }));
+        install(b, step, profile.raylibArchive(b), b.fmt("{s}/{s}", .{ dir, roc_target.raylibFilename() }));
         install(b, step, buildMsfGif(b, target, release_optimize).getEmittedBin(), b.fmt("{s}/{s}", .{ dir, roc_target.msfGifFilename() }));
         install(b, step, buildLibvpx(b, target, release_optimize, roc_target).getEmittedBin(), b.fmt("{s}/{s}", .{ dir, roc_target.libvpxFilename() }));
         install(b, step, buildSqlite3(b, target, release_optimize, roc_target).getEmittedBin(), b.fmt("{s}/{s}", .{ dir, roc_target.sqlite3Filename() }));

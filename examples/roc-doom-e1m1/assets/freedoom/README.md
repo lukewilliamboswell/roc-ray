@@ -17,29 +17,17 @@ short names (`enemy_walk_0`, for example) remain aliases by content for the
 initial renderer; names ending in `_1` through `_8` follow Doom's viewing-angle
 convention.
 
-Regenerate from the repository root with Python 3 and the pinned Pillow version:
+From the checkout root, install the pinned Pillow encoder and regenerate or
+check the source atlas:
 
 ```sh
 python3 -m pip install -r scripts/doom_assets_requirements.txt
-python3 scripts/doom_assets.py
-python3 scripts/doom_assets.py --check
-```
-
-The Roc task uses the same pinned Pillow encoder and produces the same files:
-
-```sh
 blueprint run doom-source-atlas
 blueprint run doom-source-atlas -- --check
 ```
 
-The genuine Phase 1 E1M1 extraction is a separate reproducible stage:
-
-```sh
-python3 scripts/doom_wad.py
-python3 scripts/doom_wad.py --check
-```
-
-Generate and verify a complete tree with the Roc task from the checkout root:
+The Phase 1 E1M1 extraction is a separate stage. Generate and verify a complete
+tree in a fresh directory:
 
 ```sh
 work=$(mktemp -d)
@@ -47,9 +35,10 @@ blueprint run extract-doom-wad -- --fetch "$work/cache" "$work/e1m1"
 blueprint run extract-doom-wad -- --fetch "$work/cache" --check "$work/e1m1"
 ```
 
-The Roc task requires a fresh output directory for generation. Its check
-compares every generated file, including `THING_COVERAGE.md`, which the
-checkout ignores.
+After reviewing the generated changes, copy the verified tree into the
+example's `assets/freedoom/generated/e1m1/` directory to update the assets.
+The check compares every generated file, including `THING_COVERAGE.md`, which
+the checkout ignores.
 
 It downloads the official binary release, verifies both the ZIP and embedded
 `freedoom1.wad`, parses the classic Doom map lumps, and composes every wall
@@ -62,11 +51,11 @@ sample metadata, and source/output checksums. See
 `docs/E1M1.md` for the generated schema and known scope limits.
 
 For an offline source-atlas rebuild, download the archive named in
-`source/manifest.json` and pass it to `doom_assets.py --archive` or
+`source/manifest.json` and run
 `blueprint run doom-source-atlas -- --archive PATH`. For an offline
 E1M1 WAD rebuild, use the release ZIP named in `source/e1m1_release.json` with
-`doom_wad.py --archive` or `blueprint run extract-doom-wad -- --archive ZIP DIRECTORY`.
-Each script verifies its archive SHA-256 before
+`blueprint run extract-doom-wad -- --archive ZIP DIRECTORY`.
+Each task verifies its archive SHA-256 before
 reading it. The source-atlas stage selects only its listed upstream files and
 the WAD stage extracts only its declared map/gameplay set; both write their
 outputs deterministically.

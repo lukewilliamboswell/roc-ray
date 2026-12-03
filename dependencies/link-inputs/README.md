@@ -61,6 +61,70 @@ of `hashFiles('link-inputs.lock.json')`. Release publication also runs
 provenance for the manifest and every archive against the locked source commit
 and producer workflow.
 
+## Vendored binary provenance
+
+### raylib 6.0
+
+The Linux X11 and Windows static libraries match the official raylib 6.0
+release assets byte for byte. The macOS archive uses that release as a base
+and replaces `rcore.o` in both slices with a source build of the window-size
+backport.
+Every other object matches the upstream base. Rebuilding the two objects
+and reassembling the slices with the documented Xcode toolchain reproduces
+the checked-in archive byte for byte.
+[raylib 6.0 release](https://github.com/raysan5/raylib/releases/tag/6.0) ·
+[macOS patch and build commands](../../vendor/raylib/macos/README.md)
+
+The upstream license is zlib/libpng. Linux, macOS, and Windows ship the same
+license terms. The repository's copy includes a raylib attribution header.
+[License notice](../../vendor/raylib/LICENSE)
+
+| Checked-in archive under `vendor/raylib/` | SHA-256 |
+| --- | --- |
+| `linux-x64/libraylib.a` | `1199fb5be52a663c099ed42eae5eabba83754ca9a8d7f82e1514ae4d6623874b` |
+| `macos/libraylib.a` (patched) | `6230c2aa0ce40aedddb66fea8aa2bbdd07df79b5aa460138eb24fdb39e20f814` |
+| `windows-x64/raylib.lib` (MSVC static) | `e979fda995ea6b4ac0162156c6bc5d44c1ef6d995941f648a4f05ee19f3e00cb` |
+
+| Upstream release asset | Asset SHA-256 |
+| --- | --- |
+| [`raylib-6.0_linux_amd64.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_linux_amd64.tar.gz) | `b64ba618a19e7da9e9c0e09bb398ecfd477a77d2d7231901bafc8739d27c08d2` |
+| [`raylib-6.0_macos.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_macos.tar.gz) | `6ae5947fbd36aee4c280e3a2b3e1893316c433e292bda6e94e0f2b037498ad70` |
+| [`raylib-6.0_win64_msvc16.zip`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_win64_msvc16.zip) | `c93c7dc74576e00e3ee57fa2bd5fd109fbfc5aca87e12046dd7ec2c2268b3f78` |
+
+The unpatched macOS `lib/libraylib.a` inside the release asset has SHA-256
+`0f1b656b22083ec666ae5401b1610025f8f0830f64e0ae6bd406e19fb48e838d`.
+
+### Linux glibc startup objects
+
+The three x86-64 startup objects under `platform/targets/x64v1glibc/`
+match the files under `usr/lib/x86_64-linux-gnu/` in Ubuntu 24.04 (Noble)
+`libc6-dev_2.39-0ubuntu8.6_amd64.deb` byte for byte. The package's SHA-256
+from the 2025-11-08 snapshot is
+`a595353fc0dfb52872e5a61b09513ca928ea5be74b888883fda9696b7549f3ab`.
+[Ubuntu binary package](https://snapshot.ubuntu.com/ubuntu/20251108T231340Z/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.6_amd64.deb) ·
+[Ubuntu package index](https://snapshot.ubuntu.com/ubuntu/20251108T231340Z/dists/noble-updates/main/binary-amd64/Packages.xz)
+
+| Startup object | SHA-256 |
+| --- | --- |
+| `Scrt1.o` | `9438d15c4bac893a0e3aad2c2c86ccbceb59d5872bd07101949f237ee1c92a8b` |
+| `crti.o` | `077ccb6c68db1794da3ee262c4a16a3c6f8e902845dd0829110ad4b7065e5aa3` |
+| `crtn.o` | `a2266079f95b84ccc2162ebbf279bcd78858a748aa1882e0bdb912316c76a58f` |
+
+The same Git blobs appear in Roc's Linux test platform and the Zig platform
+template. RocRay tracked them in `277823cb`, immediately after the Zig
+template migration, and renamed the target directory in `1fdd71b7`.
+[Roc commit](https://github.com/roc-lang/roc/commit/c98499358f663939bab5a4ebe0f6fbf1fc5a6014) ·
+[Zig platform template commit](https://github.com/lukewilliamboswell/roc-platform-template-zig/commit/ba12ee3b901d9c8a6e825f3d36d3e08b1d4ba0e4)
+
+The upstream x86-64 startup assembly is LGPL-2.1-or-later with a special
+exception for linking the compiled code into other programs. The exception
+covers the resulting programs, and the source headers specify LGPL terms for
+redistribution of standalone objects. The exact glibc source and Ubuntu
+patches are available from the source package.
+[Ubuntu glibc source package](https://launchpad.net/ubuntu/+source/glibc/2.39-0ubuntu8.6) ·
+[glibc startup source](https://github.com/bminor/glibc/tree/glibc-2.39/sysdeps/x86_64) ·
+[LGPL text in glibc 2.39](https://github.com/bminor/glibc/blob/glibc-2.39/COPYING.LIB)
+
 ## Changing a linker input (maintainers)
 
 Producer inputs are `link_inputs.zig`, `vendor/{raylib,msf_gif,libvpx,sqlite}`,

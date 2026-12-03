@@ -273,9 +273,9 @@ python3 scripts/release_helpers.py preview-release-notes docs/releases/<version>
 GitHub Pages serves the documentation for the current release only. The
 release workflow's `build-docs` job builds it with read-only permissions: this
 manual, rendered by roc-automation's `actions/build-docs` with the `roc-docs`
-binary Blueprint verifies, and the API reference that `scripts/build_docs.py`
-generates. `scripts/release_helpers.py assemble-pages` lays the site out with
-the manual at the root and the API reference under `api/`, redirects the old
+binary Blueprint verifies, and the API reference built by
+`blueprint run build-api-docs`. `blueprint run assemble-pages` lays the site
+out with the manual at the root and the API reference under `api/`, redirects the old
 `manual/` address to the root, and gives it a 404 page that sends readers of
 an earlier version to the releases page. The `publish-docs` job, which holds
 only the Pages permissions and checks nothing out, deploys that site after the

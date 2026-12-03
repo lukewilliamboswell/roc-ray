@@ -2,8 +2,8 @@ import ApiDocsHtml
 
 ## Check private names in the HTML emitted by `roc docs`.
 ##
-## This is the visibility portion of `scripts/build_docs.py`. The caller
-## supplies the App page and all of the platform's pages, including its index.
+## The API docs validator supplies the App page and all of the platform's
+## pages, including its index.
 ## It returns the existing diagnostics in their reporting order.
 ##
 ## Run the fixture tests from the repository root.

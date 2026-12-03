@@ -75,7 +75,8 @@ These larger apps are also in the repository's `examples/` directory, roughly
 from simplest to most involved. Each links to its complete Roc source.
 
 // Each picture is a still from the app's recording in docs/gallery/,
-// which the README shows. scripts/prepare_docs_images.py makes the stills.
+// which the README shows. Generate the stills with
+// blueprint run check-docs-images -- --update.
 
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/breakout/main.roc[*Breakout*]: arcade gameplay, sounds made in code, recording. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/breakout.webp[Watch the recording].
 

@@ -94,7 +94,7 @@ def main() -> int:
     )
     docs.add_argument("--release-version", default="")
     docs.add_argument("--manual", required=True, help="the built manual site (actions/build-docs' site directory)")
-    docs.add_argument("--api", required=True, help="one version's API reference (build_docs.py's <root>/<version>/)")
+    docs.add_argument("--api", required=True, help="one version's API reference, such as .docs-api/<version>/")
     docs.add_argument("--pdf", required=True, help="the built manual PDF")
     docs.add_argument("--output-dir", default=".release")
     docs.set_defaults(func=cmd_package_docs)
@@ -104,7 +104,7 @@ def main() -> int:
         help="lay out the Pages site: the manual at the root and the API reference under api/",
     )
     pages.add_argument("--manual", required=True, help="the built manual site (actions/build-docs' site directory)")
-    pages.add_argument("--api", required=True, help="one version's API reference (build_docs.py's <root>/<version>/)")
+    pages.add_argument("--api", required=True, help="one version's API reference, such as .docs-api/<version>/")
     pages.add_argument("--repo", default="")
     pages.add_argument("--output", required=True)
     pages.set_defaults(func=cmd_assemble_pages)
@@ -423,7 +423,7 @@ def cmd_package_docs(args: argparse.Namespace) -> int:
     Pages carries the latest of each; these keep every release's copy with the
     release itself. Building is not done here: the docs workflow renders the
     manual with roc-automation's `actions/build-docs` and the API reference
-    with `scripts/build_docs.py`. Prints the asset paths, one per line.
+    with `blueprint run build-api-docs`. Prints the asset paths, one per line.
     """
     tag = args.release_version or os.environ.get("RELEASE_VERSION", "")
     if not tag or "/" in tag or "\\" in tag or not tag.strip():

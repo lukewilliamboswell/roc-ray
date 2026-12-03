@@ -53,7 +53,7 @@ main! = |args| {
 						_ = Stderr.line!("  - ${problem}")
 					}
 					if options.action == Check {
-						_ = Stderr.line!("Run scripts/prepare_docs_images.roc --update and commit the result.")
+						_ = Stderr.line!("Run blueprint run check-docs-images -- --update and commit the result.")
 					}
 					Err(Exit(1))
 				}

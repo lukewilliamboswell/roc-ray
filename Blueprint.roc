@@ -193,7 +193,7 @@ config = [
 	Task("doom-source-atlas", [Use("doom-source-atlas"), Run(["scripts/doom_assets.roc", "--"])]),
 	Task("package-examples", [Use("release-examples"), Run(["scripts/package_examples.roc"])]),
 	Task("package-docs", [Use("release-docs"), Run(["scripts/package_docs.roc"])]),
-	Task("build-api-docs", [Use("scripts"), Run(["scripts/build_api_docs.roc"])]),
+	Task("build-api-docs", [Use("script-runtime"), Run(["scripts/build_api_docs.roc"])]),
 	Task("check-docs-images", [Use("docs-images"), Run(["scripts/prepare_docs_images.roc"])]),
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),

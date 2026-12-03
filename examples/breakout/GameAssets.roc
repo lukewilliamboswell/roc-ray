@@ -22,7 +22,7 @@ GameAssets := {
 	}
 
 	## Prepares all Breakout sounds, fonts, and text before the first frame.
-	load! : () => Try(GameAssets, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
+	load! : () => Try(GameAssets, [DurationOutOfRange(Audio.DurationError), FontUnavailable, ResourceLimit, SoundGenerationFailed])
 	load! = || {
 		font = Draw.read_builtin_font!()
 		Ok({
@@ -34,11 +34,11 @@ GameAssets := {
 			over_line: Text.Run.{ content: "GAME OVER", font, size: 34 }.prepare!()?,
 			restart_line: Text.Run.{ content: "PRESS SPACE TO PLAY AGAIN", font, size: 19 }.prepare!()?,
 			sounds: {
-				paddle: Audio.gen_tone!({ freq: 440, ms: 50 })?,
-				brick: Audio.gen_tone!({ freq: 760, ms: 45 })?,
-				wall: Audio.gen_tone!({ freq: 260, ms: 40 })?,
-				lose: Audio.gen_tone!({ freq: 140, ms: 180 })?,
-				start: Audio.gen_tone!({ freq: 520, ms: 70 })?,
+				paddle: Audio.generate_sound!({ frequency_hz: 440, duration_ms: 50 })?,
+				brick: Audio.generate_sound!({ frequency_hz: 760, duration_ms: 45 })?,
+				wall: Audio.generate_sound!({ frequency_hz: 260, duration_ms: 40 })?,
+				lose: Audio.generate_sound!({ frequency_hz: 140, duration_ms: 180 })?,
+				start: Audio.generate_sound!({ frequency_hz: 520, duration_ms: 70 })?,
 			},
 		})
 	}

@@ -138,7 +138,7 @@ read_controls = |devices| {
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, ResourceLimit, SoundGenerationFailed])
 init! = App.init(
 	{ title: "RocRay Pong", size: { width: 800, height: 600 } },
 	|io| {
@@ -153,9 +153,9 @@ init! = App.init(
 			$digits = List.append($digits, Text.Run.{ content: U64.to_str(score), font, size: 64 }.prepare!()?)
 		}
 		assets = {
-			hit_sound: Audio.gen_tone!({ freq: 440, ms: 60 })?,
-			wall_sound: Audio.gen_tone!({ freq: 220, ms: 50 })?,
-			score_sound: Audio.gen_tone!({ freq: 160, ms: 200 })?,
+			hit_sound: Audio.generate_sound!({ frequency_hz: 440, duration_ms: 60 })?,
+			wall_sound: Audio.generate_sound!({ frequency_hz: 220, duration_ms: 50 })?,
+			score_sound: Audio.generate_sound!({ frequency_hz: 160, duration_ms: 200 })?,
 			hint: Text.Run.{ content: "W / S  move    SPACE  new match    ESCAPE  quit", font, size: 18 }.prepare!()?,
 			digits: $digits,
 			win_lines: [
@@ -187,9 +187,9 @@ GameEvent := [PaddleHit, WallHit, PointScored]
 play_event! : Assets, GameEvent => {}
 play_event! = |assets, event|
 	match event {
-		PaddleHit => assets.hit_sound.playback().play!()
-		WallHit => assets.wall_sound.playback().play!()
-		PointScored => assets.score_sound.playback().play!()
+		PaddleHit => assets.hit_sound.play!()
+		WallHit => assets.wall_sound.play!()
+		PointScored => assets.score_sound.play!()
 	}
 
 Msg : []

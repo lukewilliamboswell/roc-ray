@@ -2,6 +2,7 @@
 import rr.Assets
 import rr.Audio
 import rr.Draw
+import rr.Files
 import rr.Text
 
 GameAssets := {
@@ -42,29 +43,36 @@ GameAssets := {
 	}
 }
 
+collect_path : Files.RelativePath
 collect_path = "kenney-audio/sfx/collect.ogg"
 
+hurt_path : Files.RelativePath
 hurt_path = "kenney-audio/sfx/hurt.ogg"
 
+win_path : Files.RelativePath
 win_path = "kenney-audio/sfx/win.ogg"
 
+lose_path : Files.RelativePath
 lose_path = "kenney-audio/sfx/lose.ogg"
 
+gate_path : Files.RelativePath
 gate_path = "kenney-audio/sfx/gate.ogg"
 
+dash_path : Files.RelativePath
 dash_path = "kenney-audio/sfx/dash.ogg"
 
+music_path : Files.RelativePath
 music_path = "kenney-audio/music/spark_loop.wav"
 
 music_volume = 0.13.F32
 
 ## Generates a compact fallback effect when an audio file cannot be loaded.
-make_sound! : Audio.Waveform, F32, F32, I32, F32 => Try(Audio.Sound, [ResourceLimit, SoundGenerationFailed])
+make_sound! : Audio.Waveform, F32, F32, I32, F32 => Try(Audio.Sound, Audio.GenerateSoundError)
 make_sound! = |waveform, from, to, ms, volume|
-	Audio.gen_sound!({ waveform, freq_start: from, freq_end: to, ms, attack_ms: 2, decay_ms: 24, sustain: 0.45, release_ms: 45, volume })
+	Audio.generate_sound!({ waveform, frequency_hz: from, glide: GlideTo(to), duration_ms: ms, attack_ms: 2, decay_ms: 24, sustain: 0.45, release_ms: 45, volume })
 
 ## Loads a sound file or retains its generated fallback.
-load_sound_or! : Assets.Store, Str, Audio.Sound => Audio.Sound
+load_sound_or! : Assets.Store, Files.RelativePath, Audio.Sound => Audio.Sound
 load_sound_or! = |store, path, fallback|
 	match Audio.load_sound!(store, path) {
 		Ok(sound) => sound
@@ -82,6 +90,6 @@ load_sounds! = |store| {
 	sparkle = make_sound!(Sine, 980, 1620, 140, 0.36)?
 	music = Audio.load_music!(store, music_path)?
 	music.set_volume!(music_volume)
-	music.set_looping!(Bool.True)
+	music.set_repeat!(Looping)
 	Ok({ collect, hurt, win, lose, gate, dash, sparkle, music })
 }

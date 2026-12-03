@@ -171,10 +171,10 @@ expect config.title == "Paddle"
 # tag::try[]
 Sounds : { hit : Audio.Sound, miss : Audio.Sound }
 
-make_sounds! : {} => Try(Sounds, [SoundGenerationFailed, ResourceLimit])
+make_sounds! : {} => Try(Sounds, Audio.GenerateSoundError)
 make_sounds! = |{}| {
-	hit = Audio.gen_tone!({ freq: 660, ms: 60 })?
-	miss = Audio.gen_tone!({ freq: 160, ms: 300 })?
+	hit = Audio.generate_sound!({ frequency_hz: 660, duration_ms: 60 })?
+	miss = Audio.generate_sound!({ frequency_hz: 160, duration_ms: 300 })?
 	Ok({ hit, miss })
 }
 # end::try[]

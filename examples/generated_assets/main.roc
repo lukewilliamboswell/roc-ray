@@ -128,7 +128,7 @@ initial_pixels = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
+init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
@@ -142,7 +142,7 @@ init! = App.init_for_args(
 		Assets.update_texture!(texture, initial_pixels)?
 		Assets.set_texture_filter!(texture, Point)
 		Assets.set_texture_wrap!(texture, Clamp)
-		paint_sound = Audio.gen_tone!({ freq: 520, ms: 35 })?
+		paint_sound = Audio.generate_sound!({ frequency_hz: 520, duration_ms: 35 })?
 		Ok({
 			font,
 			texture,
@@ -216,7 +216,7 @@ cell_at = |point| {
 Edit : [
 	Upload(List(Color.Rgba)),
 	UploadRegion(Assets.Region),
-	Play(Audio.Playback),
+	Play({ sound : Audio.Sound, playback : Audio.Playback }),
 ]
 
 Edited : {
@@ -274,11 +274,10 @@ update_editor = |model, input| {
 
 ## One brush stroke, at the pitch this stroke chose.
 ##
-## Pitch and playback travel as a single `Playback`, so a stroke can no longer be
-## heard at the previous stroke's pitch.
+## Each edit carries its sound and playback parameters to the effect.
 paint : Audio.Sound, F32 -> Edit
 paint = |sound, pitch|
-	Play(sound.playback().with_volume(paint_volume).with_pitch(pitch))
+	Play({ sound, playback: { volume: paint_volume, pitch } })
 
 ## The shared surface palette for the workshop's chrome. The four paint
 ## colours are the artwork; everything around them stays quiet.
@@ -322,8 +321,8 @@ perform_edit! = |texture, edit| {
 		match edit {
 			Upload(pixels) => Assets.update_texture!(texture, pixels)
 			UploadRegion(region) => Assets.update_texture_region!(texture, region)
-			Play(playback) => {
-				playback.play!()
+			Play({ sound, playback }) => {
+				sound.play_with!(playback)
 				Ok({})
 			}
 		}

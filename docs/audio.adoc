@@ -21,33 +21,31 @@ model.
 
 == Sounds made in code
 
-`Audio.gen_tone!` and `Audio.gen_sound!` build a `Sound` with no file behind
-it, so they need no asset store and are legal in `init!`, `update!`, and
-tasks. The quickest way to hear something:
+`Audio.generate_sound!` creates a `Sound` from the properties you pass.
+Call it in `init!`, `update!`, or a task.
 
 [source,roc]
 ----
-init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])
+init! : App.Init(Model, Audio.GenerateSoundError)
 init! = App.init(
     {},
     |_io| {
-        blip = Audio.gen_tone!({ freq: 440, ms: 120 })?
+        blip = Audio.generate_sound!({ frequency_hz: 440, duration_ms: 120 })?
         Ok({ blip: blip })
     },
 )
 ----
 
-`gen_tone!` can fail with `SoundGenerationFailed` or `ResourceLimit` (the
-sound table is full), and `?` passes either error on. That is why both appear
-in ``init!``'s error list, the second type argument of `App.Init`. When you add
-a call with `?` that can fail in another way, add its errors to that list;
-the compiler tells you which are missing.
+The call returns `DurationOutOfRange` for a duration outside 1 through
+`Audio.max_generated_ms` (5000 ms), `ResourceLimit` when the sound table is
+full, or `SoundGenerationFailed` if the audio device refuses the samples.
+In this example, `?` propagates the error from `init!`.
 
-`gen_sound!` takes a waveform (`Sine`, `Square`, `Triangle`, `Saw`, or
-`Noise`), a start and end frequency, a duration, an envelope, and a volume. A
-generated sound lasts from 1 millisecond to `Audio.max_generated_ms` (5
-seconds). Asking for any other length is a mistake in the program, so the app
-stops with a message naming the fix; load a file for anything longer.
+The default waveform is `Sine`. Set `waveform` to `Square`, `Triangle`,
+`Saw`, or `Noise` to change the sound. Use `glide: GlideTo(hz)` to change
+the frequency over the sound's duration. You can also set its attack, decay,
+sustain, release, and volume.
+
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/pong/main.roc[Pong] and
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/generated_assets/main.roc[Pixel Workshop] make all their sounds
 this way.
@@ -61,7 +59,9 @@ theme = Audio.load_music!(store, "theme.ogg")?
 ----
 
 Here `store` is an asset store opened in `init!`; xref:drawing.adoc#drawing-first-sprite[Load your first sprite]
-shows how to set one up for your own project.
+shows how to set one up for your own project. Path literals are validated
+at compile time. Use `Files.RelativePath.from_str` for path text known only
+at runtime.
 
 The format is taken from the file's extension. Sounds and music read WAV, OGG
 Vorbis, MP3, and QOA files; music also reads XM and MOD tracker modules.
@@ -78,15 +78,14 @@ legal in `init!`, `update!`, and tasks, and refused in `render!`:
 [source,roc]
 ----
 if input.devices.is_key_pressed(KeySpace) {
-    model.blip.playback().with_volume(0.4).play!()
+    model.blip.play_with!({ volume: 0.4 })
 }
 ----
 
-`sound.play!()` plays a sound at full volume, normal pitch, and centred. For
-anything else, `sound.playback()` creates a description of one play, and
-`with_volume`, `with_pitch`, and `with_pan` adjust it before `.play!()`
-starts it. The settings apply to that play only; the next play starts from
-the defaults again. `Sound` also has `stop!`, `pause!`, and `resume!`.
+`sound.play!()` plays a sound at full volume, normal pitch, and centred.
+Pass the settings for one play to `sound.play_with!`. Any omitted setting
+uses its default. Volume saturates to 0 through 1, pitch to 0.05 through 8,
+and pan to -1 through 1. `Sound` also has `stop!`, `pause!`, and `resume!`.
 
 A `Sound` is one voice. Playing it again while it is still playing restarts
 it from the beginning; the two plays do not overlap. For effects that should
@@ -95,12 +94,14 @@ times and play them in turn.
 
 Music is different: its settings stay in effect until you change them. Music
 has `play!`, `stop!`, `pause!`, `resume!`, `seek!`, `set_volume!`,
-`set_pitch!`, `set_pan!`, and `set_looping!`.
-`Audio.set_master_volume!` scales everything.
+`set_pitch!`, `set_pan!`, and `set_repeat!`. Pass `Looping` or `Once`
+to `set_repeat!`. Volume, pitch, and pan saturate to the same ranges as
+sound playback. `Audio.set_master_volume!` scales everything.
 
 Four queries only read values the audio device already has, so they are legal
-in any callback, `render!` included: `Sound.is_playing!`, `Music.is_playing!`,
-`Music.length!`, and `Music.time_played!`.
+in any callback, including `render!`. `Sound.read_playback_state!` and
+`Music.read_playback_state!` return `Playing`, `Stopped`, or `Unavailable`.
+`Music.read_length!` and `Music.read_position!` return seconds.
 
 == Further reading
 

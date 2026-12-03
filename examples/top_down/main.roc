@@ -166,25 +166,25 @@ play_event! = |assets, level, previous_world, world, event| {
 	sounds = assets.sounds
 	match event {
 		DashStarted(pos) =>
-			sounds.dash.playback().with_volume(dash_volume).with_pan(pan_for_world_x(level, pos.x)).with_pitch(0.95 + U64.to_f32(previous_world.score) * 0.015).play!()
+			sounds.dash.play_with!({ volume: dash_volume, pan: pan_for_world_x(level, pos.x), pitch: 0.95 + U64.to_f32(previous_world.score) * 0.015 })
 		SparkCollected(spark) => {
-			sounds.collect.playback().with_volume(collect_volume).with_pan(pan_for_world_x(level, spark.pos.x)).play!()
+			sounds.collect.play_with!({ volume: collect_volume, pan: pan_for_world_x(level, spark.pos.x) })
 			if world.score % 3 == 0 {
-				sounds.sparkle.playback().with_volume(sparkle_volume).with_pitch(0.92 + U64.to_f32(world.score) * 0.045).play!()
+				sounds.sparkle.play_with!({ volume: sparkle_volume, pitch: 0.92 + U64.to_f32(world.score) * 0.045 })
 			} else {
 				{}
 			}
 		}
-		GateOpened => sounds.gate.playback().with_volume(gate_volume).play!()
+		GateOpened => sounds.gate.play_with!({ volume: gate_volume })
 		Escaped => {
 			sounds.music.set_volume!(music_won_volume)
-			sounds.win.playback().with_volume(win_volume).play!()
+			sounds.win.play_with!({ volume: win_volume })
 		}
 		Damaged(state) =>
 			if state == GameOver {
-				sounds.lose.playback().with_volume(lose_volume).play!()
+				sounds.lose.play_with!({ volume: lose_volume })
 			} else {
-				sounds.hurt.playback().with_volume(hurt_volume).play!()
+				sounds.hurt.play_with!({ volume: hurt_volume })
 			}
 		GameStarted => sounds.music.set_volume!(music_volume)
 	}

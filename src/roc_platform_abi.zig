@@ -1971,109 +1971,105 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_74e1febaa758f087
-pub const __AnonStruct_74e1febaa758f087 = if (@sizeOf(usize) == 4) extern struct {
-    freq: f32,
+/// Element type for __AnonStruct_c9f9b59a6bc3861a
+pub const __AnonStruct_c9f9b59a6bc3861a = if (@sizeOf(usize) == 4) extern struct {
+    attack_ms: i32,
+    decay_ms: i32,
+    freq_end: f32,
+    freq_start: f32,
     ms: i32,
+    release_ms: i32,
+    sustain: f32,
+    volume: f32,
+    waveform: NoiseOrSawOrSineOrSquareOrTriangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.waveform.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.waveform.incref(amount);
     }
 } else extern struct {
-    freq: f32,
+    attack_ms: i32,
+    decay_ms: i32,
+    freq_end: f32,
+    freq_start: f32,
     ms: i32,
+    release_ms: i32,
+    sustain: f32,
+    volume: f32,
+    waveform: NoiseOrSawOrSineOrSquareOrTriangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.waveform.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.waveform.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_74e1febaa758f087) != 8) @compileError("__AnonStruct_74e1febaa758f087 size mismatch");
-        if (@alignOf(__AnonStruct_74e1febaa758f087) != 4) @compileError("__AnonStruct_74e1febaa758f087 alignment mismatch");
+        if (@sizeOf(__AnonStruct_c9f9b59a6bc3861a) != 36) @compileError("__AnonStruct_c9f9b59a6bc3861a size mismatch");
+        if (@alignOf(__AnonStruct_c9f9b59a6bc3861a) != 4) @compileError("__AnonStruct_c9f9b59a6bc3861a alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_74e1febaa758f087) != 8) @compileError("__AnonStruct_74e1febaa758f087 size mismatch");
-        if (@alignOf(__AnonStruct_74e1febaa758f087) != 4) @compileError("__AnonStruct_74e1febaa758f087 alignment mismatch");
+        if (@sizeOf(__AnonStruct_c9f9b59a6bc3861a) != 36) @compileError("__AnonStruct_c9f9b59a6bc3861a size mismatch");
+        if (@alignOf(__AnonStruct_c9f9b59a6bc3861a) != 4) @compileError("__AnonStruct_c9f9b59a6bc3861a alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_37b6eb678c2c2ca2
-pub const __AnonStruct_37b6eb678c2c2ca2 = if (@sizeOf(usize) == 4) extern struct {
-    attack_ms: i32,
-    decay_ms: i32,
-    freq_end: f32,
-    freq_start: f32,
-    ms: i32,
-    release_ms: i32,
-    sustain: f32,
+/// Element type for __AnonStruct_1415d745203b6335
+pub const __AnonStruct_1415d745203b6335 = if (@sizeOf(usize) == 4) extern struct {
+    sound: *u64,
+    pan: f32,
+    pitch: f32,
     volume: f32,
-    waveform: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        decrefBoxWith(@ptrCast(value.sound), @alignOf(u64), false, null, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        increfBox(@ptrCast(value.sound), amount);
     }
 } else extern struct {
-    attack_ms: i32,
-    decay_ms: i32,
-    freq_end: f32,
-    freq_start: f32,
-    ms: i32,
-    release_ms: i32,
-    sustain: f32,
+    sound: *u64,
+    pan: f32,
+    pitch: f32,
     volume: f32,
-    waveform: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        decrefBoxWith(@ptrCast(value.sound), @alignOf(u64), false, null, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        increfBox(@ptrCast(value.sound), amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_37b6eb678c2c2ca2) != 36) @compileError("__AnonStruct_37b6eb678c2c2ca2 size mismatch");
-        if (@alignOf(__AnonStruct_37b6eb678c2c2ca2) != 4) @compileError("__AnonStruct_37b6eb678c2c2ca2 alignment mismatch");
+        if (@sizeOf(__AnonStruct_1415d745203b6335) != 24) @compileError("__AnonStruct_1415d745203b6335 size mismatch");
+        if (@alignOf(__AnonStruct_1415d745203b6335) != 8) @compileError("__AnonStruct_1415d745203b6335 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_37b6eb678c2c2ca2) != 36) @compileError("__AnonStruct_37b6eb678c2c2ca2 size mismatch");
-        if (@alignOf(__AnonStruct_37b6eb678c2c2ca2) != 4) @compileError("__AnonStruct_37b6eb678c2c2ca2 alignment mismatch");
+        if (@sizeOf(__AnonStruct_1415d745203b6335) != 16) @compileError("__AnonStruct_1415d745203b6335 size mismatch");
+        if (@alignOf(__AnonStruct_1415d745203b6335) != 4) @compileError("__AnonStruct_1415d745203b6335 alignment mismatch");
     }
 }
 
@@ -3355,8 +3351,8 @@ comptime {
 
 /// Element type for __AnonStruct_57579d3e61ecb258
 pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType264,
-    width: AtLeastOrUnconstrainedType264,
+    height: AtLeastOrUnconstrainedType267,
+    width: AtLeastOrUnconstrainedType267,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -3371,8 +3367,8 @@ pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType264,
-    width: AtLeastOrUnconstrainedType264,
+    height: AtLeastOrUnconstrainedType267,
+    width: AtLeastOrUnconstrainedType267,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6835,7 +6831,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType455,
+    min_size: AtLeastOrUnconstrainedType458,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6889,7 +6885,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType455,
+    min_size: AtLeastOrUnconstrainedType458,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -9284,6 +9280,37 @@ comptime {
     }
 }
 
+/// Tag union: NoiseOrSawOrSineOrSquareOrTriangle
+pub const NoiseOrSawOrSineOrSquareOrTriangle = enum(u8) {
+    noise = 0,
+    saw = 1,
+    sine = 2,
+    square = 3,
+    triangle = 4,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(NoiseOrSawOrSineOrSquareOrTriangle) != 1) @compileError("NoiseOrSawOrSineOrSquareOrTriangle size mismatch");
+        if (@alignOf(NoiseOrSawOrSineOrSquareOrTriangle) != 1) @compileError("NoiseOrSawOrSineOrSquareOrTriangle alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(NoiseOrSawOrSineOrSquareOrTriangle) != 1) @compileError("NoiseOrSawOrSineOrSquareOrTriangle size mismatch");
+        if (@alignOf(NoiseOrSawOrSineOrSquareOrTriangle) != 1) @compileError("NoiseOrSawOrSineOrSquareOrTriangle alignment mismatch");
+    }
+}
+
 /// Tag discriminant for Try.
 pub const HostAudio_load_soundResultTag = enum(u8) {
     Err = 0,
@@ -9475,6 +9502,63 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit) != 1) @compileError("MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit size mismatch");
         if (@alignOf(MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit) != 1) @compileError("MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit alignment mismatch");
+    }
+}
+
+/// Tag union: PlayingOrStoppedOrUnavailable
+pub const PlayingOrStoppedOrUnavailable = enum(u8) {
+    playing = 0,
+    stopped = 1,
+    unavailable = 2,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(PlayingOrStoppedOrUnavailable) != 1) @compileError("PlayingOrStoppedOrUnavailable size mismatch");
+        if (@alignOf(PlayingOrStoppedOrUnavailable) != 1) @compileError("PlayingOrStoppedOrUnavailable alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(PlayingOrStoppedOrUnavailable) != 1) @compileError("PlayingOrStoppedOrUnavailable size mismatch");
+        if (@alignOf(PlayingOrStoppedOrUnavailable) != 1) @compileError("PlayingOrStoppedOrUnavailable alignment mismatch");
+    }
+}
+
+/// Tag union: LoopingOrOnce
+pub const LoopingOrOnce = enum(u8) {
+    looping = 0,
+    once = 1,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(LoopingOrOnce) != 1) @compileError("LoopingOrOnce size mismatch");
+        if (@alignOf(LoopingOrOnce) != 1) @compileError("LoopingOrOnce alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(LoopingOrOnce) != 1) @compileError("LoopingOrOnce size mismatch");
+        if (@alignOf(LoopingOrOnce) != 1) @compileError("LoopingOrOnce alignment mismatch");
     }
 }
 
@@ -12133,61 +12217,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType264Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType267Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType264Payload = extern union {
+pub const AtLeastOrUnconstrainedType267Payload = extern union {
     at_least: i32,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType264 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType267 = if (@sizeOf(usize) == 4) extern struct {
     payload: [4]u8 align(4),
-    tag: AtLeastOrUnconstrainedType264Tag,
+    tag: AtLeastOrUnconstrainedType267Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         const ptr: *const i32 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType264(self, roc_host);
+        decrefAtLeastOrUnconstrainedType267(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType264(self, amount);
+        increfAtLeastOrUnconstrainedType267(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType264Payload,
-    tag: AtLeastOrUnconstrainedType264Tag,
+    payload: AtLeastOrUnconstrainedType267Payload,
+    tag: AtLeastOrUnconstrainedType267Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType264(self, roc_host);
+        decrefAtLeastOrUnconstrainedType267(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType264(self, amount);
+        increfAtLeastOrUnconstrainedType267(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType264) != 8) @compileError("AtLeastOrUnconstrainedType264 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType264) != 4) @compileError("AtLeastOrUnconstrainedType264 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType264, "tag") != 4) @compileError("AtLeastOrUnconstrainedType264 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType267) != 8) @compileError("AtLeastOrUnconstrainedType267 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType267) != 4) @compileError("AtLeastOrUnconstrainedType267 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType267, "tag") != 4) @compileError("AtLeastOrUnconstrainedType267 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType264) != 8) @compileError("AtLeastOrUnconstrainedType264 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType264) != 4) @compileError("AtLeastOrUnconstrainedType264 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType264, "tag") != 4) @compileError("AtLeastOrUnconstrainedType264 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType267) != 8) @compileError("AtLeastOrUnconstrainedType267 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType267) != 4) @compileError("AtLeastOrUnconstrainedType267 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType267, "tag") != 4) @compileError("AtLeastOrUnconstrainedType267 tag offset mismatch");
     }
 }
 
@@ -14260,61 +14344,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType455Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType458Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType455Payload = extern union {
+pub const AtLeastOrUnconstrainedType458Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType455 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType458 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType455Tag,
+    tag: AtLeastOrUnconstrainedType458Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType455(self, roc_host);
+        decrefAtLeastOrUnconstrainedType458(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType455(self, amount);
+        increfAtLeastOrUnconstrainedType458(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType455Payload,
-    tag: AtLeastOrUnconstrainedType455Tag,
+    payload: AtLeastOrUnconstrainedType458Payload,
+    tag: AtLeastOrUnconstrainedType458Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType455(self, roc_host);
+        decrefAtLeastOrUnconstrainedType458(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType455(self, amount);
+        increfAtLeastOrUnconstrainedType458(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType455) != 12) @compileError("AtLeastOrUnconstrainedType455 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType455) != 4) @compileError("AtLeastOrUnconstrainedType455 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType455, "tag") != 8) @compileError("AtLeastOrUnconstrainedType455 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType458) != 12) @compileError("AtLeastOrUnconstrainedType458 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType458) != 4) @compileError("AtLeastOrUnconstrainedType458 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType458, "tag") != 8) @compileError("AtLeastOrUnconstrainedType458 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType455) != 12) @compileError("AtLeastOrUnconstrainedType455 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType455) != 4) @compileError("AtLeastOrUnconstrainedType455 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType455, "tag") != 8) @compileError("AtLeastOrUnconstrainedType455 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType458) != 12) @compileError("AtLeastOrUnconstrainedType458 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType458) != 4) @compileError("AtLeastOrUnconstrainedType458 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType458, "tag") != 8) @compileError("AtLeastOrUnconstrainedType458 tag offset mismatch");
     }
 }
 
@@ -15205,7 +15289,7 @@ pub const HostApp_report_errorArgs = extern struct {
 };
 
 /// Arguments for Host.audio_gen_sound!
-/// Roc signature: { attack_ms : I32, decay_ms : I32, freq_end : F32, freq_start : F32, ms : I32, release_ms : I32, sustain : F32, volume : F32, waveform : U8 } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
+/// Roc signature: { attack_ms : I32, decay_ms : I32, freq_end : F32, freq_start : F32, ms : I32, release_ms : I32, sustain : F32, volume : F32, waveform : [Noise, Saw, Sine, Square, Triangle] } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
 /// Refcounted fields are owned by the hosted function.
 pub const HostAudio_gen_soundArgs = if (@sizeOf(usize) == 4) extern struct {
     attack_ms: i32,
@@ -15216,19 +15300,17 @@ pub const HostAudio_gen_soundArgs = if (@sizeOf(usize) == 4) extern struct {
     release_ms: i32,
     sustain: f32,
     volume: f32,
-    waveform: u8,
+    waveform: NoiseOrSawOrSineOrSquareOrTriangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.waveform.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.waveform.incref(amount);
     }
 } else extern struct {
     attack_ms: i32,
@@ -15239,19 +15321,17 @@ pub const HostAudio_gen_soundArgs = if (@sizeOf(usize) == 4) extern struct {
     release_ms: i32,
     sustain: f32,
     volume: f32,
-    waveform: u8,
+    waveform: NoiseOrSawOrSineOrSquareOrTriangle,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        _ = value;
-        _ = roc_host;
+        value.waveform.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        _ = value;
-        _ = amount;
+        value.waveform.incref(amount);
     }
 };
 
@@ -15263,66 +15343,18 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(HostAudio_gen_soundArgs) != 36) @compileError("HostAudio_gen_soundArgs size mismatch");
         if (@alignOf(HostAudio_gen_soundArgs) != 4) @compileError("HostAudio_gen_soundArgs alignment mismatch");
-    }
-}
-
-/// Arguments for Host.audio_gen_tone!
-/// Roc signature: { freq : F32, ms : I32 } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
-/// Refcounted fields are owned by the hosted function.
-pub const HostAudio_gen_toneArgs = if (@sizeOf(usize) == 4) extern struct {
-    freq: f32,
-    ms: i32,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        _ = value;
-        _ = roc_host;
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        _ = value;
-        _ = amount;
-    }
-} else extern struct {
-    freq: f32,
-    ms: i32,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        _ = value;
-        _ = roc_host;
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        _ = value;
-        _ = amount;
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostAudio_gen_toneArgs) != 8) @compileError("HostAudio_gen_toneArgs size mismatch");
-        if (@alignOf(HostAudio_gen_toneArgs) != 4) @compileError("HostAudio_gen_toneArgs alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostAudio_gen_toneArgs) != 8) @compileError("HostAudio_gen_toneArgs size mismatch");
-        if (@alignOf(HostAudio_gen_toneArgs) != 4) @compileError("HostAudio_gen_toneArgs alignment mismatch");
     }
 }
 
 /// Arguments for Host.audio_is_music_playing!
-/// Roc signature: Resource.Handle([MusicResource]) => Bool
+/// Roc signature: Resource.Handle([MusicResource]) => [Playing, Stopped, Unavailable]
 /// Refcounted fields are owned by the hosted function.
 pub const HostAudio_is_music_playingArgs = extern struct {
     arg0: *u64,
 };
 
 /// Arguments for Host.audio_is_sound_playing!
-/// Roc signature: Resource.Handle([SoundResource]) => Bool
+/// Roc signature: Resource.Handle([SoundResource]) => [Playing, Stopped, Unavailable]
 /// Refcounted fields are owned by the hosted function.
 pub const HostAudio_is_sound_playingArgs = extern struct {
     arg0: *u64,
@@ -15460,11 +15492,52 @@ pub const HostAudio_play_musicArgs = extern struct {
 };
 
 /// Arguments for Host.audio_play_sound!
-/// Roc signature: Resource.Handle([SoundResource]) => {}
+/// Roc signature: { pan : F32, pitch : F32, sound : Resource.Handle([SoundResource]), volume : F32 } => {}
 /// Refcounted fields are owned by the hosted function.
-pub const HostAudio_play_soundArgs = extern struct {
-    arg0: *u64,
+pub const HostAudio_play_soundArgs = if (@sizeOf(usize) == 4) extern struct {
+    sound: *u64,
+    pan: f32,
+    pitch: f32,
+    volume: f32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefBoxWith(@ptrCast(value.sound), @alignOf(u64), false, null, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfBox(@ptrCast(value.sound), amount);
+    }
+} else extern struct {
+    sound: *u64,
+    pan: f32,
+    pitch: f32,
+    volume: f32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefBoxWith(@ptrCast(value.sound), @alignOf(u64), false, null, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfBox(@ptrCast(value.sound), amount);
+    }
 };
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(HostAudio_play_soundArgs) != 24) @compileError("HostAudio_play_soundArgs size mismatch");
+        if (@alignOf(HostAudio_play_soundArgs) != 8) @compileError("HostAudio_play_soundArgs alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(HostAudio_play_soundArgs) != 16) @compileError("HostAudio_play_soundArgs size mismatch");
+        if (@alignOf(HostAudio_play_soundArgs) != 4) @compileError("HostAudio_play_soundArgs alignment mismatch");
+    }
+}
 
 /// Arguments for Host.audio_resume_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}
@@ -15495,14 +15568,6 @@ pub const HostAudio_set_master_volumeArgs = extern struct {
     arg0: f32,
 };
 
-/// Arguments for Host.audio_set_music_looping!
-/// Roc signature: Resource.Handle([MusicResource]), Bool => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostAudio_set_music_loopingArgs = extern struct {
-    arg0: *u64,
-    arg1: bool,
-};
-
 /// Arguments for Host.audio_set_music_pan!
 /// Roc signature: Resource.Handle([MusicResource]), F32 => {}
 /// Refcounted fields are owned by the hosted function.
@@ -15519,34 +15584,18 @@ pub const HostAudio_set_music_pitchArgs = extern struct {
     arg1: f32,
 };
 
+/// Arguments for Host.audio_set_music_repeat!
+/// Roc signature: Resource.Handle([MusicResource]), [Looping, Once] => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostAudio_set_music_repeatArgs = extern struct {
+    arg0: *u64,
+    arg1: LoopingOrOnce,
+};
+
 /// Arguments for Host.audio_set_music_volume!
 /// Roc signature: Resource.Handle([MusicResource]), F32 => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostAudio_set_music_volumeArgs = extern struct {
-    arg0: *u64,
-    arg1: f32,
-};
-
-/// Arguments for Host.audio_set_sound_pan!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostAudio_set_sound_panArgs = extern struct {
-    arg0: *u64,
-    arg1: f32,
-};
-
-/// Arguments for Host.audio_set_sound_pitch!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostAudio_set_sound_pitchArgs = extern struct {
-    arg0: *u64,
-    arg1: f32,
-};
-
-/// Arguments for Host.audio_set_sound_volume!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostAudio_set_sound_volumeArgs = extern struct {
     arg0: *u64,
     arg1: f32,
 };
@@ -19012,8 +19061,8 @@ pub const HostWindow_set_target_fpsArgs = extern struct {
 /// Roc signature: { height : [AtLeast(I32), Unconstrained], width : [AtLeast(I32), Unconstrained] } => Try({}, [NotSupported])
 /// Refcounted fields are owned by the hosted function.
 pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType264,
-    width: AtLeastOrUnconstrainedType264,
+    height: AtLeastOrUnconstrainedType267,
+    width: AtLeastOrUnconstrainedType267,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -19028,8 +19077,8 @@ pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern stru
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType264,
-    width: AtLeastOrUnconstrainedType264,
+    height: AtLeastOrUnconstrainedType267,
+    width: AtLeastOrUnconstrainedType267,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -19162,17 +19211,13 @@ comptime {
 // Platform Type Aliases
 
 pub const HostApp_read_envErr = NotFoundOrPermissionDenied;
-pub const HostAudio_gen_soundArg0 = __AnonStruct_37b6eb678c2c2ca2;
+pub const HostAudio_gen_soundArg0 = __AnonStruct_c9f9b59a6bc3861a;
 pub const HostAudio_gen_soundErr = ResourceLimitOrSoundGenerationFailed;
-pub const HostAudio_gen_toneArg0 = __AnonStruct_74e1febaa758f087;
-pub const HostAudio_gen_toneResult = HostAudio_gen_soundResult;
-pub const HostAudio_gen_toneResultPayload = HostAudio_gen_soundResultPayload;
-pub const HostAudio_gen_toneResultTag = HostAudio_gen_soundResultTag;
-pub const HostAudio_gen_toneErr = ResourceLimitOrSoundGenerationFailed;
 pub const HostAudio_load_musicArg0 = __AnonStruct_e6634fb4c190c214;
 pub const HostAudio_load_musicErr = MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit;
 pub const HostAudio_load_soundArg0 = __AnonStruct_e6634fb4c190c214;
 pub const HostAudio_load_soundErr = NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrSoundLoadFailed;
+pub const HostAudio_play_soundArg0 = __AnonStruct_1415d745203b6335;
 pub const HostCapture_pixel_atArg0 = __AnonStruct_30827bd86e7a53b3;
 pub const HostCapture_pixel_atArg0Source = __AnonStruct_29524f9bb2f9574c;
 pub const HostCapture_pixel_atErr = BudgetExceededOrBusyOrReadbackFailedOrRegionOutOfBoundsOrTargetUnavailableOrUnavailable;
@@ -19461,12 +19506,12 @@ pub const HostWindow_scale_dpi = __AnonStruct_2818a50bdccefb1e;
 pub const HostWindow_set_clipboard_textErr = PermissionDeniedOrTooLargeOrUnavailable;
 pub const HostWindow_set_target_fpsResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_min_sizeArg0 = __AnonStruct_57579d3e61ecb258;
-pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType264;
-pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType264Payload;
-pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType264Tag;
-pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType264;
-pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType264Payload;
-pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType264Tag;
+pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType267;
+pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType267Payload;
+pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType267Tag;
+pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType267;
+pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType267Payload;
+pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType267Tag;
 pub const HostWindow_suggest_min_sizeResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_monitorErr = MonitorUnavailableOrNotSupported;
 pub const HostWindow_suggest_positionArg0 = __AnonStruct_3560e04f2553d83d;
@@ -19485,9 +19530,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType455;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType455Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType455Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType458;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType458Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType458Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_916ebcf0cf60efbc;
 pub const ActiveOrFailedOrFinishedOrIdleActive = __AnonStruct_7536fd9f199c8bf1;
@@ -20100,14 +20145,8 @@ pub const HostAudio_gen_soundResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_74e1febaa758f087Release = struct {
-    pub fn release(value: __AnonStruct_74e1febaa758f087, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_37b6eb678c2c2ca2Release = struct {
-    pub fn release(value: __AnonStruct_37b6eb678c2c2ca2, roc_host: *RocHost) void {
+pub const __AnonStruct_c9f9b59a6bc3861aRelease = struct {
+    pub fn release(value: __AnonStruct_c9f9b59a6bc3861a, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20164,6 +20203,12 @@ fn increfHostAudio_load_musicResult(value: HostAudio_load_musicResult, amount: i
 
 pub const HostAudio_load_musicResultRelease = struct {
     pub fn release(value: HostAudio_load_musicResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_1415d745203b6335Release = struct {
+    pub fn release(value: __AnonStruct_1415d745203b6335, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -21228,7 +21273,7 @@ pub const __AnonStruct_57579d3e61ecb258Release = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType267(value: AtLeastOrUnconstrainedType267, roc_host: *RocHost) void {
     _ = roc_host;
     switch (value.tag) {
         .AtLeast => {},
@@ -21236,7 +21281,7 @@ fn decrefAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType267(value: AtLeastOrUnconstrainedType267, amount: isize) void {
     _ = amount;
     switch (value.tag) {
         .AtLeast => {},
@@ -21244,8 +21289,8 @@ fn increfAtLeastOrUnconstrainedType264(value: AtLeastOrUnconstrainedType264, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType264Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType264, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType267Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType267, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22352,7 +22397,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -22361,7 +22406,7 @@ fn decrefAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType458(value: AtLeastOrUnconstrainedType458, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -22370,8 +22415,8 @@ fn increfAtLeastOrUnconstrainedType455(value: AtLeastOrUnconstrainedType455, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType455Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType455, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType458Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType458, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22811,6 +22856,7 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == HostAudio_gen_soundResult) return HostAudio_gen_soundResultRelease;
     if (T == HostAudio_load_soundResult) return HostAudio_load_soundResultRelease;
     if (T == HostAudio_load_musicResult) return HostAudio_load_musicResultRelease;
+    if (T == __AnonStruct_1415d745203b6335) return __AnonStruct_1415d745203b6335Release;
     if (T == HostFiles_open_rootResult) return HostFiles_open_rootResultRelease;
     if (T == __AnonStruct_12c04d2a3c250a9a) return __AnonStruct_12c04d2a3c250a9aRelease;
     if (T == AppCacheOrAppConfigOrAppDataOrBesideExecutableOrDeclaredOrWorkingDirectory) return AppCacheOrAppConfigOrAppDataOrBesideExecutableOrDeclaredOrWorkingDirectoryRelease;
@@ -22984,28 +23030,23 @@ pub extern fn roc_app_read_env(arg0: u64, arg1: RocStr) callconv(.c) HostApp_rea
 pub extern fn roc_app_report_error(arg0: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.audio_gen_sound!
-/// Roc signature: { attack_ms : I32, decay_ms : I32, freq_end : F32, freq_start : F32, ms : I32, release_ms : I32, sustain : F32, volume : F32, waveform : U8 } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
+/// Roc signature: { attack_ms : I32, decay_ms : I32, freq_end : F32, freq_start : F32, ms : I32, release_ms : I32, sustain : F32, volume : F32, waveform : [Noise, Saw, Sine, Square, Triangle] } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_audio_gen_sound_raw(arg0: HostAudio_gen_soundArgs) callconv(.c) HostAudio_gen_soundResult;
 
-/// Hosted symbol for Host.audio_gen_tone!
-/// Roc signature: { freq : F32, ms : I32 } => Try(Resource.Handle([SoundResource]), [ResourceLimit, SoundGenerationFailed])
-/// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_audio_gen_tone_raw(arg0: HostAudio_gen_toneArgs) callconv(.c) HostAudio_gen_soundResult;
-
 /// Hosted symbol for Host.audio_is_music_playing!
-/// Roc signature: Resource.Handle([MusicResource]) => Bool
+/// Roc signature: Resource.Handle([MusicResource]) => [Playing, Stopped, Unavailable]
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_is_music_playing_raw(arg0: *u64) callconv(.c) bool;
+pub extern fn roc_audio_is_music_playing_raw(arg0: *u64) callconv(.c) PlayingOrStoppedOrUnavailable;
 
 /// Hosted symbol for Host.audio_is_sound_playing!
-/// Roc signature: Resource.Handle([SoundResource]) => Bool
+/// Roc signature: Resource.Handle([SoundResource]) => [Playing, Stopped, Unavailable]
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_is_playing_raw(arg0: *u64) callconv(.c) bool;
+pub extern fn roc_audio_is_playing_raw(arg0: *u64) callconv(.c) PlayingOrStoppedOrUnavailable;
 
 /// Hosted symbol for Host.audio_load_music!
 /// Roc signature: { path : Str, store : Resource.Handle([StoreResource]) } => Try(Resource.Handle([MusicResource]), [MusicLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit])
@@ -23059,11 +23100,11 @@ pub extern fn roc_audio_pause_raw(arg0: *u64) callconv(.c) void;
 pub extern fn roc_audio_play_music_raw(arg0: *u64) callconv(.c) void;
 
 /// Hosted symbol for Host.audio_play_sound!
-/// Roc signature: Resource.Handle([SoundResource]) => {}
+/// Roc signature: { pan : F32, pitch : F32, sound : Resource.Handle([SoundResource]), volume : F32 } => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_play_raw(arg0: *u64) callconv(.c) void;
+///     arg0.decref(roc_host);
+pub extern fn roc_audio_play_raw(arg0: HostAudio_play_soundArgs) callconv(.c) void;
 
 /// Hosted symbol for Host.audio_resume_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}
@@ -23090,13 +23131,6 @@ pub extern fn roc_audio_seek_music_raw(arg0: *u64, arg1: f32) callconv(.c) void;
 /// Roc signature: F32 => {}
 pub extern fn roc_audio_set_master_volume_raw(arg0: f32) callconv(.c) void;
 
-/// Hosted symbol for Host.audio_set_music_looping!
-/// Roc signature: Resource.Handle([MusicResource]), Bool => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_set_music_looping_raw(arg0: *u64, arg1: bool) callconv(.c) void;
-
 /// Hosted symbol for Host.audio_set_music_pan!
 /// Roc signature: Resource.Handle([MusicResource]), F32 => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -23111,33 +23145,20 @@ pub extern fn roc_audio_set_music_pan_raw(arg0: *u64, arg1: f32) callconv(.c) vo
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
 pub extern fn roc_audio_set_music_pitch_raw(arg0: *u64, arg1: f32) callconv(.c) void;
 
+/// Hosted symbol for Host.audio_set_music_repeat!
+/// Roc signature: Resource.Handle([MusicResource]), [Looping, Once] => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
+///     arg1.decref(roc_host);
+pub extern fn roc_audio_set_music_repeat_raw(arg0: *u64, arg1: LoopingOrOnce) callconv(.c) void;
+
 /// Hosted symbol for Host.audio_set_music_volume!
 /// Roc signature: Resource.Handle([MusicResource]), F32 => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
 pub extern fn roc_audio_set_music_volume_raw(arg0: *u64, arg1: f32) callconv(.c) void;
-
-/// Hosted symbol for Host.audio_set_sound_pan!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_set_pan_raw(arg0: *u64, arg1: f32) callconv(.c) void;
-
-/// Hosted symbol for Host.audio_set_sound_pitch!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_set_pitch_raw(arg0: *u64, arg1: f32) callconv(.c) void;
-
-/// Hosted symbol for Host.audio_set_sound_volume!
-/// Roc signature: Resource.Handle([SoundResource]), F32 => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
-pub extern fn roc_audio_set_volume_raw(arg0: *u64, arg1: f32) callconv(.c) void;
 
 /// Hosted symbol for Host.audio_stop_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}

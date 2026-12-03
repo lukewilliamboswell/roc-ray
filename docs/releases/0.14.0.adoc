@@ -164,4 +164,11 @@ Escape to quit.
 |`Cmd.CmdErr` |`Cmd.RunError` |Use the full error type name.
 |`SpawnFailed` for an invalid environment name |Handle `InvalidEnvName(name)`. |The error identifies the name before launching the child.
 |Lossy text from `run_utf8!` |Handle `OutputNotUtf8`, or use `run!` for bytes. |Invalid UTF-8 is reported when reading text.
+|`Audio.gen_tone!` or `Audio.gen_sound!` |`Audio.generate_sound!(props)` |Use `frequency_hz`, `duration_ms`, and optional waveform, glide, and envelope properties.
+|Out-of-range generated duration stops the app |Handle `DurationOutOfRange`. |The error carries the requested duration and the maximum in milliseconds.
+|`sound.playback().with_volume(v).play!()` |`sound.play_with!({ volume: v })` |Pass playback settings directly. Omitted settings use their defaults.
+|`music.set_looping!(flag)` |`music.set_repeat!(Looping)` or `music.set_repeat!(Once)` |Name the repeat mode.
+|`sound.is_playing!()` or `music.is_playing!()` |`read_playback_state!()` |Match `Playing`, `Stopped`, or `Unavailable`.
+|`music.length!()` and `music.time_played!()` |`music.read_length!()` and `music.read_position!()` |Name the two time queries.
+|String variables passed to the audio store loaders |Pass a `Files.RelativePath`. |Validate dynamic path text before loading audio.
 |===

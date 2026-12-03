@@ -141,14 +141,13 @@ with `+${...}+`, and `model.score.to_str()` turns the score into text.
 include::tutorial/step5.roc[tag=body,indent=0]
 ----
 
-`Audio.gen_tone!` makes a short beep at a pitch you choose, in hertz, lasting
+`Audio.generate_sound!` makes a short beep at a pitch you choose, in hertz, lasting
 the number of milliseconds you give. `init!` makes two, a high one for a hit
 and a low one for a miss, and keeps them in the model so they are made only
 once.
 
 Making a sound can fail, so `init!` uses `?` on each call and its error list
-grows from `[]` to `[SoundGenerationFailed, ResourceLimit]`. If either error
-happens, the app stops at startup and prints which one.
+grows from `[]` to `Audio.GenerateSoundError`. If generation fails, the app stops at startup and prints which one.
 
 `update!` now uses the event `advance` returns. It plays the matching sound
 with `play!`, which starts the sound and returns at once. Playing a sound is

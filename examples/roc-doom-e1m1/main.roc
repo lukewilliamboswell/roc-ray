@@ -746,7 +746,7 @@ play_cue! = |sounds, cue, listener|
 				ExplosionSound => sounds.explosion
 				PlatformSound => sounds.platform_move
 			}
-			sound.playback().with_pan(settings.pan).with_volume(settings.volume).play!()
+			sound.play_with!({ pan: settings.pan, volume: settings.volume })
 		}
 	}
 
@@ -755,23 +755,22 @@ max_cues_per_cycle = 16.U64
 spatial_max_distance = 1200
 
 load_sounds! = |store| {
-	base = "freedoom/generated/e1m1/sounds"
-	fire = Audio.load_sound!(store, "${base}/weapon_pistol.wav")?
-	pickup = Audio.load_sound!(store, "${base}/pickup_item.wav")?
-	pain = Audio.load_sound!(store, "${base}/monster_former_human_pain.wav")?
-	death = Audio.load_sound!(store, "${base}/monster_former_human_death_1.wav")?
-	alert = Audio.load_sound!(store, "${base}/monster_former_human_sight_1.wav")?
-	door = Audio.load_sound!(store, "${base}/world_door_open.wav")?
-	switch_on = Audio.load_sound!(store, "${base}/world_switch_on.wav")?
-	switch_off = Audio.load_sound!(store, "${base}/world_switch_off.wav")?
-	monster_attack = Audio.load_sound!(store, "${base}/monster_imp_ranged_attack.wav")?
-	projectile = Audio.load_sound!(store, "${base}/effect_imp_projectile.wav")?
-	explosion = Audio.load_sound!(store, "${base}/effect_imp_explosion.wav")?
-	oof = Audio.load_sound!(store, "${base}/player_oof.wav")?
-	no_way = Audio.load_sound!(store, "${base}/player_no_way.wav")?
-	platform_move = Audio.load_sound!(store, "${base}/world_platform_move.wav")?
+	fire = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/weapon_pistol.wav")?
+	pickup = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/pickup_item.wav")?
+	pain = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_pain.wav")?
+	death = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_death_1.wav")?
+	alert = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_sight_1.wav")?
+	door = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_door_open.wav")?
+	switch_on = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_switch_on.wav")?
+	switch_off = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_switch_off.wav")?
+	monster_attack = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_imp_ranged_attack.wav")?
+	projectile = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/effect_imp_projectile.wav")?
+	explosion = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/effect_imp_explosion.wav")?
+	oof = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/player_oof.wav")?
+	no_way = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/player_no_way.wav")?
+	platform_move = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_platform_move.wav")?
 	music = Audio.load_music!(store, "freedoom/generated/e1m1/music/e1m1.wav")?
-	music.set_looping!(Bool.True)
+	music.set_repeat!(Looping)
 	music.set_volume!(0.45)
 	music.play!()
 	Ok({ fire, pickup, pain, death, alert, door, switch_on, switch_off, monster_attack, projectile, explosion, oof, no_way, platform_move, music })

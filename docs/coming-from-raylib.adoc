@@ -122,7 +122,7 @@ xref:drawing.adoc#scoped-drawing[Scoped drawing].
 |`InitAudioDevice()` |Nothing: the host opens the audio device |--
 |`LoadSound("jump.wav")` |`Audio.load_sound!(store, "jump.wav")` |`init!` or a task
 |`PlaySound(sound)` |`sound.play!()` |`update!`
-|`+SetSoundVolume(...)+` then `+PlaySound(...)+` |`sound.playback().with_volume(0.5).play!()` |`update!`
+|`+SetSoundVolume(...)+` then `+PlaySound(...)+` |`sound.play_with!({ volume: 0.5 })` |`update!`
 |`+LoadMusicStream(...)+`, `+PlayMusicStream(...)+` |`Audio.load_music!(store, "theme.ogg")`, then `music.play!()` |`init!` or a task; `update!`
 |`UpdateMusicStream(music)` |Nothing: the host streams music every cycle |--
 |===

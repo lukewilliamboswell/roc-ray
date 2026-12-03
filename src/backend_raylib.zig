@@ -2857,18 +2857,29 @@ fn envelopeAt(frame: usize, frames: usize, attack: usize, decay: usize, sustain_
     return sustain;
 }
 
-fn waveformSample(waveform: u8, phase: f32, random_state: *u32) f32 {
+fn waveformSample(waveform: abi.NoiseOrSawOrSineOrSquareOrTriangle, phase: f32, random_state: *u32) f32 {
     return switch (waveform) {
-        1 => if (phase < 0.5) 1.0 else -1.0,
-        2 => 1.0 - 4.0 * absF32(phase - 0.5),
-        3 => phase * 2.0 - 1.0,
-        4 => blk: {
+        .square => if (phase < 0.5) 1.0 else -1.0,
+        .triangle => 1.0 - 4.0 * absF32(phase - 0.5),
+        .saw => phase * 2.0 - 1.0,
+        .noise => blk: {
             random_state.* = random_state.* *% 1664525 +% 1013904223;
             const raw: f32 = @floatFromInt(random_state.* >> 8);
             break :blk raw / 16777215.0 * 2.0 - 1.0;
         },
-        else => std.math.sin(2.0 * std.math.pi * phase),
+        .sine => std.math.sin(2.0 * std.math.pi * phase),
     };
+}
+
+test "procedural waveforms produce their own samples" {
+    var seed: u32 = 0;
+    try std.testing.expectApproxEqAbs(@as(f32, 1), waveformSample(.sine, 0.25, &seed), 0.0001);
+    try std.testing.expectEqual(@as(f32, -1), waveformSample(.square, 0.75, &seed));
+    try std.testing.expectEqual(@as(f32, 0), waveformSample(.triangle, 0.25, &seed));
+    try std.testing.expectEqual(@as(f32, -0.5), waveformSample(.saw, 0.25, &seed));
+    const noise = waveformSample(.noise, 0.25, &seed);
+    try std.testing.expect(seed != 0);
+    try std.testing.expect(noise >= -1 and noise <= 1);
 }
 
 /// Load a sound effect from encoded file bytes the host already read.
@@ -2905,7 +2916,7 @@ test "a procedural sound past the cap is refused, not shortened" {
 }
 
 /// Generate a short procedural sound.
-pub fn genSound(args: anytype) ?Sound {
+pub fn genSound(args: abi.HostAudio_gen_soundArgs) ?Sound {
     const frames = genSoundFrames(args.ms) orelse return null;
 
     const attack = msToFrames(args.attack_ms);
@@ -2941,21 +2952,6 @@ pub fn genSound(args: anytype) ?Sound {
     const sound = rl.LoadSoundFromWave(wave);
     if (!rl.IsSoundValid(sound)) return null;
     return sound;
-}
-
-/// Generate a short sine tone.
-pub fn genTone(freq: f32, ms: i32) ?Sound {
-    return genSound(.{
-        .waveform = @as(u8, 0),
-        .freq_start = freq,
-        .freq_end = freq,
-        .ms = ms,
-        .attack_ms = 5,
-        .decay_ms = 12,
-        .sustain = 0.8,
-        .release_ms = 8,
-        .volume = 0.55,
-    });
 }
 
 /// Play a native sound.

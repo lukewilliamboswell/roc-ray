@@ -202,8 +202,8 @@ See https://github.com/roc-lang/roc/blob/main/docs/langref/functions.md#effectfu
 
 A function that can fail returns a `Try`: either `Ok(value)` or `Err(error)`.
 Its type lists both, and the error is a tag union naming every way it can
-fail. `Audio.gen_tone!` returns
-`Try(Audio.Sound, [SoundGenerationFailed, ResourceLimit])`.
+fail. `Audio.generate_sound!` returns
+`Try(Audio.Sound, Audio.GenerateSoundError)`.
 
 Writing `?` after a call unwraps an `Ok`, or returns the `Err` from the
 enclosing function at once:
@@ -217,7 +217,7 @@ Because `?` can return early, the enclosing function's error list must
 include every error its `?` calls can produce. When you add a `?` on a call
 that fails in a new way, the compiler tells you to add that error to the list.
 That is how `init! : App.Init(Model, [])` grows into
-`init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])` once
+`init! : App.Init(Model, Audio.GenerateSoundError)` once
 `init!` generates a sound.
 
 RocRay treats one error specially. A callback that returns `Err(Exit(code))`

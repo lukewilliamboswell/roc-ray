@@ -45,12 +45,12 @@ program = { init!, update!, render! }
 serve : Ball
 serve = { pos: { x: screen_width / 2, y: 120 }, velocity: { x: 220, y: 260 } }
 
-init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])
+init! : App.Init(Model, Audio.GenerateSoundError)
 init! = App.init(
 	{ title: "Paddle" },
 	|_io| {
-		hit_sound = Audio.gen_tone!({ freq: 660, ms: 60 })?
-		miss_sound = Audio.gen_tone!({ freq: 160, ms: 300 })?
+		hit_sound = Audio.generate_sound!({ frequency_hz: 660, duration_ms: 60 })?
+		miss_sound = Audio.generate_sound!({ frequency_hz: 160, duration_ms: 300 })?
 		Ok({ paddle_x: 340, ball: serve, score: 0, hit_sound, miss_sound })
 	},
 )

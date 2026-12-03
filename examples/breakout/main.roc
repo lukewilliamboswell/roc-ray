@@ -14,6 +14,7 @@
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
+import rr.Audio
 import rr.Capture
 import rr.Devices
 import rr.Draw
@@ -69,7 +70,7 @@ breakout_config = |args| {
 ##
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [FontUnavailable, PermissionDenied, ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, PermissionDenied, ResourceLimit, SoundGenerationFailed])
 init! = App.init_for_args(
 	breakout_config,
 	|io| {
@@ -119,12 +120,12 @@ demo_finished = |status|
 play_event! : GameAssets, Game.Event => {}
 play_event! = |assets, event|
 	match event {
-		GameStarted => assets.sounds.start.playback().play!()
-		WallHit => assets.sounds.wall.playback().play!()
-		PaddleHit => assets.sounds.paddle.playback().play!()
-		BrickHit(_) => assets.sounds.brick.playback().play!()
-		LifeLost(_) => assets.sounds.lose.playback().play!()
-		WallCleared => assets.sounds.start.playback().play!()
+		GameStarted => assets.sounds.start.play!()
+		WallHit => assets.sounds.wall.play!()
+		PaddleHit => assets.sounds.paddle.play!()
+		BrickHit(_) => assets.sounds.brick.play!()
+		LifeLost(_) => assets.sounds.lose.play!()
+		WallCleared => assets.sounds.start.play!()
 	}
 
 Msg : []

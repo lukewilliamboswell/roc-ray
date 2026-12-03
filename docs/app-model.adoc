@@ -441,7 +441,7 @@ phases it is legal in, in its API documentation, using one of a few rules:
 |Starts a task |`update!` and tasks
 |Ends the app with `io.exit!(code)` |`init!`, `update!`, and tasks
 |Reads a startup fact (`io.read_args!`, `io.read_entropy!`, `io.load_default_font!`, `io.environment().read!`) |`init!` only
-|Reads a value the host already has, in constant time: `Window.read_scale!`, `Sound.is_playing!`, `Music.is_playing!`, `Music.length!`, `Music.time_played!` |Every callback, `render!` included
+|Reads a value the host already has, in constant time: `Window.read_scale!`, `Sound.read_playback_state!`, `Music.read_playback_state!`, `Music.read_length!`, `Music.read_position!` |Every callback, `render!` included
 |Diagnostic annotations for xref:observatory.adoc#observatory[Measuring performance with Observatory] |Every callback and tasks
 |===
 

@@ -13,6 +13,7 @@
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
+import rr.Audio
 import rr.Devices
 import rr.Draw
 import rr.Math
@@ -29,7 +30,7 @@ Controls : Game.Controls
 program = { init!, update!, render! }
 
 ## Loads presentation assets and seeds the first reproducible Snake world.
-init! : App.Init(Model, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, ResourceLimit, SoundGenerationFailed])
 init! = App.init(
 	{
 		title: "RocRay Snake",
@@ -64,9 +65,9 @@ read_controls = |devices| {
 play_event! : GameAssets, Game.Event => {}
 play_event! = |assets, event|
 	match event {
-		FoodEaten => assets.sounds.eat.playback().play!()
-		SnakeCrashed => assets.sounds.crash_sound.playback().play!()
-		GameStarted => assets.sounds.start.playback().play!()
+		FoodEaten => assets.sounds.eat.play!()
+		SnakeCrashed => assets.sounds.crash_sound.play!()
+		GameStarted => assets.sounds.start.play!()
 	}
 
 Msg : []

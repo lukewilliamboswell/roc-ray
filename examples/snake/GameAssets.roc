@@ -18,7 +18,7 @@ GameAssets := {
 	}
 
 	## Prepares all Snake sounds, fonts, and text before the first frame.
-	load! : () => Try(GameAssets, [FontUnavailable, ResourceLimit, SoundGenerationFailed])
+	load! : () => Try(GameAssets, [DurationOutOfRange(Audio.DurationError), FontUnavailable, ResourceLimit, SoundGenerationFailed])
 	load! = || {
 		font = Draw.read_builtin_font!()
 		Ok({
@@ -28,9 +28,9 @@ GameAssets := {
 			over_title: Text.Run.{ content: "GAME OVER", font, size: 40 }.prepare!()?,
 			over_hint: Text.Run.{ content: "PRESS SPACE TO PLAY AGAIN", font, size: 19 }.prepare!()?,
 			sounds: {
-				eat: Audio.gen_tone!({ freq: 620, ms: 70 })?,
-				crash_sound: Audio.gen_tone!({ freq: 120, ms: 180 })?,
-				start: Audio.gen_tone!({ freq: 360, ms: 80 })?,
+				eat: Audio.generate_sound!({ frequency_hz: 620, duration_ms: 70 })?,
+				crash_sound: Audio.generate_sound!({ frequency_hz: 120, duration_ms: 180 })?,
+				start: Audio.generate_sound!({ frequency_hz: 360, duration_ms: 80 })?,
 			},
 		})
 	}

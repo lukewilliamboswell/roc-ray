@@ -421,9 +421,12 @@ Host := [].{
 	## Failures while loading a music stream.
 	AudioLoadMusicError : [MusicLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit]
 
+	AudioWaveform : [Sine, Square, Triangle, Saw, Noise]
+	AudioPlaybackState : [Playing, Stopped, Unavailable]
+
 	## Parameters for a generated sound envelope.
 	AudioGenSound : {
-		waveform : U8,
+		waveform : AudioWaveform,
 		freq_start : F32,
 		freq_end : F32,
 		ms : I32,
@@ -433,10 +436,6 @@ Host := [].{
 		release_ms : I32,
 		volume : F32,
 	}
-
-	## Generate a tone.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_gen_tone! : { freq : F32, ms : I32 } => Try(Resource.Sound, AudioGenerateSoundError)
 
 	## Generate a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -452,7 +451,7 @@ Host := [].{
 
 	## Play a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_play_sound! : Resource.Sound => {}
+	audio_play_sound! : { sound : Resource.Sound, volume : F32, pitch : F32, pan : F32 } => {}
 
 	## Stop a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -468,19 +467,7 @@ Host := [].{
 
 	## Report whether a sound is playing.
 	## Legal in any callback, `render!` included.
-	audio_is_sound_playing! : Resource.Sound => Bool
-
-	## Set sound volume; `1` is full volume.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_volume! : Resource.Sound, F32 => {}
-
-	## Set sound pitch; `1` is the original pitch.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_pitch! : Resource.Sound, F32 => {}
-
-	## Set sound pan. Zero is centered and values saturate to -1 through 1.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_pan! : Resource.Sound, F32 => {}
+	audio_is_sound_playing! : Resource.Sound => AudioPlaybackState
 
 	## Start a music stream.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -512,11 +499,11 @@ Host := [].{
 
 	## Enable or disable music looping.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_music_looping! : Resource.Music, Bool => {}
+	audio_set_music_repeat! : Resource.Music, [Looping, Once] => {}
 
 	## Report whether a music stream is playing.
 	## Legal in any callback, `render!` included.
-	audio_is_music_playing! : Resource.Music => Bool
+	audio_is_music_playing! : Resource.Music => AudioPlaybackState
 
 	## Seek to a position in seconds.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.

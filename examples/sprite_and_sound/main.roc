@@ -84,7 +84,7 @@ update! = |model, input, _io| {
 	if space_pressed {
 		# Playing a sound is an effect: it changes the world outside the app,
 		# so it happens here in `update!`, not in the pure `step_hop`.
-		model.boing.playback().play!()
+		model.boing.play!()
 	}
 	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
 	Ok({ ..model, hop: step_hop(model.hop, space_pressed, dt) })

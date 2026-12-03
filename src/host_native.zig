@@ -6185,7 +6185,7 @@ test "last resource references remain live through owning host operations" {
     }
 
     const sound = storeSound(.headless).?;
-    hostedAudioPlay(sound);
+    hostedAudioPlay(.{ .sound = sound, .volume = 1, .pitch = 1, .pan = 0 });
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
     try std.testing.expectEqual(@as(usize, 0), sound_heap.active());
 
@@ -6577,14 +6577,11 @@ test "resource-free audio handles are inert across every sound and music call" {
         const scope = PhaseScope.enter(.update);
         defer scope.leave();
 
-        hostedAudioPlay(allocateTestResourceStub(&roc_host));
+        hostedAudioPlay(.{ .sound = allocateTestResourceStub(&roc_host), .volume = 0.5, .pitch = 1.5, .pan = -0.25 });
         hostedAudioStop(allocateTestResourceStub(&roc_host));
         hostedAudioPause(allocateTestResourceStub(&roc_host));
         hostedAudioResume(allocateTestResourceStub(&roc_host));
-        hostedAudioSetVolume(allocateTestResourceStub(&roc_host), 0.5);
-        hostedAudioSetPitch(allocateTestResourceStub(&roc_host), 1.5);
-        hostedAudioSetPan(allocateTestResourceStub(&roc_host), -0.25);
-        try std.testing.expect(!hostedAudioIsPlaying(allocateTestResourceStub(&roc_host)));
+        try std.testing.expectEqual(.unavailable, hostedAudioIsPlaying(allocateTestResourceStub(&roc_host)));
 
         hostedAudioPlayMusic(allocateTestResourceStub(&roc_host));
         hostedAudioStopMusic(allocateTestResourceStub(&roc_host));
@@ -6593,14 +6590,19 @@ test "resource-free audio handles are inert across every sound and music call" {
         hostedAudioSetMusicVolume(allocateTestResourceStub(&roc_host), 0.5);
         hostedAudioSetMusicPitch(allocateTestResourceStub(&roc_host), 1.5);
         hostedAudioSetMusicPan(allocateTestResourceStub(&roc_host), -0.25);
-        hostedAudioSetMusicLooping(allocateTestResourceStub(&roc_host), true);
+        hostedAudioSetMusicRepeat(allocateTestResourceStub(&roc_host), .looping);
         hostedAudioSeekMusic(allocateTestResourceStub(&roc_host), 12.5);
 
         // A stream that does not exist has no length and has played nothing,
         // rather than reporting whatever the last real stream did.
-        try std.testing.expect(!hostedAudioIsMusicPlaying(allocateTestResourceStub(&roc_host)));
+        try std.testing.expectEqual(.unavailable, hostedAudioIsMusicPlaying(allocateTestResourceStub(&roc_host)));
         try std.testing.expectEqual(@as(f32, 0), hostedAudioMusicLength(allocateTestResourceStub(&roc_host)));
         try std.testing.expectEqual(@as(f32, 0), hostedAudioMusicTimePlayed(allocateTestResourceStub(&roc_host)));
+
+        abi.increfBox(@ptrCast(real_sound), 1);
+        try std.testing.expectEqual(.stopped, hostedAudioIsPlaying(real_sound));
+        abi.increfBox(@ptrCast(real_music), 1);
+        try std.testing.expectEqual(.stopped, hostedAudioIsMusicPlaying(real_music));
 
         // The real resources go through the same calls. Each consumes the
         // reference it was handed, so each call gets its own.
@@ -6863,15 +6865,27 @@ test "every fixed resource heap reports capacity plus one as ResourceLimit" {
 
     // Past the duration cap is refused before a slot is looked at, headless
     // or not, so a long sound is never quietly made shorter.
-    const too_long = hostedAudioGenTone(.{ .freq = 440, .ms = raylib.MAX_GEN_SOUND_MS + 1 });
-    try std.testing.expectEqual(abi.HostAudio_gen_toneResultTag.Err, too_long.tag);
-    try std.testing.expectEqual(abi.HostAudio_gen_toneErr.sound_generation_failed, too_long.payload_err());
+    var tone: abi.HostAudio_gen_soundArgs = .{
+        .freq_start = 440,
+        .freq_end = 440,
+        .ms = raylib.MAX_GEN_SOUND_MS + 1,
+        .attack_ms = 5,
+        .decay_ms = 12,
+        .sustain = 0.8,
+        .release_ms = 8,
+        .volume = 0.55,
+        .waveform = .sine,
+    };
+    const too_long = hostedAudioGenSound(tone);
+    try std.testing.expectEqual(abi.HostAudio_gen_soundResultTag.Err, too_long.tag);
+    try std.testing.expectEqual(abi.HostAudio_gen_soundErr.sound_generation_failed, too_long.payload_err());
 
     var sounds: [128]*u64 = undefined;
     for (&sounds) |*sound| sound.* = storeSound(.headless).?;
-    const refused_tone = hostedAudioGenTone(.{ .freq = 440, .ms = 20 });
-    try std.testing.expectEqual(abi.HostAudio_gen_toneResultTag.Err, refused_tone.tag);
-    try std.testing.expectEqual(abi.HostAudio_gen_toneErr.resource_limit, refused_tone.payload_err());
+    tone.ms = 20;
+    const refused_tone = hostedAudioGenSound(tone);
+    try std.testing.expectEqual(abi.HostAudio_gen_soundResultTag.Err, refused_tone.tag);
+    try std.testing.expectEqual(abi.HostAudio_gen_soundErr.resource_limit, refused_tone.payload_err());
     for (sounds) |sound| releaseResourceBox(&roc_host, sound);
 
     var music: [16]*u64 = undefined;
@@ -10664,29 +10678,11 @@ fn storeMusic(resource: MusicResource) ?*u64 {
     };
 }
 
-fn hostedAudioGenTone(args: abi.HostAudio_gen_toneArgs) callconv(.c) abi.HostAudio_gen_toneResult {
-    const Result = abi.HostAudio_gen_toneResult;
-    const Error = abi.HostAudio_gen_toneErr;
-    enforcePhase("Audio.gen_tone!", during_load);
-    const effect = EffectScope.begin("Audio.gen_tone!", 0);
-    defer effect.end();
-    // `Audio` stops the app before a length outside 1 ms to the cap gets here;
-    // the host refuses one too, in every mode, rather than changing its length.
-    if (args.ms < 1 or args.ms > raylib.MAX_GEN_SOUND_MS) return abiTryErr(Result, Error.sound_generation_failed);
-    if (headlessMode()) {
-        const sound = storeSound(.headless) orelse return abiTryErr(Result, Error.resource_limit);
-        return abiTryOk(Result, sound);
-    }
-    const sound = raylib.genTone(args.freq, args.ms) orelse return abiTryErr(Result, Error.sound_generation_failed);
-    const stored = storeSound(.{ .native = sound }) orelse return abiTryErr(Result, Error.resource_limit);
-    return abiTryOk(Result, stored);
-}
-
-fn hostedAudioGenSound(args: abi.HostAudio_gen_soundArgs) callconv(.c) abi.HostAudio_gen_toneResult {
-    const Result = abi.HostAudio_gen_toneResult;
-    const Error = abi.HostAudio_gen_toneErr;
-    enforcePhase("Audio.gen_sound!", during_load);
-    const effect = EffectScope.begin("Audio.gen_sound!", 0);
+fn hostedAudioGenSound(args: abi.HostAudio_gen_soundArgs) callconv(.c) abi.HostAudio_gen_soundResult {
+    const Result = abi.HostAudio_gen_soundResult;
+    const Error = abi.HostAudio_gen_soundErr;
+    enforcePhase("Audio.generate_sound!", during_load);
+    const effect = EffectScope.begin("Audio.generate_sound!", 0);
     defer effect.end();
     if (args.ms < 1 or args.ms > raylib.MAX_GEN_SOUND_MS) return abiTryErr(Result, Error.sound_generation_failed);
     if (headlessMode()) {
@@ -10890,15 +10886,20 @@ test "an extension raylib cannot decode is refused, and module music is music on
 // `.headless` -- and keeping it inside the arm leaves the handle lookup itself
 // running, which is the part worth testing: an unresolvable token has to reach
 // the `orelse return` and still release the reference it was handed.
-fn hostedAudioPlay(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Sound.play!", during_update);
+fn hostedAudioPlay(args: abi.HostAudio_play_soundArgs) callconv(.c) void {
+    enforcePhase("Audio.Sound.play! or Audio.Sound.play_with!", during_update);
     const effect = EffectScope.begin("Audio.Sound.play!", 0);
     defer effect.end();
-    defer releaseResourceBox(activeHost(), handle);
-    const resource = sound_heap.get(handle.*) orelse return;
+    defer releaseResourceBox(activeHost(), args.sound);
+    const resource = sound_heap.get(args.sound.*) orelse return;
     switch (resource.*) {
         .headless => {},
-        .native => |sound| if (!builtin.is_test) raylib.playSound(sound),
+        .native => |sound| if (!builtin.is_test) {
+            raylib.setSoundVolume(sound, args.volume);
+            raylib.setSoundPitch(sound, args.pitch);
+            raylib.setSoundPan(sound, args.pan);
+            raylib.playSound(sound);
+        },
     }
 }
 
@@ -10938,52 +10939,16 @@ fn hostedAudioResume(handle: *u64) callconv(.c) void {
     }
 }
 
-fn hostedAudioIsPlaying(handle: *u64) callconv(.c) bool {
-    enforcePhase("Audio.Sound.is_playing!", constant_time_anywhere);
-    const effect = EffectScope.begin("Audio.Sound.is_playing!", 0);
+fn hostedAudioIsPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUnavailable {
+    enforcePhase("Audio.Sound.read_playback_state!", constant_time_anywhere);
+    const effect = EffectScope.begin("Audio.Sound.read_playback_state!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
-    const resource = sound_heap.get(handle.*) orelse return false;
+    const resource = sound_heap.get(handle.*) orelse return .unavailable;
     return switch (resource.*) {
-        .headless => false,
-        .native => |sound| if (builtin.is_test) false else raylib.isSoundPlaying(sound),
+        .headless => .stopped,
+        .native => |sound| if (!builtin.is_test and raylib.isSoundPlaying(sound)) .playing else .stopped,
     };
-}
-
-fn hostedAudioSetVolume(handle: *u64, volume: f32) callconv(.c) void {
-    enforcePhase("Audio.Sound.set_volume!", during_update);
-    const effect = EffectScope.begin("Audio.Sound.set_volume!", 0);
-    defer effect.end();
-    defer releaseResourceBox(activeHost(), handle);
-    const resource = sound_heap.get(handle.*) orelse return;
-    switch (resource.*) {
-        .headless => {},
-        .native => |sound| if (!builtin.is_test) raylib.setSoundVolume(sound, volume),
-    }
-}
-
-fn hostedAudioSetPitch(handle: *u64, pitch: f32) callconv(.c) void {
-    enforcePhase("Audio.Sound.set_pitch!", during_update);
-    const effect = EffectScope.begin("Audio.Sound.set_pitch!", 0);
-    defer effect.end();
-    defer releaseResourceBox(activeHost(), handle);
-    const resource = sound_heap.get(handle.*) orelse return;
-    switch (resource.*) {
-        .headless => {},
-        .native => |sound| if (!builtin.is_test) raylib.setSoundPitch(sound, pitch),
-    }
-}
-
-fn hostedAudioSetPan(handle: *u64, pan: f32) callconv(.c) void {
-    enforcePhase("Audio.Sound.set_pan!", during_update);
-    const effect = EffectScope.begin("Audio.Sound.set_pan!", 0);
-    defer effect.end();
-    defer releaseResourceBox(activeHost(), handle);
-    const resource = sound_heap.get(handle.*) orelse return;
-    switch (resource.*) {
-        .headless => {},
-        .native => |sound| if (!builtin.is_test) raylib.setSoundPan(sound, pan),
-    }
 }
 
 fn hostedAudioPlayMusic(handle: *u64) callconv(.c) void {
@@ -11070,27 +11035,27 @@ fn hostedAudioSetMusicPan(handle: *u64, pan: f32) callconv(.c) void {
     }
 }
 
-fn hostedAudioSetMusicLooping(handle: *u64, looping: bool) callconv(.c) void {
-    enforcePhase("Audio.Music.set_looping!", during_update);
-    const effect = EffectScope.begin("Audio.Music.set_looping!", 0);
+fn hostedAudioSetMusicRepeat(handle: *u64, repeat: abi.LoopingOrOnce) callconv(.c) void {
+    enforcePhase("Audio.Music.set_repeat!", during_update);
+    const effect = EffectScope.begin("Audio.Music.set_repeat!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
     const resource = music_heap.get(handle.*) orelse return;
     switch (resource.*) {
         .headless => {},
-        .native => |*music| raylib.setMusicLooping(&music.stream, looping),
+        .native => |*music| raylib.setMusicLooping(&music.stream, repeat == .looping),
     }
 }
 
-fn hostedAudioIsMusicPlaying(handle: *u64) callconv(.c) bool {
-    enforcePhase("Audio.Music.is_playing!", constant_time_anywhere);
-    const effect = EffectScope.begin("Audio.Music.is_playing!", 0);
+fn hostedAudioIsMusicPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUnavailable {
+    enforcePhase("Audio.Music.read_playback_state!", constant_time_anywhere);
+    const effect = EffectScope.begin("Audio.Music.read_playback_state!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
-    const resource = music_heap.get(handle.*) orelse return false;
+    const resource = music_heap.get(handle.*) orelse return .unavailable;
     return switch (resource.*) {
-        .headless => false,
-        .native => |music| if (builtin.is_test) false else raylib.isMusicPlaying(music.stream),
+        .headless => .stopped,
+        .native => |music| if (!builtin.is_test and raylib.isMusicPlaying(music.stream)) .playing else .stopped,
     };
 }
 
@@ -11107,8 +11072,8 @@ fn hostedAudioSeekMusic(handle: *u64, seconds: f32) callconv(.c) void {
 }
 
 fn hostedAudioMusicLength(handle: *u64) callconv(.c) f32 {
-    enforcePhase("Audio.Music.length!", constant_time_anywhere);
-    const effect = EffectScope.begin("Audio.Music.length!", 0);
+    enforcePhase("Audio.Music.read_length!", constant_time_anywhere);
+    const effect = EffectScope.begin("Audio.Music.read_length!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
     const resource = music_heap.get(handle.*) orelse return 0;
@@ -11119,8 +11084,8 @@ fn hostedAudioMusicLength(handle: *u64) callconv(.c) f32 {
 }
 
 fn hostedAudioMusicTimePlayed(handle: *u64) callconv(.c) f32 {
-    enforcePhase("Audio.Music.time_played!", constant_time_anywhere);
-    const effect = EffectScope.begin("Audio.Music.time_played!", 0);
+    enforcePhase("Audio.Music.read_position!", constant_time_anywhere);
+    const effect = EffectScope.begin("Audio.Music.read_position!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
     const resource = music_heap.get(handle.*) orelse return 0;
@@ -11243,7 +11208,6 @@ comptime {
         @export(&hostedTextureSetFilterRaw, .{ .name = "roc_texture_set_filter_raw" });
         @export(&hostedTextureSetWrapRaw, .{ .name = "roc_texture_set_wrap_raw" });
         @export(&hostedAudioGenSound, .{ .name = "roc_audio_gen_sound_raw" });
-        @export(&hostedAudioGenTone, .{ .name = "roc_audio_gen_tone_raw" });
         @export(&exportedAudioLoadMusic, .{ .name = "roc_audio_load_music_raw" });
         @export(&exportedAudioLoadSound, .{ .name = "roc_audio_load_sound_raw" });
         @export(&hostedAudioPauseMusic, .{ .name = "roc_audio_pause_music_raw" });
@@ -11258,13 +11222,10 @@ comptime {
         @export(&hostedAudioMusicLength, .{ .name = "roc_audio_music_length_raw" });
         @export(&hostedAudioMusicTimePlayed, .{ .name = "roc_audio_music_time_played_raw" });
         @export(&hostedAudioSetMasterVolume, .{ .name = "roc_audio_set_master_volume_raw" });
-        @export(&hostedAudioSetMusicLooping, .{ .name = "roc_audio_set_music_looping_raw" });
+        @export(&hostedAudioSetMusicRepeat, .{ .name = "roc_audio_set_music_repeat_raw" });
         @export(&hostedAudioSetMusicPan, .{ .name = "roc_audio_set_music_pan_raw" });
         @export(&hostedAudioSetMusicPitch, .{ .name = "roc_audio_set_music_pitch_raw" });
         @export(&hostedAudioSetMusicVolume, .{ .name = "roc_audio_set_music_volume_raw" });
-        @export(&hostedAudioSetPan, .{ .name = "roc_audio_set_pan_raw" });
-        @export(&hostedAudioSetPitch, .{ .name = "roc_audio_set_pitch_raw" });
-        @export(&hostedAudioSetVolume, .{ .name = "roc_audio_set_volume_raw" });
         @export(&hostedAudioStopMusic, .{ .name = "roc_audio_stop_music_raw" });
         @export(&hostedAudioStop, .{ .name = "roc_audio_stop_raw" });
         @export(&hostedDrawBeginCamera, .{ .name = "roc_draw_begin_camera" });

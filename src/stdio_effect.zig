@@ -14,8 +14,9 @@
 //! than the whole ring is `ERR_TOO_LARGE` and can never be queued, whatever the
 //! app waits for. A payload that does not fit right now is `ERR_BUFFER_FULL`
 //! with nothing queued: a write is all-or-nothing, because half a line in a
-//! pipe is worse than no line. Pending output is therefore at most two rings'
-//! worth, and that is exactly what the orderly drain at shutdown is bounded by.
+//! pipe is worse than no line. Pending output at shutdown is bounded by two
+//! rings plus the one chunk the writer may already have copied out. A stalled
+//! destination can still delay the writer's exit.
 //!
 //! ## Ownership
 //!
@@ -30,9 +31,8 @@ const builtin = @import("builtin");
 
 /// How many bytes of unwritten output one stream may hold.
 ///
-/// This is the whole bound on a queued write: the largest payload that can ever
-/// be accepted, the most that can be in flight at once, and the most the
-/// shutdown drain can have left to write.
+/// This is the largest payload the host can queue for one stream. The writer
+/// holds at most one additional chunk outside the two rings.
 pub const ring_capacity: usize = 256 * 1024;
 
 /// The ring `Stdout` writes into.
@@ -202,9 +202,9 @@ pub fn Streams(comptime capacity: usize) type {
         /// Refuse further writes, drain what is already queued, and join the
         /// writer.
         ///
-        /// Joining is the wait: the drainer returns once both rings are empty
-        /// or their destinations are dead, so this is bounded by two rings of
-        /// pending output and by how fast the far end reads them.
+        /// The drainer finishes its current chunk and empties both rings, or
+        /// abandons bytes for a failed destination. The amount to process is
+        /// bounded by two rings plus one chunk. The join can wait on a stalled reader.
         pub fn stop(self: *Self) void {
             const thread = self.thread orelse {
                 self.accepting.store(false, .release);
@@ -509,6 +509,42 @@ test "a payload that wraps the ring comes out in order" {
         filled += streams.rings[stdout_index].take(out[filled..]);
     }
     try testing.expectEqualStrings("wrapped-line\n", &out);
+}
+
+test "a detached chunk leaves each ring free to fill and the next drain alternates" {
+    const SmallStreams = Streams(3);
+    var streams: SmallStreams = .{};
+    // Model the critical sections without racing a worker. Between takes the
+    // production writer holds the same detached bytes while it does I/O.
+    streams.arm(testing.io, .stdout(), .stderr());
+
+    try testing.expectEqual(OK, streams.queue(stdout_index, "ab", "\n"));
+    try testing.expectEqual(@as(?u8, stdout_index), streams.nextReadyLocked());
+    var detached: [2]u8 = undefined;
+    try testing.expectEqual(detached.len, streams.rings[stdout_index].take(&detached));
+
+    try testing.expectEqual(OK, streams.queue(stdout_index, "c", "\n"));
+    try testing.expectEqual(OK, streams.queue(stderr_index, "de", "\n"));
+    try testing.expectEqual(ERR_BUFFER_FULL, streams.queue(stdout_index, "f", "\n"));
+
+    // The first take freed space for the producer. Both rings can be full
+    // while the writer still holds an independent copy of its pending chunk.
+    try testing.expectEqualStrings("ab", &detached);
+    try testing.expectEqual(@as(usize, 3), streams.pending(stdout_index));
+    try testing.expectEqual(@as(usize, 3), streams.pending(stderr_index));
+
+    try testing.expectEqual(@as(?u8, stderr_index), streams.nextReadyLocked());
+    var next_chunk: [2]u8 = undefined;
+    try testing.expectEqual(next_chunk.len, streams.rings[stderr_index].take(&next_chunk));
+    try testing.expectEqualStrings("de", &next_chunk);
+
+    try testing.expectEqual(@as(?u8, stdout_index), streams.nextReadyLocked());
+    // The oldest byte occupies the last physical slot. The remaining line
+    // starts at the first slot and is visible only after the contiguous take.
+    try testing.expectEqual(@as(usize, 1), streams.rings[stdout_index].take(&next_chunk));
+    try testing.expectEqual(@as(u8, '\n'), next_chunk[0]);
+    try testing.expectEqual(next_chunk.len, streams.rings[stdout_index].take(&next_chunk));
+    try testing.expectEqualStrings("c\n", &next_chunk);
 }
 
 test "the drainer writes every queued byte to the pipe, in order" {

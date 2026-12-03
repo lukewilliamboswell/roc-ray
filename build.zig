@@ -189,13 +189,6 @@ pub fn build(b: *std.Build) void {
     dependency_input_tests.setCwd(b.path("."));
     test_step.dependOn(&dependency_input_tests.step);
 
-    const observatory_analysis_tests = b.addSystemCommand(&.{
-        "python3",
-        "scripts/test_analyze_observatory.py",
-    });
-    observatory_analysis_tests.setCwd(b.path("."));
-    test_step.dependOn(&observatory_analysis_tests.step);
-
     // Timing is deliberately an opt-in report, never a universal CI gate.
     // The build dependency supplies a ReleaseFast native host; the script
     // builds its deterministic Roc fixture once and randomizes the five modes.
@@ -446,6 +439,13 @@ pub fn build(b: *std.Build) void {
     }
 
     if (run_roc_tests) {
+        const observatory_analysis_tests = b.addSystemCommand(&.{
+            "python3",
+            "scripts/test_analyze_observatory.py",
+        });
+        observatory_analysis_tests.setCwd(b.path("."));
+        test_step.dependOn(&observatory_analysis_tests.step);
+
         // Run Roc tests (check, fmt, test, build)
         const roc_tests = b.addSystemCommand(&.{
             "python3",

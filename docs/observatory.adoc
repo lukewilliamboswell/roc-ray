@@ -123,8 +123,9 @@ before trusting a number: a capture may be incomplete because the recorder ran
 out of room, or because the detail level did not include that measurement.
 Measurements are SQL `NULL` when the required evidence is partial, not recorded, or unavailable.
 The queries deliberately report “not known from this capture” rather than a
-number the capture cannot support. The Python analyzer remains a non-public CI
-reference for the same rules; the SQL files are the supported interface.
+number the capture cannot support. The `analyze-observatory` Blueprint task
+applies the same rules for developer checks. The SQL files are the supported
+interface.
 
 On the native raylib backend, `gpu_facts` also separates the `render!`
 callback, drawing-scope begin, host capture/submission work, and `EndDrawing`.

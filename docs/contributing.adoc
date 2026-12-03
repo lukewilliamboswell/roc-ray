@@ -186,6 +186,8 @@ zig build test
 This covers lints, Zig tests, platform privacy checks, and Roc checks and tests.
 The example driver runs pure value tests from both platform roots,
 `platform/main.roc` and `platform/main-wayland.roc`, and reports each result.
+The Observatory report fixtures use `roc-stable` and the `sqlite3` CLI when
+Roc tests are enabled. The SQL corpus fixtures also run in native-only tests.
 The lower-level driver is also useful while iterating:
 
 [source,bash]

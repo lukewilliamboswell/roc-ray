@@ -92,6 +92,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -2121,20 +2122,19 @@ def main() -> int:
     # SIGTERM/SIGINT become SystemExit so the server and scratch directory are
     # released promptly. Repository safety does not depend on this: no tracked
     # file is ever rewritten, so even SIGKILL leaves the tree clean.
-    # Apps keep private storage under the user's data, config and cache
-    # directories. Point those at scratch space for the run, so a test never
-    # writes into the real home directory; every app launched below inherits
-    # it.
     held_workers = args.roc_value_tests_only or args.roc_compiler_lanes_only or args.roc_driver
     tooling_env = dict(os.environ) if held_workers or args.roc_example_runtime else {}
     args.roc_runtime_tooling_env = tooling_env
-    with tempfile.TemporaryDirectory(prefix="rr-app-storage-") as storage:
-        for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
-            os.environ[variable] = str(Path(storage) / variable.lower())
-        with local_bundles.terminating_signals():
-            if held_workers:
-                return _run_roc_lanes(args, root, examples, tooling_env)
-            return _run_tests(args, root, examples)
+    # Windows app storage uses AppData. Roc still honors XDG_CACHE_HOME there,
+    # so keep the caller's cache and its provisioned compiler packages.
+    storage_scope = nullcontext() if IS_WINDOWS else tempfile.TemporaryDirectory(prefix="rr-app-storage-")
+    with storage_scope as storage, local_bundles.terminating_signals():
+        if storage is not None:
+            for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+                os.environ[variable] = str(Path(storage) / variable.lower())
+        if held_workers:
+            return _run_roc_lanes(args, root, examples, tooling_env)
+        return _run_tests(args, root, examples)
 
 
 def _run_wayland_lane(

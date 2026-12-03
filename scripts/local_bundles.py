@@ -244,12 +244,25 @@ def bundle_platform(
     output_dir: Path,
     package: str = "default",
     roc: str = "roc",
+    *,
+    worker: Path | None = None,
 ) -> str:
-    """Bundle the platform into `output_dir` via `scripts/bundle.sh`.
+    """Bundle the platform into `output_dir` and return its archive filename."""
+    if worker is None:
+        return _bundle_with_shell(root, output_dir, package, roc)
 
-    `bundle.sh` owns the modules, native inputs, and notices in the archive.
-    Return the platform bundle filename.
-    """
+    from bundle_platform import run_bundle
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    command = [str(worker), "--root", str(root), "--platform", package, "--output-dir", str(output_dir), "--roc", roc]
+    try:
+        result = run_bundle(root, command, cwd=root, env=_bundle_env(output_dir), capture_output=True)
+    except OSError as err:
+        raise LocalBundleError(f"could not run the Roc bundler: {err}") from err
+    return _created_bundle(result, "Roc bundler")
+
+
+def _bundle_with_shell(root: Path, output_dir: Path, package: str, roc: str) -> str:
     output_dir.mkdir(parents=True, exist_ok=True)
     env = {**_bundle_env(output_dir), "ROC": roc}
     bash = find_bash()
@@ -273,9 +286,13 @@ def bundle_platform(
     except OSError as err:
         raise LocalBundleError(f"could not run scripts/bundle.sh: {err}") from err
 
+    return _created_bundle(result, "scripts/bundle.sh")
+
+
+def _created_bundle(result: subprocess.CompletedProcess, program: str) -> str:
     if result.returncode != 0:
         raise LocalBundleError(
-            "scripts/bundle.sh failed:\n"
+            f"{program} failed:\n"
             + (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
         )
 
@@ -377,6 +394,7 @@ def serve_packages(
     roc: str = "roc",
     stable_port: bool = True,
     source_stager: Callable[[Path, Path], Path] | None = None,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
 ):
     """Bundle and serve roc-ray's packages; yield a `ServedPackages`.
 
@@ -387,6 +405,7 @@ def serve_packages(
 
     `source_stager` may prepare the fallback source tree instead of the Python
     implementation. It receives the repository and its caller-owned output path.
+    `bundle_builder` may build the archive with the held Roc worker.
 
     Everything lives in a scratch directory outside the repository, so no exit
     path -- including SIGKILL -- can dirty the working tree.
@@ -420,9 +439,8 @@ def serve_packages(
             resolved_mode = mode
             if mode in ("auto", "bundle"):
                 try:
-                    platform_name = bundle_platform(
-                        root, served, package=package, roc=roc
-                    )
+                    build_bundle = bundle_builder or bundle_platform
+                    platform_name = build_bundle(root, served, package, roc)
                     platform_url = f"{base_url}/{platform_name}"
                     if not wait_for_url(platform_url):
                         raise LocalBundleError(

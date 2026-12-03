@@ -16,20 +16,20 @@ import src/Run
 
 Package : [Default, Wayland]
 
-Options : { profile : Str, output : Try(Path, [Unset]), interfaces : Try(Path, [Unset]), compiler : Try(OsStr, [Unset]), forward : List(OsStr) }
+Options : { profile : Str, root : Try(Path, [Unset]), output : Try(Path, [Unset]), interfaces : Try(Path, [Unset]), compiler : Try(OsStr, [Unset]), forward : List(OsStr) }
 
-Flag : [PlatformPackage, OutputDirectory, InterfacesDirectory, Compiler]
+Flag : [PlatformPackage, RepositoryRoot, OutputDirectory, InterfacesDirectory, Compiler]
 
 Build : { root : Path, stage : Path, output : Path, interfaces : Path, profile : Package, keep : Bool, compiler : OsStr, forward : List(OsStr) }
 
 defaults : Options
-defaults = { profile: "default", output: Err(Unset), interfaces: Err(Unset), compiler: Err(Unset), forward: [] }
+defaults = { profile: "default", root: Err(Unset), output: Err(Unset), interfaces: Err(Unset), compiler: Err(Unset), forward: [] }
 
 ## Stage one platform profile and create its archive using the selected Roc.
 ## The Blueprint task runs a supervisor to clean up even on SIGHUP.
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	usage = "Usage: scripts/bundle.roc [--platform default|wayland] [--output-dir DIR]\n                         [--roc COMPILER] [--macos-interfaces-dir DIR] [roc bundle args...]"
+	usage = "Usage: scripts/bundle.roc [--platform default|wayland] [--root DIR] [--output-dir DIR]\n                         [--roc COMPILER] [--macos-interfaces-dir DIR] [roc bundle args...]"
 	match parse(args, defaults) {
 		Err(Help) => Run.say!(usage).map_err(|_| Exit(1))
 		Err(Invalid(reason)) => Run.fail!({ message: "error: ${reason}", code: 1 })
@@ -77,6 +77,7 @@ flag : Str -> Try(Flag, [Forward])
 flag = |text|
 	match text {
 		"--platform" | "--package" | "--host" => Ok(PlatformPackage)
+		"--root" => Ok(RepositoryRoot)
 		"--output-dir" => Ok(OutputDirectory)
 		"--macos-interfaces-dir" => Ok(InterfacesDirectory)
 		"--roc" => Ok(Compiler)
@@ -87,13 +88,14 @@ flag_description : Flag -> Str
 flag_description = |selected| match selected {
 	PlatformPackage => "a package name"
 	Compiler => "a compiler"
-	OutputDirectory | InterfacesDirectory => "a directory"
+	RepositoryRoot | OutputDirectory | InterfacesDirectory => "a directory"
 }
 
 configure : Options, Flag, OsStr -> Options
 configure = |options, selected, value|
 	match selected {
 		PlatformPackage => { ..options, profile: value.display() }
+		RepositoryRoot => { ..options, root: Ok(Path.from_os_str(value)) }
 		OutputDirectory => { ..options, output: Ok(Path.from_os_str(value)) }
 		InterfacesDirectory => { ..options, interfaces: Ok(Path.from_os_str(value)) }
 		Compiler => { ..options, compiler: Ok(value) }
@@ -125,7 +127,10 @@ bundle! = |options| {
 		compiler_path
 	}
 	profile = selected_package(options.profile)?
-	root = root!()?
+	root = match options.root {
+		Ok(directory) => directory.canonicalize!() ? path_error
+		Err(Unset) => root!()?
+	}
 	output_arg = options.output ?? root
 	output_arg.create_all!() ? path_error
 	output = output_arg.canonicalize!() ? path_error
@@ -389,6 +394,14 @@ expect {
 	result = parse(args, defaults)
 	result.map_ok(|value| { profile: value.profile, forward: value.forward.map(OsStr.display) })
 		== Ok({ profile: "wayland", forward: ["--limit=5", "--platform", "other"] })
+}
+
+## A compiled worker can select a checkout without moving its executable.
+expect {
+	located = parse(["--root", "fixture repository"].map(OsStr.from_str), defaults)
+	missing = parse(["--root"], defaults).map_ok(|options| options.profile)
+	{ located: located.map_ok(|options| options.root.map_ok(Path.display)), missing }
+		== { located: Ok(Ok("fixture repository")), missing: Err(Invalid("--root requires a directory")) }
 }
 
 ## Main comes first and library groups preserve the bundle input ordering.

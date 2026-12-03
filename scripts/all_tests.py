@@ -1932,6 +1932,12 @@ def _run_roc_lanes(
         def run_worker(*arguments: str) -> bool:
             return local_bundles.run_staged_worker([str(executable), *arguments]).returncode == 0
 
+        def build_bundle(repository: Path, output: Path, package: str, roc: str) -> str:
+            platform_bundler = work / ("bundle.exe" if IS_WINDOWS else "bundle")
+            if not _build_roc_worker(repository / "scripts" / "bundle.roc", platform_bundler, args.verbose, tooling_env):
+                raise local_bundles.LocalBundleError("could not build the Roc bundler")
+            return local_bundles.bundle_platform(repository, output, package, roc, worker=platform_bundler)
+
         def write_manifest(path: Path, entries: dict[Path, Path]) -> None:
             path.write_text(
                 json.dumps([
@@ -1983,6 +1989,7 @@ def _run_roc_lanes(
                 verbose=args.verbose,
                 stable_port=not args.ephemeral_port,
                 source_stager=partial(local_bundles.stage_source_with_roc, env=tooling_env) if full else None,
+                bundle_builder=build_bundle if full else None,
             ) as packages:
                 print(f"\nServing packages from {packages.base_url}")
                 print(f"  platform: {packages.platform_ref}")

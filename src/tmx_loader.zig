@@ -711,3 +711,53 @@ test "tmx rejects unsupported encodings and orientations" {
         \\</map>
     ));
 }
+
+test "fuzz parser input: accepted tilemaps keep all flattened ranges within their buffers" {
+    try expectTmxFuzzProperties(
+        "<map width='1' height='1' tilewidth='16' tileheight='16'>" ++
+            "<layer width='1' height='1'><data encoding='csv'>0</data></layer></map>",
+    );
+    try std.testing.fuzz({}, fuzzTmxDocument, .{});
+}
+
+fn fuzzTmxDocument(_: void, smith: *std.testing.Smith) !void {
+    var bytes: [768]u8 = undefined;
+    const len = smith.slice(&bytes);
+    try expectTmxFuzzProperties(bytes[0..len]);
+    const gid = smith.value(u32);
+    var structured: [192]u8 = undefined;
+    const input = try std.fmt.bufPrint(
+        &structured,
+        "<map width='1' height='1' tilewidth='16' tileheight='16'>" ++
+            "<layer width='1' height='1'><data encoding='csv'>{d}</data></layer></map>",
+        .{gid},
+    );
+    try expectTmxFuzzProperties(input);
+}
+
+fn expectTmxFuzzProperties(input: []const u8) !void {
+    var map = parseString(std.testing.allocator, input) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return,
+    };
+    defer map.deinit();
+    const raw = map.raw;
+    try expectTmxRange(raw.properties.len, raw.map_property_start, raw.map_property_count);
+    for (raw.layers) |layer| {
+        try expectTmxRange(raw.gids.len, layer.gid_start, layer.gid_count);
+        try expectTmxRange(raw.properties.len, layer.property_start, layer.property_count);
+        try std.testing.expectEqual(@as(u128, layer.width) * layer.height, @as(u128, layer.gid_count));
+    }
+    for (raw.gids) |gid| try std.testing.expect(gid <= std.math.maxInt(u32));
+    for (raw.tilesets) |tileset| try expectTmxRange(raw.properties.len, tileset.property_start, tileset.property_count);
+    for (raw.tile_properties) |tile| try expectTmxRange(raw.properties.len, tile.property_start, tile.property_count);
+    for (raw.objects) |object| {
+        try expectTmxRange(raw.points.len, object.point_start, object.point_count);
+        try expectTmxRange(raw.properties.len, object.property_start, object.property_count);
+    }
+}
+
+fn expectTmxRange(len: usize, start: u64, count: u64) !void {
+    try std.testing.expect(start <= len);
+    try std.testing.expect(count <= len - start);
+}

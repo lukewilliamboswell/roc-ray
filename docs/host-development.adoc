@@ -293,6 +293,29 @@ Observatory writer has committed its first transaction.
 `ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
 can inspect delivery through `App.Input.messages`.
 
+== Fuzz host input validation
+
+Run a short native fuzz pass from the repository root with the Zig version
+selected by Blueprint.
+
+[source,sh]
+----
+zig build test -Droc-tests=false -j1 --fuzz=1000
+----
+
+The value after `--fuzz=` limits each target. The runner reports aggregate
+coverage for the native test binary. The targets exercise declared
+permission scope, relative path components, XML trees, flattened TMX ranges,
+PNG dimensions and pixel data, and the cycle outputs of `+--host-keys+`.
+Generated inputs stay in memory. The TMX target uses `parseString`, which has
+no file reader, and the confined-path target checks lexical validation.
+Existing unit tests cover symlink resolution separately.
+
+The public Roc URL parser has named `expect` cases in `platform/Url.roc`.
+`roc build --fuzz` emits LLVM coverage instrumentation and requires a
+libFuzzer runtime and input driver at link time. The native command above
+covers the Zig targets.
+
 == Performance work
 
 Profile a Roc compiler build on Linux:

@@ -12229,6 +12229,46 @@ fn validateScript(spec: []const u8, keys: bool) ScriptError!void {
     }
 }
 
+test "fuzz parser input: validated key scripts have bounded cycle output" {
+    for ([_][]const u8{ "", "0:A+LEFT~", "3:S,4:LEFT+X", "5:SPACE,5:TAB~", "8:UP+" }) |spec| {
+        try expectKeyScriptFuzzProperties(spec);
+    }
+    try std.testing.fuzz({}, fuzzKeyScript, .{});
+}
+
+fn fuzzKeyScript(_: void, smith: *std.testing.Smith) !void {
+    var bytes: [192]u8 = undefined;
+    const len = smith.sliceWeightedBytes(&bytes, &.{
+        .rangeAtMost(u8, 0, 255, 1),
+        .rangeAtMost(u8, '0', '9', 3),
+        .rangeAtMost(u8, 'A', 'Z', 2),
+        .value(u8, ':', 3),
+        .value(u8, '+', 3),
+        .value(u8, ',', 3),
+        .value(u8, '~', 2),
+    });
+    try expectKeyScriptFuzzProperties(bytes[0..len]);
+    var spec: [160]u8 = undefined;
+    const first = smith.valueRangeAtMost(u64, 0, 255);
+    const second = smith.valueRangeAtMost(u64, 0, 255);
+    const structured = try std.fmt.bufPrint(&spec, "{d}:A+LEFT~,{d}:TAB~", .{ first, second });
+    try expectKeyScriptFuzzProperties(structured);
+}
+
+fn expectKeyScriptFuzzProperties(spec: []const u8) !void {
+    validateScript(spec, true) catch return;
+    var segments = std.mem.splitScalar(u8, spec, ',');
+    while (segments.next()) |segment| {
+        const colon = std.mem.indexOfScalar(u8, segment, ':') orelse return error.MissingValidatedCycle;
+        const at = try std.fmt.parseUnsigned(u64, segment[0..colon], 10);
+        var buffers: ScriptedKeyBuffers = .{};
+        const decoded = (try scriptedKeysAtCycle(spec, at, &buffers)) orelse return error.MissingValidatedCycle;
+        try std.testing.expect(decoded.held.len <= KEY_SCRIPT_CAPACITY);
+        try std.testing.expect(decoded.taps.len <= KEY_SCRIPT_CAPACITY);
+        try std.testing.expect(decoded.held.len + decoded.taps.len != 0);
+    }
+}
+
 /// Apply this cycle's scripted keyboard and typed text, if any are scripted.
 ///
 /// Called immediately before the cycle samples input, so a scripted key goes

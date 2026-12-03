@@ -419,3 +419,56 @@ test "xml unescapes standard entities" {
 test "xml rejects mismatched closing tags" {
     try std.testing.expectError(error.NonMatchingClosingTag, parse(std.testing.allocator, "<a></b>"));
 }
+
+test "fuzz parser input: successful XML keeps bounded, traversable content" {
+    for ([_][]const u8{ "", "<root/>", "<root a='value'>one<child/>two</root>", "<root><child></root>" }) |input| {
+        try expectXmlFuzzProperties(input);
+    }
+    try std.testing.fuzz({}, fuzzXmlDocument, .{});
+}
+
+fn fuzzXmlDocument(_: void, smith: *std.testing.Smith) !void {
+    var bytes: [512]u8 = undefined;
+    const len = smith.sliceWeightedBytes(&bytes, &.{
+        .rangeAtMost(u8, 0, 255, 1),
+        .rangeAtMost(u8, ' ', '~', 4),
+        .value(u8, '<', 5),
+        .value(u8, '>', 5),
+    });
+    try expectXmlFuzzProperties(bytes[0..len]);
+    var wrapped: [bytes.len + 13]u8 = undefined;
+    const body = try std.fmt.bufPrint(&wrapped, "<root>{s}</root>", .{bytes[0..len]});
+    try expectXmlFuzzProperties(body);
+}
+
+fn expectXmlFuzzProperties(input: []const u8) !void {
+    var document = parse(std.testing.allocator, input) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return,
+    };
+    defer document.deinit();
+    var remaining = input.len;
+    try expectXmlFuzzElement(document.root, &remaining);
+}
+
+fn expectXmlFuzzElement(element: *const Element, remaining: *usize) !void {
+    try std.testing.expect(remaining.* > 0);
+    remaining.* -= 1;
+    try std.testing.expect(element.tag.len > 0);
+    for (element.attributes) |attribute| try std.testing.expect(attribute.name.len > 0);
+
+    const text = try element.text(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    var rest = text;
+    for (element.children) |child| {
+        switch (child) {
+            .element => |nested| try expectXmlFuzzElement(nested, remaining),
+            .char_data => |part| {
+                try std.testing.expect(std.mem.startsWith(u8, rest, part));
+                rest = rest[part.len..];
+            },
+            .comment => {},
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), rest.len);
+}

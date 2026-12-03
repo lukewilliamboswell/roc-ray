@@ -727,3 +727,77 @@ test "app ids are one safe path component" {
     try policy.setAppId("");
     try std.testing.expect(policy.appId() == null);
 }
+
+test "fuzz parser input: permission scope remains tied to declared names and mode" {
+    for ([_][]const u8{
+        "",
+        "assets",
+        "assets/leaf",
+        "assets-other/leaf",
+        "demo-tool",
+        "ROCRAY_TEST",
+        "192.0.2.1",
+        "https://example.test:8443",
+    }) |input| {
+        try expectPermissionFuzzProperties(input);
+    }
+    try std.testing.fuzz({}, fuzzPermissionInput, .{});
+}
+
+fn fuzzPermissionInput(_: void, smith: *std.testing.Smith) !void {
+    var bytes: [192]u8 = undefined;
+    const len = smith.slice(&bytes);
+    try expectPermissionFuzzProperties(bytes[0..len]);
+}
+
+fn expectPermissionFuzzProperties(input: []const u8) !void {
+    var policy: Policy = .{};
+    try policy.add(.{ .directory = .{ .path = "assets", .mode = .read_only } });
+    try policy.add(.{ .command = "demo-tool" });
+    try policy.add(.{ .env_var = "ROCRAY_TEST" });
+    try policy.setAppId("example.app");
+
+    if (policy.setAppId(input)) |_| {
+        if (input.len == 0) {
+            try std.testing.expectEqual(null, policy.appId());
+        } else {
+            try std.testing.expectEqualSlices(u8, input, policy.appId().?);
+        }
+    } else |err| {
+        try std.testing.expectEqual(error.InvalidAppId, err);
+        try std.testing.expectEqualStrings("example.app", policy.appId().?);
+    }
+
+    try std.testing.expectEqual(std.mem.eql(u8, input, "demo-tool"), policy.admitCommand(input) == .allow);
+    try std.testing.expectEqual(std.mem.eql(u8, input, "ROCRAY_TEST"), policy.admitEnv(input) == .allow);
+    try std.testing.expect(policy.admitPath(input, true) != .allow);
+    if (policy.admitPath(input, false) == .allow) {
+        var roots: [capacity][]const u8 = undefined;
+        const covering = policy.coveringRoots(input, false, &roots).?;
+        try std.testing.expectEqual(@as(usize, 1), covering.len);
+        try std.testing.expectEqualStrings("assets", covering[0]);
+        // Confirm a component grant can only cover a path whose first
+        // significant component is that grant.
+        var components = std.mem.tokenizeAny(u8, input, "/\\");
+        const first = while (components.next()) |part| {
+            if (!std.mem.eql(u8, part, ".")) break part;
+        } else "";
+        try std.testing.expectEqualStrings("assets", first);
+    }
+
+    var origins: Policy = .{};
+    if (origins.add(.{ .http_origin = input })) |_| {
+        try std.testing.expectEqual(Admission.allow, origins.admitHttp(try std.Uri.parse(input)));
+    } else |err| {
+        try std.testing.expectEqual(error.InvalidOrigin, err);
+        try std.testing.expect(!origins.declares(.http));
+    }
+
+    if (parseIp4(input)) |ip| {
+        var canonical: [15]u8 = undefined;
+        const text = try std.fmt.bufPrint(&canonical, "{d}.{d}.{d}.{d}", .{
+            ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
+        });
+        try std.testing.expectEqualStrings(text, input);
+    }
+}

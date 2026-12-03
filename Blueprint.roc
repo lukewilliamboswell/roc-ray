@@ -104,6 +104,7 @@ config = [
 	),
 	Environment("check", [Extend("dev"), models_tools, Expect(["sh"])]),
 	Environment("ci", [Expect(["python3", "roc"])]),
+	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
@@ -123,4 +124,5 @@ config = [
 	Task("check-release-hosts", [Use("scripts"), Run(["scripts/check_release_hosts.roc"])]),
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
+	Task("profile-roc-build", [Use("profile-build"), Run(["scripts/profile_roc_build.roc"])]),
 ]

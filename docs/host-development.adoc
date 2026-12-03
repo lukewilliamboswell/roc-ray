@@ -316,11 +316,11 @@ https://github.com/lukewilliamboswell/roc-ray/blob/main/tests/url_fuzz/README.md
 
 == Performance work
 
-Profile a Roc compiler build on Linux:
+Profile a Roc compiler build on Linux with `perf` and Coreutils `timeout`:
 
 [source,bash]
 ----
-scripts/profile-roc-build.sh examples/cave_climb.roc 20
+blueprint run profile-roc-build -- examples/cave_climb/main.roc 20
 ----
 
 Set `ROC=/path/to/roc` to compare compiler builds.

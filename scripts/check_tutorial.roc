@@ -34,6 +34,8 @@ main! = |args| {
 
 usage = "usage: scripts/check_tutorial.roc [filter]"
 
+staged_filename = "main.roc"
+
 CheckError : [
 	ScriptLocationUnavailable,
 	CompilerEnvironmentInvalid,
@@ -163,7 +165,8 @@ check_staged! = |{ root, compiler, scratch, platform_ref, names }| {
 						RocOptions.args(plan, version)
 					}
 				}
-				staged = { directory: staged_dir.display(), source: staged_source.display(), executable: staged_dir.join(executable_name).display() }
+				build = build_location({ scratch, name, staged_source, root, host })
+				staged = { directory: staged_dir.display(), build, executable: staged_dir.join(executable_name).display() }
 				run_commands!(Tutorial.staged_commands(staged, { compiler, flags, root: root.display() }))?
 			} else {
 				Bool.False
@@ -197,12 +200,34 @@ tutorial_directory = |scratch, name, host| {
 expect tutorial_directory("\\\\?\\C:\\Tutorial scratch", "smallest.roc", Windows).join("main.exe").display()
 	== "\\\\?\\C:\\Tutorial scratch\\tutorial\\smallest\\main.exe"
 
+build_location : { scratch : Str, name : Str, staged_source : Path, root : Path, host : RocOptions.Host } -> { cwd : Str, source : Str }
+build_location = |{ scratch, name, staged_source, root, host }| {
+	if host == Windows {
+		# The Windows compiler can fail to resolve target inputs when its
+		# app source argument uses the verbatim namespace. Keep the app relative
+		# to scratch while retaining the exact native output path.
+		relative = Path.windows("tutorial").join(name.drop_suffix(".roc")).join(staged_filename)
+		{ cwd: scratch, source: relative.display() }
+	} else {
+		{ cwd: root.display(), source: staged_source.display() }
+	}
+}
+
+## The Windows build uses a relative source from scratch and preserves verbatim paths elsewhere.
+expect build_location({
+	scratch: "\\\\?\\C:\\Tutorial scratch",
+	name: "smallest.roc",
+	staged_source: Path.windows("\\\\?\\C:\\Tutorial scratch\\tutorial\\smallest\\main.roc"),
+	root: Path.windows("C:\\Tutorial checkout"),
+	host: Windows,
+}) == { cwd: "\\\\?\\C:\\Tutorial scratch", source: "tutorial\\smallest\\main.roc" }
+
 stage! : Tutorial.Source, { directory : Path, platform_ref : Str, host : RocOptions.Host } => Try(Path, CheckError)
 stage! = |tutorial, { directory, platform_ref, host }| {
 	directory.create_all!() ? path_error
 	source = Path.utf8(tutorial.path).read_utf8!() ? path_error
 	rewritten = Tutorial.rewrite({ source, platform_ref }) ? |_| NoPlatformReference(tutorial.path)
-	file = directory.join("main.roc")
+	file = directory.join(staged_filename)
 	content = if (host == Windows) rewritten.replace_each("\n", "\r\n") else rewritten
 	file.write_utf8!(content) ? path_error
 	Ok(file)

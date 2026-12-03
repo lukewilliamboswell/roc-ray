@@ -28,10 +28,10 @@ Tutorial := [].{
 	test_plan = |source, host| RocOptions.plan({ command: Test, source: source.path, host })
 
 	## Retain the bounded dependency allowance for locally built platform bundles.
-	staged_commands : { directory : Str, source : Str, executable : Str }, { compiler : Str, flags : List(Str), root : Str } -> List(Command)
+	staged_commands : { directory : Str, build : { cwd : Str, source : Str }, executable : Str }, { compiler : Str, flags : List(Str), root : Str } -> List(Command)
 	staged_commands = |staged, { compiler, flags, root }| [
 		{ program: compiler, args: ["test"].concat(flags).append("main.roc").append(package_limit), cwd: staged.directory, output: NoBuildOutput },
-		{ program: compiler, args: ["build", staged.source, "--output=${staged.executable}", package_limit], cwd: root, output: BuildOutput(staged.executable) },
+		{ program: compiler, args: ["build", staged.build.source, "--output=${staged.executable}", package_limit], cwd: staged.build.cwd, output: BuildOutput(staged.executable) },
 		{ program: staged.executable, args: ["--host-headless", "--host-headless-frames=60"], cwd: root, output: NoBuildOutput },
 	]
 
@@ -115,13 +115,13 @@ expect {
 		== [["--no-cache"], []]
 }
 
-## Tests run beside staged main.roc. The build and 60-cycle smoke run keep repository cwd.
+## Tests run beside staged main.roc. The build uses its chosen cwd and smoke keeps the repository cwd.
 expect Tutorial.staged_commands(
-	{ directory: "/scratch/step3", source: "/scratch/step3/main.roc", executable: "/scratch/step3/main.exe" },
+	{ directory: "/scratch/step3", build: { cwd: "/scratch", source: "step3/main.roc" }, executable: "/scratch/step3/main.exe" },
 	{ compiler: "test-roc", flags: ["--no-cache"], root: "/project" },
 ) == [
 	{ program: "test-roc", args: ["test", "--no-cache", "main.roc", "--max-transitive-mb=512"], cwd: "/scratch/step3", output: NoBuildOutput },
-	{ program: "test-roc", args: ["build", "/scratch/step3/main.roc", "--output=/scratch/step3/main.exe", "--max-transitive-mb=512"], cwd: "/project", output: BuildOutput("/scratch/step3/main.exe") },
+	{ program: "test-roc", args: ["build", "step3/main.roc", "--output=/scratch/step3/main.exe", "--max-transitive-mb=512"], cwd: "/scratch", output: BuildOutput("/scratch/step3/main.exe") },
 	{ program: "/scratch/step3/main.exe", args: ["--host-headless", "--host-headless-frames=60"], cwd: "/project", output: NoBuildOutput },
 ]
 

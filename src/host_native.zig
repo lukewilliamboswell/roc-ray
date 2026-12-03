@@ -24,6 +24,7 @@ const cmd_effect = @import("cmd_effect.zig");
 const confined_path = @import("confined_path.zig");
 const directory_cursor = @import("directory_cursor.zig");
 const permissions = @import("permissions.zig");
+const effect_phase = @import("effect_phase.zig");
 const observatory = @import("observatory.zig");
 const build_metadata = @import("build_metadata");
 
@@ -599,92 +600,9 @@ inline fn headlessMode() bool {
     return builtin.is_test or active_headless;
 }
 
-/// Which of the app's callbacks the host is currently inside.
-///
-/// Capabilities can be retained beyond the callback that produced them, so the
-/// host validates each operation against the active callback phase.
-const Phase = enum {
-    /// Between callbacks: config, host bookkeeping, capture, shutdown.
-    idle,
-    /// Inside `init_for_host`, and inside the startup config callback.
-    startup,
-    /// Inside `update_for_host`, while the app's `update!` runs.
-    update,
-    /// Inside `render_for_host`.
-    render,
-    /// On a task coroutine, inside `run_task_for_host`.
-    task,
-
-    /// How the phase is named in a rejection, in the app's own vocabulary.
-    fn label(self: Phase) []const u8 {
-        return switch (self) {
-            .idle => "outside any app callback",
-            .startup => "init!",
-            .update => "update!",
-            .render => "render!",
-            .task => "a task",
-        };
-    }
-};
-
-/// Callback phases in which an operation is valid.
-const PhaseSet = std.EnumSet(Phase);
-
-/// Startup-only operations: process arguments, environment, startup font,
-/// and random seeds. `App.Io.exit!` changes host state and is `during_update`;
-/// other Io methods keep the phase sets of their corresponding host effects.
-const during_startup = PhaseSet.initOne(.startup);
-
-/// Drawing, and anything that changes how the draws after it are interpreted.
-/// Only defined inside the frame scope the host opens around `render!`.
-const during_render = PhaseSet.initOne(.render);
-
-/// Changing host state: cursor, window, audio, recordings. Reachable from
-/// `init!`, `update!`, and tasks, and not from `render!`, which only draws.
-const during_update = PhaseSet.initMany(&.{ .startup, .update, .task });
-
-/// Allocating or generating a resource from bytes the app already holds.
-/// Allowed wherever the app changes host state -- `init!`, `update!`, and
-/// tasks -- but not during `render!`, where an upload or a decode lands in the
-/// middle of a frame. The same set as `during_update`; the separate name
-/// records intent.
-///
-/// A loader that opens a directory or reads a file is `during_wait` instead,
-/// however small the file: reaching the filesystem from `update!` is what
-/// invariant 4 forbids. Where a resource can be built without one, the
-/// `*_from_bytes!` spelling stays in this set, so a load a task started can
-/// still be finished in `update!`.
-const during_load = during_update;
-
-/// Handing the host deferred work: `Task.spawn!`, and `Task.spawn_with!`
-/// through it. The task's message comes back on a later input, which `init!`
-/// never sees, and `render!` does not change the world.
-const during_spawn = PhaseSet.initMany(&.{ .update, .task });
-
-/// Constant-time operations with nothing to allocate and no I/O to do: reading
-/// a font metric, asking whether a sound is still playing, taking a random
-/// number. Valid in every callback, but not outside callbacks. Operations that
-/// copy, allocate, write files, or access a driver do not belong in this set.
-const constant_time_anywhere = PhaseSet.initMany(&.{ .startup, .update, .render, .task });
-
-/// One-way diagnostic annotations. Kept distinct from constant-time queries:
-/// annotations may validate and copy a bounded label into recorder storage.
-const diagnostic_anywhere = PhaseSet.initMany(&.{ .startup, .update, .render, .task });
-
-/// Effects that wait. On a task they park the coroutine; in `init!` they
-/// block. Never during a frame.
-const during_wait = PhaseSet.initMany(&.{ .startup, .task });
-
-/// Waiting effects whose answer is a frame that has to be drawn first.
-///
-/// `during_wait` minus `init!`. A screenshot is read back at the end of a
-/// frame, and `init!` runs before the frame loop has gone around once, so a
-/// screenshot asked for there would park for a frame that cannot arrive while
-/// it holds the frame thread. That is a programming error with a fix -- spawn
-/// a task from `update!` -- rather than a condition to report, so it is
-/// refused by name here rather than coming back as an `Unavailable` that says
-/// nothing about what to do instead.
-const during_frame_wait = PhaseSet.initOne(.task);
+const Phase = effect_phase.Phase;
+const PhaseSet = effect_phase.PhaseSet;
+const PhaseOperation = effect_phase.Operation;
 
 /// The host-side hooks the task registry needs: Roc entry points and the
 /// phase guard, kept here because `active_phase` is file-private.
@@ -887,7 +805,7 @@ test "task observer adapter preserves identity timing kinds waits and bounded co
 /// The registry owns the closure. It may run it immediately, start it on a
 /// later pump, or release it at admission when shutdown has begun.
 fn hostedTaskSpawn(run: abi.RocErasedCallable) callconv(.c) void {
-    enforcePhase("Task.spawn!", during_spawn);
+    enforcePhase(.task_spawn);
     const effect = EffectScope.begin("Task.spawn!", 0);
     defer effect.end();
     // Spawning can hand control to the executor before it returns -- zio runs
@@ -959,7 +877,7 @@ fn waitingIo() std.Io {
 
 /// `Task.sleep!`: park the calling task, or block during `init!`.
 fn hostedTaskSleep(millis: u64) callconv(.c) void {
-    enforcePhase("Task.sleep!", during_wait);
+    enforcePhase(.task_sleep);
     var effect = EffectScope.begin("Task.sleep!", 0);
     defer effect.end();
     const scope = WaitScope.enter();
@@ -1157,7 +1075,7 @@ fn filesOutcome(code: u8) observatory.EffectOutcome {
 
 fn hostedFilesReadText(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_read_textResult {
     const Result = abi.HostFiles_read_textResult;
-    enforcePhase("Files.ReadDir.read_text!", during_wait);
+    enforcePhase(.files_read_dir_read_text);
     var effect = EffectScope.begin("Files.ReadDir.read_text!", path_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1219,11 +1137,9 @@ fn filesReadBytesError(code: u8, max_bytes: u64) abi.HostFiles_read_bytesErr {
     };
 }
 
-const file_bytes_read_phase_name = "Files.ReadDir.read_bytes! / Files.ReadDir.read_bytes_with!";
-
 fn hostedFilesReadBytes(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr, max_bytes: u64) callconv(.c) abi.HostFiles_read_bytesResult {
     const Result = abi.HostFiles_read_bytesResult;
-    enforcePhase(file_bytes_read_phase_name, during_wait);
+    enforcePhase(.files_read_bytes);
     var effect = EffectScope.begin("Files.ReadDir.read_bytes!", path_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1322,7 +1238,7 @@ test "typed listings preserve kinds and UTF-8 names and refuse malformed entries
 
 fn hostedFilesList(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_listResult {
     const Result = abi.HostFiles_listResult;
-    enforcePhase("Files.ReadDir.list!", during_wait);
+    enforcePhase(.files_read_dir_list);
     var effect = EffectScope.begin("Files.ReadDir.list!", path_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1454,10 +1370,11 @@ fn nextDirectoryCursorBlocking(allocator: std.mem.Allocator, resource: *Director
 }
 
 fn exportedFilesCursorNext(handle: *u64) callconv(.c) abi.HostFiles_cursor_nextResult {
-    const name = "Files.DirectoryCursor.next!";
+    const operation: PhaseOperation = .files_directory_cursor_next;
     const Result = abi.HostFiles_cursor_nextResult;
     const Err = abi.HostFiles_cursor_nextErr;
-    enforcePhase(name, during_wait);
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     var effect = EffectScope.begin(name, 0);
     defer effect.end();
     const host = activeHost();
@@ -1567,7 +1484,7 @@ fn filesMetadataError(code: u8) abi.HostFiles_statErr {
 /// `Files.ReadDir.stat!`: what one path is, how big it is, and when it changed.
 fn hostedFilesMetadata(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr) callconv(.c) abi.HostFiles_statResult {
     const Result = abi.HostFiles_statResult;
-    enforcePhase("Files.ReadDir.stat!", during_wait);
+    enforcePhase(.files_read_dir_stat);
     var effect = EffectScope.begin("Files.ReadDir.stat!", path_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1592,7 +1509,7 @@ fn writeFileWaiting(root: []const u8, path: []const u8, bytes: []const u8) u8 {
 
 /// `Files.Dir.write_text!`: replace a file's contents with a UTF-8 string.
 fn hostedFilesWriteTextCode(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr, contents_arg: abi.RocStr) u8 {
-    enforcePhase("Files.Dir.write_text!", during_wait);
+    enforcePhase(.files_dir_write_text);
     var effect = EffectScope.begin("Files.Dir.write_text!", path_arg.asSlice().len +| contents_arg.asSlice().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1637,7 +1554,7 @@ fn exportedFilesWriteText(root_arg: abi.RocStr, path_arg: abi.RocStr, contents_a
 
 /// `Files.Dir.write_bytes!`: replace a file's contents with the app's bytes.
 fn hostedFilesWriteBytesCode(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.RocStr, bytes_arg: abi.RocListWith(u8, false)) u8 {
-    enforcePhase("Files.Dir.write_bytes!", during_wait);
+    enforcePhase(.files_dir_write_bytes);
     var effect = EffectScope.begin("Files.Dir.write_bytes!", path_arg.asSlice().len +| bytes_arg.items().len);
     defer effect.end();
     defer root_arg.decref(roc_host);
@@ -1666,14 +1583,14 @@ fn hostedAppReportError(line: abi.RocStr) callconv(.c) void {
 const FilesRoot = @FieldType(abi.HostFiles_open_rootArg1, "root");
 
 /// The effect name an open reports under, in the app's vocabulary.
-fn filesRootOperation(root: *const FilesRoot, writable: bool) []const u8 {
+fn filesRootOperation(root: *const FilesRoot, writable: bool) PhaseOperation {
     return switch (root.tag) {
-        .AppData => "Files.Access.open_app_data!",
-        .AppConfig => "Files.Access.open_app_config!",
-        .AppCache => "Files.Access.open_app_cache!",
-        .BesideExecutable => "Files.Access.open_beside_executable!",
-        .WorkingDirectory => if (writable) "Files.Access.open_working_directory!" else "Files.Access.open_working_directory_read!",
-        .Declared => if (writable) "Files.Access.open_dir!" else "Files.Access.open_dir_read!",
+        .AppData => .files_access_open_app_data,
+        .AppConfig => .files_access_open_app_config,
+        .AppCache => .files_access_open_app_cache,
+        .BesideExecutable => .files_access_open_beside_executable,
+        .WorkingDirectory => if (writable) .files_access_open_working_directory else .files_access_open_working_directory_read,
+        .Declared => if (writable) .files_access_open_dir else .files_access_open_dir_read,
     };
 }
 
@@ -1857,8 +1774,9 @@ fn filesRootRequest(root: *const FilesRoot, writable: bool) RootRequest {
 /// declared writable, and canonicalizes it.
 fn hostedFilesOpenRoot(roc_host: *RocHost, root: FilesRoot, writable: bool) callconv(.c) abi.HostFiles_open_rootResult {
     const Result = abi.HostFiles_open_rootResult;
-    const operation = filesRootOperation(&root, writable);
-    enforcePhase(operation, during_wait);
+    const phase_operation = filesRootOperation(&root, writable);
+    enforcePhase(phase_operation);
+    const operation = effect_phase.ruleFor(phase_operation).name;
     var effect = EffectScope.begin(operation, 0);
     defer effect.end();
     defer root.decref(roc_host);
@@ -1880,10 +1798,10 @@ fn hostedFilesOpenRoot(roc_host: *RocHost, root: FilesRoot, writable: bool) call
 /// Where a designated path came from, as `Files` sends it.
 const FilesDesignation = @FieldType(abi.HostFiles_designateArgs, "arg1");
 
-fn designationOperation(source: *const FilesDesignation) []const u8 {
+fn designationOperation(source: *const FilesDesignation) PhaseOperation {
     return switch (source.tag) {
-        .Drop => "Files.Access.accept_drop!",
-        .Arg => "Files.Access.accept_arg!",
+        .Drop => .files_access_accept_drop,
+        .Arg => .files_access_accept_arg,
     };
 }
 
@@ -1913,8 +1831,9 @@ fn isLaunchArgument(arg: []const u8) bool {
 /// meaning if a later effect changes what the working directory is.
 fn hostedFilesDesignate(roc_host: *RocHost, source: FilesDesignation) callconv(.c) abi.HostFiles_designateResult {
     const Result = abi.HostFiles_designateResult;
-    const operation = designationOperation(&source);
-    enforcePhase(operation, during_update);
+    const phase_operation = designationOperation(&source);
+    enforcePhase(phase_operation);
+    const operation = effect_phase.ruleFor(phase_operation).name;
     var effect = EffectScope.begin(operation, 0);
     defer effect.end();
     defer source.decref(roc_host);
@@ -1955,8 +1874,9 @@ fn hostedFilesDesignate(roc_host: *RocHost, source: FilesDesignation) callconv(.
 /// here is only that the authority is this lifetime's; the hosted function
 /// checks that the path was designated.
 fn capsExportedFilesDesignate(authority: u64, source: FilesDesignation) callconv(.c) abi.HostFiles_designateResult {
-    const name = designationOperation(&source);
-    enforcePhase(name, during_update);
+    const phase_operation = designationOperation(&source);
+    enforcePhase(phase_operation);
+    const name = effect_phase.ruleFor(phase_operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_designateResult, name, .{source});
     return hostedFilesDesignate(activeHost(), source);
 }
@@ -2077,7 +1997,7 @@ fn timestampFromNanos(nanos: i128) abi.HostTime_nowRetRecord {
 /// different values. Reading a clock does not block, so this takes no
 /// `WaitScope` and needs none of the parking machinery a waiting effect has.
 fn hostedTimeNow() callconv(.c) abi.HostTime_nowRetRecord {
-    enforcePhase("Time.now!", during_update);
+    enforcePhase(.time_now);
     const effect = EffectScope.begin("Time.now!", 0);
     defer effect.end();
     return timestampFromNanos(std.Io.Clock.real.now(waitingIo()).nanoseconds);
@@ -2117,8 +2037,9 @@ fn stdioWriteResult(comptime Result: type, code: u8) Result {
 }
 
 fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: StdioStream, text_arg: abi.RocStr) u8 {
-    const name = if (stream == .stdout) "Stdout.Writer.write!" else "Stderr.Writer.write!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (stream == .stdout) .stdout_writer_write else .stderr_writer_write;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
     defer text_arg.decref(roc_host);
@@ -2132,8 +2053,9 @@ fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: StdioStream, text_arg: a
 /// The newline is the host's byte rather than a copy of the app's string with
 /// one appended, so a line costs no allocation and is queued as one payload.
 fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: StdioStream, text_arg: abi.RocStr) u8 {
-    const name = if (stream == .stdout) "Stdout.Writer.line!" else "Stderr.Writer.line!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (stream == .stdout) .stdout_writer_line else .stderr_writer_line;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
     defer text_arg.decref(roc_host);
@@ -2144,8 +2066,9 @@ fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: StdioStream, text_arg: a
 
 /// `Stdout.Writer.write_bytes!` and `Stderr.Writer.write_bytes!`: bytes, passed through.
 fn hostedStdioWriteBytesCode(roc_host: *RocHost, stream: StdioStream, bytes_arg: abi.RocListWith(u8, false)) u8 {
-    const name = if (stream == .stdout) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (stream == .stdout) .stdout_writer_write_bytes else .stderr_writer_write_bytes;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     var effect = EffectScope.begin(name, bytes_arg.items().len);
     defer effect.end();
     defer bytes_arg.decref(roc_host);
@@ -2163,8 +2086,7 @@ fn hostedStdioWriteBytesCode(roc_host: *RocHost, stream: StdioStream, bytes_arg:
 /// again rather than stalling the frame, and never touches Roc.
 ///
 /// A task is the only place this works: waiting for the end of a frame from
-/// `init!` would wait for a frame the frame loop has not started yet. See
-/// `during_frame_wait`.
+/// `init!` would wait for a frame the frame loop has not started yet. This is the frame-wait policy.
 /// Name a capture code in one `Capture` effect's vocabulary.
 ///
 /// The three writers share this because they share the code table; each
@@ -2209,7 +2131,7 @@ fn hostedCaptureStartRecording(roc_host: *RocHost, args: abi.HostCapture_start_r
 }
 
 fn hostedCaptureScreenshotCode(roc_host: *RocHost, path_arg: abi.RocStr) u8 {
-    enforcePhase("Capture.Writer.screenshot!", during_frame_wait);
+    enforcePhase(.capture_writer_screenshot);
     var effect = EffectScope.begin("Capture.Writer.screenshot!", path_arg.asSlice().len);
     defer effect.end();
     defer path_arg.decref(roc_host);
@@ -2310,7 +2232,7 @@ fn exportedCaptureScreenshot(path_arg: abi.RocStr) callconv(.c) abi.HostCapture_
 /// and the write park, on zio's blocking pool, which is why `init!` is a legal
 /// place to call this and is not for `Capture.Writer.screenshot!`.
 fn hostedCaptureScreenshotTextureCode(roc_host: *RocHost, args: abi.HostCapture_screenshot_textureArg1) u8 {
-    enforcePhase("Capture.Writer.screenshot_texture!", during_wait);
+    enforcePhase(.capture_writer_screenshot_texture);
     var effect = EffectScope.begin("Capture.Writer.screenshot_texture!", 0);
     defer effect.end();
     defer args.path.decref(roc_host);
@@ -2605,7 +2527,7 @@ fn captureReadFailure(comptime Result: type, effect: *EffectScope, err: u8) Resu
 /// already holds and a render target is read through the graphics context this
 /// thread owns, so there is nothing here to park on.
 fn hostedCaptureReadPixel(roc_host: *RocHost, args: abi.HostCapture_read_pixelArgs) abi.HostCapture_read_pixelResult {
-    enforcePhase("Capture.read_pixel!", during_update);
+    enforcePhase(.capture_read_pixel);
     var effect = EffectScope.begin("Capture.read_pixel!", 0);
     defer effect.end();
     defer if (args.source.tag == .Target) releaseResourceBox(roc_host, args.source.payload_target().handle);
@@ -2635,7 +2557,7 @@ fn exportedCaptureReadPixel(args: abi.HostCapture_read_pixelArgs) callconv(.c) a
 /// put its answer -- the same admission `Files.ReadDir.read_bytes!` does before it
 /// opens a path, and for the same reason.
 fn hostedCaptureReadRegion(roc_host: *RocHost, args: abi.HostCapture_read_regionArgs) abi.HostCapture_read_regionResult {
-    enforcePhase("Capture.read_region!", during_update);
+    enforcePhase(.capture_read_region);
     var effect = EffectScope.begin("Capture.read_region!", 0);
     defer effect.end();
     defer if (args.source.tag == .Target) releaseResourceBox(roc_host, args.source.payload_target().handle);
@@ -2782,7 +2704,7 @@ fn installReadBytes(allocator: std.mem.Allocator, bytes: []u8, charged_bytes: us
 fn hostedHttpSend(request: http_effect.Request) callconv(.c) abi.HostHttp_sendResult {
     const Result = abi.HostHttp_sendResult;
     const Union = abi.HostHttp_sendErr;
-    enforcePhase("Http.Client.send!", during_wait);
+    enforcePhase(.http_client_send);
     var effect = EffectScope.begin("Http.Client.send!", 0);
     defer effect.end();
     const roc_host = activeHost();
@@ -2915,7 +2837,7 @@ fn copyCmdSpec(arena: std.mem.Allocator, args: abi.HostCmd_runArg1) ?cmd_effect.
 /// allocation per slot, and both are already bounded by limits the app stated.
 fn hostedCmdRun(roc_host: *RocHost, args: abi.HostCmd_runArg1) callconv(.c) abi.HostCmd_runResult {
     const Result = abi.HostCmd_runResult;
-    enforcePhase("Cmd.Runner.run!", during_wait);
+    enforcePhase(.cmd_runner_run);
     var effect = EffectScope.begin("Cmd.Runner.run!", 0);
     defer effect.end();
     defer args.decref(roc_host);
@@ -3014,7 +2936,7 @@ fn exportedCmdRun(args: abi.HostCmd_runArg1) callconv(.c) abi.HostCmd_runResult 
 /// `PhaseScope` restore is what keeps the rest of this `update!` in the right
 /// phase afterwards, exactly as `Task.spawn!` does.
 fn hostedUdpBind(host: *RocHost, args: abi.HostUdp_bindArg1) callconv(.c) abi.HostUdp_bindResult {
-    enforcePhase("Udp.bind!", during_load);
+    enforcePhase(.udp_bind);
     var effect = EffectScope.begin("Udp.bind!", @sizeOf(u32));
     defer effect.end();
     defer args.decref(host);
@@ -3070,7 +2992,7 @@ fn udpBindFailure(code: u8) abi.HostUdp_bindResult {
 /// `update!` -- there is no park for the frame to pay for, and no window in
 /// which another task's Roc code could run in the middle of an update.
 fn hostedUdpSendCode(host: *RocHost, args: abi.HostUdp_sendArgs) u8 {
-    enforcePhase("Udp.send!", during_update);
+    enforcePhase(.udp_send);
     var effect = EffectScope.begin("Udp.send!", @sizeOf(u32) +| args.bytes.items().len);
     defer effect.end();
     defer args.decref(host);
@@ -3136,7 +3058,7 @@ fn exportedUdpSend(args: abi.HostUdp_sendArgs) callconv(.c) abi.HostUdp_sendResu
 fn hostedUdpReceive(host: *RocHost, args: abi.HostUdp_receiveArgs) callconv(.c) abi.HostUdp_receiveResult {
     const Result = abi.HostUdp_receiveResult;
     const Error = abi.HostUdp_receiveErr;
-    enforcePhase("Udp.receive!", during_wait);
+    enforcePhase(.udp_receive);
     var effect = EffectScope.begin("Udp.receive!", 0);
     defer effect.end();
     defer args.decref(host);
@@ -3317,14 +3239,12 @@ fn sqliteExecution(phase: Phase) sqlite_effect.Execution {
     return if (phase == .startup) .startup else .unavailable;
 }
 
-const sqlite_open_phase_name = "Sqlite.Service.open!, open_read!, or open_memory!";
-
 /// An on-disk database requires both the SQLite service and the scoped directory.
 fn hostedSqliteOpen(args: abi.HostSqlite_openArgs) callconv(.c) abi.HostSqlite_openResult {
     const Result = abi.HostSqlite_openResult;
     const Error = abi.HostSqlite_openErr;
     const name = "Sqlite.Service.open!";
-    enforcePhase(sqlite_open_phase_name, during_wait);
+    enforcePhase(.sqlite_open);
     if (!authorityIsLive(args.authority)) return refuseEffect(Result, name, .{args});
 
     const disk = if (args.target.tag == .OnDisk) args.target.payload_on_disk() else null;
@@ -3376,7 +3296,7 @@ fn hostedSqliteOpen(args: abi.HostSqlite_openArgs) callconv(.c) abi.HostSqlite_o
 
 fn hostedSqliteClose(db_arg: *u64) callconv(.c) abi.HostSqlite_closeResult {
     const Result = abi.HostSqlite_closeResult;
-    enforcePhase("Sqlite.Database.close!", during_wait);
+    enforcePhase(.sqlite_database_close);
     var effect = EffectScope.begin("Sqlite.Database.close!", 0);
     defer effect.end();
     const roc_host = activeHost();
@@ -3398,7 +3318,7 @@ fn hostedSqliteClose(db_arg: *u64) callconv(.c) abi.HostSqlite_closeResult {
 
 fn hostedSqlitePrepare(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.HostSqlite_prepareResult {
     const Result = abi.HostSqlite_prepareResult;
-    enforcePhase("Sqlite.Database.prepare!", during_wait);
+    enforcePhase(.sqlite_database_prepare);
     var effect = EffectScope.begin("Sqlite.Database.prepare!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
@@ -3423,7 +3343,7 @@ fn hostedSqliteRunStmt(
     stmt_arg: *u64,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) callconv(.c) abi.HostSqlite_run_stmtResult {
-    enforcePhase("Sqlite.Statement.query!", during_wait);
+    enforcePhase(.sqlite_statement_query);
     var effect = EffectScope.begin("Sqlite.Statement.query!", 0);
     defer effect.end();
     const roc_host = activeHost();
@@ -3444,7 +3364,7 @@ fn hostedSqliteRunOnce(
     sql_arg: abi.RocStr,
     bindings_arg: abi.RocList(abi.HostSqlite_run_stmtArg1),
 ) callconv(.c) abi.HostSqlite_run_onceResult {
-    enforcePhase("Sqlite.Database.query!", during_wait);
+    enforcePhase(.sqlite_database_query);
     var effect = EffectScope.begin("Sqlite.Database.query!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
@@ -3463,7 +3383,7 @@ fn hostedSqliteRunOnce(
 
 fn hostedSqliteExecScript(db_arg: *u64, sql_arg: abi.RocStr) callconv(.c) abi.HostSqlite_exec_scriptResult {
     const Result = abi.HostSqlite_exec_scriptResult;
-    enforcePhase("Sqlite.Database.execute_script!", during_wait);
+    enforcePhase(.sqlite_database_execute_script);
     var effect = EffectScope.begin("Sqlite.Database.execute_script!", sql_arg.asSlice().len);
     defer effect.end();
     const roc_host = activeHost();
@@ -3533,38 +3453,69 @@ fn describePhases(allowed: PhaseSet, buffer: []u8) []const u8 {
 /// Under `zig test` the violation is recorded rather than raised: the unit
 /// tests call hosted effects directly, with no callback entered, and aborting
 /// the runner would make the guard itself untestable.
-fn enforcePhase(operation: []const u8, allowed: PhaseSet) void {
+fn enforcePhase(operation: PhaseOperation) void {
+    const rule = effect_phase.ruleFor(operation);
+    const allowed = rule.policy.phases();
     if (allowed.contains(active_phase)) {
         // A draw summary counts accepted public Draw effects, including scope
         // changes and frame queries. It is a boundary-crossing summary, not a
         // claim about backend batches or GPU draw calls.
-        if ((active_observatory != null or (builtin.is_test and observatory_task_detail)) and active_phase == .render and allowed.eql(during_render) and std.mem.startsWith(u8, operation, "Draw.")) {
+        if ((active_observatory != null or (builtin.is_test and observatory_task_detail)) and active_phase == .render and rule.policy == .render and std.mem.startsWith(u8, rule.name, "Draw.")) {
             observatory_draw_calls +|= 1;
         }
         return;
     }
-    last_phase_violation = .{ .operation = operation, .allowed = allowed, .actual = active_phase };
+    last_phase_violation = .{ .operation = rule.name, .allowed = allowed, .actual = active_phase };
     if (comptime builtin.is_test) return;
     var buffer: [160]u8 = undefined;
     std.debug.panic("roc-ray: {s} is only valid during {s}, but it was called during {s}.{s}", .{
-        operation,
+        rule.name,
         describePhases(allowed, &buffer),
         active_phase.label(),
-        if (allowed.eql(during_startup))
-            " It is an App.Io capability: call it in init! and keep what it returns in your model."
-        else if (allowed.eql(during_update))
-            " It changes host state rather than drawing: call it from init!, update!, or a task, not from render!."
-        else if (allowed.eql(during_render))
-            " Drawing is only defined inside the frame scope the host opens around render!."
-        else if (allowed.eql(during_spawn))
-            " Deferred work answers on a later input: start it from update! or from another task."
-        else if (allowed.eql(during_wait))
-            " It waits: call it inside Task.spawn!, where it parks the task, or in init!, where it blocks."
-        else if (allowed.eql(during_frame_wait))
-            " It waits for the end of a frame, so it only works inside Task.spawn!: init! runs before the first frame is drawn."
-        else
-            "",
+        rule.policy.suggestion(),
     });
+}
+
+test "every hosted operation accepts and refuses the phases of its policy" {
+    const expected = std.EnumArray(effect_phase.Policy, []const Phase).init(.{
+        .startup = &.{.startup},
+        .render = &.{.render},
+        .update = &.{ .startup, .update, .task },
+        .load = &.{ .startup, .update, .task },
+        .spawn = &.{ .update, .task },
+        .constant_time = &.{ .startup, .update, .render, .task },
+        .diagnostic = &.{ .startup, .update, .render, .task },
+        .wait = &.{ .startup, .task },
+        .frame_wait = &.{.task},
+    });
+
+    const previous_phase = active_phase;
+    const previous_violation = last_phase_violation;
+    const previous_draw_calls = observatory_draw_calls;
+    defer {
+        active_phase = previous_phase;
+        last_phase_violation = previous_violation;
+        observatory_draw_calls = previous_draw_calls;
+    }
+
+    for (std.enums.values(PhaseOperation)) |operation| {
+        const rule = effect_phase.ruleFor(operation);
+        const allowed = expected.get(rule.policy);
+        for (std.enums.values(Phase)) |phase| {
+            active_phase = phase;
+            last_phase_violation = null;
+            enforcePhase(operation);
+
+            if (std.mem.indexOfScalar(Phase, allowed, phase) != null) {
+                try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
+            } else {
+                const violation = last_phase_violation orelse return error.OperationWasNotRejected;
+                try std.testing.expectEqualStrings(rule.name, violation.operation);
+                try std.testing.expectEqual(phase, violation.actual);
+                try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(allowed)));
+            }
+        }
+    }
 }
 
 test "draw summary counts accepted public draw boundary calls only" {
@@ -3577,11 +3528,11 @@ test "draw summary counts accepted public draw boundary calls only" {
     const phase = PhaseScope.enter(.render);
     defer phase.leave();
 
-    enforcePhase("Draw.circle!", during_render);
+    enforcePhase(.draw_circle);
     const effect = EffectScope.begin("Draw.circle!", 0);
     defer effect.end();
-    enforcePhase("Draw.Frame.read_size!", during_render);
-    enforcePhase("Trace.mark!", diagnostic_anywhere);
+    enforcePhase(.draw_frame_read_size);
+    enforcePhase(.trace_mark);
     try std.testing.expectEqual(@as(u64, 2), observatory_draw_calls);
 }
 
@@ -4114,15 +4065,15 @@ test "disabled and summary effect scopes do not read a clock" {
 
 fn hostedTraceMark(label: abi.RocStr) callconv(.c) void {
     defer label.decref(activeHost());
-    enforcePhase("Trace.mark!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label)) return;
+    enforcePhase(.trace_mark);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase) or !validateTraceLabel(label)) return;
     traceEmit(.mark, label.asSlice(), 0, 0, 0);
 }
 
 fn hostedTraceBegin(label: abi.RocStr) callconv(.c) u64 {
     defer label.decref(activeHost());
-    enforcePhase("Trace.begin!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label)) return 0;
+    enforcePhase(.trace_begin);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase) or !validateTraceLabel(label)) return 0;
     if (active_trace_owner == 0) {
         traceProgrammerError("Trace.begin! has no active callback or task owner");
         return 0;
@@ -4150,8 +4101,8 @@ fn hostedTraceBegin(label: abi.RocStr) callconv(.c) u64 {
 }
 
 fn hostedTraceEnd(token: u64) callconv(.c) void {
-    enforcePhase("Trace.end!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase)) return;
+    enforcePhase(.trace_end);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase)) return;
     const owner: u32 = @truncate(token >> 32);
     if (owner == 0 or owner != active_trace_owner) {
         traceProgrammerError("annotation zone belongs to another callback or task");
@@ -4202,15 +4153,15 @@ fn traceUnitCode(unit: TraceUnit) u8 {
 
 fn hostedTraceSampleI64(label: abi.RocStr, sample: abi.HostTrace_sample_i64Arg1) callconv(.c) void {
     defer label.decref(activeHost());
-    enforcePhase("Trace.sample_i64!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label)) return;
+    enforcePhase(.trace_sample_i64);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase) or !validateTraceLabel(label)) return;
     traceEmit(.sample_i64, label.asSlice(), sample.value, 0, traceUnitCode(sample.unit));
 }
 
 fn hostedTraceSampleF64(label: abi.RocStr, sample: abi.HostTrace_sample_f64Arg1) callconv(.c) void {
     defer label.decref(activeHost());
-    enforcePhase("Trace.sample_f64!", diagnostic_anywhere);
-    if (!diagnostic_anywhere.contains(active_phase) or !validateTraceLabel(label) or !std.math.isFinite(sample.value)) {
+    enforcePhase(.trace_sample_f64);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase) or !validateTraceLabel(label) or !std.math.isFinite(sample.value)) {
         if (!std.math.isFinite(sample.value)) traceProgrammerError("floating-point annotation samples must be finite");
         return;
     }
@@ -6761,7 +6712,7 @@ test "an instance batch called from update is rejected" {
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Draw.texture_instances!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_render));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initOne(.render)));
     try std.testing.expectEqual(Phase.update, violation.actual);
 }
 
@@ -6997,7 +6948,7 @@ fn releaseStartupFontHandle(host: *RocHost) void {
 fn configuredStartupFont(host: *RocHost) abi.HostText_startup_default_fontResult {
     const Result = abi.HostText_startup_default_fontResult;
     const Error = abi.HostText_startup_default_fontErr;
-    enforcePhase("App.Io.load_default_font!", during_startup);
+    enforcePhase(.app_io_load_default_font);
     const effect = EffectScope.begin("App.Io.load_default_font!", if (startup_font_config) |font| font.path.len else 0);
     defer effect.end();
     const config = startup_font_config orelse return abiTryOk(Result, completeFont(host, defaultFontHandle()));
@@ -7612,7 +7563,7 @@ test "opening a store and loading a texture from it wait rather than load" {
         _ = hostedStoreOpenRaw(&roc_host, testStoreOpenArgs(&roc_host, relative_root, abiUnion(StoreOpen, .IgnoreManifest)));
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Assets.open!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_wait));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(Phase.update, violation.actual);
     }
 
@@ -7635,7 +7586,7 @@ test "opening a store and loading a texture from it wait rather than load" {
         });
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Assets.load_texture!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_wait));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(Phase.update, violation.actual);
     }
 
@@ -7714,7 +7665,7 @@ test "embedded texture and font bytes are consumed exactly once" {
 fn hostedStoreOpenRaw(host: *RocHost, request: abi.HostStore_openArgs) abi.HostStore_openResult {
     const Result = abi.HostStore_openResult;
     const Error = abi.HostStore_openErr;
-    enforcePhase("Assets.open!", during_wait);
+    enforcePhase(.assets_open);
     const effect = EffectScope.begin("Assets.open!", 0);
     defer effect.end();
     const directory = request.arg0;
@@ -7773,7 +7724,7 @@ fn readStoreAssetLimited(allocator: std.mem.Allocator, store: *StoreResource, pa
 fn hostedTextureLoadStoreRaw(host: *RocHost, args: abi.HostTexture_load_storeArgs) callconv(.c) abi.HostTexture_load_storeResult {
     const Result = abi.HostTexture_load_storeResult;
     const Error = abi.HostTexture_load_storeErr;
-    enforcePhase("Assets.load_texture!", during_wait);
+    enforcePhase(.assets_load_texture);
     const effect = EffectScope.begin("Assets.load_texture!", 0);
     defer effect.end();
     defer args.path.decref(host);
@@ -7829,7 +7780,7 @@ fn exportedTextureLoadStoreRaw(args: abi.HostTexture_load_storeArgs) callconv(.c
 fn hostedTextureLoadBytesRaw(host: *RocHost, args: abi.HostTexture_load_bytesArgs) callconv(.c) abi.HostTexture_load_bytesResult {
     const Result = abi.HostTexture_load_bytesResult;
     const Error = abi.HostTexture_load_bytesErr;
-    enforcePhase("Assets.decode_texture!", during_load);
+    enforcePhase(.assets_decode_texture);
     const effect = EffectScope.begin("Assets.decode_texture!", args.bytes.items().len);
     defer effect.end();
     defer args.bytes.decref(host);
@@ -7853,7 +7804,7 @@ fn exportedTextureLoadBytesRaw(args: abi.HostTexture_load_bytesArgs) callconv(.c
 fn hostedTextureGenerateColorRaw(args: abi.HostTexture_generate_colorArgs) callconv(.c) abi.HostTexture_generate_colorResult {
     const Result = abi.HostTexture_generate_colorResult;
     const Error = abi.HostTexture_generate_colorErr;
-    enforcePhase("Assets.generate_color_texture!", during_load);
+    enforcePhase(.assets_generate_color_texture);
     const effect = EffectScope.begin("Assets.generate_color_texture!", 0);
     defer effect.end();
     if (args.width <= 0 or args.height <= 0) return abiTryErr(Result, Error.texture_generation_failed);
@@ -7871,7 +7822,7 @@ fn hostedTextureGenerateColorRaw(args: abi.HostTexture_generate_colorArgs) callc
 fn hostedTextureGenerateCheckedRaw(args: abi.HostTexture_generate_checkedArgs) callconv(.c) abi.HostTexture_generate_checkedResult {
     const Result = abi.HostTexture_generate_checkedResult;
     const Error = abi.HostTexture_generate_checkedErr;
-    enforcePhase("Assets.generate_checked_texture!", during_load);
+    enforcePhase(.assets_generate_checked_texture);
     const effect = EffectScope.begin("Assets.generate_checked_texture!", 0);
     defer effect.end();
     if (args.width <= 0 or args.height <= 0 or args.checks_x <= 0 or args.checks_y <= 0) return abiTryErr(Result, Error.texture_generation_failed);
@@ -7887,7 +7838,7 @@ fn hostedTextureGenerateCheckedRaw(args: abi.HostTexture_generate_checkedArgs) c
 }
 
 fn hostedTextureUpdateRawCode(host: *RocHost, args: abi.HostTexture_updateArgs) u8 {
-    enforcePhase("Assets.update_texture!", during_update);
+    enforcePhase(.assets_update_texture);
     var effect = EffectScope.begin("Assets.update_texture!", drawByteCount(abi.ColorRgba, args.pixels.items().len));
     defer effect.end();
     defer args.pixels.decref(host);
@@ -7915,7 +7866,7 @@ fn hostedTextureUpdateRawCode(host: *RocHost, args: abi.HostTexture_updateArgs) 
 /// complete payload, so a structurally valid upload is performed rather than
 /// silently refused for transient host capacity.
 fn hostedTextureUpdateRegionRawCode(host: *RocHost, args: abi.HostTexture_update_regionArgs) u8 {
-    enforcePhase("Assets.update_texture_region!", during_update);
+    enforcePhase(.assets_update_texture_region);
     var effect = EffectScope.begin("Assets.update_texture_region!", drawByteCount(abi.ColorRgba, args.pixels.items().len));
     defer effect.end();
     defer args.pixels.decref(host);
@@ -7994,7 +7945,7 @@ fn exportedTextureUpdateRegionRaw(args: abi.HostTexture_update_regionArgs) callc
 }
 
 fn hostedTextureSetFilterRaw(texture_owner: abi.Texture, filter: raylib.TextureFilter) callconv(.c) void {
-    enforcePhase("Assets.set_texture_filter!", during_update);
+    enforcePhase(.assets_set_texture_filter);
     const effect = EffectScope.begin("Assets.set_texture_filter!", 0);
     defer effect.end();
     defer texture_owner.decref(activeHost());
@@ -8004,7 +7955,7 @@ fn hostedTextureSetFilterRaw(texture_owner: abi.Texture, filter: raylib.TextureF
 }
 
 fn hostedTextureSetWrapRaw(texture_owner: abi.Texture, wrap: raylib.TextureWrap) callconv(.c) void {
-    enforcePhase("Assets.set_texture_wrap!", during_update);
+    enforcePhase(.assets_set_texture_wrap);
     const effect = EffectScope.begin("Assets.set_texture_wrap!", 0);
     defer effect.end();
     defer texture_owner.decref(activeHost());
@@ -8032,7 +7983,7 @@ fn storeShader(resource: ShaderResource) ?*u64 {
 fn hostedTextureLoadRenderTargetRaw(args: abi.HostTexture_load_render_targetArgs) callconv(.c) abi.HostTexture_load_render_targetResult {
     const Result = abi.HostTexture_load_render_targetResult;
     const Error = abi.HostTexture_load_render_targetErr;
-    enforcePhase("Draw.RenderTexture.load!", during_load);
+    enforcePhase(.draw_render_texture_load);
     const effect = EffectScope.begin("Draw.RenderTexture.load!", 0);
     defer effect.end();
     if (args.width <= 0 or args.height <= 0) return abiTryErr(Result, Error.render_texture_load_failed);
@@ -8088,7 +8039,7 @@ fn compileShader(allocator: std.mem.Allocator, sources: ShaderStagePair) error{ 
 fn hostedShaderLoadSourceRaw(host: *RocHost, stages: ShaderStages) callconv(.c) abi.HostShader_load_sourceResult {
     const Result = abi.HostShader_load_sourceResult;
     const Error = abi.HostShader_load_sourceErr;
-    enforcePhase("Shader.compile!", during_load);
+    enforcePhase(.shader_compile);
     defer stages.decref(host);
     const sources = ShaderStagePair.fromAbi(&stages);
     const vertex_size = if (sources.vertex) |bytes| bytes.len else 0;
@@ -8111,7 +8062,7 @@ fn exportedShaderLoadSourceRaw(stages: ShaderStages) callconv(.c) abi.HostShader
 fn hostedShaderLoadStoreRaw(host: *RocHost, args: abi.HostShader_load_storeArgs) callconv(.c) abi.HostShader_load_storeResult {
     const Result = abi.HostShader_load_storeResult;
     const Error = abi.HostShader_load_storeErr;
-    enforcePhase("Shader.load!", during_wait);
+    enforcePhase(.shader_load);
     const effect = EffectScope.begin("Shader.load!", 0);
     defer effect.end();
     defer args.stages.decref(host);
@@ -8191,8 +8142,9 @@ fn shaderBindError(comptime variant: @TypeOf(.enum_literal), comptime field: []c
 fn hostedShaderBindUniformsRaw(host: *RocHost, shader_owner: *u64, schema_owner: abi.RocList(abi.HostShader_bind_uniformsArg1)) callconv(.c) abi.HostShader_bind_uniformsResult {
     const Result = abi.HostShader_bind_uniformsResult;
     const Union = abi.HostShader_bind_uniformsErr;
-    const effect_name = "Shader.bind_uniforms!";
-    enforcePhase(effect_name, during_load);
+    const operation: PhaseOperation = .shader_bind_uniforms;
+    enforcePhase(operation);
+    const effect_name = effect_phase.ruleFor(operation).name;
     var payload_bytes: usize = 0;
     for (schema_owner.items()) |entry| payload_bytes +|= entry.name.asSlice().len;
     const effect = EffectScope.begin(effect_name, payload_bytes);
@@ -8425,7 +8377,7 @@ fn currentSurfaceScissor() ?abi.HostDraw_begin_scissorArgs {
 }
 
 fn hostedDrawBeginRenderTextureRawCode(args: abi.HostDraw_begin_render_textureArgs) u8 {
-    enforcePhase("Draw.with_render_texture!", during_render);
+    enforcePhase(.draw_with_render_texture);
     const effect = EffectScope.begin("Draw.with_render_texture!", 0);
     defer effect.end();
     const host = activeHost();
@@ -8455,7 +8407,7 @@ fn hostedDrawBeginRenderTextureRaw(args: abi.HostDraw_begin_render_textureArgs) 
 }
 
 fn hostedDrawEndRenderTextureRaw() callconv(.c) void {
-    enforcePhase("Draw.with_render_texture!", during_render);
+    enforcePhase(.draw_with_render_texture);
     const effect = EffectScope.begin("Draw.with_render_texture!", 0);
     defer effect.end();
     if (render_texture_lease_count == 0) return;
@@ -8486,7 +8438,7 @@ fn hostedDrawEndRenderTextureRaw() callconv(.c) void {
 /// `Window.suggest_size` promises, and what a size carried in the model could not
 /// deliver.
 fn hostedDrawFrameSizeRaw() callconv(.c) abi.HostDraw_frame_size {
-    enforcePhase("Draw.Frame.read_size!", during_render);
+    enforcePhase(.draw_frame_read_size);
     const effect = EffectScope.begin("Draw.Frame.read_size!", 0);
     defer effect.end();
     if (render_texture_lease_count > 0) return render_target_sizes[render_texture_lease_count - 1];
@@ -8495,7 +8447,7 @@ fn hostedDrawFrameSizeRaw() callconv(.c) abi.HostDraw_frame_size {
 }
 
 fn hostedDrawBeginShaderRawCode(args: ShaderLease) u8 {
-    enforcePhase("Draw.with_shader!", during_render);
+    enforcePhase(.draw_with_shader);
     var effect = EffectScope.begin(
         "Draw.with_shader!",
         args.values.items().len * @sizeOf(abi.HostDraw_begin_shaderArg1),
@@ -8530,7 +8482,7 @@ fn hostedDrawBeginShaderRaw(shader: *u64, values: abi.RocList(abi.HostDraw_begin
 }
 
 fn hostedDrawEndShaderRaw() callconv(.c) void {
-    enforcePhase("Draw.with_shader!", during_render);
+    enforcePhase(.draw_with_shader);
     const effect = EffectScope.begin("Draw.with_shader!", 0);
     defer effect.end();
     if (shader_lease_count == 0) return;
@@ -8553,7 +8505,7 @@ fn hostedDrawEndShaderRaw() callconv(.c) void {
 }
 
 fn hostedDrawBeginBlendRawCode(args: abi.HostDraw_begin_blendArgs) u8 {
-    enforcePhase("Draw.with_blend_mode!", during_render);
+    enforcePhase(.draw_with_blend_mode);
     const effect = EffectScope.begin("Draw.with_blend_mode!", 0);
     defer effect.end();
     if (blend_scope_count == SCOPE_STACK_LIMIT) return SCOPE_LIMIT;
@@ -8568,7 +8520,7 @@ fn hostedDrawBeginBlendRaw(args: abi.HostDraw_begin_blendArgs) callconv(.c) abi.
 }
 
 fn hostedDrawEndBlendRaw() callconv(.c) void {
-    enforcePhase("Draw.with_blend_mode!", during_render);
+    enforcePhase(.draw_with_blend_mode);
     const effect = EffectScope.begin("Draw.with_blend_mode!", 0);
     defer effect.end();
     if (blend_scope_count == 0) return;
@@ -8579,7 +8531,7 @@ fn hostedDrawEndBlendRaw() callconv(.c) void {
 
 /// Forward Roc scissor bounds to the raylib backend.
 fn hostedDrawBeginScissorRawCode(args: abi.HostDraw_begin_scissorArgs) u8 {
-    enforcePhase("Draw.with_scissor!", during_render);
+    enforcePhase(.draw_with_scissor);
     const effect = EffectScope.begin("Draw.with_scissor!", 0);
     defer effect.end();
     if (scissor_scope_count == SCOPE_STACK_LIMIT) return SCOPE_LIMIT;
@@ -8595,7 +8547,7 @@ fn hostedDrawBeginScissorRaw(args: abi.HostDraw_begin_scissorArgs) callconv(.c) 
 
 /// End the scissor region opened by the Roc renderer.
 fn hostedDrawEndScissorRaw() callconv(.c) void {
-    enforcePhase("Draw.with_scissor!", during_render);
+    enforcePhase(.draw_with_scissor);
     const effect = EffectScope.begin("Draw.with_scissor!", 0);
     defer effect.end();
     if (scissor_scope_count == 0) return;
@@ -8608,7 +8560,7 @@ fn hostedDrawEndScissorRaw() callconv(.c) void {
 }
 
 fn hostedDrawBeginCameraCode(args: abi.HostDraw_begin_cameraArgs) u8 {
-    enforcePhase("Draw.with_camera!", during_render);
+    enforcePhase(.draw_with_camera);
     const effect = EffectScope.begin("Draw.with_camera!", 0);
     defer effect.end();
     if (camera_scope_count == SCOPE_STACK_LIMIT) return SCOPE_LIMIT;
@@ -8619,7 +8571,7 @@ fn hostedDrawBeginCameraCode(args: abi.HostDraw_begin_cameraArgs) u8 {
 }
 
 fn hostedDrawBeginCamera3DCode(args: abi.HostDraw_begin_camera_3dArgs) u8 {
-    enforcePhase("Draw.with_camera_3d!", during_render);
+    enforcePhase(.draw_with_camera_3d);
     const effect = EffectScope.begin("Draw.with_camera_3d!", 0);
     defer effect.end();
     if (camera_3d_scope_count == SCOPE_STACK_LIMIT) return SCOPE_LIMIT;
@@ -8638,7 +8590,7 @@ fn hostedDrawBeginCamera(args: abi.HostDraw_begin_cameraArgs) callconv(.c) abi.H
 }
 
 fn hostedDrawCircleRaw(args: abi.HostDraw_circleArgs) callconv(.c) void {
-    enforcePhase("Draw.circle!", during_render);
+    enforcePhase(.draw_circle);
     const effect = EffectScope.begin("Draw.circle!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8646,7 +8598,7 @@ fn hostedDrawCircleRaw(args: abi.HostDraw_circleArgs) callconv(.c) void {
 }
 
 fn hostedDrawCircleGradient(args: abi.HostDraw_circle_gradientArgs) callconv(.c) void {
-    enforcePhase("Draw.circle_gradient!", during_render);
+    enforcePhase(.draw_circle_gradient);
     const effect = EffectScope.begin("Draw.circle_gradient!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8654,7 +8606,7 @@ fn hostedDrawCircleGradient(args: abi.HostDraw_circle_gradientArgs) callconv(.c)
 }
 
 fn hostedDrawCircleLinesRaw(args: abi.HostDraw_circle_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.circle_lines!", during_render);
+    enforcePhase(.draw_circle_lines);
     const effect = EffectScope.begin("Draw.circle_lines!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8695,7 +8647,7 @@ test "submitted chart geometry rejects nonfinite points and invalid arcs" {
 }
 
 fn hostedDrawCircleSectorRaw(args: abi.HostDraw_circle_sectorArgs) callconv(.c) void {
-    enforcePhase("Draw.circle_sector!", during_render);
+    enforcePhase(.draw_circle_sector);
     const effect = EffectScope.begin("Draw.circle_sector!", 0);
     defer effect.end();
     validateArc(args.center, 0, args.radius, args.start_angle, args.end_angle, args.segments) catch drawProgrammerError("Draw.circle_sector! requires finite coordinates and angles, non-negative ordered radii, and at least three segments", .{});
@@ -8704,7 +8656,7 @@ fn hostedDrawCircleSectorRaw(args: abi.HostDraw_circle_sectorArgs) callconv(.c) 
 }
 
 fn hostedDrawCircleSectorLinesRaw(args: abi.HostDraw_circle_sector_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.circle_sector!", during_render);
+    enforcePhase(.draw_circle_sector);
     const effect = EffectScope.begin("Draw.circle_sector!", 0);
     defer effect.end();
     validateArc(args.center, 0, args.radius, args.start_angle, args.end_angle, args.segments) catch drawProgrammerError("Draw.circle_sector! requires finite coordinates and angles, non-negative ordered radii, and at least three segments", .{});
@@ -8713,7 +8665,7 @@ fn hostedDrawCircleSectorLinesRaw(args: abi.HostDraw_circle_sector_linesArgs) ca
 }
 
 fn hostedDrawEllipseRaw(args: abi.HostDraw_ellipseArgs) callconv(.c) void {
-    enforcePhase("Draw.ellipse!", during_render);
+    enforcePhase(.draw_ellipse);
     const effect = EffectScope.begin("Draw.ellipse!", 0);
     defer effect.end();
     if (!std.math.isFinite(args.center.x) or !std.math.isFinite(args.center.y) or !std.math.isFinite(args.radius_x) or !std.math.isFinite(args.radius_y) or args.radius_x < 0 or args.radius_y < 0) drawProgrammerError("Draw.ellipse! requires finite coordinates and non-negative radii", .{});
@@ -8722,7 +8674,7 @@ fn hostedDrawEllipseRaw(args: abi.HostDraw_ellipseArgs) callconv(.c) void {
 }
 
 fn hostedDrawEllipseLinesRaw(args: abi.HostDraw_ellipse_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.ellipse!", during_render);
+    enforcePhase(.draw_ellipse);
     const effect = EffectScope.begin("Draw.ellipse!", 0);
     defer effect.end();
     if (!std.math.isFinite(args.center.x) or !std.math.isFinite(args.center.y) or !std.math.isFinite(args.radius_x) or !std.math.isFinite(args.radius_y) or args.radius_x < 0 or args.radius_y < 0) drawProgrammerError("Draw.ellipse! requires finite coordinates and non-negative radii", .{});
@@ -8731,7 +8683,7 @@ fn hostedDrawEllipseLinesRaw(args: abi.HostDraw_ellipse_linesArgs) callconv(.c) 
 }
 
 fn hostedDrawRingRaw(args: abi.HostDraw_ringArgs) callconv(.c) void {
-    enforcePhase("Draw.ring!", during_render);
+    enforcePhase(.draw_ring);
     const effect = EffectScope.begin("Draw.ring!", 0);
     defer effect.end();
     validateArc(args.center, args.inner_radius, args.outer_radius, args.start_angle, args.end_angle, args.segments) catch drawProgrammerError("Draw.ring! requires finite coordinates and angles, non-negative ordered radii, and at least three segments", .{});
@@ -8740,7 +8692,7 @@ fn hostedDrawRingRaw(args: abi.HostDraw_ringArgs) callconv(.c) void {
 }
 
 fn hostedDrawRingLinesRaw(args: abi.HostDraw_ring_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.ring!", during_render);
+    enforcePhase(.draw_ring);
     const effect = EffectScope.begin("Draw.ring!", 0);
     defer effect.end();
     validateArc(args.center, args.inner_radius, args.outer_radius, args.start_angle, args.end_angle, args.segments) catch drawProgrammerError("Draw.ring! requires finite coordinates and angles, non-negative ordered radii, and at least three segments", .{});
@@ -8749,7 +8701,7 @@ fn hostedDrawRingLinesRaw(args: abi.HostDraw_ring_linesArgs) callconv(.c) void {
 }
 
 fn hostedDrawClear(color: Color) callconv(.c) void {
-    enforcePhase("Draw.clear!", during_render);
+    enforcePhase(.draw_clear);
     const effect = EffectScope.begin("Draw.clear!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8757,7 +8709,7 @@ fn hostedDrawClear(color: Color) callconv(.c) void {
 }
 
 fn hostedDrawEndCamera() callconv(.c) void {
-    enforcePhase("Draw.with_camera!", during_render);
+    enforcePhase(.draw_with_camera);
     const effect = EffectScope.begin("Draw.with_camera!", 0);
     defer effect.end();
     if (camera_scope_count == 0) return;
@@ -8767,7 +8719,7 @@ fn hostedDrawEndCamera() callconv(.c) void {
 }
 
 fn hostedDrawEndCamera3D() callconv(.c) void {
-    enforcePhase("Draw.with_camera_3d!", during_render);
+    enforcePhase(.draw_with_camera_3d);
     const effect = EffectScope.begin("Draw.with_camera_3d!", 0);
     defer effect.end();
     if (camera_3d_scope_count == 0) return;
@@ -8777,7 +8729,7 @@ fn hostedDrawEndCamera3D() callconv(.c) void {
 }
 
 fn hostedDrawFps(args: abi.HostDraw_fpsArgs) callconv(.c) void {
-    enforcePhase("Draw.fps!", during_render);
+    enforcePhase(.draw_fps);
     const effect = EffectScope.begin("Draw.fps!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8785,7 +8737,7 @@ fn hostedDrawFps(args: abi.HostDraw_fpsArgs) callconv(.c) void {
 }
 
 fn hostedDrawLineRaw(args: abi.HostDraw_lineArgs) callconv(.c) void {
-    enforcePhase("Draw.line!", during_render);
+    enforcePhase(.draw_line);
     const effect = EffectScope.begin("Draw.line!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8793,7 +8745,7 @@ fn hostedDrawLineRaw(args: abi.HostDraw_lineArgs) callconv(.c) void {
 }
 
 fn hostedDrawLineStripRaw(host: *RocHost, args: abi.HostDraw_line_stripArgs) callconv(.c) void {
-    enforcePhase("Draw.line_strip!", during_render);
+    enforcePhase(.draw_line_strip);
     var effect = EffectScope.begin("Draw.line_strip!", 0);
     effect.setDrawMetrics(@intCast(args.points.len()), drawByteCount(abi.MathVec2, args.points.items().len));
     defer effect.end();
@@ -8808,7 +8760,7 @@ fn exportedDrawLineStripRaw(args: abi.HostDraw_line_stripArgs) callconv(.c) void
 }
 
 fn hostedDrawPolygonRaw(host: *RocHost, args: abi.HostDraw_polygonArgs) callconv(.c) void {
-    enforcePhase("Draw.polygon!", during_render);
+    enforcePhase(.draw_polygon);
     const effect = EffectScope.begin("Draw.polygon!", 0);
     defer effect.end();
     defer args.points.decref(host);
@@ -8821,7 +8773,7 @@ fn exportedDrawPolygonRaw(args: abi.HostDraw_polygonArgs) callconv(.c) void {
 }
 
 fn hostedDrawPolygonLinesRaw(host: *RocHost, args: abi.HostDraw_polygon_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.polygon_lines!", during_render);
+    enforcePhase(.draw_polygon_lines);
     const effect = EffectScope.begin("Draw.polygon_lines!", 0);
     defer effect.end();
     defer args.points.decref(host);
@@ -8834,7 +8786,7 @@ fn exportedDrawPolygonLinesRaw(args: abi.HostDraw_polygon_linesArgs) callconv(.c
 }
 
 fn hostedDrawTrianglesRaw(host: *RocHost, args: abi.HostDraw_trianglesArgs) callconv(.c) void {
-    enforcePhase("Draw.triangles!", during_render);
+    enforcePhase(.draw_triangles);
     var effect = EffectScope.begin("Draw.triangles!", 0);
     effect.setDrawMetrics(@intCast(args.points.len()), drawByteCount(abi.MathVec2, args.points.items().len));
     defer effect.end();
@@ -8850,7 +8802,7 @@ fn exportedDrawTrianglesRaw(args: abi.HostDraw_trianglesArgs) callconv(.c) void 
 }
 
 fn hostedDrawTriangleFanRaw(host: *RocHost, args: abi.HostDraw_triangle_fanArgs) callconv(.c) void {
-    enforcePhase("Draw.triangle_fan!", during_render);
+    enforcePhase(.draw_triangle_fan);
     var effect = EffectScope.begin("Draw.triangle_fan!", 0);
     effect.setDrawMetrics(@intCast(args.points.len()), drawByteCount(abi.MathVec2, args.points.items().len));
     defer effect.end();
@@ -8865,7 +8817,7 @@ fn exportedDrawTriangleFanRaw(args: abi.HostDraw_triangle_fanArgs) callconv(.c) 
 }
 
 fn hostedDrawTriangleStripRaw(host: *RocHost, args: abi.HostDraw_triangle_stripArgs) callconv(.c) void {
-    enforcePhase("Draw.triangle_strip!", during_render);
+    enforcePhase(.draw_triangle_strip);
     var effect = EffectScope.begin("Draw.triangle_strip!", 0);
     effect.setDrawMetrics(@intCast(args.points.len()), drawByteCount(abi.MathVec2, args.points.items().len));
     defer effect.end();
@@ -8880,7 +8832,7 @@ fn exportedDrawTriangleStripRaw(args: abi.HostDraw_triangle_stripArgs) callconv(
 }
 
 fn hostedDrawRectangleRaw(args: abi.HostDraw_rectangleArgs) callconv(.c) void {
-    enforcePhase("Draw.rectangle!", during_render);
+    enforcePhase(.draw_rectangle);
     const effect = EffectScope.begin("Draw.rectangle!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8888,7 +8840,7 @@ fn hostedDrawRectangleRaw(args: abi.HostDraw_rectangleArgs) callconv(.c) void {
 }
 
 fn hostedDrawRectangleLinesRaw(args: abi.HostDraw_rectangle_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.rectangle_lines!", during_render);
+    enforcePhase(.draw_rectangle_lines);
     const effect = EffectScope.begin("Draw.rectangle_lines!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8896,7 +8848,7 @@ fn hostedDrawRectangleLinesRaw(args: abi.HostDraw_rectangle_linesArgs) callconv(
 }
 
 fn hostedDrawRectangleGradientH(args: abi.HostDraw_rectangle_gradient_hArgs) callconv(.c) void {
-    enforcePhase("Draw.rectangle_gradient_h!", during_render);
+    enforcePhase(.draw_rectangle_gradient_h);
     const effect = EffectScope.begin("Draw.rectangle_gradient_h!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8904,7 +8856,7 @@ fn hostedDrawRectangleGradientH(args: abi.HostDraw_rectangle_gradient_hArgs) cal
 }
 
 fn hostedDrawRectangleGradientV(args: abi.HostDraw_rectangle_gradient_vArgs) callconv(.c) void {
-    enforcePhase("Draw.rectangle_gradient_v!", during_render);
+    enforcePhase(.draw_rectangle_gradient_v);
     const effect = EffectScope.begin("Draw.rectangle_gradient_v!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8912,7 +8864,7 @@ fn hostedDrawRectangleGradientV(args: abi.HostDraw_rectangle_gradient_vArgs) cal
 }
 
 fn hostedDrawRoundedRectangleRaw(args: abi.HostDraw_rounded_rectangleArgs) callconv(.c) void {
-    enforcePhase("Draw.rounded_rectangle!", during_render);
+    enforcePhase(.draw_rounded_rectangle);
     const effect = EffectScope.begin("Draw.rounded_rectangle!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8920,7 +8872,7 @@ fn hostedDrawRoundedRectangleRaw(args: abi.HostDraw_rounded_rectangleArgs) callc
 }
 
 fn hostedDrawRoundedRectangleLinesRaw(args: abi.HostDraw_rounded_rectangle_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.rounded_rectangle_lines!", during_render);
+    enforcePhase(.draw_rounded_rectangle_lines);
     const effect = EffectScope.begin("Draw.rounded_rectangle_lines!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8928,7 +8880,7 @@ fn hostedDrawRoundedRectangleLinesRaw(args: abi.HostDraw_rounded_rectangle_lines
 }
 
 fn hostedDrawTriangleRaw(args: abi.HostDraw_triangleArgs) callconv(.c) void {
-    enforcePhase("Draw.triangle!", during_render);
+    enforcePhase(.draw_triangle);
     const effect = EffectScope.begin("Draw.triangle!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8936,7 +8888,7 @@ fn hostedDrawTriangleRaw(args: abi.HostDraw_triangleArgs) callconv(.c) void {
 }
 
 fn hostedDrawTriangleLinesRaw(args: abi.HostDraw_triangle_linesArgs) callconv(.c) void {
-    enforcePhase("Draw.triangle_lines!", during_render);
+    enforcePhase(.draw_triangle_lines);
     const effect = EffectScope.begin("Draw.triangle_lines!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -8946,7 +8898,7 @@ fn hostedDrawTriangleLinesRaw(args: abi.HostDraw_triangle_linesArgs) callconv(.c
 fn hostedTextLoadFontRaw(host: *RocHost, args: abi.HostText_load_fontArgs) callconv(.c) abi.HostText_load_fontResult {
     const Result = abi.HostText_load_fontResult;
     const Error = abi.HostText_load_fontErr;
-    enforcePhase("Draw.decode_font!", during_load);
+    enforcePhase(.draw_decode_font);
     const effect = EffectScope.begin("Draw.decode_font!", args.bytes.items().len);
     defer effect.end();
     defer args.bytes.decref(host);
@@ -8973,7 +8925,7 @@ fn exportedTextLoadFontRaw(args: abi.HostText_load_fontArgs) callconv(.c) abi.Ho
 fn hostedTextLoadStoreFontRaw(host: *RocHost, args: abi.HostText_load_store_fontArgs) callconv(.c) abi.HostText_load_store_fontResult {
     const Result = abi.HostText_load_store_fontResult;
     const Error = abi.HostText_load_store_fontErr;
-    enforcePhase("Draw.load_store_font!", during_wait);
+    enforcePhase(.draw_load_store_font);
     const effect = EffectScope.begin("Draw.load_store_font!", args.path.asSlice().len);
     defer effect.end();
     defer args.path.decref(host);
@@ -9051,7 +9003,7 @@ test "the store-backed font and shader loaders wait rather than load" {
         });
         const font_violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Draw.load_store_font!", font_violation.operation);
-        try std.testing.expect(font_violation.allowed.eql(during_wait));
+        try std.testing.expect(font_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(Phase.update, font_violation.actual);
 
         last_phase_violation = null;
@@ -9061,7 +9013,7 @@ test "the store-backed font and shader loaders wait rather than load" {
         });
         const shader_violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Shader.load!", shader_violation.operation);
-        try std.testing.expect(shader_violation.allowed.eql(during_wait));
+        try std.testing.expect(shader_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(Phase.update, shader_violation.actual);
 
         last_phase_violation = null;
@@ -9078,7 +9030,7 @@ test "the store-backed font and shader loaders wait rather than load" {
         _ = hostedShaderBindUniformsRaw(&roc_host, allocateTestResourceStub(&roc_host), abi.RocList(abi.HostShader_bind_uniformsArg1).empty());
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Shader.bind_uniforms!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_load));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
         try std.testing.expectEqual(Phase.render, violation.actual);
     }
 
@@ -9143,7 +9095,7 @@ fn fontForHandle(handle: *u64) ?raylib.Font {
 }
 
 fn hostedTextDefaultFontRaw(host: *RocHost) callconv(.c) Font {
-    enforcePhase("Draw.read_builtin_font!", during_load);
+    enforcePhase(.draw_read_builtin_font);
     const effect = EffectScope.begin("Draw.read_builtin_font!", 0);
     defer effect.end();
     return completeFont(host, defaultFontHandle());
@@ -9244,7 +9196,7 @@ test "complete fonts retain a resource alongside an owned scalar metric snapshot
 fn hostedTextPrepareRaw(host: *RocHost, args: abi.HostText_prepareArgs) callconv(.c) abi.HostText_prepareResult {
     const Result = abi.HostText_prepareResult;
     const Error = abi.HostText_prepareErr;
-    enforcePhase("Text.Run.prepare!", during_load);
+    enforcePhase(.text_run_prepare);
     const effect = EffectScope.begin("Text.Run.prepare!", args.text.asSlice().len);
     defer effect.end();
     defer args.text.decref(host);
@@ -9298,7 +9250,7 @@ fn exportedTextPrepareRaw(args: abi.HostText_prepareArgs) callconv(.c) abi.HostT
 }
 
 fn hostedDrawPreparedTextRaw(host: *RocHost, args: abi.HostDraw_prepared_textArgs) callconv(.c) void {
-    enforcePhase("Text.Prepared.draw!", during_render);
+    enforcePhase(.text_prepared_draw);
     const effect = EffectScope.begin("Text.Prepared.draw!", 0);
     defer effect.end();
     defer releaseResourceBox(host, args.prepared);
@@ -9321,7 +9273,7 @@ fn exportedDrawPreparedTextRaw(args: abi.HostDraw_prepared_textArgs) callconv(.c
 }
 
 fn hostedDrawTextRaw(host: *RocHost, args: abi.HostDraw_textArgs) callconv(.c) void {
-    enforcePhase("Draw.text!", during_render);
+    enforcePhase(.draw_text);
     const effect = EffectScope.begin("Draw.text!", 0);
     defer effect.end();
     defer args.text.decref(host);
@@ -9353,7 +9305,7 @@ fn exportedDrawTextRaw(args: abi.HostDraw_textArgs) callconv(.c) void {
 }
 
 fn hostedDrawTextureRaw(args: abi.HostDraw_textureArgs) callconv(.c) void {
-    enforcePhase("Draw.texture!", during_render);
+    enforcePhase(.draw_texture);
     const effect = EffectScope.begin("Draw.texture!", 0);
     defer effect.end();
     defer args.texture.decref(activeHost());
@@ -9368,7 +9320,7 @@ fn hostedDrawTextureRaw(args: abi.HostDraw_textureArgs) callconv(.c) void {
 /// the batch is dropped silently after its references are released. An empty
 /// list never reaches here, because Roc returns before crossing.
 fn hostedDrawTextureInstancesRaw(host: *RocHost, args: abi.HostDraw_texture_instancesArgs) callconv(.c) void {
-    enforcePhase("Draw.texture_instances!", during_render);
+    enforcePhase(.draw_texture_instances);
     var effect = EffectScope.begin("Draw.texture_instances!", 0);
     effect.setDrawMetrics(
         @intCast(args.instances.len()),
@@ -9408,7 +9360,7 @@ test "textured triangle indices require complete in-range triples" {
 }
 
 fn hostedDrawTexturedTriangles3DRaw(host: *RocHost, args: abi.HostDraw_textured_triangles_3dArgs) callconv(.c) void {
-    enforcePhase("Draw.textured_triangles_3d!", during_render);
+    enforcePhase(.draw_textured_triangles_3d);
     defer args.decref(host);
     const vertices = args.vertices.items();
     const indices = args.indices.items();
@@ -9437,7 +9389,7 @@ fn exportedDrawTexturedTriangles3DRaw(args: abi.HostDraw_textured_triangles_3dAr
 }
 
 fn hostedDrawTextureQuadRaw(args: abi.HostDraw_texture_quadArgs) callconv(.c) void {
-    enforcePhase("Draw.projective_texture!", during_render);
+    enforcePhase(.draw_projective_texture);
     const effect = EffectScope.begin("Draw.projective_texture!", 0);
     defer effect.end();
     defer args.texture.decref(activeHost());
@@ -9455,7 +9407,7 @@ var exit_requested: ?i64 = null;
 var active_app_args: []const [*:0]u8 = &.{};
 
 fn hostedArgs(roc_host: *RocHost) callconv(.c) abi.RocList(abi.RocStr) {
-    enforcePhase("App.Io.read_args!", during_startup);
+    enforcePhase(.app_io_read_args);
     const effect = EffectScope.begin("App.Io.read_args!", 0);
     defer effect.end();
 
@@ -9481,7 +9433,7 @@ fn exportedArgs() callconv(.c) abi.RocList(abi.RocStr) {
 }
 
 fn hostedAppReadEnvWindows(roc_host: *RocHost, key_arg: abi.RocStr) callconv(.c) AppReadEnvResult {
-    enforcePhase("App.Environment.read!", during_startup);
+    enforcePhase(.app_environment_read);
     const effect = EffectScope.begin("App.Environment.read!", key_arg.asSlice().len);
     defer effect.end();
     // Windows doesn't link libc, so env var reading is not yet supported
@@ -9494,7 +9446,7 @@ fn exportedAppReadEnvWindows(key_arg: abi.RocStr) callconv(.c) AppReadEnvResult 
 }
 
 fn hostedAppReadEnvPosix(roc_host: *RocHost, key_arg: abi.RocStr) callconv(.c) AppReadEnvResult {
-    enforcePhase("App.Environment.read!", during_startup);
+    enforcePhase(.app_environment_read);
     const effect = EffectScope.begin("App.Environment.read!", key_arg.asSlice().len);
     defer effect.end();
     defer key_arg.decref(roc_host);
@@ -9550,7 +9502,7 @@ fn readTilemapFileWaiting(context: ?*anyopaque, allocator: std.mem.Allocator, pa
 /// Every read waits -- parking a task, blocking `init!` -- and the XML parse
 /// and the conversion into Roc values run on the frame thread between them.
 fn hostedTilemapLoadTmxRaw(roc_host: *RocHost, args: abi.HostTilemap_load_tmxArgs) callconv(.c) TilemapLoadTmxResult {
-    enforcePhase("Tilemap.load_tmx!", during_wait);
+    enforcePhase(.tilemap_load_tmx);
     const effect = EffectScope.begin("Tilemap.load_tmx!", args.path.asSlice().len);
     defer effect.end();
     defer args.path.decref(roc_host);
@@ -9609,7 +9561,7 @@ fn submitTilemapQuad(_: void, quad: TilemapQuadProbe) bool {
 }
 
 fn hostedTilemapDrawRaw(host: *RocHost, args: abi.HostTilemap_drawArgs) callconv(.c) void {
-    enforcePhase("Tilemap.draw!", during_render);
+    enforcePhase(.tilemap_draw);
     const effect = EffectScope.begin("Tilemap.draw!", 0);
     defer effect.end();
     defer releaseTilemapDrawArgs(host, args);
@@ -9642,7 +9594,7 @@ fn exportedTilemapDrawRaw(args: abi.HostTilemap_drawArgs) callconv(.c) void {
 }
 
 fn hostedExit(code: i64) callconv(.c) void {
-    enforcePhase("App.Io.exit!", during_update);
+    enforcePhase(.app_io_exit);
     const effect = EffectScope.begin("App.Io.exit!", 0);
     defer effect.end();
     exit_requested = code;
@@ -9655,7 +9607,7 @@ fn hostedExit(code: i64) callconv(.c) void {
 /// geometry the backend actually established. The headless semantic backend
 /// honors the hint deterministically.
 fn hostedSuggestWindowSize(args: abi.HostWindow_suggest_sizeArgs) callconv(.c) NotSupportedResult {
-    enforcePhase("Window.suggest_size!", during_update);
+    enforcePhase(.window_suggest_size);
     const effect = EffectScope.begin("Window.suggest_size!", 0);
     defer effect.end();
     // `headlessMode()` rather than `active_headless`: it folds to true at
@@ -9671,7 +9623,7 @@ fn hostedSuggestWindowSize(args: abi.HostWindow_suggest_sizeArgs) callconv(.c) N
 }
 
 fn hostedSetTargetFps(pacing: abi.CappedOrUncapped) callconv(.c) NotSupportedResult {
-    enforcePhase("Window.set_target_fps!", during_update);
+    enforcePhase(.window_set_target_fps);
     var effect = EffectScope.begin("Window.set_target_fps!", 0);
     defer effect.end();
     if (headlessMode()) {
@@ -9695,7 +9647,7 @@ fn nativeMinimumDimension(dimension: MinimumDimension) c_int {
 }
 
 fn hostedSuggestWindowMinSize(args: abi.HostWindow_suggest_min_sizeArgs) callconv(.c) NotSupportedResult {
-    enforcePhase("Window.suggest_min_size!", during_update);
+    enforcePhase(.window_suggest_min_size);
     var effect = EffectScope.begin("Window.suggest_min_size!", 0);
     defer effect.end();
     if (headlessMode()) {
@@ -9712,7 +9664,7 @@ fn hostedSuggestWindowMinSize(args: abi.HostWindow_suggest_min_sizeArgs) callcon
 /// desktop -- negative coordinates are ordinary on a display left of the primary
 /// one -- and the window manager is the only thing that knows which are not.
 fn hostedSuggestWindowPosition(args: abi.HostWindow_suggest_positionArgs) callconv(.c) void {
-    enforcePhase("Window.suggest_position!", during_update);
+    enforcePhase(.window_suggest_position);
     const effect = EffectScope.begin("Window.suggest_position!", 0);
     defer effect.end();
     if (headlessMode()) return;
@@ -9721,7 +9673,7 @@ fn hostedSuggestWindowPosition(args: abi.HostWindow_suggest_positionArgs) callco
 
 /// Pass a still-present monitor index to the window manager.
 fn hostedSuggestWindowMonitor(monitor: i32) callconv(.c) abi.HostWindow_suggest_monitorResult {
-    enforcePhase("Window.suggest_monitor!", during_update);
+    enforcePhase(.window_suggest_monitor);
     var effect = EffectScope.begin("Window.suggest_monitor!", 0);
     defer effect.end();
     if (headlessMode()) {
@@ -9768,7 +9720,7 @@ fn monitorCoordinate(value: f32) i32 {
 /// allocates nothing -- which is why it is legal during `render!` too, where a
 /// shader or a capture wants the pixel resolution of the surface it is on.
 fn hostedWindowScaleDpi() callconv(.c) abi.HostWindow_scale_dpiRetRecord {
-    enforcePhase("Window.read_scale!", constant_time_anywhere);
+    enforcePhase(.window_read_scale);
     const effect = EffectScope.begin("Window.read_scale!", 0);
     defer effect.end();
     if (headlessMode()) return .{ .x = DEFAULT_WINDOW_SCALE, .y = DEFAULT_WINDOW_SCALE };
@@ -9826,7 +9778,7 @@ fn nativeMonitor(roc_host: *RocHost, index: i32) abi.HostWindow_monitors {
 /// them copies a name per monitor, so this is an ordinary state-changing-phase
 /// effect rather than a `render!` query.
 fn hostedMonitors(roc_host: *RocHost) callconv(.c) abi.RocList(abi.HostWindow_monitors) {
-    enforcePhase("Window.list_monitors!", during_update);
+    enforcePhase(.window_list_monitors);
     const effect = EffectScope.begin("Window.list_monitors!", 0);
     defer effect.end();
 
@@ -9850,7 +9802,7 @@ fn exportedMonitors() callconv(.c) abi.RocList(abi.HostWindow_monitors) {
 }
 
 fn hostedSetExitKey(setting: abi.ExitKeyOrNoExitKey) callconv(.c) void {
-    enforcePhase("Keys.set_exit_key!", during_update);
+    enforcePhase(.keys_set_exit_key);
     const effect = EffectScope.begin("Keys.set_exit_key!", 0);
     defer effect.end();
     const key_code = raylibExitKey(setting);
@@ -9999,7 +9951,7 @@ fn framePathForIndex(buffer: []u8, path: []const u8, index: u64) ?[]const u8 {
 /// Refusals are latched in the session for the next `input.capture`. The return
 /// code preserves the hosted ABI and supports direct tests.
 fn hostedCaptureStartRecordingCode(roc_host: *RocHost, args: abi.HostCapture_start_recordingArg1) u8 {
-    enforcePhase("Capture.Writer.start!", during_update);
+    enforcePhase(.capture_writer_start);
     var effect = EffectScope.begin("Capture.Writer.start!", 0);
     defer effect.end();
     defer args.path.decref(roc_host);
@@ -10221,7 +10173,7 @@ fn currentRenderHeight() i32 {
 }
 
 fn hostedCaptureSetVirtualMouse(host: *RocHost, args: abi.HostCapture_set_virtual_mouseArgs) void {
-    enforcePhase("Mouse.set_source!", during_update);
+    enforcePhase(.mouse_set_source);
     const source = args.arg0;
     defer source.decref(host);
     const bytes = switch (source.tag) {
@@ -10330,7 +10282,7 @@ fn resetVirtualInput() void {
 }
 
 fn hostedCaptureSetVirtualKeys(host: *RocHost, args: abi.HostCapture_set_virtual_keysArgs) callconv(.c) void {
-    enforcePhase("Keys.set_source!", during_update);
+    enforcePhase(.keys_set_source);
     const source = args.arg0;
     defer source.decref(host);
     const codes = if (source.tag == .Virtual) source.payload_virtual().keys.items() else &.{};
@@ -10344,7 +10296,7 @@ fn exportedCaptureSetVirtualKeys(args: abi.HostCapture_set_virtual_keysArgs) cal
 }
 
 fn hostedCaptureSetVirtualText(host: *RocHost, text: abi.RocStr) callconv(.c) void {
-    enforcePhase("Keys.set_text!", during_update);
+    enforcePhase(.keys_set_text);
     const effect = EffectScope.begin("Keys.set_text!", text.asSlice().len);
     defer effect.end();
     defer text.decref(host);
@@ -10357,7 +10309,7 @@ fn exportedCaptureSetVirtualText(text: abi.RocStr) callconv(.c) void {
 
 fn hostedCaptureStopRecording() callconv(.c) abi.HostCapture_stop_recordingResult {
     const Result = abi.HostCapture_stop_recordingResult;
-    enforcePhase("Capture.Writer.stop!", during_update);
+    enforcePhase(.capture_writer_stop);
     var effect = EffectScope.begin("Capture.Writer.stop!", 0);
     defer effect.end();
     const frames = capture_session.captured_frames;
@@ -10534,7 +10486,7 @@ fn boundedClipboardText(text: [*:0]const u8) ?[]const u8 {
 fn hostedReadClipboard(roc_host: *RocHost) callconv(.c) abi.HostWindow_read_clipboardResult {
     const Result = abi.HostWindow_read_clipboardResult;
     const Error = abi.HostWindow_read_clipboardErr;
-    enforcePhase("Window.Clipboard.read_text!", during_update);
+    enforcePhase(.window_clipboard_read_text);
     var effect = EffectScope.begin("Window.Clipboard.read_text!", 0);
     defer effect.end();
 
@@ -10559,7 +10511,7 @@ fn exportedReadClipboard() callconv(.c) abi.HostWindow_read_clipboardResult {
 fn hostedSetClipboardText(roc_host: *RocHost, text_arg: abi.RocStr) callconv(.c) abi.HostWindow_set_clipboard_textResult {
     const Result = abi.HostWindow_set_clipboard_textResult;
     const Error = abi.HostWindow_set_clipboard_textErr;
-    enforcePhase("Window.Clipboard.set_text!", during_update);
+    enforcePhase(.window_clipboard_set_text);
     var effect = EffectScope.begin("Window.Clipboard.set_text!", text_arg.asSlice().len);
     defer effect.end();
     defer text_arg.decref(roc_host);
@@ -10631,7 +10583,7 @@ fn serviceCursorFocus(focused: bool) void {
 }
 
 fn hostedMouseSetCursorMode(mode: CursorMode) callconv(.c) NotSupportedResult {
-    enforcePhase("Mouse.set_cursor_mode!", during_update);
+    enforcePhase(.mouse_set_cursor_mode);
     var effect = EffectScope.begin("Mouse.set_cursor_mode!", 0);
     defer effect.end();
     if (headlessMode()) {
@@ -10649,7 +10601,7 @@ fn mouseCursorFromCode(code: u8) raylib.MouseCursor {
 }
 
 fn hostedMouseSetCursorRaw(cursor: u8) callconv(.c) NotSupportedResult {
-    enforcePhase("Mouse.set_cursor!", during_update);
+    enforcePhase(.mouse_set_cursor);
     var effect = EffectScope.begin("Mouse.set_cursor!", 0);
     defer effect.end();
     if (headlessMode()) {
@@ -10780,7 +10732,7 @@ test "headless clipboard round-trips full text and refuses oversized writes" {
 /// making it. Obtaining it does not block, so this needs none of the parking
 /// machinery a waiting effect has.
 fn hostedEntropy() callconv(.c) u64 {
-    enforcePhase("App.Io.read_entropy!", during_startup);
+    enforcePhase(.app_io_read_entropy);
     const effect = EffectScope.begin("App.Io.read_entropy!", 0);
     defer effect.end();
     var bytes: [8]u8 = undefined;
@@ -10789,7 +10741,7 @@ fn hostedEntropy() callconv(.c) u64 {
 }
 
 fn hostedRandomI32(range: abi.HostRandom_i32Args) callconv(.c) i32 {
-    enforcePhase("App.Io.draw_random_i32!", during_startup);
+    enforcePhase(.app_io_draw_random_i32);
     const effect = EffectScope.begin("App.Io.draw_random_i32!", 0);
     defer effect.end();
     if (headlessMode()) return headlessRandomI32(range.min, range.max);
@@ -10815,7 +10767,7 @@ fn storeMusic(resource: MusicResource) ?*u64 {
 fn hostedAudioGenSound(args: abi.HostAudio_gen_soundArgs) callconv(.c) abi.HostAudio_gen_soundResult {
     const Result = abi.HostAudio_gen_soundResult;
     const Error = abi.HostAudio_gen_soundErr;
-    enforcePhase("Audio.generate_sound!", during_load);
+    enforcePhase(.audio_generate_sound);
     const effect = EffectScope.begin("Audio.generate_sound!", 0);
     defer effect.end();
     if (args.ms < 1 or args.ms > raylib.MAX_GEN_SOUND_MS) return abiTryErr(Result, Error.sound_generation_failed);
@@ -10857,7 +10809,7 @@ fn audioFileTypeFromPath(path: []const u8, module_music: bool) ?[*:0]const u8 {
 fn hostedAudioLoadSound(host: *RocHost, args: abi.HostAudio_load_soundArgs) callconv(.c) abi.HostAudio_load_soundResult {
     const Result = abi.HostAudio_load_soundResult;
     const Error = abi.HostAudio_load_soundErr;
-    enforcePhase("Audio.load_sound!", during_wait);
+    enforcePhase(.audio_load_sound);
     const effect = EffectScope.begin("Audio.load_sound!", args.path.asSlice().len);
     defer effect.end();
     defer args.path.decref(host);
@@ -10900,7 +10852,7 @@ fn exportedAudioLoadSound(args: abi.HostAudio_load_soundArgs) callconv(.c) abi.H
 fn hostedAudioLoadMusic(host: *RocHost, args: abi.HostAudio_load_musicArgs) callconv(.c) abi.HostAudio_load_musicResult {
     const Result = abi.HostAudio_load_musicResult;
     const Error = abi.HostAudio_load_musicErr;
-    enforcePhase("Audio.load_music!", during_wait);
+    enforcePhase(.audio_load_music);
     const effect = EffectScope.begin("Audio.load_music!", args.path.asSlice().len);
     defer effect.end();
     defer args.path.decref(host);
@@ -10965,14 +10917,14 @@ test "the audio file loaders wait rather than load" {
         _ = hostedAudioLoadSound(&roc_host, .{ .store = allocateTestResourceStub(&roc_host), .path = abi.RocStr.fromSlice("blip.wav", &roc_host) });
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Audio.load_sound!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_wait));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(Phase.update, violation.actual);
 
         last_phase_violation = null;
         _ = hostedAudioLoadMusic(&roc_host, .{ .store = allocateTestResourceStub(&roc_host), .path = abi.RocStr.fromSlice("blip.wav", &roc_host) });
         const music_violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Audio.load_music!", music_violation.operation);
-        try std.testing.expect(music_violation.allowed.eql(during_wait));
+        try std.testing.expect(music_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
     }
 
     // `init!` blocks for the read and a task parks for it; both answer.
@@ -11021,7 +10973,7 @@ test "an extension raylib cannot decode is refused, and module music is music on
 // running, which is the part worth testing: an unresolvable token has to reach
 // the `orelse return` and still release the reference it was handed.
 fn hostedAudioPlay(args: abi.HostAudio_play_soundArgs) callconv(.c) void {
-    enforcePhase("Audio.Sound.play! or Audio.Sound.play_with!", during_update);
+    enforcePhase(.audio_sound_play);
     const effect = EffectScope.begin("Audio.Sound.play!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), args.sound);
@@ -11038,7 +10990,7 @@ fn hostedAudioPlay(args: abi.HostAudio_play_soundArgs) callconv(.c) void {
 }
 
 fn hostedAudioStop(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Sound.stop!", during_update);
+    enforcePhase(.audio_sound_stop);
     const effect = EffectScope.begin("Audio.Sound.stop!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11050,7 +11002,7 @@ fn hostedAudioStop(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioPause(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Sound.pause!", during_update);
+    enforcePhase(.audio_sound_pause);
     const effect = EffectScope.begin("Audio.Sound.pause!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11062,7 +11014,7 @@ fn hostedAudioPause(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioResume(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Sound.resume!", during_update);
+    enforcePhase(.audio_sound_resume);
     const effect = EffectScope.begin("Audio.Sound.resume!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11074,7 +11026,7 @@ fn hostedAudioResume(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioIsPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUnavailable {
-    enforcePhase("Audio.Sound.read_playback_state!", constant_time_anywhere);
+    enforcePhase(.audio_sound_read_playback_state);
     const effect = EffectScope.begin("Audio.Sound.read_playback_state!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11086,7 +11038,7 @@ fn hostedAudioIsPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUnavail
 }
 
 fn hostedAudioPlayMusic(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Music.play!", during_update);
+    enforcePhase(.audio_music_play);
     const effect = EffectScope.begin("Audio.Music.play!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11098,7 +11050,7 @@ fn hostedAudioPlayMusic(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioStopMusic(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Music.stop!", during_update);
+    enforcePhase(.audio_music_stop);
     const effect = EffectScope.begin("Audio.Music.stop!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11110,7 +11062,7 @@ fn hostedAudioStopMusic(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioPauseMusic(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Music.pause!", during_update);
+    enforcePhase(.audio_music_pause);
     const effect = EffectScope.begin("Audio.Music.pause!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11122,7 +11074,7 @@ fn hostedAudioPauseMusic(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioResumeMusic(handle: *u64) callconv(.c) void {
-    enforcePhase("Audio.Music.resume!", during_update);
+    enforcePhase(.audio_music_resume);
     const effect = EffectScope.begin("Audio.Music.resume!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11134,7 +11086,7 @@ fn hostedAudioResumeMusic(handle: *u64) callconv(.c) void {
 }
 
 fn hostedAudioSetMusicVolume(handle: *u64, volume: f32) callconv(.c) void {
-    enforcePhase("Audio.Music.set_volume!", during_update);
+    enforcePhase(.audio_music_set_volume);
     const effect = EffectScope.begin("Audio.Music.set_volume!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11146,7 +11098,7 @@ fn hostedAudioSetMusicVolume(handle: *u64, volume: f32) callconv(.c) void {
 }
 
 fn hostedAudioSetMusicPitch(handle: *u64, pitch: f32) callconv(.c) void {
-    enforcePhase("Audio.Music.set_pitch!", during_update);
+    enforcePhase(.audio_music_set_pitch);
     const effect = EffectScope.begin("Audio.Music.set_pitch!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11158,7 +11110,7 @@ fn hostedAudioSetMusicPitch(handle: *u64, pitch: f32) callconv(.c) void {
 }
 
 fn hostedAudioSetMusicPan(handle: *u64, pan: f32) callconv(.c) void {
-    enforcePhase("Audio.Music.set_pan!", during_update);
+    enforcePhase(.audio_music_set_pan);
     const effect = EffectScope.begin("Audio.Music.set_pan!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11170,7 +11122,7 @@ fn hostedAudioSetMusicPan(handle: *u64, pan: f32) callconv(.c) void {
 }
 
 fn hostedAudioSetMusicRepeat(handle: *u64, repeat: abi.LoopingOrOnce) callconv(.c) void {
-    enforcePhase("Audio.Music.set_repeat!", during_update);
+    enforcePhase(.audio_music_set_repeat);
     const effect = EffectScope.begin("Audio.Music.set_repeat!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11182,7 +11134,7 @@ fn hostedAudioSetMusicRepeat(handle: *u64, repeat: abi.LoopingOrOnce) callconv(.
 }
 
 fn hostedAudioIsMusicPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUnavailable {
-    enforcePhase("Audio.Music.read_playback_state!", constant_time_anywhere);
+    enforcePhase(.audio_music_read_playback_state);
     const effect = EffectScope.begin("Audio.Music.read_playback_state!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11194,7 +11146,7 @@ fn hostedAudioIsMusicPlaying(handle: *u64) callconv(.c) abi.PlayingOrStoppedOrUn
 }
 
 fn hostedAudioSeekMusic(handle: *u64, seconds: f32) callconv(.c) void {
-    enforcePhase("Audio.Music.seek!", during_update);
+    enforcePhase(.audio_music_seek);
     const effect = EffectScope.begin("Audio.Music.seek!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11206,7 +11158,7 @@ fn hostedAudioSeekMusic(handle: *u64, seconds: f32) callconv(.c) void {
 }
 
 fn hostedAudioMusicLength(handle: *u64) callconv(.c) f32 {
-    enforcePhase("Audio.Music.read_length!", constant_time_anywhere);
+    enforcePhase(.audio_music_read_length);
     const effect = EffectScope.begin("Audio.Music.read_length!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11218,7 +11170,7 @@ fn hostedAudioMusicLength(handle: *u64) callconv(.c) f32 {
 }
 
 fn hostedAudioMusicTimePlayed(handle: *u64) callconv(.c) f32 {
-    enforcePhase("Audio.Music.read_position!", constant_time_anywhere);
+    enforcePhase(.audio_music_read_position);
     const effect = EffectScope.begin("Audio.Music.read_position!", 0);
     defer effect.end();
     defer releaseResourceBox(activeHost(), handle);
@@ -11230,7 +11182,7 @@ fn hostedAudioMusicTimePlayed(handle: *u64) callconv(.c) f32 {
 }
 
 fn hostedAudioSetMasterVolume(volume: f32) callconv(.c) void {
-    enforcePhase("Audio.set_master_volume!", during_update);
+    enforcePhase(.audio_set_master_volume);
     const effect = EffectScope.begin("Audio.set_master_volume!", 0);
     defer effect.end();
     if (active_headless) return;
@@ -14299,7 +14251,7 @@ test "an offscreen export called from update! is rejected" {
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Capture.Writer.screenshot_texture!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_wait));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
     try std.testing.expectEqual(Phase.update, violation.actual);
 }
 
@@ -14376,7 +14328,7 @@ test "loading a map from a frame or an update is rejected, and from a task is no
 
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Tilemap.load_tmx!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_wait));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .task })));
         try std.testing.expectEqual(phase, violation.actual);
     }
 
@@ -14429,7 +14381,7 @@ test "a drawing primitive called from update is rejected" {
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Draw.with_blend_mode!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_render));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initOne(.render)));
     try std.testing.expectEqual(Phase.update, violation.actual);
 }
 
@@ -14446,7 +14398,7 @@ test "allocating a render texture during a frame is rejected" {
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Draw.RenderTexture.load!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_load));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 }
 
 test "asking how big the drawing surface is is refused outside the frame" {
@@ -14463,7 +14415,7 @@ test "asking how big the drawing surface is is refused outside the frame" {
         _ = hostedDrawFrameSizeRaw();
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqualStrings("Draw.Frame.read_size!", violation.operation);
-        try std.testing.expect(violation.allowed.eql(during_render));
+        try std.testing.expect(violation.allowed.eql(PhaseSet.initOne(.render)));
         try std.testing.expectEqual(phase, violation.actual);
     }
 }
@@ -14475,7 +14427,7 @@ test "an operation allowed in several phases is accepted in each of them" {
     for ([_]Phase{ .startup, .update }) |phase| {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
-        enforcePhase("Mouse.set_cursor!", during_update);
+        enforcePhase(.mouse_set_cursor);
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
     }
 
@@ -14484,7 +14436,7 @@ test "an operation allowed in several phases is accepted in each of them" {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
-        enforcePhase("Mouse.set_cursor!", during_update);
+        enforcePhase(.mouse_set_cursor);
         const violation = last_phase_violation orelse return error.OperationWasNotRejected;
         try std.testing.expectEqual(phase, violation.actual);
     }
@@ -14500,7 +14452,7 @@ test "uploading pixels is refused from render, and taken during update" {
     {
         const scope = PhaseScope.enter(.render);
         defer scope.leave();
-        enforcePhase("Assets.update_texture!", during_update);
+        enforcePhase(.assets_update_texture);
         const violation = last_phase_violation orelse return error.UploadWasNotRejected;
         try std.testing.expectEqual(Phase.render, violation.actual);
     }
@@ -14511,7 +14463,7 @@ test "uploading pixels is refused from render, and taken during update" {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
-        enforcePhase("Assets.update_texture!", during_update);
+        enforcePhase(.assets_update_texture);
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
     }
 }
@@ -14560,7 +14512,7 @@ test "window-size suggestions and frame-rate caps are taken during update" {
     try std.testing.expectEqual(.err, hostedSetTargetFps(fps));
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.set_target_fps!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_update));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 }
 
 test "the DPI scale answers in every callback and never with a factor to divide by" {
@@ -14646,7 +14598,7 @@ test "a headless run enumerates one monitor the size of its own window" {
 
     const violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.list_monitors!", violation.operation);
-    try std.testing.expect(violation.allowed.eql(during_update));
+    try std.testing.expect(violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 }
 
 test "window placement suggestions are taken wherever host state changes" {
@@ -14673,22 +14625,22 @@ test "window placement suggestions are taken wherever host state changes" {
     hostedSuggestWindowPosition(.{ .x = 0, .y = 0 });
     const position_violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.suggest_position!", position_violation.operation);
-    try std.testing.expect(position_violation.allowed.eql(during_update));
+    try std.testing.expect(position_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 
     last_phase_violation = null;
     _ = hostedSuggestWindowMonitor(0);
     const monitor_violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Window.suggest_monitor!", monitor_violation.operation);
-    try std.testing.expect(monitor_violation.allowed.eql(during_update));
+    try std.testing.expect(monitor_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 }
 
 test "a rejection names every phase the operation was allowed in" {
     var buffer: [160]u8 = undefined;
     try std.testing.expectEqualStrings(
         "init! or update! or a task",
-        describePhases(during_update, &buffer),
+        describePhases(PhaseSet.initMany(&.{ .startup, .update, .task }), &buffer),
     );
-    try std.testing.expectEqualStrings("render!", describePhases(during_render, &buffer));
+    try std.testing.expectEqualStrings("render!", describePhases(PhaseSet.initOne(.render), &buffer));
 }
 
 test "an operation called from its own phase is not rejected" {
@@ -16294,7 +16246,7 @@ test "reading the clock is refused while drawing" {
     // calendar is a frame animating on a timeline the platform does not pace.
     const scope = PhaseScope.enter(.render);
     defer scope.leave();
-    enforcePhase("Time.now!", during_update);
+    enforcePhase(.time_now);
     const violation = last_phase_violation orelse return error.ClockReadWasNotRejected;
     try std.testing.expectEqual(Phase.render, violation.actual);
 }
@@ -16364,7 +16316,7 @@ test "writing to a stream is queued, so update! is allowed and render! is not" {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
-        enforcePhase("Stdout.Writer.line!", during_update);
+        enforcePhase(.stdout_writer_line);
         const violation = last_phase_violation orelse return error.StreamWriteWasNotRejected;
         try std.testing.expectEqual(phase, violation.actual);
     }
@@ -16375,7 +16327,7 @@ test "writing to a stream is queued, so update! is allowed and render! is not" {
         const scope = PhaseScope.enter(phase);
         defer scope.leave();
         last_phase_violation = null;
-        enforcePhase("Stdout.Writer.line!", during_update);
+        enforcePhase(.stdout_writer_line);
         try std.testing.expectEqual(@as(?PhaseViolation, null), last_phase_violation);
     }
 }
@@ -16805,7 +16757,7 @@ test "a pixel readback called from render! is rejected" {
     _ = hostedCaptureReadPixel(&roc_host, .{ .source = screenReadbackSource(), .x = 0, .y = 0 });
     const point_violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Capture.read_pixel!", point_violation.operation);
-    try std.testing.expect(point_violation.allowed.eql(during_update));
+    try std.testing.expect(point_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
     try std.testing.expectEqual(Phase.render, point_violation.actual);
 
     last_phase_violation = null;
@@ -16819,7 +16771,7 @@ test "a pixel readback called from render! is rejected" {
     try std.testing.expectEqual(abi.HostCapture_read_regionResultTag.Err, region.tag);
     const region_violation = last_phase_violation orelse return error.OperationWasNotRejected;
     try std.testing.expectEqualStrings("Capture.read_region!", region_violation.operation);
-    try std.testing.expect(region_violation.allowed.eql(during_update));
+    try std.testing.expect(region_violation.allowed.eql(PhaseSet.initMany(&.{ .startup, .update, .task })));
 }
 
 /// Authority owns no native resource. A private nominal scalar carries this
@@ -16983,8 +16935,9 @@ fn admitPathEffect(operation: []const u8, authority: u64, path: []const u8, writ
 fn capsExportedFilesOpenRoot(authority: u64, args: abi.HostFiles_open_rootArg1) callconv(.c) abi.HostFiles_open_rootResult {
     const root = args.root;
     const writable = args.mode == .read_write;
-    const name = filesRootOperation(&root, writable);
-    enforcePhase(name, during_wait);
+    const phase_operation = filesRootOperation(&root, writable);
+    enforcePhase(phase_operation);
+    const name = effect_phase.ruleFor(phase_operation).name;
     const live = authorityIsLive(authority);
     // A declared path whose text no declaration can cover is the path's
     // fault, not the grant's, so it answers `PathInvalid` rather than
@@ -17017,8 +16970,9 @@ fn takeFileTarget(target: abi.AtOrThisDirectory) abi.RocStr {
 
 /// Capability boundary for files_read_text!; the implementation below it is trusted host code.
 fn capsExportedFilesReadText(authority: u64, args: abi.HostFiles_read_textArg1) callconv(.c) abi.HostFiles_read_textResult {
-    const name = "Files.ReadDir.read_text!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_read_dir_read_text;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_textResult, name, .{args});
     return exportedFilesReadText(args.root, args.path);
 }
@@ -17026,47 +16980,52 @@ fn capsExportedFilesReadText(authority: u64, args: abi.HostFiles_read_textArg1) 
 /// Capability boundary for files_read_bytes!; the implementation below it is trusted host code.
 fn capsExportedFilesReadBytes(authority: u64, args: abi.HostFiles_read_bytesArg1) callconv(.c) abi.HostFiles_read_bytesResult {
     const name = "Files.ReadDir.read_bytes!";
-    enforcePhase(file_bytes_read_phase_name, during_wait);
+    enforcePhase(.files_read_bytes);
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_read_bytesResult, name, .{args});
     return exportedFilesReadBytes(args.root, args.path, args.max_bytes);
 }
 
 /// Capability boundary for files_list!; the implementation below it is trusted host code.
 fn capsExportedFilesList(authority: u64, args: abi.HostFiles_listArg1) callconv(.c) abi.HostFiles_listResult {
-    const name = "Files.ReadDir.list!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_read_dir_list;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_listResult, name, .{args});
     return exportedFilesList(args.root, takeFileTarget(args.target));
 }
 
 /// Capability boundary for opening an enumeration through the directory grant.
 fn capsExportedFilesOpenCursor(authority: u64, args: abi.HostFiles_open_cursorArg1) callconv(.c) abi.HostFiles_open_cursorResult {
-    const name = "Files.ReadDir.open_cursor!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_read_dir_open_cursor;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_open_cursorResult, name, .{args});
     return hostedFilesOpenCursor(activeHost(), args.root, takeFileTarget(args.target));
 }
 
 /// Capability boundary for files_stat!; the implementation below it is trusted host code.
 fn capsExportedFilesMetadata(authority: u64, args: abi.HostFiles_statArg1) callconv(.c) abi.HostFiles_statResult {
-    const name = "Files.ReadDir.stat!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_read_dir_stat;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_statResult, name, .{args});
     return exportedFilesMetadata(args.root, takeFileTarget(args.target));
 }
 
 /// Capability boundary for files_write_text!; the implementation below it is trusted host code.
 fn capsExportedFilesWriteText(authority: u64, args: abi.HostFiles_write_textArg1) callconv(.c) abi.HostFiles_write_textResult {
-    const name = "Files.Dir.write_text!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_dir_write_text;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_textResult, name, .{args});
     return exportedFilesWriteText(args.root, args.path, args.contents);
 }
 
 /// Capability boundary for files_write_bytes!; the implementation below it is trusted host code.
 fn capsExportedFilesWriteBytes(authority: u64, args: abi.HostFiles_write_bytesArg1) callconv(.c) abi.HostFiles_write_bytesResult {
-    const name = "Files.Dir.write_bytes!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .files_dir_write_bytes;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostFiles_write_bytesResult, name, .{args});
     return exportedFilesWriteBytes(args.root, args.path, args.contents);
 }
@@ -17078,8 +17037,9 @@ fn capsExportedFilesWriteBytes(authority: u64, args: abi.HostFiles_write_bytesAr
 /// an undeclared use fails the same way whatever the URL. Every redirect hop
 /// is checked again inside the exchange through `admitHttpHop`.
 fn capsHostedHttpSend(authority: u64, request: http_effect.Request) callconv(.c) abi.HostHttp_sendResult {
-    const name = "Http.Client.send!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .http_client_send;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     const admission: permissions.Admission = if (std.Uri.parse(request.uri.asSlice())) |uri|
         active_policy.admitHttp(uri)
     else |_| if (active_policy.declares(.http)) .allow else .undeclared;
@@ -17095,8 +17055,9 @@ fn admitHttpHop(uri: std.Uri) bool {
 
 /// Capability boundary for cmd_run!; the implementation below it is trusted host code.
 fn capsExportedCmdRun(authority: u64, args: abi.HostCmd_runArg1) callconv(.c) abi.HostCmd_runResult {
-    const name = "Cmd.Runner.run!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .cmd_runner_run;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority) or !admitDeclared(name, .command, active_policy.admitCommand(args.program.asSlice()))) {
         return refuseEffect(abi.HostCmd_runResult, name, .{args});
     }
@@ -17108,32 +17069,36 @@ fn capsExportedCmdRun(authority: u64, args: abi.HostCmd_runArg1) callconv(.c) ab
 
 /// Capability boundary for stdio_write_line!; the implementation below it is trusted host code.
 fn capsExportedStdioWriteLine(authority: u64, args: abi.HostStdio_write_lineArg1) callconv(.c) abi.HostStdio_write_lineResult {
-    const name = if (args.stream == .stdout) "Stdout.Writer.line!" else "Stderr.Writer.line!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (args.stream == .stdout) .stdout_writer_line else .stderr_writer_line;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_lineResult, name, .{args});
     return stdioWriteResult(abi.HostStdio_write_lineResult, hostedStdioWriteLineCode(activeHost(), args.stream, args.text));
 }
 
 /// Capability boundary for stdio_write_text!; the implementation below it is trusted host code.
 fn capsExportedStdioWriteText(authority: u64, args: abi.HostStdio_write_textArg1) callconv(.c) abi.HostStdio_write_textResult {
-    const name = if (args.stream == .stdout) "Stdout.Writer.write!" else "Stderr.Writer.write!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (args.stream == .stdout) .stdout_writer_write else .stderr_writer_write;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_textResult, name, .{args});
     return stdioWriteResult(abi.HostStdio_write_textResult, hostedStdioWriteTextCode(activeHost(), args.stream, args.text));
 }
 
 /// Capability boundary for stdio_write_bytes!; the implementation below it is trusted host code.
 fn capsExportedStdioWriteBytes(authority: u64, args: abi.HostStdio_write_bytesArg1) callconv(.c) abi.HostStdio_write_bytesResult {
-    const name = if (args.stream == .stdout) "Stdout.Writer.write_bytes!" else "Stderr.Writer.write_bytes!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = if (args.stream == .stdout) .stdout_writer_write_bytes else .stderr_writer_write_bytes;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostStdio_write_bytesResult, name, .{args});
     return stdioWriteResult(abi.HostStdio_write_bytesResult, hostedStdioWriteBytesCode(activeHost(), args.stream, args.bytes));
 }
 
 /// Capability boundary for udp_bind!; the implementation below it is trusted host code.
 fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) abi.HostUdp_bindResult {
-    const name = "Udp.Network.bind!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = .udp_network_bind;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     const admission = active_policy.admitUdpBind(args.ip, args.port);
     if (!authorityIsLive(authority) or !admitDeclared(name, .udp, admission)) {
         return refuseEffect(abi.HostUdp_bindResult, name, .{args});
@@ -17145,16 +17110,18 @@ fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) 
 ///
 /// A store is opened from a `Files.ReadDir`, which carries its authority.
 fn capsExportedStoreOpenRaw(dir: abi.ResourceDir, args: StoreOpen) callconv(.c) abi.HostStore_openResult {
-    const name = "Assets.open!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .assets_open;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(dir.authority)) return refuseEffect(abi.HostStore_openResult, name, .{ dir, args });
     return hostedStoreOpenRaw(activeHost(), .{ .arg0 = dir, .arg1 = args });
 }
 
 /// Capability boundary for window_read_clipboard!; the implementation below it is trusted host code.
 fn capsExportedReadClipboard(authority: u64) callconv(.c) abi.HostWindow_read_clipboardResult {
-    const name = "Window.Clipboard.read_text!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = .window_clipboard_read_text;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority) or !admitDeclared(name, .clipboard_read, active_policy.admitClipboard(false))) {
         return refuseEffect(abi.HostWindow_read_clipboardResult, name, .{});
     }
@@ -17163,8 +17130,9 @@ fn capsExportedReadClipboard(authority: u64) callconv(.c) abi.HostWindow_read_cl
 
 /// Capability boundary for window_set_clipboard_text!; the implementation below it is trusted host code.
 fn capsExportedSetClipboardText(authority: u64, text_arg: abi.RocStr) callconv(.c) abi.HostWindow_set_clipboard_textResult {
-    const name = "Window.Clipboard.set_text!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = .window_clipboard_set_text;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority) or !admitDeclared(name, .clipboard_write, active_policy.admitClipboard(true))) {
         return refuseEffect(abi.HostWindow_set_clipboard_textResult, name, .{text_arg});
     }
@@ -17177,40 +17145,45 @@ fn capsExportedSetClipboardText(authority: u64, text_arg: abi.RocStr) callconv(.
 
 /// Capability boundary for capture_screenshot!; the implementation below it is trusted host code.
 fn capsExportedCaptureScreenshot(authority: u64, path_arg: abi.RocStr) callconv(.c) abi.HostCapture_screenshotResult {
-    const name = "Capture.Writer.screenshot!";
-    enforcePhase(name, during_frame_wait);
+    const operation: PhaseOperation = .capture_writer_screenshot;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostCapture_screenshotResult, name, .{path_arg});
     return exportedCaptureScreenshot(path_arg);
 }
 
 /// Capability boundary for capture_screenshot_texture!; the implementation below it is trusted host code.
 fn capsExportedCaptureScreenshotTexture(authority: u64, args: abi.HostCapture_screenshot_textureArg1) callconv(.c) abi.HostCapture_screenshot_textureResult {
-    const name = "Capture.Writer.screenshot_texture!";
-    enforcePhase(name, during_wait);
+    const operation: PhaseOperation = .capture_writer_screenshot_texture;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostCapture_screenshot_textureResult, name, .{args});
     return exportedCaptureScreenshotTexture(args);
 }
 
 /// Capability boundary for capture_start_recording!; the implementation below it is trusted host code.
 fn capsExportedCaptureStartRecording(authority: u64, args: abi.HostCapture_start_recordingArg1) callconv(.c) abi.HostCapture_start_recordingResult {
-    const name = "Capture.Writer.start!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = .capture_writer_start;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostCapture_start_recordingResult, name, .{args});
     return exportedCaptureStartRecording(args);
 }
 
 /// Capability boundary for capture_stop_recording!; the implementation below it is trusted host code.
 fn capsHostedCaptureStopRecording(authority: u64) callconv(.c) abi.HostCapture_stop_recordingResult {
-    const name = "Capture.Writer.stop!";
-    enforcePhase(name, during_update);
+    const operation: PhaseOperation = .capture_writer_stop;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostCapture_stop_recordingResult, name, .{});
     return hostedCaptureStopRecording();
 }
 
 /// Capability boundary for app_read_env!; the implementation below it is trusted host code.
 fn capsExportedAppReadEnvWindows(authority: u64, key_arg: abi.RocStr) callconv(.c) AppReadEnvResult {
-    const name = "App.Environment.read!";
-    enforcePhase(name, during_startup);
+    const operation: PhaseOperation = .app_environment_read;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority) or !admitDeclared(name, .env, active_policy.admitEnv(key_arg.asSlice()))) {
         return refuseEffect(AppReadEnvResult, name, .{key_arg});
     }
@@ -17219,8 +17192,9 @@ fn capsExportedAppReadEnvWindows(authority: u64, key_arg: abi.RocStr) callconv(.
 
 /// Capability boundary for app_read_env!; the implementation below it is trusted host code.
 fn capsExportedAppReadEnvPosix(authority: u64, key_arg: abi.RocStr) callconv(.c) AppReadEnvResult {
-    const name = "App.Environment.read!";
-    enforcePhase(name, during_startup);
+    const operation: PhaseOperation = .app_environment_read;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority) or !admitDeclared(name, .env, active_policy.admitEnv(key_arg.asSlice()))) {
         return refuseEffect(AppReadEnvResult, name, .{key_arg});
     }
@@ -17232,8 +17206,9 @@ fn capsExportedAppReadEnvPosix(authority: u64, key_arg: abi.RocStr) callconv(.c)
 /// The built-in font needs nothing. A configured font file is read from the
 /// working directory, so it needs that declared.
 fn capsExportedTextStartupDefaultFontRaw(authority: u64) callconv(.c) abi.HostText_startup_default_fontResult {
-    const name = "App.Io.load_default_font!";
-    enforcePhase(name, during_startup);
+    const operation: PhaseOperation = .app_io_load_default_font;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
     if (!authorityIsLive(authority)) return refuseEffect(abi.HostText_startup_default_fontResult, name, .{});
     if (startup_font_config) |font| {
         // The loader reports a malformed path before checking its grant.

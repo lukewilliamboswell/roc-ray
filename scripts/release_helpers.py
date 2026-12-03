@@ -57,6 +57,11 @@ def main() -> int:
         help="the nightly the release was built and tested with; default: `roc version`",
     )
     notes.add_argument(
+        "--roc-release-version",
+        required=True,
+        help="the numbered Roc release that verified the packaged bundles",
+    )
+    notes.add_argument(
         "--roc-stable-version",
         default="",
         help="the compiler that ran the release scripts; default: the roc-stable tag in Blueprint.roc",
@@ -153,7 +158,6 @@ def cmd_resolve_previous_default_url(args: argparse.Namespace) -> int:
     Path(args.output_file).write_text(previous_url + "\n", encoding="utf-8")
     if args.github_output:
         append_github_output(args.github_output, "previous_url", previous_url)
-        append_github_output(args.github_output, "bump_check", bump_check_mode(previous_url))
     return 0
 
 
@@ -173,13 +177,14 @@ def cmd_make_release_notes(args: argparse.Namespace) -> int:
     wayland_url = release_asset_url(repo, release_version, wayland_file)
 
     editorial_notes = read_editorial_notes(Path(args.notes_dir), release_version)
+    nightly_compiler = tested_compiler(args.roc_version)
 
     lines = [
         editorial_notes,
         "",
-        f"Built and tested with Roc `{tested_compiler(args.roc_version)}`; the release scripts ran on "
-        f"`roc-stable` `{stable_compiler(args.roc_stable_version)}`. The platform names no "
-        "compiler: use the latest Roc nightly.",
+        f"Built with Roc `{nightly_compiler}`. The packaged bundles and examples were verified with "
+        f"Roc `{nightly_compiler}` and Roc `{args.roc_release_version}`. The release scripts ran on "
+        f"`roc-stable` `{stable_compiler(args.roc_stable_version)}`.",
         "",
         "## Bundles",
         "",
@@ -644,11 +649,6 @@ def latest_platform_release(releases: list[dict[str, Any]]) -> dict[str, Any] | 
         if not release.get("draft") and PLATFORM_TAG.match(str(release.get("tag_name", "")))
     ]
     return max(platform, key=lambda release: str(release.get("published_at") or ""), default=None)
-
-
-def bump_check_mode(_previous_url: str) -> str:
-    """Keep bump checks advisory until the Roc compiler reaches 0.1.0."""
-    return "warn"
 
 
 def default_url_from_release(release: dict[str, Any]) -> str:

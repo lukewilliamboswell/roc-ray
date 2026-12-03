@@ -34,14 +34,27 @@ main! = |args| {
 	}
 	work = match capture!("mktemp", ["-d", "-t", "rocray_glue_XXXXXX"]) {
 		Ok(output) => output.trim()
-		Err(_) => return Err(Exit(1))
+		Err(error) => return report_error!(error)
 	}
 	result = run!(options, work)
 	_ = exit_code!("rm", ["-rf", work])
 	match result {
 		Ok({}) => Ok({})
-		Err(_) => Err(Exit(1))
+		Err(error) => report_error!(error)
 	}
+}
+
+ScriptError : [ScriptFailed, OutputNotUtf8(Str)]
+
+report_error! : ScriptError => Try({}, [Exit(I32)])
+report_error! = |error| {
+	match error {
+		ScriptFailed => {}
+		OutputNotUtf8(program) => {
+			_ = Stderr.line!("error: ${program} wrote invalid UTF-8 to stdout")
+		}
+	}
+	Err(Exit(1))
 }
 
 Options : { update : Bool, roc_repo : Str }
@@ -56,9 +69,12 @@ parse = |args, options|
 		_ => Err(BadArguments)
 	}
 
+## A missing source checkout after --roc-repo is invalid.
+expect parse(["--roc-repo"], { update: Bool.False, roc_repo: "" }) == Err(BadArguments)
+
 committed = "src/roc_platform_abi.zig"
 
-run! : Options, Str => Try({}, [ScriptFailed])
+run! : Options, Str => Try({}, ScriptError)
 run! = |options, work| {
 	roc = "roc"
 	version = capture!(roc, ["version"])?.trim()
@@ -108,7 +124,7 @@ run! = |options, work| {
 
 ## Download a nightly's source archive, check it against the digest in the
 ## release metadata, and unpack `src/glue` into `work`.
-fetch_source! : Str, Str => Try({}, [ScriptFailed])
+fetch_source! : Str, Str => Try({}, ScriptError)
 fetch_source! = |tag, work| {
 	asset = Glue.source_asset(tag)
 	archive = "${work}/${asset}"
@@ -149,16 +165,28 @@ succeed! = |program, args|
 	}
 
 ## The standard output of a program that must exit 0.
-capture! : Str, List(Str) => Try(Str, [ScriptFailed])
+capture! : Str, List(Str) => Try(Str, ScriptError)
 capture! = |program, args|
 	match Cmd.run!(OsStr.from_str(program), args.map(OsStr.from_str)) {
 		Ok(output) =>
 			match output.status {
-				Exited(0) => Ok(Str.from_utf8_lossy(output.stdout_bytes))
+				Exited(0) => decode_stdout(program, output.stdout_bytes)
 				_ => fail!("${program} ${Str.join_with(args, " ")} failed: ${Str.from_utf8_lossy(output.stderr_bytes)}")
 			}
 		Err(_) => fail!("could not run ${program}")
 	}
+
+decode_stdout : Str, List(U8) -> Try(Str, [OutputNotUtf8(Str)])
+decode_stdout = |program, bytes| Str.from_utf8(bytes).map_err(|_| OutputNotUtf8(program))
+
+## A valid checksum line reaches the parser unchanged.
+expect decode_stdout("sha256sum", "a340  roc-source.tar.gz\n".to_utf8()) == Ok("a340  roc-source.tar.gz\n")
+
+## Invalid release metadata bytes retain the failing program in the error.
+expect decode_stdout("gh", [0xFF]) == Err(OutputNotUtf8("gh"))
+
+## Invalid checksum bytes also fail before the checksum parser sees them.
+expect decode_stdout("sha256sum", [0xC3]) == Err(OutputNotUtf8("sha256sum"))
 
 # Keep child output on the terminal and preserve its exit status for git diff.
 exit_code! : Str, List(Str) => Try(I32, [ScriptFailed])

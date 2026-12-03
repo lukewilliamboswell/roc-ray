@@ -197,10 +197,10 @@ The lower-level driver is also useful while iterating:
 
 [source,bash]
 ----
-scripts/all_tests.py
-scripts/all_tests.py --skip-platform-build
-scripts/all_tests.py --skip-roc-build
-scripts/all_tests.py --only pong,snake
+python3 scripts/all_tests.py --roc-driver
+python3 scripts/all_tests.py --roc-driver --skip-platform-build
+python3 scripts/all_tests.py --roc-driver --skip-roc-build
+python3 scripts/all_tests.py --roc-driver --only pong,snake
 ----
 
 Routine builds use Roc's `dev` backend and compilation cache. The exceptions

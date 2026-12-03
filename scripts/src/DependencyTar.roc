@@ -4,6 +4,10 @@ DependencyTar := [].{
 	Member : { name : Str, bytes : List(U8) }
 	Error : [InvalidMemberName(Str), DuplicateMember(Str), MemberNameTooLong(Str), MemberTooLarge(Str)]
 
+	## Check an inventory name before using it to open a source file.
+	validate_name : Str -> Try({}, Error)
+	validate_name = |name| name_fields(name).map_ok(|_| {})
+
 	## Write members in byte order with mode 0644, zero ownership and mtime,
 	## and the final 10 KiB record padding used in the published artifacts.
 	pack : List(Member) -> Try(List(U8), Error)

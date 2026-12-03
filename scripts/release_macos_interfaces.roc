@@ -11,6 +11,7 @@ import cli.Path
 import src/DependencyArchive
 import src/DependencyCache
 import src/DependencyManifest
+import src/ReleaseFile
 import src/Run
 
 repository = "lukewilliamboswell/roc-ray"
@@ -96,7 +97,7 @@ prepare! = |directory, tag| {
 	text = Json.to_str({ schema_version: 1.U64, artifacts: Dict.empty().insert(identity, entry) })
 	_ = DependencyManifest.read_release(text, identity)?
 	lock = resolved.join("dependencies.lock.json")
-	write_atomically!(lock, "${text}\n")?
+	ReleaseFile.write!(lock, "${text}\n")?
 	Ok({ archive, lock, source, tag })
 }
 
@@ -112,7 +113,7 @@ publish! = |candidate| {
 		return Err("release tag already exists; published inputs are immutable")
 	}
 	notes = directory.join("release-notes.md")
-	write_atomically!(notes, release_notes(source))?
+	ReleaseFile.write!(notes, release_notes(source))?
 	Run.succeed!({
 		program: "gh",
 		args: ["release", "create", tag, archive.display(), lock.display(), "--repo", repository, "--target", source, "--latest=false", "--draft", "--title", "macOS linker interfaces ${tag}", "--notes-file", notes.display()],
@@ -174,26 +175,6 @@ read_archive! = |archive| {
 		Err(EndOfInput) => Ok(bytes)
 		_ => Err(invalid)
 	}
-}
-
-write_atomically! : Path, Str => Try({}, Str)
-write_atomically! = |path, text| {
-	parent = path.parent() ? |_| "release file needs a parent directory: ${path.display()}"
-	scratch = Env.create_temp_dir_in!(parent, ".macos-release-") ? |TempDirErr(cause)| cause.to_str()
-	pending = scratch.join("pending")
-	result = publish_file!(pending, path, text)
-	match (result, scratch.delete_all!()) {
-		(Ok({}), Ok({})) => Ok({})
-		(Err(message), Ok({})) => Err(message)
-		(Ok({}), Err(error)) => Err(path_error(error))
-		(Err(message), Err(error)) => Err("${message}\n${path_error(error)}")
-	}
-}
-
-publish_file! : Path, Path, Str => Try({}, Str)
-publish_file! = |pending, path, text| {
-	pending.write_utf8!(text) ? path_error
-	Path.rename!(pending, path).map_err(path_error)
 }
 
 path_error = |PathErr(cause, path)| "${path.display()}: ${cause.to_str()}"

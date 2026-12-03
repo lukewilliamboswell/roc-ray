@@ -107,6 +107,7 @@ config = [
 	Environment("observatory-bench", [Extend("observatory"), Expect(["uname"])]),
 	Environment("ci", [Expect(["python3", "roc"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
+	Environment("release-metadata", [Extend("scripts"), Expect(["jq"])]),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
 	Environment("wayland-check", [Extend("scripts"), Expect(["python3", "zstd"])]),
 	Environment("dependency-tools", [Extend("scripts"), Expect(["sha256sum"])]),
@@ -162,4 +163,6 @@ config = [
 	Task("report-api-doc-contracts", [Use("scripts"), Run(["scripts/check_api_docs.roc"])]),
 	Task("render-release-notes", [Use("release-notes"), Run(["scripts/release_notes_markdown.roc"])]),
 	Task("make-release-notes", [Use("release-notes"), Run(["scripts/make_release_notes.roc"])]),
+	Task("write-bundle-manifest", [Use("release-metadata"), Run(["scripts/release_bundle_metadata.roc", "write-manifest"])]),
+	Task("resolve-previous-default-url", [Use("scripts"), Run(["scripts/release_bundle_metadata.roc", "resolve-previous"])]),
 ]

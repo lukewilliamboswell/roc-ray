@@ -394,7 +394,7 @@ pub fn isSafeOutputDir(dir: []const u8) bool {
 }
 
 test "an output directory must stay beneath the working directory" {
-    for ([_][]const u8{ ".", "captures", "examples/gallery", "./shots/" }) |dir| {
+    for ([_][]const u8{ ".", "captures", "docs/gallery", "./shots/" }) |dir| {
         try std.testing.expect(isSafeOutputDir(dir));
     }
     for ([_][]const u8{ "", "./", "/tmp", "..", "a/../../b", "~/x", "C:\\x", "a\x00b" }) |dir| {

@@ -13,7 +13,7 @@
 ##
 ## The paths are relative to the directory you run from, so run it from the
 ## directory that contains `examples/`. Both files were made by
-## `assets/make_assets.py` and are original to this repository.
+## `scripts/generate_sprite_and_sound_assets.py` and are original to this repository.
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App

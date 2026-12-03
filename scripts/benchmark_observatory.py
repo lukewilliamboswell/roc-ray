@@ -179,7 +179,7 @@ def main() -> int:
     rng = random.Random(args.seed)
     try:
         with local_bundles.terminating_signals(), local_bundles.serve_packages(root, mode="source", roc=roc) as packages:
-            staged = local_bundles.stage_app(root / "test/observatory_perf/main.roc", packages, packages.scratch_dir / "observatory_perf")
+            staged = local_bundles.stage_app(root / "tests/observatory_perf/main.roc", packages, packages.scratch_dir / "observatory_perf")
             subprocess.run([roc, "build", staged.name, *local_bundles.PACKAGE_LIMIT_ARGS], cwd=staged.parent, check=True)
             executable = executable_for(staged)
             for warmup in range(args.warmups):

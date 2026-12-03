@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the HTTP client against a server this script owns.
 
-`test/http_fetch` GETs a URL on a task and exits 0 only when the response it
+`tests/http_fetch` GETs a URL on a task and exits 0 only when the response it
 received in *Roc* is the one that was served: a 200 whose body contains the
 expected text and whose headers survived the boundary. Everything is checked
 inside the app, so a host that truncates a body, drops the status, or loses the
@@ -169,8 +169,8 @@ def _run_case(
 def run_http_client_test(
     packages: local_bundles.ServedPackages, verbose: bool = False
 ) -> list[str]:
-    """Build `test/http_fetch` against the served platform and exercise it."""
-    fixture = ROOT / "test" / "http_fetch" / "main.roc"
+    """Build `tests/http_fetch` against the served platform and exercise it."""
+    fixture = ROOT / "tests" / "http_fetch" / "main.roc"
     if not fixture.is_file():
         return []
 

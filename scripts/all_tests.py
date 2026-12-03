@@ -15,7 +15,7 @@ This script runs:
 - roc build       - Build executables against the served platform bundle
 - glibc baseline  - On Linux, no built example needs a glibc 2.38-only symbol
 - headless runs   - Run each built example for a few frames
-- windowed sweep  - Run the cases in `scripts/test_spec.json` against the real
+- windowed sweep  - Run the cases in `tests/windowed-spec.json` against the real
                     raylib backend, with a real (hidden) window, so the window,
                     GL, texture, font, audio and capture paths `--host-headless`
                     stubs out actually execute on every OS. Cases can script
@@ -27,31 +27,31 @@ This script runs:
 - cli args        - Build and run the argv bridge probe
 - model alloc     - Measure what a frame costs a large collection in the model
 - task delivery   - Spawn one task per Msg variant and assert every message
-                    arrives with the right tag and payload (test/task_delivery).
+                    arrives with the right tag and payload (tests/task_delivery).
 - task cap        - Spawn a hundred tasks against the host's cap of 32 and
-                    assert every one of them still answers (test/task_cap).
+                    assert every one of them still answers (tests/task_cap).
 - observatory     - Record an annotated headless run and query its metadata,
                     cycle, annotation, gap and recorder-health tables.
 - file write      - Write files from a task, read them back, and compare
-                    (test/file_write).
+                    (tests/file_write).
 - close request   - Script the close button under each `CloseRequest` and assert
                     Exit ends the app before update! sees it, Deliver reports
                     each request once and waits for the app's own save, and
                     the exit key still ends a Deliver app; also that a
                     headless run honours --host-keys and --host-text
-                    (test/close_request).
+                    (tests/close_request).
 - designation     - Read a dropped file and one named on the command line with
                     no permission declared, and refuse anything else
-                    (test/designation).
+                    (tests/designation).
 - udp sockets     - Send datagrams between two loopback sockets and assert the
                     bytes, the sender address, and that a parked receive lets
-                    the frame loop keep running (test/udp).
+                    the frame loop keep running (tests/udp).
 - virtual keys    - Script a keyboard and typed text and assert the edges and
-                    UTF-8 text the next cycle is handed (test/virtual_keys).
+                    UTF-8 text the next cycle is handed (tests/virtual_keys).
 - subprocess      - Run six commands through the machine's own shell from a
                     task and assert the output, the deadline, the output caps,
                     the error naming, and that the frame loop kept going
-                    (test/cmd).
+                    (tests/cmd).
 - http client     - Serve a known file on localhost, fetch it from a task, and
                     check the response, the size cap, and the timeout
 - platform values - Run the platform's pure helper tests from source
@@ -317,7 +317,7 @@ def example_runtime(directory: Path, executable: Path, args: list[str]) -> list[
     return [str(executable), *args]
 
 
-TEST_SPEC_PATH = Path(__file__).resolve().parent / "test_spec.json"
+TEST_SPEC_PATH = Path("tests") / "windowed-spec.json"
 
 # Lines that mean a windowed run went wrong even though the process exited 0.
 # raylib logs its own failures at ERROR/WARNING level rather than failing the
@@ -330,20 +330,19 @@ _PLATFORM_KEY = "windows" if IS_WINDOWS else ("linux" if IS_LINUX else "darwin")
 
 
 def load_test_spec(root: Path) -> dict:
-    """Load scripts/test_spec.json and check it names every example exactly once.
+    """Load tests/windowed-spec.json and check it names every example exactly once.
 
     The spec is validated against the whole `examples/` directory even when
     `--only` narrowed this run, so a new example cannot be added without a case.
     """
-    spec = json.loads(TEST_SPEC_PATH.read_text())
-    listed: list[str] = []
-    for app in spec["apps"]:
-        listed.append(Path(app["path"]).name)
+    spec_path = root / TEST_SPEC_PATH
+    spec = json.loads(spec_path.read_text())
+    listed = [app["path"] for app in spec["apps"]]
     duplicates = sorted({name for name in listed if listed.count(name) > 1})
     if duplicates:
-        raise SystemExit(f"error: {TEST_SPEC_PATH.name} lists {', '.join(duplicates)} more than once")
+        raise SystemExit(f"error: {TEST_SPEC_PATH.as_posix()} lists {', '.join(duplicates)} more than once")
 
-    on_disk = {example_name(example) for example in find_examples(root / "examples")}
+    on_disk = {example.parent.relative_to(root).as_posix() for example in find_examples(root / "examples")}
     missing = sorted(on_disk - set(listed))
     extra = sorted(set(listed) - on_disk)
     if missing or extra:
@@ -352,7 +351,7 @@ def load_test_spec(root: Path) -> dict:
             problems.append(f"missing: {', '.join(missing)}")
         if extra:
             problems.append(f"not an example: {', '.join(extra)}")
-        raise SystemExit(f"error: {TEST_SPEC_PATH.name} does not match examples/ ({'; '.join(problems)})")
+        raise SystemExit(f"error: {TEST_SPEC_PATH.as_posix()} does not match examples/ ({'; '.join(problems)})")
     return spec
 
 
@@ -635,7 +634,7 @@ def run_msaa_capture_probe(
         return []
 
     print("\nRunning MSAA capture probe...")
-    entry = root / "test" / "msaa_capture" / "main.roc"
+    entry = root / "tests" / "msaa_capture" / "main.roc"
     staged = local_bundles.stage_app(entry, packages, packages.scratch_dir / "msaa_capture")
     if not run_cmd(
         ["roc", "build", *ROC_BUILD_ARGS, staged.name, *LIMITS],
@@ -711,7 +710,7 @@ def run_capability_probe(root: Path, packages: local_bundles.ServedPackages, ver
     """Declared scopes admit, undeclared targets refuse, undeclared facilities stop the app."""
     print("\nRunning capability probe...", end=" ", flush=True)
     staged = local_bundles.stage_app(
-        root / "test/capabilities/main.roc", packages, packages.scratch_dir / "capabilities"
+        root / "tests/capabilities/main.roc", packages, packages.scratch_dir / "capabilities"
     )
     if not run_cmd(["roc", "build", *ROC_BUILD_ARGS, staged.name, *LIMITS],
                    "build capability probe", verbose, cwd=staged.parent):
@@ -773,7 +772,7 @@ def run_cli_args_integration(
     root: Path, packages: local_bundles.ServedPackages, verbose: bool
 ) -> list[str]:
     """Build and run the argv bridge probe against the served platform."""
-    fixture = root / "test" / "cli_args" / "main.roc"
+    fixture = root / "tests" / "cli_args" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -813,7 +812,7 @@ def run_task_delivery_probe(
     right tag *and* the right payload. Exit 3 means a mismatch, exit 4 means
     something never arrived.
     """
-    fixture = root / "test" / "task_delivery" / "main.roc"
+    fixture = root / "tests" / "task_delivery" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -843,7 +842,7 @@ def run_observatory_probe(
     root: Path, packages: local_bundles.ServedPackages, verbose: bool
 ) -> list[str]:
     """Record a headless run and verify the public Stage-1 database contract."""
-    fixture = root / "test" / "observatory" / "main.roc"
+    fixture = root / "tests" / "observatory" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1175,7 +1174,7 @@ def run_observatory_probe(
     except (OSError, sqlite3.Error) as err:
         failures.append(f"query Observatory capture: {err}")
 
-    abrupt_fixture = root / "test" / "observatory_abrupt" / "main.roc"
+    abrupt_fixture = root / "tests" / "observatory_abrupt" / "main.roc"
     abrupt_staged = local_bundles.stage_app(
         abrupt_fixture, packages, packages.scratch_dir / "observatory-abrupt"
     )
@@ -1270,7 +1269,7 @@ def run_task_cap_probe(
     Exit 3 means a message was lost, repeated or wrong; exit 4 means the queue
     never drained.
     """
-    fixture = root / "test" / "task_cap" / "main.roc"
+    fixture = root / "tests" / "task_cap" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1314,7 +1313,7 @@ def run_close_request_probe(
     same runs check that a headless run honours `--host-keys` and
     `--host-text`, which it has no hardware to fall back on.
     """
-    fixture = root / "test" / "close_request" / "main.roc"
+    fixture = root / "tests" / "close_request" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1386,7 +1385,7 @@ def run_designation_probe(
     argument, each of which must be refused. Exit 3 means a check failed; exit
     4 means the reads never answered.
     """
-    fixture = root / "test" / "designation" / "main.roc"
+    fixture = root / "tests" / "designation" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1434,7 +1433,7 @@ def run_file_write_probe(
     beneath it, so it never writes into the tree. Exit 3 means a property did
     not hold; exit 4 means the task never answered.
     """
-    fixture = root / "test" / "file_write" / "main.roc"
+    fixture = root / "tests" / "file_write" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1478,7 +1477,7 @@ def run_cmd_probe(
     Nothing it runs writes a file or reaches the network. Exit 3 means a
     property did not hold; exit 4 means the task never answered.
     """
-    fixture = root / "test" / "cmd" / "main.roc"
+    fixture = root / "tests" / "cmd" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1531,7 +1530,7 @@ def run_udp_probe(
     collide with anything else on the machine. Exit 3 means a property did not
     hold; exit 4 means nothing arrived in time.
     """
-    fixture = root / "test" / "udp" / "main.roc"
+    fixture = root / "tests" / "udp" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1576,7 +1575,7 @@ def run_virtual_keys_probe(
     limits. Exit 3 means a property did not hold. Exit 4 means the script never
     reached its verdict.
     """
-    fixture = root / "test" / "virtual_keys" / "main.roc"
+    fixture = root / "tests" / "virtual_keys" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1615,7 +1614,7 @@ def run_sqlite_probe(
     beneath it, so it never writes into the tree. Exit 3 means a property did
     not hold.
     """
-    fixture = root / "test" / "sqlite" / "main.roc"
+    fixture = root / "tests" / "sqlite" / "main.roc"
     if not fixture.is_file():
         return []
 
@@ -1662,7 +1661,7 @@ def run_model_allocation_check(
     script is asked to skip its own build.
     """
     probe = root / "scripts" / "test_model_allocation.py"
-    entry = root / "test" / "model_inplace" / "main.roc"
+    entry = root / "tests" / "model_inplace" / "main.roc"
     if not probe.is_file() or not entry.is_file():
         return []
 
@@ -1908,7 +1907,7 @@ def main() -> int:
         dest="windowed",
         action="store_true",
         default=True,
-        help="Run the windowed sweep from scripts/test_spec.json (the default)",
+        help="Run the windowed sweep from tests/windowed-spec.json (the default)",
     )
     parser.add_argument(
         "--skip-windowed",

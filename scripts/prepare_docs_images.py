@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 STILLS = DOCS / "images" / "gallery"
 STILLS_MANIFEST = STILLS / "stills.json"
-GALLERY = ROOT / "examples" / "gallery"
+GALLERY = DOCS / "gallery"
 STILL_POSITION = 0.5
 
 

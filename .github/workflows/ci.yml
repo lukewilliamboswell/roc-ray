@@ -287,7 +287,7 @@ jobs:
       # font, audio and capture code would otherwise never execute on any
       # runner. The windowed sweep runs the same examples against the real
       # backend, with a real hidden window, and scripts keys into the ones with
-      # key-driven features (scripts/test_spec.json). Pixels are not compared;
+      # key-driven features (tests/windowed-spec.json). Pixels are not compared;
       # the graphical-smoke job is the pixel-level test.
       #
       # Where it cannot run, and why:

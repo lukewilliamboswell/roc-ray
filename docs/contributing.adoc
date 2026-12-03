@@ -151,9 +151,9 @@ git config core.hooksPath .githooks
 |`src/` |Zig host, raylib backend, ABI types, resources, and native tests
 |`examples/` |Complete apps and focused, reusable patterns
 |`scripts/` |Local development, profiling, ABI, bundle, docs, and release helpers
-|`test/` |Probe apps and `test/compile_fail/`, which checks that internal platform details stay private
+|`tests/` |Probe apps, compile-fail fixtures, and expected-output specifications
 |`models/` |Quint models and standalone checks for host behavior
-|`docs/` |This manual, in AsciiDoc, and its theme
+|`docs/` |This manual, its theme, and the gallery recordings
 |`docs/releases/` |Release notes, one file per release
 |`dependencies/` |Reviewed recipes and records for the platform's linker inputs
 |===
@@ -218,7 +218,7 @@ LLVM's separate ABI and linker path.
 The driver checks formatting and types, runs Roc tests, builds the apps and exercises
 both their headless paths and, in the windowed sweep, the real raylib backend:
 every example is run against a real (hidden) window for a fixed number of
-frames, with the cases in `scripts/test_spec.json` scripting keys and typed text
+frames, with the cases in `tests/windowed-spec.json` scripting keys and typed text
 into the examples with key-driven features and asserting the output, the exit
 code and the files they write. Add a case there when you add an example. The
 spec is checked against `examples/`, so a missing case fails the run. Pass
@@ -394,7 +394,7 @@ When adding an example:
 
 * Add it to xref:examples.adoc#examples[Example gallery] (`docs/examples.adoc`) with its purpose and reusable
   patterns.
-* Add a case for it to `scripts/test_spec.json`.
+* Add its released headless output to `tests/spec.json` and its desktop cases to `tests/windowed-spec.json`.
 * Run it from its own directory and keep asset roots relative to that directory,
   matching the published examples runner.
 * Put third-party licenses and attribution beside the relevant assets.
@@ -498,7 +498,7 @@ which sets a few rules:
   as `[mermaid]` blocks; the renderer produces website SVGs and vector PDF
   figures during the ordinary build. No separate diagram preparation is needed.
 * Run `scripts/prepare_docs_images.py --update` after changing a gallery
-  recording. It makes PNG stills from `examples/gallery/` for the manual,
+  recording. It makes PNG stills from `docs/gallery/` for the manual,
   which links to the original recordings. Updating needs Pillow with WebP
   support; checking the stills in CI needs only Python.
 

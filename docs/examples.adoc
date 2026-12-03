@@ -187,14 +187,14 @@ Use these as focused references, not starter projects.
   interactive run.
 
 Exhaustive API probes and invalid-input cases belong in the repository's
-https://github.com/lukewilliamboswell/roc-ray/tree/main/test[`test/`] directory, where they can be explicit without making an
+https://github.com/lukewilliamboswell/roc-ray/tree/main/tests[`tests/`] directory, where they can be explicit without making an
 example harder to understand.
 
 == Recording the gallery
 
 The animations in the repository README are recorded by the examples
 themselves. Breakout, Pixel Workshop, Responsive Settings, Postcard Studio,
-Particles, Spark Run, and Live Plot each take a `--record-demo` argument:
+Particles, Spark Run, and Live Plot each take a `--record-demo` argument. Run it from the repository root.
 
 [source,sh]
 ----
@@ -202,7 +202,7 @@ roc examples/breakout/main.roc -- --record-demo
 ----
 
 The window stays hidden, a scripted demo plays through the app's normal input
-path, and the recording is written to `examples/gallery/<directory>.gif`. The
+path, and the recording is written to `docs/gallery/<directory>.gif`. The
 app exits once the file is written. Every one of these apps follows the same
 shape: a `demo_recording` value, started in `init!` when the argument is
 present. Calling `input.capture.exit_when_finished()?` ends the run with

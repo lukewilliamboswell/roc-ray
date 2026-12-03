@@ -174,7 +174,7 @@ Besides the bundles, every GitHub release includes:
   holding every example, each `platform` reference rewritten to point at this
   release's default bundle and otherwise unchanged, so an unzipped copy builds
   with no checkout; a short README; and `spec.json`, the expected output of
-  each example from `test/examples-spec.json`. The build job packages it, every
+  each example from `tests/spec.json`. The build job packages it, every
   default-bundle test job runs it with `scripts/test_examples_archive.py`, and
   the publish job attaches those bytes. `nightly.yml` runs the latest
   release's archive against each new nightly through roc-automation's shared
@@ -263,7 +263,7 @@ Two compilers are in play, and they are not interchangeable:
   script's `roc` field, where it has one, must name the same tag.
 
 A new nightly can turn any pull request red: a formatter change, a new error,
-or a reworded diagnostic in a `test/compile_fail` fixture. That is the
+or a reworded diagnostic in a `tests/compile_fail` fixture. That is the
 expected signal. Diagnose it in a pull request of its own, fix the platform or
 the fixture, and cut a patch release when the latest release no longer works
 on the latest nightly. Do not weaken tests or mechanically replace baselines to

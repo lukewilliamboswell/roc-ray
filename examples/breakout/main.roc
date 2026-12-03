@@ -1,7 +1,7 @@
 ## Breakout: clear the brick wall before losing all three balls.
 ##
 ## Use A/D or Left/Right to move, Space to launch or restart, and Escape to
-## quit. Pass `--record-demo` to write `examples/gallery/breakout.gif`.
+## quit. Pass `--record-demo` to write `docs/gallery/breakout.gif`.
 ## File structure:
 ##
 ## - State (`Game.roc`): ball, paddle, remaining bricks, score, lives, and match
@@ -41,7 +41,7 @@ program = { init!, update!, render! }
 
 ## Recording mode. `--record-demo` hides the window, plays the game from
 ## `demo_controls` instead of the keyboard, and writes a GIF for the README
-## gallery into `examples/gallery/`. The recording stops itself after
+## gallery into `docs/gallery/`. The recording stops itself after
 ## `demo_frames` frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -62,7 +62,7 @@ breakout_config = |args| {
 	if (args.contains(record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else base
 }
 

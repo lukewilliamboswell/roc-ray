@@ -83,7 +83,7 @@ wire aliases there, call it from the public module that owns validation and
 typed decoding, and register the unchanged native symbol in both platform
 headers. Do not add a domain-specific `*Host.roc` or `*ABI.roc` module.
 
-`test/compile_fail/host_module.roc` and its registered case in
+`tests/compile_fail/host_module.roc` and its registered case in
 `scripts/test_app_transport_privacy.py` prove the consolidated module remains
 outside `exposes`. Keep that single fixture rather than adding one per domain.
 
@@ -125,7 +125,7 @@ pins `msg`, through the wrapper's result rather than the closure's, so the
 rule is unchanged. The wrapper is a lambda because a bare tag name is not a
 function in Roc.
 
-This is an API rule, not a workaround for a compiler defect. `test/task_delivery`
+This is an API rule, not a workaround for a compiler defect. `tests/task_delivery`
 guards it: it spawns one task per `Msg` variant and exits non-zero unless every
 message comes back with the right tag and payload. `scripts/all_tests.py` runs
 it.
@@ -193,7 +193,7 @@ Adding a gated effect means choosing its tier. An effect on the app's own
 resources (standard streams, captures, the bundle) checks only that the
 authority is live. One that goes further names a `permissions.Facility`
 and scopes its target with an `admit*` check; extend the policy, its unit
-tests, `Permission.roc`, and the capability probe in `test/capabilities`
+tests, `Permission.roc`, and the capability probe in `tests/capabilities`
 together. An effect whose target changes during the work, as an HTTP redirect
 does, checks every step.
 
@@ -204,9 +204,9 @@ audio, map and SQLite effect takes a root the host minted and a path beneath
 it, and `src/confined_path.zig` walks that path without following a link.
 Anything that reads or writes a file on the app's behalf goes through it.
 
-Test apps declare what they use, as examples do. `test/capabilities` chooses
+Test apps declare what they use, as examples do. `tests/capabilities` chooses
 its declarations from argv and covers scoped refusal, undeclared use, and
-invalid startup configuration. `test/designation` covers drops, driven by a
+invalid startup configuration. `tests/designation` covers drops, driven by a
 `--host-drops` script, and launch arguments.
 
 `App.Io` is supplied to `init!` and as the third `update!` argument. Pass the
@@ -306,7 +306,7 @@ scripts/test_model_allocation.py --report
 
 Changing one element of a list in the model is an in-place write: the box the
 model arrived in is consumed, so the list is uniquely referenced at the write
-and a frame costs only the model box. `test/model_inplace` is the probe and
+and a frame costs only the model box. `tests/model_inplace` is the probe and
 `scripts/test_model_allocation.py` runs in `all_tests.py`, holding steady-state
 per-frame allocation under a 16 KiB budget.
 
@@ -338,7 +338,7 @@ For machine-dependent overhead measurements, run an opt-in ReleaseFast report:
 zig build -Doptimize=ReleaseFast observatory-bench
 ----
 
-The command builds `test/observatory_perf/main.roc` once, performs two warmups,
+The command builds `tests/observatory_perf/main.roc` once, performs two warmups,
 then runs disabled, summary, standard, full, and full with an intentionally
 delayed writer nine times each. The delayed-writer case uses the private
 benchmark seam plus a 1 MiB recorder pool and requires explicit loss, so it

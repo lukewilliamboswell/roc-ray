@@ -369,7 +369,7 @@ init_for_host! = |authority|
 ## Writing to a collection held in the model is an in-place write. The box
 ## arrives holding the model's only reference -- refcount 1 on entry -- and
 ## unboxing here consumes it, so `update!` runs with the model's lists uniquely
-## referenced and mutates them rather than copying. `test/model_inplace` holds
+## referenced and mutates them rather than copying. `tests/model_inplace` holds
 ## that to under a hundred bytes per frame for a million-element `List(F32)`,
 ## under `scripts/test_model_allocation.py`.
 update_for_host! : Box(Model), InputFromHostCycle(Msg), Host.AppIo => Try(Box(Model), I64)

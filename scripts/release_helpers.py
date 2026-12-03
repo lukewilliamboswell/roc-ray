@@ -81,7 +81,7 @@ def main() -> int:
     package.add_argument("--bundle-url", default="")
     package.add_argument("--tag", default="")
     package.add_argument("--examples-dir", default="examples")
-    package.add_argument("--spec", default="test/examples-spec.json")
+    package.add_argument("--spec", default="tests/spec.json")
     package.add_argument("--repo", default="")
     package.add_argument("--output", default="")
     package.add_argument("--output-dir", default=".release")
@@ -465,13 +465,7 @@ def cmd_package_examples(args: argparse.Namespace) -> int:
     examples_dir = Path(args.examples_dir)
     if len(examples_dir.parts) != 1:
         raise RuntimeError(f"examples dir must be a single top-level directory: {examples_dir}")
-    # README recordings live under examples/gallery but are documentation
-    # media, not a runnable app or part of the downloadable examples archive.
-    entries = [
-        entry
-        for entry in tracked_files(root, examples_dir)
-        if not entry.startswith(f"{examples_dir.as_posix()}/gallery/")
-    ]
+    entries = tracked_files(root, examples_dir)
     if not entries:
         raise RuntimeError(f"no tracked files found under {examples_dir}")
 

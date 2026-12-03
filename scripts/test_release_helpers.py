@@ -62,7 +62,8 @@ class PackageExamplesTests(unittest.TestCase):
         (root / "platform" / "main.roc").write_text('platform "" packages {}\n')
         examples = root / "examples"
         (examples / "pong" / "assets").mkdir(parents=True)
-        (examples / "gallery").mkdir(parents=True)
+        gallery = root / "docs" / "gallery"
+        gallery.mkdir(parents=True)
         (examples / "snake").mkdir(parents=True)
         (examples / "README.md").write_text("# Example gallery\n", encoding="utf-8")
         (examples / "pong" / "main.roc").write_text(
@@ -73,9 +74,9 @@ class PackageExamplesTests(unittest.TestCase):
             APP_HEADER.format(ref=BUNDLE_URL), encoding="utf-8"
         )
         (examples / "snake" / "Board.roc").write_text("module []\n", encoding="utf-8")
-        (examples / "gallery" / "pong.webp").write_bytes(b"RIFF gallery")
-        (root / "test").mkdir()
-        (root / "test" / "examples-spec.json").write_text(
+        (gallery / "pong.webp").write_bytes(b"RIFF gallery")
+        (root / "tests").mkdir()
+        (root / "tests" / "spec.json").write_text(
             json.dumps({"_readme": ["recorded output"], "apps": [SPEC_CASE("examples/pong/main.roc"), SPEC_CASE("examples/snake/main.roc")]}),
             encoding="utf-8",
         )
@@ -85,7 +86,7 @@ class PackageExamplesTests(unittest.TestCase):
         git(root, "config", "user.name", "Test")
         # A scratch repository: never ask the developer's signing key.
         git(root, "config", "commit.gpgsign", "false")
-        git(root, "add", "examples", "test")
+        git(root, "add", "examples", "tests", "docs")
         git(root, "commit", "-qm", "examples")
 
         # Untracked build output and capture junk must not reach the archive.
@@ -165,7 +166,7 @@ class PackageExamplesTests(unittest.TestCase):
                 (root / "examples/pong/main.roc").read_text(),
             )
             self.assertEqual(b"\x89PNG ball", ball)
-            self.assertNotIn(f"{ARCHIVE}/examples/gallery/pong.webp", names)
+            self.assertNotIn(f"{ARCHIVE}/docs/gallery/pong.webp", names)
             self.assertEqual({(1980, 1, 1, 0, 0, 0)}, stamps)
             # Every member is a regular file: the nightly compatibility
             # runner rejects any other type, and so a missing type field.
@@ -194,7 +195,7 @@ class PackageExamplesTests(unittest.TestCase):
                 encoding="utf-8",
             )
             git(root, "add", "examples")
-            spec_path = root / "test" / "examples-spec.json"
+            spec_path = root / "tests" / "spec.json"
             recorded = json.loads(spec_path.read_text())
             app = recorded["apps"][0]
             app["run"] = [sys.executable, "{suite}/examples/pong/fixture.py", "{executable}"]
@@ -258,7 +259,7 @@ class PackageExamplesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.make_repo(root)
-            (root / "test" / "examples-spec.json").write_text(
+            (root / "tests" / "spec.json").write_text(
                 json.dumps({"apps": [SPEC_CASE("examples/pong/main.roc"), SPEC_CASE("examples/gone/main.roc")]}),
                 encoding="utf-8",
             )

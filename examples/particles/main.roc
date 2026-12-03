@@ -2,7 +2,7 @@
 ##
 ## Move the pointer to steer the fountain, hold Space for a wider spray, and
 ## press Escape to quit. Run with `--record-demo` to write
-## `examples/gallery/particles.gif`.
+## `docs/gallery/particles.gif`.
 ## This example shows a frame-rate-independent particle update and drawing many
 ## copies of one texture in a single batch.
 app [Model, program] {
@@ -91,7 +91,7 @@ particle_count = 4000.U64
 
 ## Recording mode. `--record-demo` hides the window, moves the fountain along
 ## `demo_emitter` instead of following the pointer, and writes a GIF for the
-## README gallery into `examples/gallery/`. The recording stops itself after
+## README gallery into `docs/gallery/`. The recording stops itself after
 ## `demo_frames` frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -117,7 +117,7 @@ particles_config = |args| {
 	if (List.contains(args, record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else base
 }
 

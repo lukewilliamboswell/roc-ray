@@ -5,7 +5,7 @@ Both files are made from nothing but the numbers in this script, so they are
 original to this repository and share its licence (UPL-1.0). No third-party
 art or audio is involved. Re-run it from anywhere to recreate them:
 
-    python3 examples/sprite_and_sound/assets/make_assets.py
+    python3 scripts/generate_sprite_and_sound_assets.py
 
 - blob.png  a 16x16 pixel-art blob, drawn from the character grid below
 - boing.wav a 0.25-second rising tone with a quick fade in and out,
@@ -20,7 +20,8 @@ import wave
 import zlib
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "examples" / "sprite_and_sound" / "assets"
 
 # One character per pixel. '.' is transparent.
 BLOB = [
@@ -87,5 +88,5 @@ def write_wav(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    write_png(HERE / "blob.png", BLOB)
-    write_wav(HERE / "boing.wav")
+    write_png(ASSETS / "blob.png", BLOB)
+    write_wav(ASSETS / "boing.wav")

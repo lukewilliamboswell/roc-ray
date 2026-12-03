@@ -630,7 +630,7 @@ fn testEnviron() std.process.Environ {
 ///
 /// POSIX only. `zig build test` runs on the native target, and CI runs it on
 /// Linux and macOS; the Windows job builds the host and exercises the whole
-/// path through `test/cmd` instead, where an app picks `cmd.exe` for itself.
+/// path through `tests/cmd` instead, where an app picks `cmd.exe` for itself.
 fn shellSpec(script: []const []const u8) Spec {
     return .{
         .program = "/bin/sh",

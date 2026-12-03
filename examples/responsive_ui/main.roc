@@ -1,7 +1,7 @@
 ## Responsive Settings: resize the window and select the Display, Audio, or
 ## Controls panel with the arrow keys, 1-3, or the mouse. Press M to suggest
 ## moving the window to another monitor and Escape to quit. Run with
-## `--record-demo` to write `examples/gallery/responsive_ui.gif`.
+## `--record-demo` to write `docs/gallery/responsive_ui.gif`.
 ##
 ## This example shows one shared layout calculation for drawing and pointer hit
 ## testing, resizable-window settings, and monitor information.
@@ -88,7 +88,7 @@ program = { init!, update!, render! }
 
 ## Recording mode. `--record-demo` hides the window, drives the selection from
 ## `demo_input` instead of the keyboard, and writes a GIF for the README
-## gallery into `examples/gallery/`. The recording stops itself after
+## gallery into `docs/gallery/`. The recording stops itself after
 ## `demo_frames` frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -116,7 +116,7 @@ responsive_config = |args| {
 	if (List.contains(args, record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else base
 }
 

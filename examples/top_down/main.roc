@@ -1,7 +1,7 @@
 ## Spark Run: collect every spark, avoid moving hazards, and reach the gate.
 ##
 ## Use WASD or Arrow keys to move, Space to dash or restart, and Escape to quit.
-## Pass `--record-demo` to write `examples/gallery/top_down.gif`.
+## Pass `--record-demo` to write `docs/gallery/top_down.gif`.
 ## With Roc nightly `nightly-2026-11-18-a520eed`, build with
 ## `roc build main.roc --specialize=yes` to avoid its unspecialized native
 ## lowering crash. The development backend and compilation cache stay enabled.
@@ -60,7 +60,7 @@ music_won_volume = 0.08.F32
 
 ## Recording mode. `--record-demo` hides the window, plays the route in
 ## `demo_controls` instead of the keyboard, and writes a GIF for the README
-## gallery into `examples/gallery/`. The recording stops itself after
+## gallery into `docs/gallery/`. The recording stops itself after
 ## `demo_frames` frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -88,7 +88,7 @@ top_down_config = |args| {
 	if (args.contains(record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else base
 }
 

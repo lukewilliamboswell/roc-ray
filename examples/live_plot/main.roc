@@ -3,7 +3,7 @@
 ## Run this app from the directory you want to inspect. Use the wheel to scroll,
 ## Shift-wheel to zoom, drag to pan, R to return to new results, N to change the
 ## horizontal scale, and Escape to quit. Run with `--record-demo` to write
-## `examples/gallery/live_plot.gif` from built-in sample data. This larger example uses Tasks for
+## `docs/gallery/live_plot.gif` from built-in sample data. This larger example uses Tasks for
 ## file work, limits how much work and data it keeps at once, and draws many
 ## points efficiently.
 app [Model, program] {
@@ -98,7 +98,7 @@ import rr.Text
 ##     roc examples/live_plot/main.roc
 ##
 ## Run with `--record-demo` to plot a deterministic built-in source tree and
-## write `examples/gallery/live_plot.gif`.
+## write `docs/gallery/live_plot.gif`.
 ## State kept between updates: queued and active file work, partial parsing
 ## results, bounded point data, permanent per-file summaries, camera position,
 ## drawing resources, and prepared labels. These categories let scanning,
@@ -533,7 +533,7 @@ program = { init!, update!, render! }
 
 ## Recording mode. `--record-demo` hides the window, feeds the plot the
 ## built-in `demo_paths` through `demo_message` instead of walking the disk,
-## and writes a GIF for the README gallery into `examples/gallery/`. The
+## and writes a GIF for the README gallery into `docs/gallery/`. The
 ## recording stops itself after `demo_frames` frames, and `update!` exits when
 ## it has been written.
 record_demo_flag = "--record-demo"
@@ -572,7 +572,7 @@ live_plot_config = |args| {
 		permissions: [WorkingDirectory(ReadOnly)],
 	}
 	match mode_from_args(args) {
-		RecordingDemo => { ..base, visibility: Hidden, output_dir: "examples/gallery" }
+		RecordingDemo => { ..base, visibility: Hidden, output_dir: "docs/gallery" }
 		Interactive => base
 	}
 }

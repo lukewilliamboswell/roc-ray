@@ -1,6 +1,6 @@
 ## Create a postcard, move the sun with the mouse, choose a colourway with
 ## 1-3, and press S to export `postcards/sunrise.png`. Escape quits. Run with
-## `--record-demo` to write `examples/gallery/postcard_studio.gif` instead.
+## `--record-demo` to write `docs/gallery/postcard_studio.gif` instead.
 ##
 ## This example shows how to draw a large composition into a render texture,
 ## display a scaled preview, and use a Task for an export that may take time.
@@ -64,7 +64,7 @@ poster_size = { width: window_size.width * poster_scale, height: window_size.hei
 ## Recording mode. `--record-demo` hides the window, moves the sun and the
 ## colourway along `demo_sun` and `demo_theme` instead of following the mouse
 ## and keyboard, and writes a GIF for the README gallery into
-## `examples/gallery/`. The recording stops itself after `demo_frames` frames,
+## `docs/gallery/`. The recording stops itself after `demo_frames` frames,
 ## and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -91,7 +91,7 @@ postcard_config = |args| {
 	if (List.contains(args, record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else { ..base, output_dir: "postcards" }
 }
 

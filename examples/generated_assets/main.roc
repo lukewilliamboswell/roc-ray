@@ -2,7 +2,7 @@
 ## graphics and sound.
 ##
 ## Drag to paint, press 1-4 to choose a colour, C to reset, and Escape to quit.
-## Run with `--record-demo` to write `examples/gallery/generated_assets.gif`. This
+## Run with `--record-demo` to write `docs/gallery/generated_assets.gif`. This
 ## example shows generated assets, updating part of a texture, and keeping
 ## drawing data separate from the effects that upload pixels and play sound.
 app [Model, program] {
@@ -60,7 +60,7 @@ canvas_bounds = Math.rect(canvas_x, canvas_y, canvas_size, canvas_size)
 
 ## Recording mode. `--record-demo` hides the window, paints from `demo_input`
 ## instead of the mouse and keyboard, and writes a GIF for the README gallery
-## into `examples/gallery/`. The recording stops itself after `demo_frames`
+## into `docs/gallery/`. The recording stops itself after `demo_frames`
 ## frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -81,7 +81,7 @@ generated_assets_config = |args| {
 	if (List.contains(args, record_demo_flag)) {
 		..base,
 		visibility: Hidden,
-		output_dir: "examples/gallery",
+		output_dir: "docs/gallery",
 	} else base
 }
 

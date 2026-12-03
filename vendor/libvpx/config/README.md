@@ -86,7 +86,7 @@ and not a cross compiler.
 
 ## Keeping it honest
 
-`scripts/check_libvpx_archives.py` (run by `scripts/all_tests.py`) rejects any
+`scripts/check_libvpx_archives.roc` (run by `scripts/all_tests.py`) rejects any
 assembly source in the vendored tree, and checks each built archive resolves
 every `vpx_`/`vp8_` symbol its own members reference. A config that has drifted
 from its source list shows up there as an unresolved `_sse2`/`_neon` symbol,

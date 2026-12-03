@@ -2182,10 +2182,7 @@ def _run_tests(args: argparse.Namespace, root: Path, examples: list[Path]) -> in
         # The vendored libvpx's dispatch headers are pruned to match its
         # per-architecture source lists; this catches the two falling out of step.
         print("\nChecking libvpx archives...")
-        if IS_WINDOWS:
-            verifier = [sys.executable, str(root / "scripts" / "check_libvpx_archives.py")]
-        else:
-            verifier = ["roc-stable", str(root / "scripts" / "check_libvpx_archives.roc"), "--", "--root", str(root)]
+        verifier = ["roc-stable", str(root / "scripts" / "check_libvpx_archives.roc"), "--", "--root", str(root)]
         try:
             verified = run_cmd(verifier, "check_libvpx_archives", args.verbose, cwd=root)
         except OSError as error:

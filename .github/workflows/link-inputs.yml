@@ -207,9 +207,20 @@ jobs:
             blueprint run install-link-input-candidate -- . "$RUNNER_TEMP/candidate" platform --targets-only
           fi
           printf 'ROC_RAY_LINK_INPUT_CANDIDATE=%s\n' "$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
+      - name: Install SQLite for the Roc runtime verifier
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
       - name: Build and run the examples headlessly
         timeout-minutes: 30
-        run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
+        run: |
+          args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            scripts/all_tests.py "${args[@]}"
+          else
+            blueprint run test-driver-roc -- "${args[@]}"
+          fi
       - name: Build against the Wayland candidate
         if: runner.os == 'Linux'
         run: blueprint run check-wayland-bundle

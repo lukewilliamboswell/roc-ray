@@ -12,6 +12,7 @@ import os
 import shutil
 import unittest
 import unittest.mock
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -255,12 +256,18 @@ class PackageExamplesTests(unittest.TestCase):
             bundle = root / "default-test.tar.zst"
             bundle.write_bytes(b"bundle")
             compiler = "./tools with spaces/fixture-roc.exe"
+
+            def verify_stage(command, *, cwd):
+                if command[3] == "staged":
+                    with urllib.request.urlopen(command[6], timeout=5) as response:
+                        self.assertEqual(bundle.read_bytes(), response.read())
+                return subprocess.CompletedProcess(command, 0)
+
             with (
                 unittest.mock.patch.object(runner, "IS_WINDOWS", True),
                 unittest.mock.patch.object(local_bundles, "IS_WINDOWS", True),
-                unittest.mock.patch.object(local_bundles, "run_staged_worker") as run_worker,
+                unittest.mock.patch.object(local_bundles, "run_staged_worker", side_effect=verify_stage) as run_worker,
             ):
-                run_worker.return_value = subprocess.CompletedProcess([], 0)
                 self.assertEqual(0, runner.run_roc_worker(archive, bundle, compiler, port=0))
 
             admission, staged = run_worker.call_args_list

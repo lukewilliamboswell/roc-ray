@@ -58,7 +58,8 @@ def run_roc_worker(archive: Path, bundle: Path, roc: str, port: int) -> int:
                 return admission.returncode
             served = work / "served"
             served.mkdir()
-            shutil.copy2(bundle, served / bundle.name)
+            with bundle.open("rb") as source, (served / bundle.name).open("wb") as destination:
+                shutil.copyfileobj(source, destination)
             httpd, local_port = serve_dir(served, port)
             try:
                 local_url = f"http://127.0.0.1:{local_port}/{bundle.name}"

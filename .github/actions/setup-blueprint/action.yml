@@ -1,0 +1,30 @@
+name: Set up RocRay's Blueprint release
+description: Install the pinned Blueprint release using its verified executable digests.
+inputs:
+  cache-binary:
+    description: Cache the verified Blueprint executable
+    default: 'true'
+  install-nix:
+    description: Install Nix with Blueprint
+    default: 'false'
+  cache:
+    description: Cache Blueprint downloads
+    default: 'false'
+  cache-workload:
+    description: Name of the tool set associated with the download cache
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
+      with:
+        cache-binary: ${{ inputs.cache-binary }}
+        install-nix: ${{ inputs.install-nix }}
+        cache: ${{ inputs.cache }}
+        cache-workload: ${{ inputs.cache-workload }}
+        # CLI entries from the verified 0.15.0-rc.2 release manifest.
+        sha256-x86_64-linux: 5710981ec72998b2ec3c0e350bf20f5b2aac16564ae1d4c725ae342d5aff0a1b
+        sha256-aarch64-linux: 9c07540d9b73e574af8c93c8dc97aa776dbbb03ec9b10decbde4d13de2de1e40
+        sha256-aarch64-darwin: 1f6c0f3c743b42ceccf4f83e3f12d8a7ce0f3e0460447aab6ba8a2ce3dc7fcfc
+        sha256-x86_64-darwin: 9e7931400bb823300f0911e4bbd5bfa3b40368a68c5879535f4e2d4a506b896a
+        sha256-x86_64-windows: 7b6cc00e7587ed69d62c0a60ec8050704cd9d6a798056950614992cd45043319

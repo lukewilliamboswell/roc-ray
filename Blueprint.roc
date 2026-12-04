@@ -9,11 +9,9 @@
 #     blueprint shell            # the development environment
 #     blueprint update           # refresh Blueprint.lock
 #
-# Two compilers are in play and are not interchangeable. `roc-stable` is the
-# nightly named below; it runs the scripts under scripts/. Bare `roc` is the
-# latest nightly, which the machine provides: the platform, its examples and
-# its tests name no compiler.
-app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0-rc.1/FwWWY6PczB7QsUoWKgaLTuBGGajLjfA4MhaLD36sJxrN.tar.zst" }
+# `roc-stable` is the numbered Roc release that runs the scripts under
+# scripts/. The platform, examples and tests use the latest nightly as `roc`.
+app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0-rc.2/6jcvjAfdyVPrCuABJbEykYo42qDwddZ9ivPLoNNEadsv.tar.zst" }
 
 import pf.Recipes
 import pf.Config
@@ -48,7 +46,7 @@ config = [
 	Environment(
 		"script-runtime",
 		[
-			Programs([Fetch("roc-stable", Recipes.roc_nightly("nightly-2026-11-24-ff5e544"))]),
+			Programs([Fetch("roc-stable", Recipes.roc_release("0.1.0"))]),
 			# Every bundle the scripts depend on, including dependencies of
 			# dependencies: `roc-stable deps scripts/check_glue.roc` lists them.
 			RocPackages([
@@ -108,7 +106,18 @@ config = [
 	Environment("observatory-bench", [Extend("observatory"), Expect(["uname"])]),
 	Environment("release-notes", [Extend("scripts"), Expect(["perl"])]),
 	Environment("release-metadata", [Extend("scripts"), Expect(["jq"])]),
-	Environment("release-package-profiles", [Expect(["release-package", "roc", "git", "gh", "tar", "zip", "sha256sum"])]),
+	Environment(
+		"release-package-profiles",
+		[
+			Programs([
+				Fetch(
+					"release-package",
+					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.13.0/release-package-{system}"),
+				),
+			]),
+			Expect(["roc", "git", "gh", "tar", "zip", "sha256sum"]),
+		],
+	),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
 	Environment("wayland-check", [Extend("bundle-platform"), Expect(["zstd"])]),
 	Environment("dependency-tools", [Extend("scripts"), Expect(["sha256sum"])]),

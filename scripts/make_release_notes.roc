@@ -229,7 +229,7 @@ describe = |error|
 		ConverterFailed(cause) => Run.describe(cause)
 		CompilerVersionUnavailable => "--roc-version is required when `roc version` cannot run"
 		EmptyCompilerVersion => "`roc version` printed nothing"
-		StableVersionUnavailable => "Blueprint.roc does not fetch roc-stable with Recipes.roc_nightly(\"<tag>\")"
+		StableVersionUnavailable => "Blueprint.roc must fetch roc-stable with Recipes.roc_release(\"<version>\") or Recipes.roc_nightly(\"<tag>\")"
 	}
 
 ## Release format defaults come from the former publication command.

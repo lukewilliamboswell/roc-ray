@@ -1,5 +1,6 @@
 .gitattributes
 .github/actions/resolve-toolchain/action.yml
+.github/actions/setup-blueprint/action.yml
 .github/actions/setup-toolchain/action.yml
 .github/workflows/link-inputs.yml
 Blueprint.lock

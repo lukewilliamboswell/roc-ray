@@ -40,10 +40,9 @@ blueprint run check          # no compiler pins, the Roc scripts, zig build lint
 blueprint run test           # zig build test
 ----
 
-`roc-stable` is the compiler that runs the Roc scripts under `scripts/`, the
-nightly `Blueprint.roc` names; it is not the compiler the platform is tested
-with. The platform, its examples and its tests name no compiler: they are
-tested with the latest Roc nightly, which you install yourself as `roc`.
+`Blueprint.roc` pins a numbered Roc release as `roc-stable` to run the
+Roc scripts under `scripts/`. Install the latest Roc nightly as `roc` to
+work on the platform, examples and tests.
 Elsewhere, or without Nix, install:
 
 * https://ziglang.org/download/[Zig] 0.17.1

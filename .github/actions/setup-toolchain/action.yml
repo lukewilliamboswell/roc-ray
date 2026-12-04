@@ -31,7 +31,7 @@ runs:
 
     - name: Set up Blueprint and cache verified binaries
       if: inputs.nightly-tag != ''
-      uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
+      uses: ./.github/actions/setup-blueprint
       with:
         cache-binary: "true"
         cache: "true"

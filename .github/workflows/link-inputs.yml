@@ -25,6 +25,7 @@ on:
     paths:
       - .gitattributes
       - .github/actions/resolve-toolchain/action.yml
+      - .github/actions/setup-blueprint/action.yml
       - .github/actions/setup-toolchain/action.yml
       - .github/actions/setup-windows-sqlite/action.yml
       - .github/workflows/link-inputs.yml
@@ -105,7 +106,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
+      - uses: ./.github/actions/setup-blueprint
         with:
           cache-binary: "true"
           cache: "true"

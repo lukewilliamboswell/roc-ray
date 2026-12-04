@@ -264,7 +264,7 @@ https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/releases/0.14.0.ado
 The GitHub release page carries the version-specific changes and migration
 instructions. Use local section IDs for links within the notes. The release
 workflow converts the versioned file to Markdown for the GitHub release
-page, then appends the nightly it was built and tested with, the `roc-stable` tag,
+page, then appends the nightly it was built and tested with, the `roc-stable` version,
 the bundle URLs, and links to the
 examples archive and the docs. The conversion accepts the subset of AsciiDoc
 the notes need (section titles, paragraphs, lists, `[source]` blocks, tables,
@@ -315,7 +315,7 @@ Each CI and release run resolves the latest nightly once, in its first job
 (`resolve`), and every job that installs Roc installs that tag through
 `.github/actions/setup-toolchain`, so one run never mixes compilers. The
 release workflow records the tag in the release notes ("Built and tested
-with Roc ...", beside the `roc-stable` tag), passes it to the host build as
+with Roc ...", beside the `roc-stable` version), passes it to the host build as
 `-Droc-compiler=<tag>` so Observatory captures name it, and leaves the
 examples zip identical to `examples/` except for the platform URL.
 
@@ -323,9 +323,9 @@ Two compilers are in play, and they are not interchangeable:
 
 * `roc`, the latest nightly, checks, tests and builds the platform, the
   examples and the test roots.
-* `roc-stable`, the nightly `Blueprint.roc` fetches, runs the Roc scripts
-  under `scripts/`. Every script starts with `#!/usr/bin/env roc-stable`; a
-  script's `roc` field, where it has one, must name the same tag.
+* `roc-stable`, the numbered release `Blueprint.roc` fetches, runs the Roc
+  scripts under `scripts/`. Start each script with `#!/usr/bin/env roc-stable`.
+  If a script declares a `roc` field, use the same version.
 
 A new nightly can turn any pull request red: a formatter change, a new error,
 or a reworded diagnostic in a `tests/compile_fail` fixture. That is the
@@ -343,8 +343,7 @@ manual] describes them:
   review the diff, run `blueprint run glue-update`, and release. See
   xref:host-development.adoc#host-development[Working on the host].
 * *Change the tooling compiler* when the scripts need a newer `roc-stable`:
-  change the tag in `Blueprint.roc`, run `blueprint update` if the locked
-  revision predates it, and fix any script the new compiler breaks in the same
-  pull request.
+  change the version in `Blueprint.roc`, run `blueprint update roc-stable`,
+  and fix any script the new compiler breaks in the same pull request.
 * *Update script dependencies*, such as basic-cli, in the script headers and
   `RocPackages` in `Blueprint.roc` together.

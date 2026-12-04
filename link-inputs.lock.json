@@ -2,42 +2,42 @@
   "schema_version": 1,
   "kind": "roc-ray-link-inputs",
   "repository": "lukewilliamboswell/roc-ray",
-  "release": "link-inputs-sha256-5837074b84e26bbdce5dd8c102943911454f3cdc94f2e460f38d4ffb1fc6083e",
+  "release": "link-inputs-sha256-c24475431b91e25a04b458d0210410d514faccf7f45cc7cf5089f4ab4cd46887",
   "manifest": {
     "asset": "build-input-release.json",
-    "sha256": "5837074b84e26bbdce5dd8c102943911454f3cdc94f2e460f38d4ffb1fc6083e"
+    "sha256": "c24475431b91e25a04b458d0210410d514faccf7f45cc7cf5089f4ab4cd46887"
   },
   "source": {
-    "input_fingerprint": "fe13dcc6289d50284618bcecbaf5c3873551ed1af01441efdee86c81b6cc5481",
+    "input_fingerprint": "ca04fad307da8721d626ce7f734580f09c86da685509ead0d358189d1ee76eb0",
     "ref": "refs/heads/integration-0.14",
     "repository": "lukewilliamboswell/roc-ray",
-    "sha": "cfd51b8e07f57c37b4eabcf05f783810126f221f",
+    "sha": "c54b04502d04c8f0298634c8300436ba8852b78e",
     "workflow": "lukewilliamboswell/roc-ray/.github/workflows/link-inputs.yml"
   },
   "targets": {
     "arm64mac": {
       "asset": "link-inputs-arm64mac.tar",
-      "sha256": "27f1c3020ada385931f38fab6f30cf79234b1fc5f204ef9c2bdafa791da03f45",
+      "sha256": "34ad2caee353b8a522ca5a5c7917d5a65a9546635c4b19de75e6ecd3914d8a6a",
       "size": 7352320
     },
     "x64mac": {
       "asset": "link-inputs-x64mac.tar",
-      "sha256": "06ec9151fc6ea2edbcc863a88548c1c90d1254889526b9c50fe807d5659b9038",
+      "sha256": "306be300def90ddb4f0d9b07affd085fadeff863ec3ae8f0c99f17502f2baeb0",
       "size": 7168000
     },
     "x64v1glibc-wayland": {
       "asset": "link-inputs-x64v1glibc-wayland.tar",
-      "sha256": "3ea1814d84ea2e798518a806582f412a83a397b3e77b7ba33071215c2637a232",
+      "sha256": "218abb87987d05f6a84e63f3582012156f2ab2a820ea202faa2df54e45bfc415",
       "size": 5672960
     },
     "x64v1glibc-x11": {
       "asset": "link-inputs-x64v1glibc-x11.tar",
-      "sha256": "b676882be06ec9c10beafdbcf9e98f78e208f898081071d6828340ac383ad9cf",
+      "sha256": "7c473b41a694f3030351535fb473b6f4829fb6120e654a09380a897b77a8a517",
       "size": 5242880
     },
     "x64win": {
       "asset": "link-inputs-x64win.tar",
-      "sha256": "35d57ada6378350019461c529059046ddc42c37d481c680953dae24a8ec04dc5",
+      "sha256": "aef4bed805c93fb1fb7d8e14fae7e2e79369415eacce97d4ea98d72c397e4ff2",
       "size": 9728000
     }
   }

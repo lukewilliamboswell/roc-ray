@@ -6464,6 +6464,7 @@ test "resource-free draw handles are inert, and leave real resources alone" {
         const store_font = hostedTextLoadStoreFontRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
             .path = abi.RocStr.fromSlice("body.ttf", &roc_host),
+            .glyphs = abi.RocStr.empty(),
             .size = 16,
         });
         try std.testing.expectEqual(abi.HostText_load_store_fontResultTag.Err, store_font.tag);
@@ -6908,6 +6909,7 @@ test "every fixed resource heap reports capacity plus one as ResourceLimit" {
     for (&fonts) |*font| font.* = storeFont(.headless).?;
     const refused_font = hostedTextLoadFontRaw(&roc_host, .{
         .bytes = abi.RocListWith(u8, false).fromSlice("font", &roc_host),
+        .glyphs = abi.RocStr.empty(),
         .format = .ttf,
         .size = 16,
     });
@@ -7002,7 +7004,7 @@ fn configuredStartupFont(host: *RocHost) abi.HostText_startup_default_fontResult
     const handle = if (headlessMode())
         storeFont(.headless)
     else blk: {
-        const font = raylib.loadFontFromMemory(file_type, bytes, config.size) orelse return abiTryErr(Result, Error.font_load_failed);
+        const font = raylib.loadFontFromMemory(file_type, bytes, config.size, &.{}) orelse return abiTryErr(Result, Error.font_load_failed);
         break :blk storeFont(.{ .native = font });
     };
     const stored = handle orelse return abiTryErr(Result, Error.resource_limit);
@@ -7153,6 +7155,72 @@ fn fontFileType(format: @FieldType(abi.HostText_load_fontArgs, "format")) [*:0]c
         .ttf => ".ttf",
         .otf => ".otf",
     };
+}
+
+/// Printable ASCII, the set raylib bakes when a font load names no codepoints.
+const FONT_ASCII_FIRST: c_int = 32;
+const FONT_ASCII_LAST: c_int = 126;
+const FONT_ASCII_COUNT: usize = FONT_ASCII_LAST - FONT_ASCII_FIRST + 1;
+/// `Draw.max_font_glyphs`: the Roc adapter refuses more before calling the host.
+const MAX_FONT_GLYPHS: usize = 1024;
+
+/// The codepoints a font load bakes for the `glyphs` the app named. ASCII in
+/// `glyphs` adds nothing, so `glyphs` without a character beyond ASCII gives
+/// no codepoints and raylib bakes its own printable-ASCII set. Otherwise the
+/// result is printable ASCII followed by the distinct codepoints beyond ASCII
+/// in ascending order. The caller frees the result.
+fn fontCodepoints(allocator: std.mem.Allocator, glyphs: []const u8) error{ InvalidUtf8, TooManyGlyphs, OutOfMemory }![]const c_int {
+    const view = std.unicode.Utf8View.init(glyphs) catch return error.InvalidUtf8;
+    var codepoints: []c_int = &.{};
+    errdefer allocator.free(codepoints);
+    var count = FONT_ASCII_COUNT;
+    var it = view.iterator();
+    while (it.nextCodepoint()) |scalar| {
+        if (scalar < 128) continue;
+        const codepoint: c_int = scalar;
+        if (codepoints.len == 0) {
+            codepoints = try allocator.alloc(c_int, FONT_ASCII_COUNT + @min(glyphs.len, MAX_FONT_GLYPHS));
+            for (codepoints[0..FONT_ASCII_COUNT], 0..) |*slot, offset| slot.* = FONT_ASCII_FIRST + @as(c_int, @intCast(offset));
+        }
+        const extras = codepoints[FONT_ASCII_COUNT..count];
+        const at = std.sort.lowerBound(c_int, extras, codepoint, orderCodepoint);
+        if (at < extras.len and extras[at] == codepoint) continue;
+        if (count == codepoints.len) return error.TooManyGlyphs;
+        std.mem.copyBackwards(c_int, codepoints[FONT_ASCII_COUNT + at + 1 .. count + 1], extras[at..]);
+        codepoints[FONT_ASCII_COUNT + at] = codepoint;
+        count += 1;
+    }
+    if (codepoints.len == 0) return &.{};
+    return allocator.realloc(codepoints, count);
+}
+
+fn orderCodepoint(target: c_int, item: c_int) std.math.Order {
+    return std.math.order(target, item);
+}
+
+test "font codepoints add distinct glyphs beyond ASCII to printable ASCII" {
+    const allocator = std.testing.allocator;
+    try std.testing.expectEqual(@as(usize, 0), (try fontCodepoints(allocator, "")).len);
+    try std.testing.expectEqual(@as(usize, 0), (try fontCodepoints(allocator, "abc\n\t\x7f")).len);
+
+    const baked = try fontCodepoints(allocator, "·°a°é\n");
+    defer allocator.free(baked);
+    try std.testing.expectEqual(FONT_ASCII_COUNT + 3, baked.len);
+    try std.testing.expectEqual(FONT_ASCII_FIRST, baked[0]);
+    try std.testing.expectEqual(FONT_ASCII_LAST, baked[FONT_ASCII_COUNT - 1]);
+    try std.testing.expectEqualSlices(c_int, &.{ 0xB0, 0xB7, 0xE9 }, baked[FONT_ASCII_COUNT..]);
+
+    try std.testing.expectError(error.InvalidUtf8, fontCodepoints(allocator, "\xff"));
+
+    var many: [(MAX_FONT_GLYPHS + 1) * 3]u8 = undefined;
+    var len: usize = 0;
+    for (0..MAX_FONT_GLYPHS + 1) |index| {
+        len += try std.unicode.utf8Encode(@intCast(0x4E00 + index), many[len..]);
+    }
+    try std.testing.expectError(error.TooManyGlyphs, fontCodepoints(allocator, many[0..len]));
+    const at_cap = try fontCodepoints(allocator, many[0 .. len - 3]);
+    defer allocator.free(at_cap);
+    try std.testing.expectEqual(FONT_ASCII_COUNT + MAX_FONT_GLYPHS, at_cap.len);
 }
 
 /// Portable store-relative asset names use `/` regardless of host OS. We
@@ -7669,7 +7737,7 @@ test "embedded texture and font bytes are consumed exactly once" {
     const font_bytes = abi.RocListWith(u8, false).fromSlice("not decoded in headless tests", &roc_host);
     font_bytes.incref(1);
     const font_rc = byteListRefcount(font_bytes);
-    const font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = font_bytes, .format = .ttf, .size = 16 });
+    const font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = font_bytes, .format = .ttf, .size = 16, .glyphs = abi.RocStr.empty() });
     try std.testing.expectEqual(abi.HostText_load_fontResultTag.Ok, font.tag);
     try std.testing.expectEqual(@as(isize, 1), font_rc.*);
     font.decref(&roc_host);
@@ -7678,7 +7746,7 @@ test "embedded texture and font bytes are consumed exactly once" {
     const bad_font_bytes = abi.RocListWith(u8, false).fromSlice("invalid size", &roc_host);
     bad_font_bytes.incref(1);
     const bad_font_rc = byteListRefcount(bad_font_bytes);
-    const bad_font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = bad_font_bytes, .format = .otf, .size = 0 });
+    const bad_font = hostedTextLoadFontRaw(&roc_host, .{ .bytes = bad_font_bytes, .format = .otf, .size = 0, .glyphs = abi.RocStr.empty() });
     try std.testing.expectEqual(abi.HostText_load_fontResultTag.Err, bad_font.tag);
     try std.testing.expectEqual(abi.HostText_load_fontErr.font_load_failed, bad_font.payload_err());
     try std.testing.expectEqual(@as(isize, 1), bad_font_rc.*);
@@ -8931,14 +8999,18 @@ fn hostedTextLoadFontRaw(host: *RocHost, args: abi.HostText_load_fontArgs) callc
     const effect = EffectScope.begin("Draw.decode_font!", args.bytes.items().len);
     defer effect.end();
     defer args.bytes.decref(host);
+    defer args.glyphs.decref(host);
     const bytes = args.bytes.items();
     const file_type = fontFileType(args.format);
     if (bytes.len == 0 or args.size <= 0) return abiTryErr(Result, Error.font_load_failed);
+    const allocator = allocatorFromHost(host);
+    const codepoints = fontCodepoints(allocator, args.glyphs.asSlice()) catch return abiTryErr(Result, Error.font_load_failed);
+    defer allocator.free(codepoints);
     if (headlessMode()) {
         const font = storeFont(.headless) orelse return abiTryErr(Result, Error.resource_limit);
         return abiTryOk(Result, completeFont(host, font));
     }
-    const font = raylib.loadFontFromMemory(file_type, bytes, args.size) orelse return abiTryErr(Result, Error.font_load_failed);
+    const font = raylib.loadFontFromMemory(file_type, bytes, args.size, codepoints) orelse return abiTryErr(Result, Error.font_load_failed);
     const stored = storeFont(.{ .native = font }) orelse return abiTryErr(Result, Error.resource_limit);
     return abiTryOk(Result, completeFont(host, stored));
 }
@@ -8958,10 +9030,13 @@ fn hostedTextLoadStoreFontRaw(host: *RocHost, args: abi.HostText_load_store_font
     const effect = EffectScope.begin("Draw.load_store_font!", args.path.asSlice().len);
     defer effect.end();
     defer args.path.decref(host);
+    defer args.glyphs.decref(host);
     defer releaseResourceBox(host, args.store);
     if (args.size <= 0) return abiTryErr(Result, Error.font_load_failed);
     const store = store_heap.get(args.store.*) orelse return abiTryErr(Result, Error.read_failed);
     const allocator = allocatorFromHost(host);
+    const codepoints = fontCodepoints(allocator, args.glyphs.asSlice()) catch return abiTryErr(Result, Error.font_load_failed);
+    defer allocator.free(codepoints);
     const source = readStoreAsset(allocator, store, args.path.asSlice());
     const bytes = switch (source) {
         .path_invalid => return abiTryErr(Result, Error.path_invalid),
@@ -8975,7 +9050,7 @@ fn hostedTextLoadStoreFontRaw(host: *RocHost, args: abi.HostText_load_store_font
         return abiTryOk(Result, completeFont(host, font));
     }
     const file_type = fontFileTypeFromPath(args.path.asSlice()) orelse return abiTryErr(Result, Error.font_load_failed);
-    const font = raylib.loadFontFromMemory(file_type, bytes, args.size) orelse return abiTryErr(Result, Error.font_load_failed);
+    const font = raylib.loadFontFromMemory(file_type, bytes, args.size, codepoints) orelse return abiTryErr(Result, Error.font_load_failed);
     const stored = storeFont(.{ .native = font }) orelse return abiTryErr(Result, Error.resource_limit);
     return abiTryOk(Result, completeFont(host, stored));
 }
@@ -9028,6 +9103,7 @@ test "the store-backed font and shader loaders wait rather than load" {
         _ = hostedTextLoadStoreFontRaw(&roc_host, .{
             .store = allocateTestResourceStub(&roc_host),
             .path = abi.RocStr.fromSlice("body.ttf", &roc_host),
+            .glyphs = abi.RocStr.empty(),
             .size = 16,
         });
         const font_violation = last_phase_violation orelse return error.OperationWasNotRejected;
@@ -9071,6 +9147,7 @@ test "the store-backed font and shader loaders wait rather than load" {
     const font = hostedTextLoadStoreFontRaw(&roc_host, .{
         .store = retainTestResourceBox(opened.payload_ok()),
         .path = abi.RocStr.fromSlice("body.ttf", &roc_host),
+        .glyphs = abi.RocStr.empty(),
         .size = 16,
     });
     try std.testing.expectEqual(abi.HostText_load_store_fontResultTag.Ok, font.tag);

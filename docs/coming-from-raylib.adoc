@@ -93,7 +93,7 @@ For button queries, get the mouse with `mouse = input.devices.mouse`.
 |`UnloadTexture(tex)` |Nothing: released automatically |--
 |`DrawTextureV(tex, pos, WHITE)` |`frame.texture!({ texture: tex, placement: At(pos) })` |`render!`
 |`+DrawTexturePro(...)+` |`frame.texture!({ texture: tex, source: Region(source), placement: Into(dest), origin: Offset(origin), rotation })` |`render!`
-|`+LoadFontEx("font.ttf", 32, ...)+` |`Draw.load_store_font!(store, { path: "font.ttf", size: 32 })` |`init!` or a task
+|`+LoadFontEx("font.ttf", 32, ...)+` |`Draw.load_store_font!(store, { path: "font.ttf", size: 32, glyphs: "°é" })` |`init!` or a task
 |===
 
 .Cameras and render state

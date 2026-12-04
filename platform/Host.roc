@@ -179,11 +179,11 @@ Host := [].{
 	## Declared file formats for decoding embedded font bytes.
 	DrawFontFormat : [Ttf, Otf]
 
-	## Font bytes, format, and pixel size.
-	TextLoadFontBytes : { format : DrawFontFormat, bytes : List(U8), size : I32 }
+	## Font bytes, format, pixel size, and characters to bake beside printable ASCII.
+	TextLoadFontBytes : { format : DrawFontFormat, bytes : List(U8), size : I32, glyphs : Str }
 
-	## Store-relative font path and pixel size.
-	TextLoadStoreFont : { store : Resource.Store, path : Str, size : I32 }
+	## Store-relative font path, pixel size, and characters to bake beside printable ASCII.
+	TextLoadStoreFont : { store : Resource.Store, path : Str, size : I32, glyphs : Str }
 
 	## Failures while constructing a font from encoded bytes.
 	TextLoadFontError : [FontLoadFailed, ResourceLimit]

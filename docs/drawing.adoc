@@ -278,6 +278,12 @@ must be covered by a file declaration, such as `Directory({ path: "assets", mode
 holds, and `Draw.load_store_font!` loads a TTF or OTF file from an asset
 store.
 
+A loaded font holds the printable ASCII characters. To draw others, name up
+to `Draw.max_font_glyphs` of them in the optional `glyphs` field of
+`Draw.decode_font!` or `Draw.load_store_font!`, such as `glyphs: "°·é"`. A
+character the font does not hold draws and measures as the fallback glyph.
+`default_font` loads printable ASCII only.
+
 A `Text.Font` includes its metrics (the size of each character), so measuring
 text is a pure
 function that layout code can call anywhere, including in tests:

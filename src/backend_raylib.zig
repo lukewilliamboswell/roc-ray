@@ -1723,10 +1723,12 @@ pub fn loadShaderFromMemory(vertex_source: ?[*:0]const u8, fragment_source: ?[*:
 }
 
 /// Decode a font from caller-owned bytes. Raylib copies/decodes synchronously
-/// and the returned Font does not retain `bytes`.
-pub fn loadFontFromMemory(file_type: [*:0]const u8, bytes: []const u8, size: c_int) ?Font {
+/// and the returned Font does not retain `bytes`. Empty `codepoints` bakes
+/// raylib's default printable-ASCII set.
+pub fn loadFontFromMemory(file_type: [*:0]const u8, bytes: []const u8, size: c_int, codepoints: []const c_int) ?Font {
     if (bytes.len == 0 or bytes.len > std.math.maxInt(c_int) or size <= 0) return null;
-    const font = rl.LoadFontFromMemory(file_type, bytes.ptr, @intCast(bytes.len), size, null, 0);
+    const requested: ?[*]const c_int = if (codepoints.len == 0) null else codepoints.ptr;
+    const font = rl.LoadFontFromMemory(file_type, bytes.ptr, @intCast(bytes.len), size, requested, @intCast(codepoints.len));
     if (!rl.IsFontValid(font)) return null;
     rl.SetTextureFilter(font.texture, rl.TEXTURE_FILTER_BILINEAR);
     return font;

@@ -47,8 +47,11 @@ def install(version: str, directory: Path, github_path: Path, github_env: Path) 
         ["gh", "release", "download", version, "--repo", REPO, "--pattern", asset, "--dir", str(work)],
         check=True,
     )
+    hasher = hashlib.sha256()
     with archive.open("rb") as file:
-        actual = hashlib.file_digest(file, "sha256").hexdigest()
+        while chunk := file.read(1024 * 1024):
+            hasher.update(chunk)
+    actual = hasher.hexdigest()
     if f"sha256:{actual}" != digest:
         raise ValueError(f"{asset}: expected {digest}, got sha256:{actual}")
 

@@ -7,11 +7,11 @@
 ## is declared in the startup `Config`, and the declaration is the grant:
 ##
 ## ```roc
-## config =
-##     App.default
-##     .with_title("Weather")
-##     .with_permission(HttpOrigin("https://api.example.com"))
-##     .with_permission(EnvVar("WEATHER_TOKEN"))
+## config : App.Config
+## config = {
+##     title: "Weather",
+##     permissions: [HttpOrigin("https://api.example.com"), EnvVar("WEATHER_TOKEN")],
+## }
 ## ```
 ##
 ## There is no launch flag that widens this, so what an app can access is
@@ -34,6 +34,7 @@
 ## A declaration is platform policy, not an operating-system sandbox: it limits
 ## what Roc code in the app can access, because that code has no way to access
 ## anything except through the platform.
+import Host
 import Url
 
 ## One declaration.
@@ -52,7 +53,7 @@ import Url
 ## **UDP**
 ##
 ## - `UdpBind(port)`: bind a socket to one local port.
-## - `UdpPeer(address, port)`: send datagrams to one IPv4 peer, written as a
+## - `UdpPeer({ address, port })`: send datagrams to one IPv4 peer, written as a
 ##   dotted quad such as `"192.168.1.20"`. Also permits binding an ephemeral
 ##   port (port `0`) to talk to it.
 ## - `UdpLoopback`: bind and send on any port of any address in `127.0.0.0/8`,
@@ -85,7 +86,7 @@ import Url
 ##   checkout wants. It covers every relative path an app gives
 ##   `Files.Access.open_dir!`; a path that climbs out with `..` is
 ##   `PathInvalid`.
-## - `Directory(path, mode)`: one directory and everything beneath it. It may
+## - `Directory({ path, mode })`: one directory and everything beneath it. It may
 ##   not contain `..` or be the filesystem root.
 ## - `FilesAny(mode)`: any path on the filesystem, `..` included.
 ##
@@ -94,7 +95,7 @@ import Url
 ## Whether a `Directory` covers a path is decided from the text of both, not by
 ## asking the filesystem. An absolute declaration covers absolute paths beneath
 ## it, and a relative declaration covers relative paths beneath it, component
-## by component: `Directory("saves", ReadWrite)` covers `open_dir!("saves")`
+## by component: `Directory({ path: "saves", mode: ReadWrite })` covers `open_dir!("saves")`
 ## and `open_dir!("saves/slot1")`, and not `open_dir!("savesX")` or the same
 ## directory spelled as an absolute path. Both kinds of path are opened
 ## relative to the working directory when they are relative.
@@ -105,7 +106,7 @@ Permission := [
 	HttpOrigin(Url),
 	HttpAny,
 	UdpBind(U16),
-	UdpPeer(Str, U16),
+	UdpPeer({ address : Str, port : U16 }),
 	UdpLoopback,
 	UdpAny,
 	Command(Str),
@@ -114,9 +115,9 @@ Permission := [
 	EnvAny,
 	ClipboardRead,
 	ClipboardWrite,
-	WorkingDirectory([ReadOnly, ReadWrite]),
-	Directory(Str, [ReadOnly, ReadWrite]),
-	FilesAny([ReadOnly, ReadWrite]),
+	WorkingDirectory(Host.DirectoryMode),
+	Directory({ path : Str, mode : Host.DirectoryMode }),
+	FilesAny(Host.DirectoryMode),
 ].{
 
 	## Compare two declarations.

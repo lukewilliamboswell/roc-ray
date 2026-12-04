@@ -5,17 +5,22 @@ import rr.Random
 Board := [].{
 	Cell : { x : I32, y : I32 }
 
+	window : { width : I32, height : I32 }
+	window = { width: 800, height: 600 }
+	window_width = window.width.to_f32()
+	window_height = window.height.to_f32()
+
 	columns = 25.I32
 	rows = 18.I32
-	columns_count = 25.U64
-	rows_count = 18.U64
+	columns_count = I32.to_u64_wrap(columns)
+	rows_count = I32.to_u64_wrap(rows)
 	origin : Math.Vec2
 	origin = { x: 75, y: 80 }
 	cell_size = 26.F32
 
 	## Reports whether a cell lies inside the playable grid.
-	contains : Cell -> Bool
-	contains = |cell| cell.x >= 0 and cell.x < columns and cell.y >= 0 and cell.y < rows
+	is_inside : Cell -> Bool
+	is_inside = |cell| cell.x >= 0 and cell.x < columns and cell.y >= 0 and cell.y < rows
 
 	## Converts a grid cell into its screen-space rectangle.
 	cell_rect : Cell -> Math.Rect
@@ -26,21 +31,30 @@ Board := [].{
 	spawn_food = |state, occupied| {
 		column = Random.step(state, Random.bounded_i32(0, columns - 1))
 		row = Random.next(column, Random.bounded_i32(0, rows - 1))
-		{ cell: find_open_cell({ x: column.value, y: row.value }, occupied, 0), state: row.state }
+		{ cell: find_open_cell({ x: column.value, y: row.value }, occupied), state: row.state }
 	}
 }
 
 ## Walks forward from a candidate until it finds a cell outside the snake.
-find_open_cell : Board.Cell, List(Board.Cell), I32 -> Board.Cell
-find_open_cell = |seed, occupied, attempt| {
+find_open_cell : Board.Cell, List(Board.Cell) -> Board.Cell
+find_open_cell = |seed, occupied| {
 	cell_count = Board.columns * Board.rows
-	if attempt >= cell_count {
-		seed
-	} else {
-		flat_index = (seed.y * Board.columns + seed.x + attempt) % cell_count
-		candidate = { x: flat_index % Board.columns, y: flat_index // Board.columns }
-		if (List.contains(occupied, candidate)) find_open_cell(seed, occupied, attempt + 1) else candidate
+	start = seed.y * Board.columns + seed.x
+	for offset in 0.I32..<cell_count {
+		position = (start + offset) % cell_count
+		candidate = { x: position % Board.columns, y: position // Board.columns }
+		if !occupied.contains(candidate) {
+			return candidate
+		}
 	}
+	seed
 }
 
-expect find_open_cell({ x: 12, y: 9 }, [{ x: 12, y: 9 }, { x: 11, y: 9 }, { x: 10, y: 9 }], 0) == { x: 13, y: 9 }
+## Food skips an occupied cell.
+expect find_open_cell({ x: 12, y: 9 }, [{ x: 12, y: 9 }, { x: 11, y: 9 }, { x: 10, y: 9 }]) == { x: 13, y: 9 }
+
+## The food search wraps from the last occupied cell back to the board origin.
+expect {
+	last = { x: Board.columns - 1, y: Board.rows - 1 }
+	find_open_cell(last, [last]) == { x: 0, y: 0 }
+}

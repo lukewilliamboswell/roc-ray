@@ -518,7 +518,7 @@ fn expectCode(actual: u8, expected: u8) !void {
     }
 }
 
-/// Read pixels back the way `Capture.pixel_at!` and `Capture.read_region!` do,
+/// Read pixels back the way `Capture.read_pixel!` and `Capture.read_region!` do,
 /// and assert the exact colours and the exact orientation.
 ///
 /// The host slices both readbacks with `capture.pixelAt` and
@@ -663,11 +663,25 @@ fn chartPrimitivesRoundTrip() !void {
 }
 
 /// Render representative primitives and assert exact framebuffer pixels.
-pub fn main() !void {
-    rl.SetConfigFlags(rl.FLAG_WINDOW_HIDDEN | rl.FLAG_WINDOW_UNDECORATED);
+pub fn main(init: std.process.Init) !void {
+    const requires_msaa = std.mem.eql(u8, init.environ_map.get("ROC_RAY_REQUIRE_MULTISAMPLING") orelse "", "1");
+    try runGraphicalSmoke(false, 0);
+    try runGraphicalSmoke(true, if (requires_msaa) 2 else 0);
+}
+
+fn runGraphicalSmoke(prefer_msaa_4x: bool, minimum_samples: u32) !void {
+    const flags = rl.FLAG_WINDOW_HIDDEN | rl.FLAG_WINDOW_UNDECORATED;
+    rl.SetConfigFlags(if (prefer_msaa_4x) flags | rl.FLAG_MSAA_4X_HINT else flags);
     rl.InitWindow(128, 96, "roc-ray graphical smoke");
     if (!rl.IsWindowReady()) return error.WindowUnavailable;
     defer rl.CloseWindow();
+
+    const samples = backend.defaultFramebufferSamples() orelse return error.FramebufferSamplesUnavailable;
+    std.debug.print("Graphical smoke framebuffer samples: requested {d}, granted {d}\n", .{
+        if (prefer_msaa_4x) backend.msaa_hint_samples else 0,
+        samples,
+    });
+    if (samples < minimum_samples) return error.MultisamplingUnavailable;
 
     var metric_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer metric_arena.deinit();
@@ -781,7 +795,7 @@ pub fn main() !void {
     backend.clearBackground(black);
     backend.drawRectangle(.{ .x = 0, .y = 0, .width = 8, .height = 8, .color = red });
     backend.drawRectangle(.{ .x = 8, .y = 0, .width = 8, .height = 8, .color = red });
-    backend.beginBlendMode(1);
+    backend.beginBlendMode(.additive);
     backend.drawRectangle(.{ .x = 8, .y = 0, .width = 8, .height = 8, .color = blue });
     backend.endBlendMode();
     backend.beginShaderMode(shader);
@@ -831,36 +845,31 @@ pub fn main() !void {
         .tint = Color{ .r = 255, .g = 255, .b = 255, .a = 255 },
     });
 
-    const tilemap_gids = [_]u64{tilemap_batch.flip_horizontal | 1};
-    const tilemap_layers = [_]struct { gid_count: u64, gid_start: u64, height: u64, width: u64, role: u8, visible: bool }{
-        .{ .gid_count = 1, .gid_start = 0, .height = 1, .width = 1, .role = 0, .visible = true },
+    const tilemap_gids = [_]u64{ tilemap_batch.flip_horizontal | 1, tilemap_batch.flip_horizontal | 1 };
+    const tilemap_layers = [_]struct { gid_count: u64, gid_start: u64, height: u64, width: u64, role: tilemap_batch.LayerRole, visible: bool }{
+        .{ .gid_count = tilemap_gids.len, .gid_start = 0, .height = 1, .width = tilemap_gids.len, .role = .drawn, .visible = true },
     };
     const tilemap_tilesets = [_]struct { columns: u64, first_gid: u64, texture_token: u64, tile_height: f32, tile_width: f32 }{
         .{ .columns = 1, .first_gid = 1, .texture_token = 1, .tile_height = 8, .tile_width = 16 },
     };
     const tilemap_submitted = tilemap_batch.draw(.{
-        .culled = false,
         .gids = &tilemap_gids,
         .layers = &tilemap_layers,
         .tilesets = &tilemap_tilesets,
         .map_tile_height = 16,
         .map_tile_width = 16,
-        .max_col = @as(u64, 0),
-        .max_row = @as(u64, 0),
-        .min_col = @as(u64, 0),
-        .min_row = @as(u64, 0),
         .origin_x = 44,
         .origin_y = 28,
-        .selector_kind = tilemap_batch.selector_all,
-        .selector_value = 0,
+        .selection = tilemap_batch.LayerSelection.all,
+        .within = null,
     }, TilemapSmokeContext{ .texture = atlas }, submitTilemapSmokeQuad, tilemapSmokeTextureToken);
-    if (tilemap_submitted != 1) return error.TilemapBatchCount;
+    if (tilemap_submitted != tilemap_gids.len) return error.TilemapBatchCount;
 
     // One batched call has to be indistinguishable from the same instances
     // drawn one at a time, so each instance below varies a different field:
     // source region, destination size, tint, and list order. Instance 3
     // overlaps instance 0 and must win, because the loop draws in list order.
-    const instances = [_]abi.HostDraw_draw_texture_instancesArg0Instances{
+    const instances = [_]abi.HostDraw_texture_instancesArg0Instances{
         .{
             .source = .{ .x = 0, .y = 0, .width = 8, .height = 8 },
             .dest = .{ .x = 4, .y = 52, .width = 8, .height = 8 },
@@ -922,6 +931,9 @@ pub fn main() !void {
     try expectPixel(screen, 52, 10, blue);
     try expectPixel(screen, 48, 36, blue);
     try expectPixel(screen, 56, 36, red);
+    // The two flipped tiles meet at x=60 with no background showing.
+    try expectPixel(screen, 59, 36, red);
+    try expectPixel(screen, 60, 36, blue);
     try expectPixel(screen, 5, 56, blue);
     try expectPixel(screen, 10, 56, red);
     try expectPixel(screen, 24, 56, blue);

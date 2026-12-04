@@ -23,29 +23,27 @@ event record is the worked example: the host fills
 (`InputEventKind` in `src/backend_raylib.zig`, `event_from_raw` in
 `platform/AppTransport.roc`) so neither can drift alone. A new field on
 `Devices.Snapshot` touches `InputFromHost` and `input_from_raw` in both
-platform headers, `Devices.none` and `Devices.empty`, and the ABI regeneration
+platform headers, `Devices.none`, and the ABI regeneration
 below.
 
-Every hosted effect has a phase set in `src/host_native.zig`
-(`enforcePhase(name, during_update)` and similar calls) that says which app
-callbacks may call it: `during_load` and `during_update` for anything that
-changes host state (`init!`, `update!`, tasks), `during_render` for drawing,
-`during_wait` for effects that park a task, `during_spawn` for `Task.spawn!`,
-`constant_time_anywhere` for a query with nothing to allocate and no I/O to do.
-A call from the wrong phase stops the app with a message naming the effect, the
-phase, and the fix, so choose the set deliberately and keep the public wrapper's
-doc comment in step with it.
+Every hosted effect selects its rule from `src/effect_phase.zig`. A rule
+names the effect and gives it a policy. The `.load` and `.update` policies
+permit host state changes during `init!`, `update!`, and tasks. Drawing
+uses `.render`, waiting effects use `.wait`, and `Task.spawn!` uses
+`.spawn`. Queries with no allocation or I/O use `.constant_time`. A
+call from the wrong phase stops the app with a message naming the effect,
+the phase, and the fix. Keep the public wrapper's doc comment in step with
+its rule.
 
-`during_load` is for allocating or generating a resource from bytes the app
-already holds, such as `Assets.texture_from_bytes!`,
-`Shader.from_source!`, and `Audio.gen_sound!`. A loader that opens a
-directory or reads a file is `during_wait`, however small the file: touching
-the filesystem from `update!` is exactly what invariant 4 in xref:architecture.adoc#architecture[Architecture]
-forbids. Where the resource can be built without
-touching the filesystem, give the effect a `*_from_bytes!` sibling in
-`during_load` so an app can still finish in `update!` a load a task started.
+`.load` is for allocating or generating a resource from bytes the app
+already holds, such as `Assets.decode_texture!`,
+`Shader.compile!`, and `Audio.generate_sound!`. A loader that opens a
+directory or reads a file uses `.wait` under invariant 4 in
+xref:architecture.adoc#architecture[Architecture]. If a resource can be built
+from bytes, a `*_from_bytes!` sibling with the `.load` policy lets the app
+finish in `update!` a load that a task started.
 
-An effect in `during_wait` does its I/O through `waitingIo()` rather than
+An effect using `.wait` does its I/O through `waitingIo()` rather than
 `mainThreadIo()`, and wraps the call in a `WaitScope` so the phase is restored
 when it resumes. On a task that parks the coroutine and the frame loop keeps
 running; in `init!` it parks the frame loop's own task and pumps the event loop
@@ -83,7 +81,7 @@ wire aliases there, call it from the public module that owns validation and
 typed decoding, and register the unchanged native symbol in both platform
 headers. Do not add a domain-specific `*Host.roc` or `*ABI.roc` module.
 
-`test/compile_fail/host_module.roc` and its registered case in
+`tests/compile_fail/host_module.roc` and its registered case in
 `scripts/test_app_transport_privacy.py` prove the consolidated module remains
 outside `exposes`. Keep that single fixture rather than adding one per domain.
 
@@ -125,7 +123,7 @@ pins `msg`, through the wrapper's result rather than the closure's, so the
 rule is unchanged. The wrapper is a lambda because a bare tag name is not a
 function in Roc.
 
-This is an API rule, not a workaround for a compiler defect. `test/task_delivery`
+This is an API rule, not a workaround for a compiler defect. `tests/task_delivery`
 guards it: it spawns one task per `Msg` variant and exits non-zero unless every
 message comes back with the right tag and payload. `scripts/all_tests.py` runs
 it.
@@ -193,7 +191,7 @@ Adding a gated effect means choosing its tier. An effect on the app's own
 resources (standard streams, captures, the bundle) checks only that the
 authority is live. One that goes further names a `permissions.Facility`
 and scopes its target with an `admit*` check; extend the policy, its unit
-tests, `Permission.roc`, and the capability probe in `test/capabilities`
+tests, `Permission.roc`, and the capability probe in `tests/capabilities`
 together. An effect whose target changes during the work, as an HTTP redirect
 does, checks every step.
 
@@ -204,9 +202,9 @@ audio, map and SQLite effect takes a root the host minted and a path beneath
 it, and `src/confined_path.zig` walks that path without following a link.
 Anything that reads or writes a file on the app's behalf goes through it.
 
-Test apps declare what they use, as examples do. `test/capabilities` chooses
+Test apps declare what they use, as examples do. `tests/capabilities` chooses
 its declarations from argv and covers scoped refusal, undeclared use, and
-invalid startup configuration. `test/designation` covers drops, driven by a
+invalid startup configuration. `tests/designation` covers drops, driven by a
 `--host-drops` script, and launch arguments.
 
 `App.Io` is supplied to `init!` and as the third `update!` argument. Pass the
@@ -219,25 +217,127 @@ test stub or an identity from an earlier lifetime is refused.
 A recording in `App.Config` is a description. Start it explicitly with
 `io.capture().start!(recording)`; configuration does not authorize output.
 
+[#host-models]
+== Check host models
+
+Use the models in `models/` to check host invariants over sequences of
+transitions. Each `.qnt` file has a matching module name, deterministic witness
+tests, an `allInvariants` predicate, and a reachable `coverageWitness`. The
+xref:architecture.adoc#architecture[architecture] defines the contract.
+
+[source,sh]
+----
+blueprint run models-check
+blueprint run models-verify
+----
+
+The first command type-checks the models, runs witness tests, and checks the
+invariants over sampled executions until one reaches the coverage witness. It
+fails if the simulation runs out of samples first. `blueprint run check` runs it as part of
+the ordinary repository checks. The second command enumerates reachable
+states with TLC and has its own CI job. Both commands use the Node distribution
+and JDK 21 selected in `Blueprint.lock`, and install Quint from the npm lockfile.
+
+Quint downloads its Rust evaluator and the Apalache distribution used by TLC
+into `~/.quint` on first use. Those downloads are an exception to the locked
+toolchain and are outside Blueprint's digest checks.
+
+The task lifecycle model uses two coroutine slots and four task IDs. Its
+coverage witness reaches two running or parked tasks with two more in the
+pending queue. It checks spawn phases, eager and deferred starts, worker
+completion, admission reservations, message delivery, and cancellation by
+stage. The IDs track ownership without carrying Roc values or worker payloads.
+The native scheduler accepts further explicit application spawns. The model
+checks safety over those transitions. Eventual delivery depends on continued
+host cycles and completion of waiting effects.
+
+The native registry tests check the observable lifecycle against the model.
+They exercise queue saturation, a completion that overtakes a parked task,
+and shutdown cancellation at each ownership stage. The observation stream
+checks FIFO starts, completion-order delivery, and one terminal outcome
+for every accepted task. The model also tracks internal reservations and
+worker ownership.
+
+The resource handle model checks generation and reference counts when slots
+are retired, destroyed, and reused. Directed tests exercise the native
+16-resource frame budget, the SQLite limit of one database per drain, and
+synchronous reclamation when a resource heap is full.
+
+The queued-effect model checks atomic admission to the stdout and stderr
+rings, FIFO order through partial writes, stream alternation, destination
+failure, and shutdown. It includes the chunk the writer owns outside the rings.
+The shutdown bound counts bytes. Completion still depends on sink progress.
+
+The window close model checks coalescing, delivery on one input, and the exit
+key under either close policy. The capture model checks windowed recording
+admission, frame selection, caps, failures, retry, and sink ownership. The
+teardown model checks the order in which the windowed and headless hosts stop
+workers, release resources, and finish Observatory recording.
+
+== Check host threads and failure paths
+
+[source,sh]
+----
+zig build test-tsan
+zig build test-fault-injection
+----
+
+The ThreadSanitizer target runs the native host and Observatory Zig tests on
+Linux and macOS. It instruments the host, including stdio and Observatory
+writer code, and the zio runtime used by blocking effects. The tests use the
+locked SQLite archive as shipped. The fault-injection target runs task
+allocation failures, a closed stdio destination, and a failure after the
+Observatory writer has committed its first transaction.
+`ROC_RAY_TRACE_TASKS` reports the corresponding host events and the Roc probe
+can inspect delivery through `App.Input.messages`.
+
+== Fuzz host input validation
+
+Run a short native fuzz pass from the repository root with the Zig version
+selected by Blueprint.
+
+[source,sh]
+----
+zig build test -Droc-tests=false -j1 --fuzz=1000
+----
+
+The value after `--fuzz=` limits each target. The runner reports aggregate
+coverage for the native test binary. The targets exercise declared
+permission scope, relative path components, XML trees, flattened TMX ranges,
+PNG dimensions and pixel data, and the cycle outputs of `+--host-keys+`.
+Generated inputs stay in memory. The TMX target uses `parseString`, which has
+no file reader, and the confined-path target checks lexical validation.
+Existing unit tests cover symlink resolution separately.
+
+The public Roc URL parser also has a separate offline round-trip target.
+It stages the working tree's `platform/Url.roc` and links with the matching
+libFuzzer runtime in the published roc-star host. See
+https://github.com/lukewilliamboswell/roc-ray/blob/main/tests/url_fuzz/README.md[the URL fuzz instructions].
+
 == Performance work
 
-Profile a Roc compiler build on Linux:
+Profile a Roc compiler build on Linux with `perf` and Coreutils `timeout`:
 
 [source,bash]
 ----
-scripts/profile-roc-build.sh examples/cave_climb.roc 20
+blueprint run profile-roc-build -- examples/cave_climb/main.roc 20
 ----
 
-Set `ROC=/path/to/roc` to compare compiler builds.
+To compare compiler builds, run `scripts/profile_roc_build.roc` directly
+from the checkout with `ROC=/path/to/roc`.
 
-Measure steady-state Roc allocation traffic and hosted calls in examples:
+Measure steady-state Roc allocation traffic and hosted calls on Linux with
+GDB built with Python support and with `nm` available:
 
 [source,bash]
 ----
-scripts/profile-example-allocations.py --build
-scripts/profile-example-allocations.py cave_climb top_down --frames 1000 --sizes
+blueprint run profile-example-allocations -- --build
+blueprint run profile-example-allocations -- cave_climb top_down --frames 1000 --sizes
 ----
 
+Pass `--build` to run the shared example driver and place the executables beside
+their source files. Run it from the development shell so the driver can use
+`sqlite3` for its Observatory checks. Later runs can reuse the executables.
 The allocation profiler subtracts one-frame startup behavior from a longer run.
 It sees Roc allocation ABI calls, not internal allocations made by raylib or
 Zig. Use the native lifecycle and allocation tests when optimizing inside a
@@ -258,14 +358,14 @@ That is how the cost of holding a collection in the model was measured:
 
 [source,bash]
 ----
-scripts/test_model_allocation.py --report
+blueprint run test-http-model-probes -- --only model_inplace --report
 ----
 
 Changing one element of a list in the model is an in-place write: the box the
 model arrived in is consumed, so the list is uniquely referenced at the write
-and a frame costs only the model box. `test/model_inplace` is the probe and
-`scripts/test_model_allocation.py` runs in `all_tests.py`, holding steady-state
-per-frame allocation under a 16 KiB budget.
+and a frame costs only the model box. The `model_inplace` probe in
+`blueprint run test-driver-roc` holds steady-state per-frame allocation under
+a 16 KiB budget.
 
 [#observatory-methodology]
 == Testing and benchmarking the Observatory recorder
@@ -295,7 +395,7 @@ For machine-dependent overhead measurements, run an opt-in ReleaseFast report:
 zig build -Doptimize=ReleaseFast observatory-bench
 ----
 
-The command builds `test/observatory_perf/main.roc` once, performs two warmups,
+The command builds `tests/observatory_perf/main.roc` once, performs two warmups,
 then runs disabled, summary, standard, full, and full with an intentionally
 delayed writer nine times each. The delayed-writer case uses the private
 benchmark seam plus a 1 MiB recorder pool and requires explicit loss, so it
@@ -303,7 +403,9 @@ exercises non-blocking saturation rather than relying on slow storage by chance.
 order is shuffled within each repetition with a recorded seed. It writes the
 raw samples, machine description, methodology, medians, and ratios to
 `zig-out/observatory-benchmark.json` and a compact table to
-`zig-out/observatory-benchmark.md`.
+`zig-out/observatory-benchmark.md`. The `machine.roc_stable` field identifies
+the tooling compiler that produced the report. For a prebuilt workload or
+custom sampling options, use `blueprint run benchmark-observatory -- --help`.
 
 These timings are report-only: operating-system scheduling, storage, CPU power
 state, and virtualization make a universal percentage threshold misleading.

@@ -3,17 +3,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sqlite3
 import unittest
 from pathlib import Path
 
-HERE = Path(__file__).parent
-QUERY_DIR = HERE / "observatory_queries"
-SPEC = importlib.util.spec_from_file_location("analyzer_tests", HERE / "test_analyze_observatory.py")
-assert SPEC and SPEC.loader
-fixture_module = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fixture_module)
+if __package__:
+    from .observatory_test_fixture import capture_fixture
+else:
+    from observatory_test_fixture import capture_fixture
+
+
+QUERY_DIR = Path(__file__).parent / "observatory_queries"
 
 
 def query(name: str) -> str:
@@ -29,7 +29,7 @@ def readonly(path: Path) -> sqlite3.Connection:
 
 class QueryCorpusTests(unittest.TestCase):
     def fixture(self):
-        temporary, path = fixture_module.AnalyzerTests().fixture()
+        temporary, path = capture_fixture()
         self.addCleanup(temporary.cleanup)
         return path
 
@@ -125,7 +125,7 @@ class QueryCorpusTests(unittest.TestCase):
 
     def test_compare_refuses_unclean_or_different_application(self):
         before = self.fixture()
-        after_temp, after = fixture_module.AnalyzerTests().fixture()
+        after_temp, after = capture_fixture()
         self.addCleanup(after_temp.cleanup)
         writable = sqlite3.connect(after)
         writable.execute("UPDATE metadata SET value='0' WHERE key='clean_shutdown'")

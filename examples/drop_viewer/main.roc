@@ -7,6 +7,7 @@ import rr.App
 import rr.Assets
 import rr.Color
 import rr.Draw
+import rr.Devices
 import rr.Files
 import rr.Math
 import rr.Task
@@ -25,42 +26,47 @@ Model : {
 	footer : Text.Prepared,
 	status : Status,
 	image : [NoImage, Shown(Assets.Texture)],
-	partial_drop : Bool,
+	drop_status : Devices.Status,
 }
 
 ## What the viewer is doing with the most recent drop.
-Status : [WaitingForDrop, Reading(Str), Showing(Str, { x : F32, y : F32 }), Refused(Str)]
+DropProblem : [AccessDenied, ReadRefused(Files.ReadBytesError), Unrecognized, DecodeRefused([TextureLoadFailed, ResourceLimit])]
 
-Msg : [Opened(Str, { x : F32, y : F32 }, Try(List(U8), Files.ReadBytesError))]
+Status : [WaitingForDrop, Reading(Str), Showing({ path : Str, position : Math.Vec2 }), Refused({ path : Str, problem : DropProblem })]
+
+Msg : [Opened({ path : Str, position : Math.Vec2, result : Try(List(U8), Files.ReadBytesError) })]
 
 program = { init!, update!, render! }
 
-window_width = 900.F32
+window_size : { width : I32, height : I32 }
+window_size = { width: 900, height: 620 }
 
-window_height = 620.F32
+window_height : F32
+window_height = window_size.height.to_f32()
 
 ## Where the image goes. Everything else is a line of text above or below it.
 canvas : Math.Rect
-canvas = Math.rect(40, 120, window_width - 80, window_height - 200)
+canvas = Math.rect(40, 120, window_size.width.to_f32() - 80, window_height - 200)
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay Drop Viewer")
-		.with_size({ width: 900, height: 620 })
-		.with_frame_pacing(Capped(120)),
+	{
+		title: "RocRay Drop Viewer",
+		size: window_size,
+		frame_pacing: Capped(120),
+	},
 	|_io| {
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			font,
-			title: Text.from("Drop Viewer", font).size(28).prepare!()?,
-			subtitle: Text.from("A dropped file, read in a task and decoded into a texture", font).size(15).prepare!()?,
-			empty_hint: Text.from("Drop a PNG, JPEG, GIF, QOI or BMP file here", font).size(18).prepare!()?,
-			overflow_hint: Text.from("That drop carried more than 64 files; only the first 64 were delivered", font).size(16).prepare!()?,
-			footer: Text.from("Drag a file onto the window  |  ESC quits", font).size(14).prepare!()?,
+			title: Text.Run.{ content: "Drop Viewer", font, size: 28 }.prepare!()?,
+			subtitle: Text.Run.{ content: "A dropped file, read in a task and decoded into a texture", font, size: 15 }.prepare!()?,
+			empty_hint: Text.Run.{ content: "Drop a PNG, JPEG, GIF, QOI or BMP file here", font, size: 18 }.prepare!()?,
+			overflow_hint: Text.Run.{ content: "That drop carried more than 64 files; only the first 64 were delivered", font, size: 16 }.prepare!()?,
+			footer: Text.Run.{ content: "Drag a file onto the window  |  ESC quits", font, size: 14 }.prepare!()?,
 			status: WaitingForDrop,
 			image: NoImage,
-			partial_drop: Bool.False,
+			drop_status: Complete,
 		})
 	},
 )
@@ -78,11 +84,11 @@ update! = |model, input, io| {
 	for drop in input.dropped {
 		match files.accept_drop!(drop.path) {
 			Ok(item) => {
-				Task.spawn!(input, || Opened(drop.path, drop.position, item.read_bytes!()))
+				Task.spawn!(input, || Opened({ path: drop.path, position: Math.vec2(drop.position.x, drop.position.y), result: item.read_bytes!() }))
 				$requested = Reading(drop.path)
 			}
 			Err(PermissionDenied) => {
-				$requested = Refused("${drop.path}: file access was not granted")
+				$requested = Refused({ path: drop.path, problem: AccessDenied })
 			}
 		}
 	}
@@ -94,10 +100,10 @@ update! = |model, input, io| {
 	opened = List.fold(input.messages, { status: requested, decode: NoDecode }, apply_message)
 	next = match opened.decode {
 		NoDecode => { status: opened.status, image: model.image }
-		Decode(path, position, kind, bytes) =>
-			match Assets.texture_from_bytes!({ format: asset_format(kind), bytes }) {
-				Ok(texture) => { status: Showing(path, position), image: Shown(texture) }
-				Err(_) => { status: Refused("${path}: the decoder refused these bytes"), image: model.image }
+		Decode({ path, position, format, bytes }) =>
+			match Assets.decode_texture!({ format, bytes }) {
+				Ok(texture) => { status: Showing({ path, position }), image: Shown(texture) }
+				Err(reason) => { status: Refused({ path, problem: DecodeRefused(reason) }), image: model.image }
 			}
 	}
 
@@ -105,22 +111,26 @@ update! = |model, input, io| {
 		..model,
 		status: next.status,
 		image: next.image,
-		partial_drop: if (List.is_empty(input.dropped)) model.partial_drop else input.dropped_overflow,
+		drop_status: if input.dropped.is_empty() {
+			model.drop_status
+		} else {
+			input.dropped_status
+		},
 	})
 }
 
 ## Converts one delivered read into the next status and an optional decode.
-Pending : { status : Status, decode : [NoDecode, Decode(Str, { x : F32, y : F32 }, Recognized, List(U8))] }
+Pending : { status : Status, decode : [NoDecode, Decode({ path : Str, position : Math.Vec2, format : Assets.ImageFormat, bytes : List(U8) })] }
 
 apply_message : Pending, Msg -> Pending
-apply_message = |pending, message|
-	match message {
-		Opened(path, position, Ok(bytes)) =>
+apply_message = |pending, Opened({ path, position, result })|
+	match result {
+		Ok(bytes) =>
 			match format_of(bytes) {
-				Ok(format) => { status: pending.status, decode: Decode(path, position, format, bytes) }
-				Err(Unrecognized) => { status: Refused("${path}: not an image this viewer knows"), decode: pending.decode }
+				Ok(format) => { status: pending.status, decode: Decode({ path, position, format, bytes }) }
+				Err(Unrecognized) => { status: Refused({ path, problem: Unrecognized }), decode: NoDecode }
 			}
-		Opened(path, _position, Err(reason)) => { status: Refused("${path}: ${describe_read(reason)}"), decode: pending.decode }
+		Err(reason) => { status: Refused({ path, problem: ReadRefused(reason) }), decode: NoDecode }
 	}
 
 describe_read : Files.ReadBytesError -> Str
@@ -135,48 +145,34 @@ describe_read = |reason|
 		TooLarge => "larger than the host will read"
 	}
 
-## The image kinds this viewer recognizes.
-##
-## `Assets.ImageFormat` is the host's vocabulary and is opaque, so the app
-## names its own alongside it and converts at the call.
-Recognized : [Png, Jpeg, Gif, Qoi, Bmp]
-
-## Which decoder the bytes ask for.
-##
-## A dropped file is whatever was dragged in, so the name it happens to have is
-## a hint rather than a fact. The first few bytes decide instead.
-format_of : List(U8) -> Try(Recognized, [Unrecognized])
+## Select a decoder from the file signature. The path need not have an extension.
+format_of : List(U8) -> Try(Assets.ImageFormat, [Unrecognized])
 format_of = |bytes|
-	if begins_with(bytes, [0x89, 0x50, 0x4e, 0x47]) {
-		Ok(Png)
-	} else if begins_with(bytes, [0xff, 0xd8, 0xff]) {
-		Ok(Jpeg)
-	} else if begins_with(bytes, [0x47, 0x49, 0x46]) {
-		Ok(Gif)
-	} else if begins_with(bytes, [0x71, 0x6f, 0x69, 0x66]) {
-		Ok(Qoi)
-	} else if begins_with(bytes, [0x42, 0x4d]) {
-		Ok(Bmp)
-	} else {
-		Err(Unrecognized)
+	match bytes {
+		[0x89, 0x50, 0x4e, 0x47, ..] => Ok(Png)
+		[0xff, 0xd8, 0xff, ..] => Ok(Jpeg)
+		[0x47, 0x49, 0x46, ..] => Ok(Gif)
+		[0x71, 0x6f, 0x69, 0x66, ..] => Ok(Qoi)
+		[0x42, 0x4d, ..] => Ok(Bmp)
+		_ => Err(Unrecognized)
 	}
 
-begins_with : List(U8), List(U8) -> Bool
-begins_with = |bytes, prefix| List.take_first(bytes, List.len(prefix)) == prefix
-
-asset_format : Recognized -> Assets.ImageFormat
-asset_format = |kind|
-	match kind {
-		Png => Png
-		Jpeg => Jpeg
-		Gif => Gif
-		Qoi => Qoi
-		Bmp => Bmp
-	}
-
+## A PNG starts with the PNG signature.
 expect format_of([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]) == Ok(Png)
+
+## The JPEG marker selects the JPEG decoder.
 expect format_of([0xff, 0xd8, 0xff, 0xe0]) == Ok(Jpeg)
+
+## The GIF header selects a static image decode.
+expect format_of([0x47, 0x49, 0x46]) == Ok(Gif)
+
+## The four QOI bytes select that format.
 expect format_of([0x71, 0x6f, 0x69, 0x66]) == Ok(Qoi)
+
+## A bitmap starts with BM.
+expect format_of([0x42, 0x4d]) == Ok(Bmp)
+
+## Other bytes have no matching image format.
 expect format_of([1, 2, 3, 4]) == Err(Unrecognized)
 
 ## A short file cannot be mistaken for a long signature.
@@ -188,7 +184,7 @@ expect format_of([0x89, 0x50]) == Err(Unrecognized)
 expect
 	apply_message(
 		{ status: Reading("/home/example/holiday.png"), decode: NoDecode },
-		Opened("/home/example/holiday.png", { x: 10, y: 20 }, Ok([0x89, 0x50, 0x4e, 0x47])),
+		Opened({ path: "/home/example/holiday.png", position: { x: 10, y: 20 }, result: Ok([0x89, 0x50, 0x4e, 0x47]) }),
 	)
 		.status
 		== Reading("/home/example/holiday.png")
@@ -197,19 +193,32 @@ expect
 expect
 	apply_message(
 		{ status: Reading("/home/example/gone.png"), decode: NoDecode },
-		Opened("/home/example/gone.png", { x: 0, y: 0 }, Err(NotFound)),
+		Opened({ path: "/home/example/gone.png", position: Math.zero, result: Err(NotFound) }),
 	)
 		.status
-		== Refused("/home/example/gone.png: not found")
+		== Refused({ path: "/home/example/gone.png", problem: ReadRefused(NotFound) })
 
 ## Reject unrecognized bytes before asking `Assets` to decode them.
 expect
 	apply_message(
 		{ status: Reading("/home/example/notes.txt"), decode: NoDecode },
-		Opened("/home/example/notes.txt", { x: 0, y: 0 }, Ok([104, 101, 108, 108, 111])),
+		Opened({ path: "/home/example/notes.txt", position: Math.zero, result: Ok([104, 101, 108, 108, 111]) }),
 	)
 		.status
-		== Refused("/home/example/notes.txt: not an image this viewer knows")
+		== Refused({ path: "/home/example/notes.txt", problem: Unrecognized })
+
+## A later failed read clears an earlier pending decode in the same cycle.
+expect {
+	pending = apply_message(
+		{ status: WaitingForDrop, decode: NoDecode },
+		Opened({ path: "photo.png", position: Math.zero, result: Ok([0x89, 0x50, 0x4e, 0x47]) }),
+	)
+	latest = apply_message(pending, Opened({ path: "gone.png", position: Math.zero, result: Err(NotFound) }))
+	{ status: latest.status, decode: latest.decode } == {
+		status: Refused({ path: "gone.png", problem: ReadRefused(NotFound) }),
+		decode: NoDecode,
+	}
+}
 
 ## The shared surface palette, so the frame, the status line and the hint all
 ## belong to one dark theme.
@@ -232,45 +241,41 @@ status_color = |status|
 	match status {
 		WaitingForDrop => theme.faint
 		Reading(_) => theme.accent
-		Showing(_, _) => theme.ok
+		Showing(_) => theme.ok
 		Refused(_) => theme.warn
 	}
 
+## Waiting uses the muted status color.
 expect status_color(WaitingForDrop) == theme.faint
-expect status_color(Refused("x")) == theme.warn
+
+## A refused image uses the warning color.
+expect status_color(Refused({ path: "x", problem: Unrecognized })) == theme.warn
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(theme.bg)
-	model.title.draw!(frame, { pos: { x: 40, y: 34 }, color: theme.ink })
-	model.subtitle.draw!(frame, { pos: { x: 40, y: 70 }, color: theme.muted })
+	model.title.draw!(frame, { position: { x: 40, y: 34 }, color: theme.ink })
+	model.subtitle.draw!(frame, { position: { x: 40, y: 70 }, color: theme.muted })
 
 	# The drop target: a card first, an outline second, so an empty viewer still
 	# looks like a place a file is meant to go.
-	frame.rounded_rectangle!({ x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height, radius: 14, segments: 8, style: Draw.filled_and_outlined(theme.panel, theme.edge, 2) })
+	frame.rounded_rectangle!({ x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height, radius: 14, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 2 }) })
 
 	match model.image {
 		NoImage =>
-			model.empty_hint.draw!(frame, { pos: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: (Middle, Center) })
+			model.empty_hint.draw!(frame, { position: { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }, color: theme.faint, align: { vertical: Middle, horizontal: Center } })
 
 		Shown(texture) =>
-			frame.texture!({
-				texture,
-				source: Math.rect(0, 0, texture.width, texture.height),
-				dest: fit({ width: texture.width, height: texture.height }, canvas),
-				origin: Math.zero,
-				rotation: 0,
-				tint: Color.white,
-			})
+			frame.texture!({ texture, placement: Into(fit({ width: texture.width, height: texture.height }, canvas)) })
 	}
 
 	# A lit dot carries the state; the words carry the detail.
 	frame.circle!({ center: { x: 47, y: 105 }, radius: 5, style: Draw.filled(status_color(model.status)) })
-	frame.text_at!({ pos: { x: 62, y: 96 }, text: describe(model.status), size: 17, color: theme.ink })
-	if model.partial_drop {
-		model.overflow_hint.draw!(frame, { pos: { x: 40, y: window_height - 74 }, color: theme.warn })
+	frame.text_at!({ position: { x: 62, y: 96 }, text: describe(model.status), size: 17, color: theme.ink })
+	if model.drop_status == Overflowed {
+		model.overflow_hint.draw!(frame, { position: { x: 40, y: window_height - 74 }, color: theme.warn })
 	} else {}
-	model.footer.draw!(frame, { pos: { x: 40, y: window_height - 44 }, color: theme.faint })
+	model.footer.draw!(frame, { position: { x: 40, y: window_height - 44 }, color: theme.faint })
 	Ok({})
 }
 
@@ -279,10 +284,21 @@ describe = |status|
 	match status {
 		WaitingForDrop => "Nothing dropped yet"
 		Reading(path) => "Reading ${path} ..."
-		Showing(path, position) => "${path}, dropped at ${F32.to_str(position.x)}, ${F32.to_str(position.y)}"
-		Refused(reason) => reason
+		Showing({ path, position }) => "${path}, dropped at ${position.x.to_str()}, ${position.y.to_str()}"
+		Refused({ path, problem }) => "${path}: ${describe_problem(problem)}"
 	}
 
+describe_problem : DropProblem -> Str
+describe_problem = |problem|
+	match problem {
+		AccessDenied => "file access was not granted"
+		ReadRefused(error) => describe_read(error)
+		Unrecognized => "not an image this viewer knows"
+		DecodeRefused(TextureLoadFailed) => "the decoder refused these bytes"
+		DecodeRefused(ResourceLimit) => "the texture table is full"
+	}
+
+## The viewer identifies the idle state before a file arrives.
 expect describe(WaitingForDrop) == "Nothing dropped yet"
 
 ## Fit an image inside the canvas without distorting it: one scale for both

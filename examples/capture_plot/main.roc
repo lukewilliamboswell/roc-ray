@@ -9,6 +9,7 @@ import rr.Capture
 import rr.Color
 import rr.Draw
 import rr.Text
+import rr.Math
 
 ## The Model keeps the animation time, completed-frame count, and prepared
 ## labels between updates. Each Input passed to `update!` includes recording
@@ -35,39 +36,38 @@ recorded_frames = 75.U64
 ## however long each frame took to encode.
 plot_recording : Capture.Recording
 plot_recording =
-	Capture.default
-		.with_path("plot.webm")
-		.with_format(WebM)
-		.with_fps(25)
-		.with_max_frames(recorded_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "plot.webm",
+		format: WebM,
+		limit: Frames(recorded_frames),
+	}) ?? crash "capture_plot: invalid fixed recording properties"
 
 ## A hidden window whose captures go into `captures/`.
 startup_config : App.Config
-startup_config = App.default
-	.with_title("RocRay Capture Plot")
-	.with_size({ width: 640, height: 360 })
-	.with_frame_pacing(Capped(60))
-	.with_visible(Bool.False)
-	.with_output_dir("captures")
+startup_config = {
+	title: "RocRay Capture Plot",
+	size: { width: 640, height: 360 },
+	frame_pacing: Capped(60),
+	visibility: Hidden,
+	output_dir: "captures",
+}
 
 ## A configuration can describe a recording but never starts one; `init!`
 ## starts it. `PermissionDenied` is in the error list only because
 ## `Capture.Writer.start!` can return it; the `io` that `init!` receives always
 ## has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit])
 init! = App.init(
 	startup_config,
 	|io| {
 		io.capture().start!(plot_recording)?
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			elapsed: 0,
 			frames: 0,
-			title: Text.from("Recording a plot", font).size(24).prepare!()?,
-			status: Text.from("captures/plot.webm", font).size(14).prepare!()?,
+			title: Text.Run.{ content: "Recording a plot", font, size: 24 }.prepare!()?,
+			status: Text.Run.{ content: "captures/plot.webm", font, size: 14 }.prepare!()?,
 		})
 	},
 )
@@ -80,53 +80,70 @@ init! = App.init(
 ## the devices and the clock, not asked for with an effect.
 Msg : []
 
+PlotProgress : { elapsed : F32, frames : U64 }
+
+## Use the host progress sample. A headless run reports Idle and keeps running.
+advance_plot : PlotProgress, { capture : Capture.Status, dt : F32 } -> Try(PlotProgress, [Exit(I64)])
+advance_plot = |plot, { capture, dt }| {
+	capture.exit_when_finished()?
+	frames = match capture {
+		Active(progress) => progress.frames
+		_ => plot.frames
+	}
+	Ok({ elapsed: plot.elapsed + dt, frames })
+}
+
+## An idle host cycle still advances the plot.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Idle, dt: 0.5 }) == Ok({ elapsed: 1.5, frames: 0 })
+
+## An active recording uses the recorded frame count.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Active({ frames: 3, dropped: 0 }), dt: 0.5 })
+	== Ok({ elapsed: 1.5, frames: 3 })
+
+## A finalized recording exits successfully.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Finished({ frames: 3, bytes: 8 }), dt: 0.5 }) == Err(Exit(0))
+
+## A failed encoder exits with a failure status.
+expect advance_plot({ elapsed: 1, frames: 0 }, { capture: Failed({ frames: 0, reason: WriteFailed }), dt: 0.5 }) == Err(Exit(1))
+
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	# The host finalizes the file itself once the recording reaches its frame
-	# cap, and says so with `Finished`. Match on that rather than on `Idle`:
-	# `Idle` is also what a run with no recording at all looks like -- a
-	# headless run is exactly that -- so treating it as done would exit on the
-	# first cycle having captured nothing and call it a success.
-	match input.capture {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		Idle => Ok({ ..model, elapsed: model.elapsed + input.time.elapsed_seconds })
-		Active(progress) => Ok({ ..model, elapsed: model.elapsed + input.time.elapsed_seconds, frames: progress.frames })
-	}
+	next = advance_plot({ elapsed: model.elapsed, frames: model.frames }, { capture: input.capture, dt: input.time.elapsed_seconds })?
+	Ok({ ..model, elapsed: next.elapsed, frames: next.frames })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 
-	model.title.draw!(frame, { pos: { x: 32, y: 26 }, color: ink })
+	model.title.draw!(frame, { position: { x: 32, y: 26 }, color: ink })
 
 	# A recording indicator that reads at a glance in the finished file: the
 	# dot pulses on the same fixed step the frames are captured on.
 	pulse = 4 + 2 * F32.sin(model.elapsed * 6)
 	frame.circle!({ center: { x: 38, y: 66 }, radius: pulse, style: Draw.filled(rec) })
-	model.status.draw!(frame, { pos: { x: 52, y: 58 }, color: muted })
+	model.status.draw!(frame, { position: { x: 52, y: 58 }, color: muted })
 
-	draw_progress!(frame, { x: size.width - 232, y: 34, width: 200 }, model.frames)
-	draw_bars!(frame, model.elapsed, size)
+	draw_progress!(frame, { x: size.width - 232, y: 34, width: 200, frames: model.frames })
+	draw_bars!(frame, { elapsed: model.elapsed, size })
 	Ok({})
 }
 
 ## How much of the recording is written, as a bar and a count. `frames` comes
 ## from `input.capture`, so this is the host's number rather than a guess.
-draw_progress! : Draw.Frame, { x : F32, y : F32, width : F32 }, U64 => {}
-draw_progress! = |frame, at, frames| {
-	share = F32.min(U64.to_f32(frames) / U64.to_f32(recorded_frames), 1)
-	frame.text_at!({ pos: { x: at.x, y: at.y }, text: "${U64.to_str(frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
+draw_progress! : Draw.Frame, { x : F32, y : F32, width : F32, frames : U64 } => {}
+draw_progress! = |frame, at| {
+	share = F32.min(U64.to_f32(at.frames) / U64.to_f32(recorded_frames), 1)
+	frame.text_at!({ position: { x: at.x, y: at.y }, text: "${U64.to_str(at.frames)} / ${U64.to_str(recorded_frames)} frames", size: 13, color: muted })
 	frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width, height: 6, radius: 0.5, segments: 6, style: Draw.filled(track) })
 	if share > 0 {
 		frame.rounded_rectangle!({ x: at.x, y: at.y + 22, width: at.width * share, height: 6, radius: 0.5, segments: 6, style: Draw.filled(rec) })
 	}
 }
 
-draw_bars! : Draw.Frame, F32, Draw.FrameSize => {}
-draw_bars! = |frame, elapsed, size| {
+draw_bars! : Draw.Frame, { elapsed : F32, size : Math.Size } => {}
+draw_bars! = |frame, { elapsed, size }| {
 	baseline = size.height - 44
 
 	# Four gridlines behind the bars, so the wave has something to be measured

@@ -73,7 +73,7 @@ endorse or promote this project. Nothing here implies endorsement by Freedoom or
 its contributors. The generated atlas and WAV containers are mechanical
 composites of unchanged Freedoom samples.
 
-`scripts/doom_midi.py` renders the Freedoom E1M1 MIDI to WAV using a
+`scripts/src/DoomMidi.roc` renders the Freedoom E1M1 MIDI to WAV using a
 project-authored, dependency-free procedural instrument bank. No soundfont or
 third-party instrument samples are incorporated: the renderer is RocRay code
 under this repository's licence, while the musical composition remains Freedoom

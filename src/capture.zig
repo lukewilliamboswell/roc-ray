@@ -30,15 +30,12 @@ pub const cursor_draw: u8 = 1;
 // quantized formats have anything to spend the extra effort on, so today this
 // binds GIF and is ignored by PNG and WebM.
 
-/// Coarse palette search: smaller files everywhere and a materially faster
-/// encode on colourful frames, at the cost of visible banding.
-pub const quality_fast: u8 = 0;
-/// The default: indistinguishable from `quality_best` on frames colourful
-/// enough that the encoder reduces the palette anyway, and a little smaller and
-/// faster on flat ones.
-pub const quality_balanced: u8 = 1;
-/// Full palette search, matching what msf_gif's own examples use.
-pub const quality_best: u8 = 2;
+/// GIF palette search effort resolved independently of the hosted tag order.
+pub const Quality = enum {
+    fast,
+    balanced,
+    best,
+};
 
 /// The request succeeded.
 pub const err_none: u8 = 0;
@@ -87,17 +84,13 @@ pub const err_target_unavailable: u8 = 13;
 /// The requested point or rectangle is not entirely inside the source.
 pub const err_region_out_of_bounds: u8 = 14;
 
-/// No recording is active.
-pub const status_idle: u8 = 0;
-/// A recording is running and accepting frames.
-pub const status_active: u8 = 1;
-/// A recording stopped early; `Session.failure` holds the reason.
-pub const status_failed: u8 = 2;
-/// A recording ran to its end and its file was written.
-///
-/// Distinct from `status_idle` so automatic finalization at the frame cap is
-/// observable through the next input's capture state.
-pub const status_finished: u8 = 3;
+/// State of a recording, retained until the next start or explicit reset.
+pub const Status = enum {
+    idle,
+    active,
+    failed,
+    finished,
+};
 
 /// Largest in-memory footprint a buffering encoder may reach, in bytes.
 ///
@@ -340,13 +333,13 @@ pub const Request = struct {
     path: []const u8,
     format: u8,
     fps: i32,
-    max_frames: u64,
+    max_frames: ?u64,
     scale_numerator: u32,
     scale_denominator: u32,
     every_nth: u32,
     timing: u8,
     cursor: u8,
-    quality: u8,
+    quality: Quality,
 };
 
 /// Why a running recording stopped early, or `err_none` if it did not.
@@ -381,28 +374,30 @@ pub fn validateRelativePath(path: []const u8) u8 {
 
 /// Whether an app's configured output directory stays beneath the working
 /// directory: relative, with no `..` component, no drive or stream colon, and
-/// no NUL. Empty and `.` both name the working directory itself.
+/// no NUL. Use `.` to name the working directory itself.
 ///
 /// Captures are the app's own output and need no declared permission, so the
 /// directory they land in is confined rather than trusted as given.
 pub fn isSafeOutputDir(dir: []const u8) bool {
-    if (dir.len == 0) return true;
+    if (dir.len == 0) return false;
     if (dir.len > path_capacity) return false;
     if (std.mem.indexOfScalar(u8, dir, 0) != null) return false;
     if (dir[0] == '/' or dir[0] == '\\' or dir[0] == '~') return false;
     if (std.mem.indexOfScalar(u8, dir, ':') != null) return false;
     var components = std.mem.splitAny(u8, dir, "/\\");
+    var has_directory = false;
     while (components.next()) |component| {
         if (std.mem.eql(u8, component, "..")) return false;
+        if (component.len != 0 and !std.mem.eql(u8, component, ".")) has_directory = true;
     }
-    return true;
+    return has_directory or std.mem.eql(u8, dir, ".");
 }
 
 test "an output directory must stay beneath the working directory" {
-    for ([_][]const u8{ "", ".", "captures", "examples/gallery", "./shots/" }) |dir| {
+    for ([_][]const u8{ ".", "captures", "docs/gallery", "./shots/" }) |dir| {
         try std.testing.expect(isSafeOutputDir(dir));
     }
-    for ([_][]const u8{ "/tmp", "..", "a/../../b", "~/x", "C:\\x", "a\x00b" }) |dir| {
+    for ([_][]const u8{ "", "./", "/tmp", "..", "a/../../b", "~/x", "C:\\x", "a\x00b" }) |dir| {
         try std.testing.expect(!isSafeOutputDir(dir));
     }
 }
@@ -431,10 +426,10 @@ pub fn joinOutputPath(buffer: []u8, output_dir: []const u8, path: []const u8) ?[
 /// A recording scaled below one pixel in either axis would produce an encoder
 /// error rather than a useful file, so clamp up instead.
 pub fn scaleAxis(value: u32, numerator: u32, denominator: u32) u32 {
-    if (denominator == 0 or numerator == 0) return value;
+    std.debug.assert(numerator > 0 and numerator <= denominator);
     const scaled = (@as(u64, value) * @as(u64, numerator)) / @as(u64, denominator);
     if (scaled == 0) return 1;
-    return std.math.cast(u32, scaled) orelse value;
+    return @intCast(scaled);
 }
 
 /// A framebuffer or render-target size in pixels.
@@ -537,38 +532,27 @@ pub fn formatBuffers(format: u8) bool {
     return false;
 }
 
-/// Fold an unrecognized quality code onto the default.
-///
-/// The Roc ABI defines codes 0 through 2. Unknown codes use balanced quality so
-/// ABI drift does not prevent capture.
-pub fn normalizeQuality(value: u8) u8 {
-    return switch (value) {
-        quality_fast, quality_balanced, quality_best => value,
-        else => quality_balanced,
-    };
-}
-
 /// How many source frames a recording will actually keep.
 pub fn plannedFrameCount(max_frames: u64, every_nth: u32) u64 {
-    const stride = @max(every_nth, 1);
+    std.debug.assert(every_nth > 0);
     if (max_frames == 0) return 0;
-    return (max_frames + stride - 1) / stride;
+    return 1 + (max_frames - 1) / every_nth;
 }
 
 /// The recording state machine plus the resolved policy for the active run.
 ///
 /// A capture failure never propagates as a Zig error into the frame loop: it
 /// latches here, the recording stops accepting frames, and the app keeps
-/// running. Roc observes it on the next `status!` or `stop!`.
+/// running. Roc observes it in the next input or through `stop!`.
 pub const Session = struct {
-    status: u8 = status_idle,
+    status: Status = .idle,
     failure: Failure = err_none,
     format: u8 = format_png,
     timing: u8 = timing_real_time,
     cursor: u8 = cursor_none,
-    quality: u8 = quality_balanced,
+    quality: Quality = .balanced,
     fps: i32 = 25,
-    max_frames: u64 = 0,
+    max_frames: ?u64 = null,
     every_nth: u32 = 1,
     scale_numerator: u32 = 1,
     scale_denominator: u32 = 1,
@@ -589,7 +573,7 @@ pub const Session = struct {
 
     /// Is this session accepting frames right now?
     pub fn isActive(self: *const Session) bool {
-        return self.status == status_active;
+        return self.status == .active;
     }
 
     /// Validate a request and move to `active`, or return the refusal code.
@@ -598,7 +582,7 @@ pub const Session = struct {
     /// sampled at, needed up front so the memory budget can be checked before
     /// a single frame is allocated.
     pub fn start(self: *Session, request: Request, width: u32, height: u32) u8 {
-        if (self.status == status_active) return err_already_recording;
+        if (self.status == .active) return err_already_recording;
 
         const path_result = validateRelativePath(request.path);
         if (path_result != err_none) return path_result;
@@ -614,20 +598,23 @@ pub const Session = struct {
         const scaled_height = scaleAxis(height, request.scale_numerator, request.scale_denominator);
 
         if (formatBuffers(request.format)) {
-            const frames = plannedFrameCount(request.max_frames, request.every_nth);
+            const limit = request.max_frames orelse return err_budget_exceeded;
+            const frames = plannedFrameCount(limit, request.every_nth);
             const needed = estimateBufferedBytes(scaled_width, scaled_height, frames);
             if (needed > self.memory_budget_bytes) return err_budget_exceeded;
         }
 
-        self.status = status_active;
+        self.status = .active;
         self.failure = err_none;
         self.format = request.format;
         self.timing = request.timing;
         self.cursor = request.cursor;
-        self.quality = normalizeQuality(request.quality);
-        self.fps = if (request.fps > 0) request.fps else 25;
+        self.quality = request.quality;
+        std.debug.assert(request.fps > 0);
+        self.fps = request.fps;
         self.max_frames = request.max_frames;
-        self.every_nth = @max(request.every_nth, 1);
+        std.debug.assert(request.every_nth > 0);
+        self.every_nth = request.every_nth;
         self.scale_numerator = request.scale_numerator;
         self.scale_denominator = request.scale_denominator;
         self.width = scaled_width;
@@ -643,12 +630,12 @@ pub const Session = struct {
     /// Advances the source-frame counter, so call it exactly once per rendered
     /// frame while active.
     pub fn shouldCaptureFrame(self: *Session) bool {
-        if (self.status != status_active) return false;
+        if (self.status != .active) return false;
 
         const index = self.source_frames;
         self.source_frames += 1;
 
-        if (self.max_frames != 0 and self.captured_frames >= self.max_frames) {
+        if (self.reachedFrameCap()) {
             self.dropped_frames += 1;
             return false;
         }
@@ -662,26 +649,26 @@ pub const Session = struct {
 
     /// Has the recording reached its configured frame cap?
     pub fn reachedFrameCap(self: *const Session) bool {
-        return self.max_frames != 0 and self.captured_frames >= self.max_frames;
+        const limit = self.max_frames orelse return false;
+        return self.captured_frames >= limit;
     }
 
     /// Seconds per frame to report to Roc, or null to use raylib's real delta.
     pub fn fixedStepSeconds(self: *const Session) ?f32 {
-        if (self.status != status_active) return null;
+        if (self.status != .active) return null;
         if (self.timing != timing_fixed_step) return null;
-        if (self.fps <= 0) return null;
         // Divided by the stride: `fps` is the rate the finished file plays at,
         // while this step applies to every rendered frame. Keeping one frame in
         // four for a 25fps recording means those four rendered frames together
         // have to represent 1/25s, or the result plays back at 4x speed.
-        const stride: f32 = @floatFromInt(@max(self.every_nth, 1));
+        const stride: f32 = @floatFromInt(self.every_nth);
         return 1.0 / (@as(f32, @floatFromInt(self.fps)) * stride);
     }
 
     /// Latch a failure, stop accepting frames, and keep the app running.
     pub fn fail(self: *Session, reason: Failure) void {
-        if (self.status != status_active) return;
-        self.status = status_failed;
+        if (self.status != .active) return;
+        self.status = .failed;
         self.failure = reason;
     }
 
@@ -694,8 +681,8 @@ pub const Session = struct {
     /// A refusal while a recording is running says nothing about that
     /// recording, which is still fine, so it is not latched over it.
     pub fn refuse(self: *Session, reason: Failure) void {
-        if (self.status == status_active) return;
-        self.status = status_failed;
+        if (self.status == .active) return;
+        self.status = .failed;
         self.failure = reason;
     }
 
@@ -704,7 +691,7 @@ pub const Session = struct {
     /// Not `stop`: nothing was recorded and no file exists, so reporting the
     /// session as finished would be a claim about an artifact that is not there.
     pub fn abandon(self: *Session) void {
-        self.status = status_idle;
+        self.status = .idle;
         self.failure = err_none;
     }
 
@@ -714,17 +701,17 @@ pub const Session = struct {
     /// pretending the stop succeeded.
     pub fn stop(self: *Session) u8 {
         switch (self.status) {
-            status_active => {
-                self.status = status_finished;
+            .active => {
+                self.status = .finished;
                 return err_none;
             },
-            status_failed => {
+            .failed => {
                 const reason = self.failure;
-                self.status = status_idle;
+                self.status = .idle;
                 self.failure = err_none;
                 return reason;
             },
-            else => return err_not_recording,
+            .idle, .finished => return err_not_recording,
         }
     }
 };
@@ -768,9 +755,6 @@ test "scaleAxis halves and quarters without reaching zero" {
     try std.testing.expectEqual(@as(u32, 800), scaleAxis(800, 1, 1));
     // A ratio that would round down to nothing still yields a drawable pixel.
     try std.testing.expectEqual(@as(u32, 1), scaleAxis(3, 1, 8));
-    // Degenerate ratios fall back to the source size rather than dividing by zero.
-    try std.testing.expectEqual(@as(u32, 640), scaleAxis(640, 1, 0));
-    try std.testing.expectEqual(@as(u32, 640), scaleAxis(640, 0, 2));
 }
 
 test "planDownscale halves down to a half-scale recording in one step" {
@@ -845,7 +829,7 @@ test "plannedFrameCount rounds a strided recording up" {
     try std.testing.expectEqual(@as(u64, 300), plannedFrameCount(300, 1));
     try std.testing.expectEqual(@as(u64, 150), plannedFrameCount(300, 2));
     try std.testing.expectEqual(@as(u64, 100), plannedFrameCount(299, 3));
-    try std.testing.expectEqual(@as(u64, 300), plannedFrameCount(300, 0));
+    try std.testing.expectEqual(@as(u64, 1) << 63, plannedFrameCount(std.math.maxInt(u64), 2));
     try std.testing.expectEqual(@as(u64, 0), plannedFrameCount(0, 4));
 }
 
@@ -860,39 +844,25 @@ fn testRequest(format: u8) Request {
         .every_nth = 1,
         .timing = timing_fixed_step,
         .cursor = cursor_none,
-        .quality = quality_balanced,
+        .quality = .balanced,
     };
 }
 
 test "a session carries the requested quality" {
     var session = Session{};
     var request = testRequest(format_gif);
-    request.quality = quality_fast;
+    request.quality = .fast;
     try std.testing.expectEqual(err_none, session.start(request, 64, 64));
-    try std.testing.expectEqual(quality_fast, session.quality);
-}
-
-test "an unrecognized quality code falls back to the default" {
-    try std.testing.expectEqual(quality_fast, normalizeQuality(quality_fast));
-    try std.testing.expectEqual(quality_balanced, normalizeQuality(quality_balanced));
-    try std.testing.expectEqual(quality_best, normalizeQuality(quality_best));
-    try std.testing.expectEqual(quality_balanced, normalizeQuality(3));
-    try std.testing.expectEqual(quality_balanced, normalizeQuality(255));
-
-    var session = Session{};
-    var request = testRequest(format_gif);
-    request.quality = 200;
-    try std.testing.expectEqual(err_none, session.start(request, 64, 64));
-    try std.testing.expectEqual(quality_balanced, session.quality);
+    try std.testing.expectEqual(Quality.fast, session.quality);
 }
 
 test "reset clears a session back to the default quality" {
     var session = Session{};
     var request = testRequest(format_gif);
-    request.quality = quality_best;
+    request.quality = .best;
     try std.testing.expectEqual(err_none, session.start(request, 64, 64));
     session.reset();
-    try std.testing.expectEqual(quality_balanced, session.quality);
+    try std.testing.expectEqual(Quality.balanced, session.quality);
 }
 
 test "a session starts idle and refuses to stop" {
@@ -990,7 +960,7 @@ test "stride keeps every nth frame and counts the rest as dropped" {
     var session = Session{};
     var request = testRequest(format_webm);
     request.every_nth = 3;
-    request.max_frames = 0;
+    request.max_frames = null;
     try std.testing.expectEqual(err_none, session.start(request, 64, 64));
 
     var kept: u64 = 0;
@@ -1053,12 +1023,12 @@ test "a failure latches, halts capture, and surfaces on stop" {
     try std.testing.expect(session.shouldCaptureFrame());
 
     session.fail(err_write_failed);
-    try std.testing.expectEqual(status_failed, session.status);
+    try std.testing.expectEqual(Status.failed, session.status);
     try std.testing.expect(!session.isActive());
     try std.testing.expect(!session.shouldCaptureFrame());
 
     try std.testing.expectEqual(err_write_failed, session.stop());
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
 }
 
@@ -1069,32 +1039,32 @@ test "a stopped recording is finished rather than idle" {
 
     // The distinction the app needs: this is not the state it was in before it
     // ever recorded anything, and it captures no further frames either.
-    try std.testing.expectEqual(status_finished, session.status);
+    try std.testing.expectEqual(Status.finished, session.status);
     try std.testing.expect(!session.isActive());
     try std.testing.expect(!session.shouldCaptureFrame());
 
     // Stopping again is not stopping anything, and starting again is allowed.
     try std.testing.expectEqual(err_not_recording, session.stop());
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
-    try std.testing.expectEqual(status_active, session.status);
+    try std.testing.expectEqual(Status.active, session.status);
 }
 
 test "failing an idle session changes nothing" {
     var session = Session{};
     session.fail(err_out_of_memory);
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
 }
 
 test "a refused start is reported even though nothing was recording" {
     var session = Session{};
     session.refuse(err_path_escapes);
-    try std.testing.expectEqual(status_failed, session.status);
+    try std.testing.expectEqual(Status.failed, session.status);
     try std.testing.expectEqual(err_path_escapes, session.failure);
 
     // Observing it clears it, and the next start is unaffected.
     try std.testing.expectEqual(err_path_escapes, session.stop());
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
 }
 
@@ -1102,7 +1072,7 @@ test "a refusal never overwrites a running recording's state" {
     var session = Session{};
     try std.testing.expectEqual(err_none, session.start(testRequest(format_gif), 64, 64));
     session.refuse(err_already_recording);
-    try std.testing.expectEqual(status_active, session.status);
+    try std.testing.expectEqual(Status.active, session.status);
     try std.testing.expect(session.isActive());
 }
 
@@ -1113,7 +1083,7 @@ test "reset returns a used session to its startup state" {
     session.fail(err_encode_failed);
 
     session.reset();
-    try std.testing.expectEqual(status_idle, session.status);
+    try std.testing.expectEqual(Status.idle, session.status);
     try std.testing.expectEqual(err_none, session.failure);
     try std.testing.expectEqual(@as(u64, 0), session.source_frames);
     try std.testing.expectEqual(@as(u64, 0), session.captured_frames);

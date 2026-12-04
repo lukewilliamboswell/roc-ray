@@ -26,28 +26,35 @@ Model : {
 	quad : Draw.ProjectiveQuad,
 	corners : Corners,
 	guide : Text.Prepared,
-	dragging : Bool,
+	drag : DragState,
 
 	## Seconds since launch, so the handle can pulse and invite the drag.
 	elapsed : F32,
 }
 
+DragState : [Dragging, Released]
+
 ## Apply pointer input and return the cursor that `update!` should set.
 drag_corner : Model, Devices.Snapshot -> { model : Model, cursor : Mouse.Cursor }
 drag_corner = |model, devices| {
 	mouse = Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
-	handle_near = Math.distance(mouse, model.corners.top_right) < 34
-	dragging = devices.mouse.button_down(Left) and (model.dragging or (devices.mouse.button_pressed(Left) and handle_near))
+	handle_near = mouse.distance(model.corners.top_right) < 34
+	dragging = devices.mouse.is_button_down(Left) and (model.drag == Dragging or (devices.mouse.is_button_pressed(Left) and handle_near))
 	cursor = if (handle_near or dragging) ResizeAll else Arrow
+	drag = if dragging {
+		Dragging
+	} else {
+		Released
+	}
 
-	candidate = if devices.key_pressed(KeyR) {
+	candidate = if devices.is_key_pressed(KeyR) {
 		initial_corners
 	} else if dragging {
 		{
 			..model.corners,
 			top_right: {
-				x: Math.clamp(mouse.x, 360, 750),
-				y: Math.clamp(mouse.y, 55, 390),
+				x: Math.clamp(mouse.x, { min: 360, max: 750 }),
+				y: Math.clamp(mouse.y, { min: 55, max: 390 }),
 			},
 		}
 	} else {
@@ -55,8 +62,8 @@ drag_corner = |model, devices| {
 	}
 
 	match Draw.ProjectiveQuad.from_corners(candidate) {
-		Ok(quad) => { model: { ..model, quad, corners: candidate, dragging }, cursor }
-		Err(_) => { model: { ..model, dragging }, cursor }
+		Ok(quad) => { model: { ..model, quad, corners: candidate, drag }, cursor }
+		Err(_) => { model: { ..model, drag }, cursor }
 	}
 }
 
@@ -70,9 +77,9 @@ initial_corners = {
 	top_right: { x: 610, y: 155 },
 }
 
-init! : App.Init(Model, [ResourceLimit, TextureGenerationFailed, NonFiniteQuad, DegenerateQuad, NonConvexQuad, ProjectiveHorizon])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit, TextureGenerationFailed, NonFiniteQuad, DegenerateQuad, NonConvexQuad, ProjectiveHorizon])
 init! = App.init(
-	App.default.with_title("RocRay Projective Texture").with_frame_pacing(Capped(120)),
+	{ title: "RocRay Projective Texture", frame_pacing: Capped(120) },
 	|_io| {
 		texture = Assets.generate_checked_texture!({
 			width: 512,
@@ -84,9 +91,9 @@ init! = App.init(
 		})?
 		Assets.set_texture_filter!(texture, Bilinear)
 		quad = Draw.ProjectiveQuad.from_corners(initial_corners)?
-		font = Draw.default_font!()
-		guide = Text.from("Drag the blue handle to reshape the perspective  -  R resets  -  ESC quits", font).size(18).prepare!()?
-		Ok({ texture, quad, corners: initial_corners, guide, dragging: Bool.False, elapsed: 0 })
+		font = Draw.read_builtin_font!()
+		guide = Text.Run.{ content: "Drag the blue handle to reshape the perspective  -  R resets  -  ESC quits", font, size: 18 }.prepare!()?
+		Ok({ texture, quad, corners: initial_corners, guide, drag: Released, elapsed: 0 })
 	},
 )
 
@@ -95,7 +102,10 @@ Msg : []
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	dragged = drag_corner(model, input.devices)
-	Mouse.set_cursor!(dragged.cursor)
+	# Headless runs have no native cursor.
+	match Mouse.set_cursor!(dragged.cursor) {
+		Ok({}) | Err(NotSupported) => {}
+	}
 	Ok({ ..dragged.model, elapsed: model.elapsed + input.time.elapsed_seconds })
 }
 
@@ -115,7 +125,7 @@ render! = |model, frame| {
 
 	# Overlay points go through the same homography as the texture.
 	center = model.quad.project({ x: 0.5, y: 0.5 })
-	frame.circle!({ center, radius: 7, style: Draw.filled_and_outlined(Color.from_hex_rgb(0xffd166), Color.black, 2) })
+	frame.circle!({ center, radius: 7, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0xffd166), outline: Color.black, thickness: 2 }) })
 	# The other diagonal through the projected centre: a straight line in
 	# texture space stays straight through a homography, which is what makes
 	# this quad perspective-correct rather than two stretched triangles.
@@ -127,12 +137,12 @@ render! = |model, frame| {
 
 	# The handle pulses until it is grabbed, which is the only hint the scene
 	# needs about where to put the pointer.
-	halo = if (model.dragging) 0 else 10 * pulse
+	halo = if (model.drag == Dragging) 0 else 10 * pulse
 	frame.circle!({ center: model.corners.top_right, radius: 15 + halo, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0x2f80ed), 70)) })
-	frame.circle!({ center: model.corners.top_right, radius: 13, style: Draw.filled_and_outlined(Color.from_hex_rgb(0x2f80ed), Color.white, 3) })
+	frame.circle!({ center: model.corners.top_right, radius: 13, style: Draw.filled_and_outlined({ fill: Color.from_hex_rgb(0x2f80ed), outline: Color.white, thickness: 3 }) })
 
 	frame.rounded_rectangle!({ x: 150, y: 552, width: 500, height: 34, radius: 10, segments: 8, style: Draw.filled(Color.with_alpha(Color.black, 130)) })
-	model.guide.draw!(frame, { pos: { x: 400, y: 559 }, color: Color.ray_white, align: (Top, Center) })
+	model.guide.draw!(frame, { position: { x: 400, y: 559 }, color: Color.ray_white, align: { vertical: Top, horizontal: Center } })
 
 	Ok({})
 }
@@ -146,10 +156,11 @@ test_model = |quad| {
 	quad,
 	corners: initial_corners,
 	guide: Text.Prepared.stub,
-	dragging: Bool.False,
+	drag: Released,
 	elapsed: 0,
 }
 
+## Dragging starts only on the handle and keeps valid corners when clamped.
 expect
 	match Draw.ProjectiveQuad.from_corners(initial_corners) {
 		Err(_) => Bool.False
@@ -166,19 +177,28 @@ expect
 			# A held corner is clamped to the range that still makes a quad, so
 			# dragging off the window cannot throw the perspective away.
 			off_window = Devices.none.with_mouse_position({ x: 4000, y: 4000 }).with_mouse_button_down(Left)
-			far = drag_corner({ ..model, dragging: Bool.True }, off_window)
+			far = drag_corner({ ..model, drag: Dragging }, off_window)
 
 			# R puts the corners back wherever the drag left them.
 			moved = { ..model, corners: { ..initial_corners, top_right: { x: 500, y: 300 } } }
 			reset = drag_corner(moved, Devices.none.with_key_pressed(KeyR))
 
-			idle.cursor
-				== Arrow
-				and !idle.model.dragging
-				and grabbed.model.dragging
-				and grabbed.cursor == ResizeAll
-				and grabbed.model.corners.top_right == { x: 600, y: 160 }
-				and far.model.corners.top_right == { x: 750, y: 390 }
-				and reset.model.corners == initial_corners
+			{
+				idle_cursor: idle.cursor,
+				idle_drag: idle.model.drag,
+				drag_cursor: grabbed.cursor,
+				drag_state: grabbed.model.drag,
+				grabbed_corner: grabbed.model.corners.top_right,
+				clamped_corner: far.model.corners.top_right,
+				reset_corners: reset.model.corners,
+			} == {
+				idle_cursor: Arrow,
+				idle_drag: Released,
+				drag_cursor: ResizeAll,
+				drag_state: Dragging,
+				grabbed_corner: { x: 600, y: 160 },
+				clamped_corner: { x: 750, y: 390 },
+				reset_corners: initial_corners,
+			}
 		}
 	}

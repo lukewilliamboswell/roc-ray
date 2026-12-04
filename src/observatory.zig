@@ -578,6 +578,13 @@ const Shared = struct {
     application_outcome: []const u8 = "host_returned",
     test_writer_gate: std.atomic.Value(bool) = .init(false),
     test_fault: TestFault,
+
+    fn publishWriteFailure(self: *Shared) void {
+        // A producer that observes the failure must also see that admission
+        // is closed. Publish the refusal before exposing the failure flag.
+        self.accepting.store(false, .release);
+        self.failed.store(true, .release);
+    }
 };
 
 /// An active capture. The frame thread only appends to its bounded pool; the
@@ -1037,8 +1044,7 @@ fn writerMain(shared: *Shared) void {
                 _ = rocray_sqlite_sleep(@intCast(shared.benchmark_writer_delay_ms));
             }
             if (rocray_sqlite_exec(db, "BEGIN IMMEDIATE") != SQLITE_OK) {
-                shared.failed.store(true, .release);
-                shared.accepting.store(false, .release);
+                shared.publishWriteFailure();
             }
             var count: usize = 0;
             var rows_in_transaction: u64 = 0;
@@ -1049,8 +1055,7 @@ fn writerMain(shared: *Shared) void {
                     if (writeChunk(cycle_stmt, annotation_stmt, gap_stmt, &detail_stmts, item.chunk(&shared.pool).written())) |rows| {
                         rows_in_transaction +|= rows;
                     } else {
-                        shared.failed.store(true, .release);
-                        shared.accepting.store(false, .release);
+                        shared.publishWriteFailure();
                     }
                 }
                 shared.pool.release(item);
@@ -1059,8 +1064,7 @@ fn writerMain(shared: *Shared) void {
                 current = shared.pool.take();
             }
             if (rocray_sqlite_exec(db, "COMMIT") != SQLITE_OK) {
-                shared.failed.store(true, .release);
-                shared.accepting.store(false, .release);
+                shared.publishWriteFailure();
                 _ = rocray_sqlite_exec(db, "ROLLBACK");
             } else {
                 _ = shared.rows_written.fetchAdd(rows_in_transaction, .monotonic);
@@ -1072,8 +1076,7 @@ fn writerMain(shared: *Shared) void {
                         return;
                     },
                     .fail_after_first_commit => {
-                        shared.failed.store(true, .release);
-                        shared.accepting.store(false, .release);
+                        shared.publishWriteFailure();
                     },
                     .unresolved_relationship => {},
                 };
@@ -1851,20 +1854,22 @@ test "post-start writer failure refuses recording without stopping the applicati
     defer tmp.cleanup();
     var path_buffer: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/failed.rrstats", .{tmp.sub_path});
-    var session = try Session.start(std.testing.allocator, .{
-        .path = path,
-        .chunk_count = 4,
-        .summary_reserve = 1,
-        .transaction_chunks = 1,
-        .test_fault = .fail_after_first_commit,
-    });
-    try std.testing.expect(session.recordCycle(.{ .cycle = 1, .start_ns = 1, .duration_ns = 1, .update_ns = 1, .render_callback_ns = 0, .task_executor_ns = 0, .host_other_ns = 0 }));
-    while (!session.failed()) std.Thread.yield() catch std.atomic.spinLoopHint();
-    var application_progress: u32 = 0;
-    application_progress += 1;
-    try std.testing.expectEqual(@as(u32, 1), application_progress);
-    try std.testing.expect(!session.recordCycle(.{ .cycle = 2, .start_ns = 2, .duration_ns = 1, .update_ns = 1, .render_callback_ns = 0, .task_executor_ns = 0, .host_other_ns = 0 }));
-    _ = session.stop();
+    {
+        var session = try Session.start(std.testing.allocator, .{
+            .path = path,
+            .chunk_count = 4,
+            .summary_reserve = 1,
+            .transaction_chunks = 1,
+            .test_fault = .fail_after_first_commit,
+        });
+        defer _ = session.stop();
+        try std.testing.expect(session.recordCycle(.{ .cycle = 1, .start_ns = 1, .duration_ns = 1, .update_ns = 1, .render_callback_ns = 0, .task_executor_ns = 0, .host_other_ns = 0 }));
+        while (!session.failed()) std.Thread.yield() catch std.atomic.spinLoopHint();
+        var application_progress: u32 = 0;
+        application_progress += 1;
+        try std.testing.expectEqual(@as(u32, 1), application_progress);
+        try std.testing.expect(!session.recordCycle(.{ .cycle = 2, .start_ns = 2, .duration_ns = 1, .update_ns = 1, .render_callback_ns = 0, .task_executor_ns = 0, .host_other_ns = 0 }));
+    }
 
     const zpath = try std.testing.allocator.dupeSentinel(u8, path, 0);
     defer std.testing.allocator.free(zpath);

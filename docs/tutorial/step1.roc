@@ -20,15 +20,15 @@ Msg : []
 program = { init!, update!, render! }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Paddle"), |_io| Ok({ paddle_x: 340 }))
+init! = App.init({ title: "Paddle" }, |_io| Ok({ paddle_x: 340 }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	dt = input.time.elapsed_seconds
 	direction =
-		if input.devices.key_down(KeyLeft) {
+		if input.devices.is_key_down(KeyLeft) {
 			-1
-		} else if input.devices.key_down(KeyRight) {
+		} else if input.devices.is_key_down(KeyRight) {
 			1
 		} else {
 			0

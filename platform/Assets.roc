@@ -4,25 +4,24 @@
 ##
 ## ```roc
 ## init! = App.init(
-##     App.default,
+##     {},
 ##     |io| {
-##         bundle = io.files().beside_executable!()?
-##         store = Assets.open!(bundle.subdir("assets")?, IgnoreManifest)?
+##         bundle = io.files().open_beside_executable!()?
+##         store = Assets.open!(bundle.subdir("assets"), IgnoreManifest)?
 ##         Ok({ logo: Assets.load_texture!(store, "logo.png")?, store })
 ##     },
 ## )
 ##
 ## render! = |model, frame| {
-##     frame.texture!(Draw.texture_at(model.logo, { x: 32, y: 32 }))
+##     frame.texture!({ texture: model.logo, placement: At({ x: 32, y: 32 }) })
 ##     Ok({})
 ## }
 ## ```
 ##
 ## A store is opened from a `Files.ReadDir`, so it can access exactly what
 ## that handle can access: the bundle beside the executable needs no permission, and
-## any other directory needs one. Asset paths are relative to the store; a path
-## that is not plainly relative, or that meets a symbolic link, is refused as
-## `PathInvalid` rather than rewritten.
+## any other directory needs one. Asset paths use `Files.RelativePath`.
+## A symbolic link beneath the store is refused with `PathInvalid`.
 ##
 ## Textures are platform-owned values, also named `Assets.Texture` and
 ## `Draw.Texture`. Releasing the final reference
@@ -33,7 +32,7 @@
 ## wait: each is legal in `init!`, where it blocks startup, and in tasks, where
 ## it parks the task; both are refused in `update!` and `render!`. Everything
 ## else here builds a texture from bytes the app already holds --
-## `texture_from_bytes!`, `generate_color_texture!`,
+## `decode_texture!`, `generate_color_texture!`,
 ## `generate_checked_texture!`, `update_texture!` -- and is legal in `init!`,
 ## `update!`, and tasks, and refused in `render!`, where a decode or an upload
 ## would land in the middle of drawing a frame.
@@ -86,11 +85,36 @@ Assets := [].{
 	## the expectation.
 	ManifestPolicy := [IgnoreManifest, RequireManifest(ManifestExpectation)]
 
+	## A SHA-256 digest written as 64 hexadecimal ASCII characters.
+	Sha256 :: Str.{
+
+		## Validate the hexadecimal digest supplied at runtime.
+		from_hex : Str -> Try(Sha256, [InvalidSha256Hex(Str)])
+		from_hex = |text|
+			if text.count_utf8_bytes() == 64 and text.to_utf8().all(is_hex_digit) {
+				Ok(Sha256.(text))
+			} else {
+				Err(InvalidSha256Hex(text))
+			}
+
+		## Validate a quoted digest at compile time.
+		from_quote : Str -> Try(Sha256, [BadQuotedBytes(Str)])
+		from_quote = |text|
+			match from_hex(text) {
+				Ok(digest) => Ok(digest)
+				Err(InvalidSha256Hex(_)) => Err(BadQuotedBytes("Expected exactly 64 hexadecimal characters for a SHA-256 digest."))
+			}
+
+		## Return the digest's hexadecimal text.
+		to_hex : Sha256 -> Str
+		to_hex = |Sha256.(text)| text
+	}
+
 	## How closely a manifest's declared content has to match. `AnyContent`
 	## deliberately leaves it unconstrained, which is what a directory of loose
 	## files under development wants. `Sha256` holds the 64-character
 	## hexadecimal digest the manifest must declare.
-	ContentExpectation := [AnyContent, Sha256(Str)]
+	ContentExpectation := [AnyContent, Sha256(Sha256)]
 
 	## What a `RequireManifest` open expects the manifest to say: which asset
 	## set it describes, which schema version it was written to, which content
@@ -114,17 +138,15 @@ Assets := [].{
 	## asset set than the one expected, `SchemaMismatch` a manifest written to a
 	## different schema version, `ContentVersionMismatch` a different content
 	## version, and `ContentHashMismatch` a declared content hash that is not
-	## the expected one. `InvalidExpectedContentHash` is the expectation itself
-	## being unusable -- a `Sha256` string that is not 64 hexadecimal
-	## characters. `ResourceLimit` is the host's store table being full.
-	OpenError : [PermissionDenied, PathInvalid, RootNotFound, RootNotDirectory, RootUnreadable, InvalidExpectedContentHash, ManifestMissing, ManifestUnreadable, ManifestMalformed, AssetSetMismatch, SchemaMismatch, ContentVersionMismatch, ContentHashMismatch, ResourceLimit]
+	## the expected one. `ResourceLimit` is the host's store table being full.
+	OpenError : [PermissionDenied, PathInvalid, RootNotFound, RootNotDirectory, RootUnreadable, ManifestMissing, ManifestUnreadable, ManifestMalformed, AssetSetMismatch, SchemaMismatch, ContentVersionMismatch, ContentHashMismatch, ResourceLimit]
 
 	## Open the directory a handle names as an asset store, checking its
 	## manifest if the policy requires one.
 	##
 	## ```roc
-	## bundle = io.files().beside_executable!()?
-	## store = Assets.open!(bundle.subdir("assets")?, IgnoreManifest)?
+	## bundle = io.files().open_beside_executable!()?
+	## store = Assets.open!(bundle.subdir("assets"), IgnoreManifest)?
 	## ```
 	##
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks
@@ -135,13 +157,29 @@ Assets := [].{
 	## A `Sha256` expectation compares against the manifest's declaration
 	## only. Nothing walks or hashes the loose files, so opening a store stays
 	## constant-time in the number of assets.
-	open! : Files.ReadDir, ManifestPolicy => Try(Store, [PermissionDenied, PathInvalid, RootNotFound, RootNotDirectory, RootUnreadable, InvalidExpectedContentHash, ManifestMissing, ManifestUnreadable, ManifestMalformed, AssetSetMismatch, SchemaMismatch, ContentVersionMismatch, ContentHashMismatch, ResourceLimit])
-	open! = |dir, manifest| perform_open!(dir, manifest)
+	open! : Files.ReadDir, ManifestPolicy => Try(Store, OpenError)
+	open! = |dir, manifest|
+		match Host.store_open!(dir.for_host(), store_open_args(manifest)) {
+			Ok(store) => Ok(Store.(store))
+			Err(PermissionDenied) => Err(PermissionDenied)
+			Err(PathInvalid) => Err(PathInvalid)
+			Err(RootNotFound) => Err(RootNotFound)
+			Err(RootNotDirectory) => Err(RootNotDirectory)
+			Err(RootUnreadable) => Err(RootUnreadable)
+			Err(ManifestMissing) => Err(ManifestMissing)
+			Err(ManifestUnreadable) => Err(ManifestUnreadable)
+			Err(ManifestMalformed) => Err(ManifestMalformed)
+			Err(AssetSetMismatch) => Err(AssetSetMismatch)
+			Err(SchemaMismatch) => Err(SchemaMismatch)
+			Err(ContentVersionMismatch) => Err(ContentVersionMismatch)
+			Err(ContentHashMismatch) => Err(ContentHashMismatch)
+			Err(ResourceLimit) => Err(ResourceLimit)
+		}
 
 	## Image formats the bundled raylib decodes: PNG, JPEG, BMP, GIF (its first
 	## frame), and QOI. `load_texture!` reads the same five, by the file's
 	## extension: `.png`, `.jpg` or `.jpeg`, `.bmp`, `.gif`, and `.qoi`.
-	ImageFormat := [Png, Jpeg, Bmp, Gif, Qoi]
+	ImageFormat : Host.ImageFormat
 
 	## An authored image embedded with a compile-time file import, tagged with
 	## its format. The format is stated rather than sniffed, so a mislabelled
@@ -172,6 +210,9 @@ Assets := [].{
 
 		## Compare two filters.
 		is_eq : _
+
+		for_host : TextureFilter -> Host.TextureFilter
+		for_host = |TextureFilter.(mode)| mode
 	}
 
 	## Texture-coordinate behavior outside the normal 0-to-1 range.
@@ -179,6 +220,9 @@ Assets := [].{
 
 		## Compare two wrap modes.
 		is_eq : _
+
+		for_host : TextureWrap -> Host.TextureWrap
+		for_host = |TextureWrap.(mode)| mode
 	}
 
 	## Configuration for a solid-color generated texture.
@@ -200,18 +244,18 @@ Assets := [].{
 	## the task; refused in `update!` and `render!`. The file is read off the
 	## frame thread; the decode and the GPU upload happen when the bytes are
 	## back. To load after startup, call this inside `Task.spawn!`, or read the
-	## bytes on a task and call `texture_from_bytes!` from `update!`.
+	## bytes on a task and call `decode_texture!` from `update!`.
 	##
-	## `path` must be relative; `PathInvalid` is an absolute path, one holding a
-	## NUL, or a lexical `..` escape, and is returned before any file I/O.
+	## `path` is a validated relative path. A symbolic link encountered during
+	## lookup returns `PathInvalid`.
 	## `NotFound` is no such file under the store, `ReadFailed` is a file that
 	## is there and could not be read, and `TextureLoadFailed` is bytes raylib
 	## would not decode as an image, including any file whose extension is not
 	## one of the `ImageFormat` ones.
-	load_texture! : Store, Str => Try(Texture, [PathInvalid, NotFound, ReadFailed, TextureLoadFailed, ResourceLimit])
+	load_texture! : Store, Files.RelativePath => Try(Texture, [PathInvalid, NotFound, ReadFailed, TextureLoadFailed, ResourceLimit])
 	load_texture! = |Store.(store), path|
 		# closed error union to open error union
-		match Host.texture_load_store!({ store, path }) {
+		match Host.texture_load_store!({ store, path: path.to_str() }) {
 			Ok(texture) => Ok(texture)
 			Err(PathInvalid) => Err(PathInvalid)
 			Err(NotFound) => Err(NotFound)
@@ -223,10 +267,10 @@ Assets := [].{
 	## Decode an authored image embedded with a compile-time file import.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	texture_from_bytes! : TextureBytes => Try(Texture, [TextureLoadFailed, ResourceLimit])
-	texture_from_bytes! = |cfg|
+	decode_texture! : TextureBytes => Try(Texture, [TextureLoadFailed, ResourceLimit])
+	decode_texture! = |cfg|
 		# closed error union to open error union
-		match Host.texture_load_bytes!({ format: image_format_code(cfg.format), bytes: cfg.bytes }) {
+		match Host.texture_load_bytes!(cfg) {
 			Ok(texture) => Ok(texture)
 			Err(TextureLoadFailed) => Err(TextureLoadFailed)
 			Err(ResourceLimit) => Err(ResourceLimit)
@@ -258,24 +302,22 @@ Assets := [].{
 		}
 
 	## Replace every pixel. The row-major RGBA list must exactly match the texture
-	## dimensions and is borrowed only for this host call.
+	## dimensions and is borrowed only for this host call. A texture that the
+	## app cannot update returns `NotMutable`.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	update_texture! : Texture, List(Color.Rgba) => Try({}, [PixelCountMismatch])
+	update_texture! : Texture, List(Color.Rgba) => Try({}, [NotMutable, PixelCountMismatch])
 	update_texture! = |texture, pixels|
-		# closed error union to open error union. The public API does not yet
-		# distinguish a handle that is not an app-owned texture from a pixel
-		# count that does not match, so both report the mismatch.
 		match Host.texture_update!({ texture, pixels }) {
 			Ok({}) => Ok({})
-			Err(NotMutable) => Err(PixelCountMismatch)
+			Err(NotMutable) => Err(NotMutable)
 			Err(PixelCountMismatch) => Err(PixelCountMismatch)
 		}
 
 	## Replace one rectangle of a texture, paying only for that rectangle.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	update_texture_region! : Texture, Region => Try({}, [PixelCountMismatch, RegionOutOfBounds])
+	update_texture_region! : Texture, Region => Try({}, [NotMutable, PixelCountMismatch, RegionOutOfBounds])
 	update_texture_region! = |texture, region|
 		# closed error union to open error union, as `update_texture!` does.
 		match Host.texture_update_region!({
@@ -288,7 +330,7 @@ Assets := [].{
 		}) {
 			Ok({}) => Ok({})
 			Err(RegionOutOfBounds) => Err(RegionOutOfBounds)
-			Err(NotMutable) => Err(PixelCountMismatch)
+			Err(NotMutable) => Err(NotMutable)
 			Err(PixelCountMismatch) => Err(PixelCountMismatch)
 		}
 
@@ -296,91 +338,65 @@ Assets := [].{
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_texture_filter! : Texture, TextureFilter => {}
-	set_texture_filter! = |texture, filter| Host.texture_set_filter!(texture, filter_code(filter))
+	set_texture_filter! = |texture, filter| Host.texture_set_filter!(texture, filter.for_host())
 
 	## Change how out-of-range texture coordinates are wrapped.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	set_texture_wrap! : Texture, TextureWrap => {}
-	set_texture_wrap! = |texture, wrap| Host.texture_set_wrap!(texture, wrap_code(wrap))
-
-	expect filter_code(Bilinear) == 1
-	expect wrap_code(MirrorClamp) == 3
+	set_texture_wrap! = |texture, wrap| Host.texture_set_wrap!(texture, wrap.for_host())
 
 }
 
-store_open_args : Files.ReadDir, Assets.ManifestPolicy -> Host.StoreOpen
-store_open_args = |dir, policy| {
-	handle = dir.for_host()
-	manifest = match policy {
-		IgnoreManifest => { required: Bool.False, asset_set: "", schema: 0, content_version: 0, content_hash_mode: 0, content_hash: "" }
+is_hex_digit : U8 -> Bool
+is_hex_digit = |byte|
+	(byte >= '0' and byte <= '9') or (byte >= 'a' and byte <= 'f') or (byte >= 'A' and byte <= 'F')
+
+store_open_args : Assets.ManifestPolicy -> Host.StoreOpen
+store_open_args = |policy|
+	match policy {
+		IgnoreManifest => IgnoreManifest
 		RequireManifest(expected) => {
 			content = match expected.content {
-				AnyContent => { mode: 0, hash: "" }
-				Sha256(hash) => { mode: 1, hash }
+				AnyContent => AnyContent
+				Sha256(hash) => Sha256(hash.to_hex())
 			}
-			{ required: Bool.True, asset_set: expected.asset_set, schema: expected.schema, content_version: expected.content_version, content_hash_mode: content.mode, content_hash: content.hash }
+			RequireManifest({ asset_set: expected.asset_set, schema: expected.schema, content_version: expected.content_version, content })
 		}
 	}
-	{
-		root: handle.root,
-		path: handle.path,
-		manifest_required: manifest.required,
-		asset_set: manifest.asset_set,
-		schema: manifest.schema,
-		content_version: manifest.content_version,
-		content_hash_mode: manifest.content_hash_mode,
-		content_hash: manifest.content_hash,
+
+## An ignored manifest crosses as its own policy.
+expect store_open_args(IgnoreManifest) == IgnoreManifest
+
+## A required manifest preserves its identity and accepts any content hash.
+expect store_open_args(RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: AnyContent })) ==
+	RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: AnyContent })
+
+## An exact manifest requirement preserves the text of the requested SHA-256.
+expect {
+	digest : Assets.Sha256
+	digest = "0123456789aBcDeF0123456789abcdef0123456789abcdef0123456789abcdef"
+	store_open_args(RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: Sha256(digest) })) ==
+		RequireManifest({ asset_set: "tiles", schema: 2, content_version: 3, content: Sha256(digest.to_hex()) })
+}
+
+## The digest parser rejects the wrong width.
+expect match Assets.Sha256.from_hex("0123456789abcdef") {
+	Err(InvalidSha256Hex(value)) => value == "0123456789abcdef"
+	Ok(_) => False
+}
+
+## The digest parser refuses non-hexadecimal text at the correct width.
+expect {
+	text = "g".repeat(64)
+	match Assets.Sha256.from_hex(text) {
+		Err(InvalidSha256Hex(value)) => value == text
+		Ok(_) => False
 	}
 }
 
-image_format_code : Assets.ImageFormat -> U8
-image_format_code = |format|
-	match format {
-		Png => 0
-		Jpeg => 1
-		Bmp => 2
-		Gif => 4
-		Qoi => 5
-	}
-
-filter_code : Assets.TextureFilter -> U8
-filter_code = |filter|
-	match filter {
-		Point => 0
-		Bilinear => 1
-		Trilinear => 2
-		Anisotropic4x => 3
-		Anisotropic8x => 4
-		Anisotropic16x => 5
-	}
-
-wrap_code : Assets.TextureWrap -> U8
-wrap_code = |wrap|
-	match wrap {
-		Repeat => 0
-		Clamp => 1
-		MirrorRepeat => 2
-		MirrorClamp => 3
-	}
-
-## Private implementation: the handle's authority opens the store.
-perform_open! : Files.ReadDir, Assets.ManifestPolicy => Try(Assets.Store, [PermissionDenied, PathInvalid, RootNotFound, RootNotDirectory, RootUnreadable, InvalidExpectedContentHash, ManifestMissing, ManifestUnreadable, ManifestMalformed, AssetSetMismatch, SchemaMismatch, ContentVersionMismatch, ContentHashMismatch, ResourceLimit])
-perform_open! = |dir, manifest|
-	match Host.store_open!(dir.for_host().authority, store_open_args(dir, manifest)) {
-		Ok(store) => Ok(Assets.Store.(store))
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(PathInvalid) => Err(PathInvalid)
-		Err(RootNotFound) => Err(RootNotFound)
-		Err(RootNotDirectory) => Err(RootNotDirectory)
-		Err(RootUnreadable) => Err(RootUnreadable)
-		Err(InvalidExpectedContentHash) => Err(InvalidExpectedContentHash)
-		Err(ManifestMissing) => Err(ManifestMissing)
-		Err(ManifestUnreadable) => Err(ManifestUnreadable)
-		Err(ManifestMalformed) => Err(ManifestMalformed)
-		Err(AssetSetMismatch) => Err(AssetSetMismatch)
-		Err(SchemaMismatch) => Err(SchemaMismatch)
-		Err(ContentVersionMismatch) => Err(ContentVersionMismatch)
-		Err(ContentHashMismatch) => Err(ContentHashMismatch)
-		Err(ResourceLimit) => Err(ResourceLimit)
-	}
+## Invalid quoted digests use Roc's literal diagnostic.
+expect match Assets.Sha256.from_quote("not a digest") {
+	Err(BadQuotedBytes(_)) => True
+	Ok(_) => False
+}

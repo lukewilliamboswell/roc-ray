@@ -20,7 +20,7 @@
 ## Start with `App`, then use `Draw`, `Devices`, `Assets`, `Audio`, and `Task`
 ## as needed. Complete examples are available in the repository.
 ##
-## This app opens a window and draws a circle. `App.default` ends it when
+## This app opens a window and draws a circle. The default exit key ends it when
 ## Escape is pressed, so it needs no quit logic of its own:
 ##
 ## ```roc
@@ -30,17 +30,17 @@
 ## import rr.Color
 ## import rr.Draw
 ##
-## Model : { frames : U64 }
+## Model : { cycles : U64 }
 ##
 ## Msg : []
 ##
 ## program = { init!, update!, render! }
 ##
 ## init! : App.Init(Model, [])
-## init! = App.init(App.default.with_title("Hello"), |_io| Ok({ frames: 0 }))
+## init! = App.init({ title: "Hello" }, |_io| Ok({ cycles: 0 }))
 ##
 ## update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
-## update! = |model, _input, _io| Ok({ frames: model.frames + 1 })
+## update! = |model, _input, _io| Ok({ cycles: model.cycles + 1 })
 ##
 ## render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 ## render! = |_model, frame| {
@@ -80,13 +80,13 @@ platform ""
 		"roc_app_read_env": Host.app_read_env!,
 		"roc_app_report_error": Host.app_report_error!,
 		"roc_audio_gen_sound_raw": Host.audio_gen_sound!,
-		"roc_audio_gen_tone_raw": Host.audio_gen_tone!,
 		"roc_audio_is_music_playing_raw": Host.audio_is_music_playing!,
 		"roc_audio_is_playing_raw": Host.audio_is_sound_playing!,
 		"roc_audio_load_music_raw": Host.audio_load_music!,
 		"roc_audio_load_sound_raw": Host.audio_load_sound!,
 		"roc_audio_music_length_raw": Host.audio_music_length!,
 		"roc_audio_music_time_played_raw": Host.audio_music_time_played!,
+		"roc_audio_open_pcm_stream_raw": Host.audio_open_pcm_stream!,
 		"roc_audio_pause_music_raw": Host.audio_pause_music!,
 		"roc_audio_pause_raw": Host.audio_pause_sound!,
 		"roc_audio_play_music_raw": Host.audio_play_music!,
@@ -95,16 +95,14 @@ platform ""
 		"roc_audio_resume_raw": Host.audio_resume_sound!,
 		"roc_audio_seek_music_raw": Host.audio_seek_music!,
 		"roc_audio_set_master_volume_raw": Host.audio_set_master_volume!,
-		"roc_audio_set_music_looping_raw": Host.audio_set_music_looping!,
 		"roc_audio_set_music_pan_raw": Host.audio_set_music_pan!,
 		"roc_audio_set_music_pitch_raw": Host.audio_set_music_pitch!,
+		"roc_audio_set_music_repeat_raw": Host.audio_set_music_repeat!,
 		"roc_audio_set_music_volume_raw": Host.audio_set_music_volume!,
-		"roc_audio_set_pan_raw": Host.audio_set_sound_pan!,
-		"roc_audio_set_pitch_raw": Host.audio_set_sound_pitch!,
-		"roc_audio_set_volume_raw": Host.audio_set_sound_volume!,
 		"roc_audio_stop_music_raw": Host.audio_stop_music!,
 		"roc_audio_stop_raw": Host.audio_stop_sound!,
-		"roc_capture_pixel_at": Host.capture_pixel_at!,
+		"roc_audio_submit_pcm_raw": Host.audio_submit_pcm!,
+		"roc_capture_read_pixel": Host.capture_read_pixel!,
 		"roc_capture_read_region": Host.capture_read_region!,
 		"roc_capture_screenshot": Host.capture_screenshot!,
 		"roc_capture_screenshot_texture": Host.capture_screenshot_texture!,
@@ -126,11 +124,6 @@ platform ""
 		"roc_draw_circle_sector_lines_raw": Host.draw_circle_sector_lines!,
 		"roc_draw_circle_sector_raw": Host.draw_circle_sector!,
 		"roc_draw_clear": Host.draw_clear!,
-		"roc_draw_draw_prepared_text_raw": Host.draw_draw_prepared_text!,
-		"roc_draw_draw_texture_instances_raw": Host.draw_draw_texture_instances!,
-		"roc_draw_draw_texture_quad_raw": Host.draw_draw_texture_quad!,
-		"roc_draw_draw_texture_raw": Host.draw_draw_texture!,
-		"roc_draw_draw_textured_triangles_3d_raw": Host.draw_draw_textured_triangles_3d!,
 		"roc_draw_ellipse_lines_raw": Host.draw_ellipse_lines!,
 		"roc_draw_ellipse_raw": Host.draw_ellipse!,
 		"roc_draw_end_blend_raw": Host.draw_end_blend!,
@@ -145,6 +138,7 @@ platform ""
 		"roc_draw_line_strip_raw": Host.draw_line_strip!,
 		"roc_draw_polygon_lines_raw": Host.draw_polygon_lines!,
 		"roc_draw_polygon_raw": Host.draw_polygon!,
+		"roc_draw_prepared_text_raw": Host.draw_prepared_text!,
 		"roc_draw_rectangle_gradient_h": Host.draw_rectangle_gradient_h!,
 		"roc_draw_rectangle_gradient_v": Host.draw_rectangle_gradient_v!,
 		"roc_draw_rectangle_lines_raw": Host.draw_rectangle_lines!,
@@ -154,6 +148,10 @@ platform ""
 		"roc_draw_rounded_rectangle_lines_raw": Host.draw_rounded_rectangle_lines!,
 		"roc_draw_rounded_rectangle_raw": Host.draw_rounded_rectangle!,
 		"roc_draw_text_raw": Host.draw_text!,
+		"roc_draw_texture_instances_raw": Host.draw_texture_instances!,
+		"roc_draw_texture_quad_raw": Host.draw_texture_quad!,
+		"roc_draw_texture_raw": Host.draw_texture!,
+		"roc_draw_textured_triangles_3d_raw": Host.draw_textured_triangles_3d!,
 		"roc_draw_triangle_fan_raw": Host.draw_triangle_fan!,
 		"roc_draw_triangle_lines_raw": Host.draw_triangle_lines!,
 		"roc_draw_triangle_raw": Host.draw_triangle!,
@@ -162,11 +160,11 @@ platform ""
 		"roc_files_cursor_next": Host.files_cursor_next!,
 		"roc_files_designate": Host.files_designate!,
 		"roc_files_list": Host.files_list!,
-		"roc_files_metadata": Host.files_metadata!,
 		"roc_files_open_cursor": Host.files_open_cursor!,
 		"roc_files_open_root": Host.files_open_root!,
 		"roc_files_read_bytes": Host.files_read_bytes!,
 		"roc_files_read_text": Host.files_read_text!,
+		"roc_files_stat": Host.files_stat!,
 		"roc_files_write_bytes": Host.files_write_bytes!,
 		"roc_files_write_text": Host.files_write_text!,
 		"roc_http_send": Host.http_send!,
@@ -267,15 +265,13 @@ import Sqlite
 import Cmd
 import Permission
 
-## Internal type for the host boundary, carrying one cycle of sampled input.
-## Keep this layout-compatible with the public `Devices.Snapshot` record; the
-## compiler may optimize the reshaping below into a direct pass-through.
+## Private device transport for one cycle.
 InputFromHost : {
 	keys : List(U8), ## 349 packed state bytes, one per raylib key code 0-348
-	text_input : List(U32), ## Unicode codepoints typed this interval, at most 32
-	text_input_overflow : Bool, ## whether more than 32 were typed and the rest discarded
-	events : List(AppTransport.RawEvent), ## every event this interval in delivery order, at most 256
-	events_overflow : Bool, ## whether more than 256 arrived and the rest were discarded
+	text_input : Str, ## UTF-8 typed this interval, at most 32 Unicode scalars
+	text_input_status : Devices.Status, ## whether more than 32 were typed and the rest discarded
+	events : List(AppTransport.InputEvent), ## every event this interval in delivery order, at most 256
+	events_status : Devices.Status, ## whether more than 256 arrived and the rest were discarded
 	gamepads : {
 		available : List(U8), ## 4 availability bytes
 		buttons : List(U8), ## 4 * 18 packed button-state bytes
@@ -283,10 +279,6 @@ InputFromHost : {
 	},
 	mouse : {
 		buttons : List(U8), ## 7 packed state bytes, one per raylib mouse button code 0-6
-		left : Bool,
-		middle : Bool,
-		right : Bool,
-		wheel : F32,
 		wheel_x : F32,
 		wheel_y : F32,
 		delta_x : F32,
@@ -298,60 +290,60 @@ InputFromHost : {
 
 ## Internal type for the host boundary, carrying one cycle of observations.
 ##
-## `window` and `time` are already flat records of scalars, so the public types
-## cross the boundary unchanged rather than being mirrored by a second copy that
-## could drift. Only `input` needs reshaping, and only to rename one field.
-##
-## Unions do not cross this boundary, so the recording state arrives as a flat
-## record. Each finished task arrives as an erased thunk holding its message;
-## Roc calls it before rebuilding `App.Input`.
+## `window` and `time` travel in their public record types. The adapter
+## reshapes the device sample. Recording status crosses as `Capture.Status`. Each
+## finished task arrives as an erased thunk that Roc calls to recover its
+## message before assembling `App.Input`.
 ##
 ## `dropped` is the cycle's file drops, already in the public `App.Dropped`
-## shape, and `dropped_overflow` says whether the host discarded paths past its
+## shape, and `dropped_status` says whether the host discarded paths past its
 ## per-cycle cap.
 InputFromHostCycle(msg) : {
 	devices : InputFromHost,
 	window : Window.Snapshot,
 	time : Time.Cycle,
 	task_results : List(Host.TaskFinishedTask(msg)),
-	capture : AppTransport.AppRawCaptureStatus,
+	capture : Capture.Status,
 	dropped : List(App.Dropped),
-	dropped_overflow : Bool,
+	dropped_status : Devices.Status,
 }
 
-app_config_for_host! : () => AppConfig.HostConfig
-app_config_for_host! = || AppConfig.to_host({}, (program.init!.config)(Host.app_args!()))
+app_config_for_host! : () => Try(AppConfig.HostConfig, I64)
+app_config_for_host! = ||
+	match AppConfig.to_host((program.init!.config)(Host.app_args!())) {
+		Ok(config) => Ok(config)
+		Err(error) => report_callback_error!("startup configuration", Str.inspect(error))
+	}
 
-## Reshape the flat sampled input into the public `Devices.Snapshot` record.
+## Reshape sampled input into the public `Devices.Snapshot` record.
 ##
-## `gamepads.available` is renamed and the flat event records are decoded into
-## the typed `Devices.Event` union -- a union cannot cross the host boundary --
-## and the rest passes through unchanged.
+## The adapter takes gamepad connectivity from `gamepads.available`, resolves
+## event key names, and constructs the mouse snapshot.
 input_from_raw : InputFromHost -> Devices.Snapshot
 input_from_raw = |raw| {
 	keys: raw.keys,
 	text_input: raw.text_input,
-	text_input_overflow: raw.text_input_overflow,
-	events: AppTransport.events_from_raw(raw.events),
-	events_overflow: raw.events_overflow,
+	text_input_status: raw.text_input_status,
+	events: List.map(raw.events, AppTransport.input_event),
+	events_status: raw.events_status,
 	gamepads: {
 		connected: raw.gamepads.available,
 		buttons: raw.gamepads.buttons,
 		axes: raw.gamepads.axes,
 	},
-	mouse: Mouse.Snapshot.{ buttons: raw.mouse.buttons, left: raw.mouse.left, middle: raw.mouse.middle, right: raw.mouse.right, wheel: raw.mouse.wheel, wheel_x: raw.mouse.wheel_x, wheel_y: raw.mouse.wheel_y, delta_x: raw.mouse.delta_x, delta_y: raw.mouse.delta_y, x: raw.mouse.x, y: raw.mouse.y },
+	mouse: Mouse.Snapshot.{ buttons: raw.mouse.buttons, wheel_x: raw.mouse.wheel_x, wheel_y: raw.mouse.wheel_y, delta_x: raw.mouse.delta_x, delta_y: raw.mouse.delta_y, x: raw.mouse.x, y: raw.mouse.y },
 }
 
 ## Rebuild a public `App.Input` after unwrapping this cycle's task messages.
-app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, AppTransport.AppRawCaptureStatus, List(msg), List(App.Dropped), Bool -> App.Input(msg)
-app_input_from_raw = |devices, window, time, capture, messages, dropped, dropped_overflow| {
+app_input_from_raw : InputFromHost, Window.Snapshot, Time.Cycle, Capture.Status, List(msg), List(App.Dropped), Devices.Status -> App.Input(msg)
+app_input_from_raw = |devices, window, time, capture, messages, dropped, dropped_status| {
 	devices: input_from_raw(devices),
 	window,
 	time,
 	messages,
-	capture: AppTransport.capture_status(capture),
+	capture,
 	dropped,
-	dropped_overflow,
+	dropped_status,
 }
 
 ## Run the app's startup callback with the platform's startup authority.
@@ -361,8 +353,8 @@ init_for_host! : Host.AppIo => Try(Box(Model), I64)
 init_for_host! = |authority|
 	match (program.init!.run!)(App.Io.for_host(authority)) {
 		Ok(model) => Ok(Box.box(model))
-		Err(Exit(code)) => Err(code)
-		Err(other) => stopped!("init!", Str.inspect(other))
+		Err(Exit(code)) => validated_exit!("init!", code)
+		Err(other) => report_callback_error!("init!", Str.inspect(other))
 	}
 
 ## Advance the model by one cycle.
@@ -376,18 +368,18 @@ init_for_host! = |authority|
 ## Writing to a collection held in the model is an in-place write. The box
 ## arrives holding the model's only reference -- refcount 1 on entry -- and
 ## unboxing here consumes it, so `update!` runs with the model's lists uniquely
-## referenced and mutates them rather than copying. `test/model_inplace` holds
+## referenced and mutates them rather than copying. `tests/model_inplace` holds
 ## that to under a hundred bytes per frame for a million-element `List(F32)`,
 ## under `scripts/test_model_allocation.py`.
 update_for_host! : Box(Model), InputFromHostCycle(Msg), Host.AppIo => Try(Box(Model), I64)
-update_for_host! = |boxed_model, { devices, window, time, task_results, capture, dropped, dropped_overflow }, authority| {
+update_for_host! = |boxed_model, { devices, window, time, task_results, capture, dropped, dropped_status }, authority| {
 	messages = receive_task_results(task_results)
-	input = app_input_from_raw(devices, window, time, capture, messages, dropped, dropped_overflow)
+	input = app_input_from_raw(devices, window, time, capture, messages, dropped, dropped_status)
 	model = Box.unbox(boxed_model)
 	match (program.update!)(model, input, App.Io.for_host(authority)) {
 		Ok(next) => Ok(Box.box(next))
-		Err(Exit(code)) => Err(code)
-		Err(other) => stopped!("update!", Str.inspect(other))
+		Err(Exit(code)) => validated_exit!("update!", code)
+		Err(other) => report_callback_error!("update!", Str.inspect(other))
 	}
 }
 
@@ -435,8 +427,8 @@ render_for_host! = |boxed_model| {
 	model = Box.unbox(boxed_model)
 	match (program.render!)(model, frame) {
 		Ok({}) => Ok(boxed_model)
-		Err(Exit(code)) => Err(code)
-		Err(other) => stopped!("render!", Str.inspect(other))
+		Err(Exit(code)) => validated_exit!("render!", code)
+		Err(other) => report_callback_error!("render!", Str.inspect(other))
 	}
 }
 
@@ -444,10 +436,20 @@ render_for_host! = |boxed_model| {
 ## which callback and what the error was. Without this an app whose `init!`
 ## fails -- a store that would not open, a missing file -- closed with no word
 ## about why.
-stopped! : Str, Str => Try(a, I64)
-stopped! = |callback, error| {
-	Host.app_report_error!(callback, error)
-	Err(-1)
+callback_error_exit_code : I64
+callback_error_exit_code = -1
+
+validated_exit! : Str, I64 => Try(a, I64)
+validated_exit! = |callback, code|
+	match I64.to_i32_try(code) {
+		Ok(_) => Err(code)
+		Err(_) => report_callback_error!(callback, Str.inspect(InvalidExitCode(code)))
+	}
+
+report_callback_error! : Str, Str => Try(a, I64)
+report_callback_error! = |callback, error| {
+	Host.app_report_error!("roc-ray: ${callback} returned an error: ${error}\n")
+	Err(callback_error_exit_code)
 }
 
 ## Drop the final boxed model at host shutdown.

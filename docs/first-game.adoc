@@ -45,7 +45,7 @@ wide and 600 tall. `x` grows to the right and `y` grows downward, so `(0, 0)`
 is the top-left corner and `paddle_y = 560` is near the bottom.
 
 The host calls `update!` once per _host cycle_, typically 60 or more times
-a second. Each call reads the arrow keys: `input.devices.key_down(KeyLeft)` is
+a second. Each call reads the arrow keys: `input.devices.is_key_down(KeyLeft)` is
 true while the left arrow key is held. `direction` becomes `-1`, `1`, or `0`.
 
 `input.time.elapsed_seconds` is how much time has passed since the previous
@@ -70,7 +70,7 @@ Two things changed.
 
 The paddle's movement is now a function of its own, `move_paddle`. It is pure:
 it takes the old position, the direction, and the time, and returns the new
-position. `Math.clamp(value, low, high)` limits a number to a range, so the
+position. `Math.clamp(value, { min: low, max: high })` limits a number to a range, so the
 paddle's left edge stays between `0` and `screen_width - paddle_width`.
 
 The elapsed time is clamped too, to at most `max_dt`, a twentieth of a second.
@@ -116,13 +116,13 @@ covers earlier drawing, so draw from back to front.
 include::tutorial/step4.roc[tag=body,indent=0]
 ----
 
-The ball now bounces off the paddle. `Math.circle_rect` reports whether a
-circle and a rectangle overlap. When the ball touches the paddle while moving
-down, `move_ball` sends it back up, a little faster each time (`speed_up`).
+The ball’s `overlaps_rect` method reports whether it touches the paddle. When
+the ball touches the paddle while moving down, `move_ball` sends it back up a
+little faster, using `speed_up`.
 
-`move_ball` also says what happened, as an `Event`: a tag union of
-`PaddleHit`, `BallLost`, and `Nothing`. It returns the new ball and the event
-together, as a tuple.
+`move_ball` returns a record with the new `ball` and a list of `events`.
+The list contains `PaddleHit` when the ball hits the paddle, `BallLost`
+when it falls past the bottom, or no events during ordinary movement.
 
 `advance` holds all of the game logic for one host cycle: move the paddle, move
 the ball, then count the event. A hit adds a point and a miss resets the
@@ -141,16 +141,15 @@ with `+${...}+`, and `model.score.to_str()` turns the score into text.
 include::tutorial/step5.roc[tag=body,indent=0]
 ----
 
-`Audio.gen_tone!` makes a short beep at a pitch you choose, in hertz, lasting
+`Audio.generate_sound!` makes a short beep at a pitch you choose, in hertz, lasting
 the number of milliseconds you give. `init!` makes two, a high one for a hit
 and a low one for a miss, and keeps them in the model so they are made only
 once.
 
 Making a sound can fail, so `init!` uses `?` on each call and its error list
-grows from `[]` to `[SoundGenerationFailed, ResourceLimit]`. If either error
-happens, the app stops at startup and prints which one.
+grows from `[]` to `Audio.GenerateSoundError`. If generation fails, the app stops at startup and prints which one.
 
-`update!` now uses the event `advance` returns. It plays the matching sound
+`update!` now walks the events `advance` returns. It plays the matching sound
 with `play!`, which starts the sound and returns at once. Playing a sound is
 an _effect_: a call into the host. `update!` may call an effect that returns
 at once, like this one. An effect that has to wait, such as reading a file,
@@ -169,12 +168,12 @@ resets. When the last life is gone, `update!` stops advancing the game, and
 `render!` shows "Game over". Pressing Space calls `new_game`, which returns
 the model to its starting state but keeps the sounds.
 
-`key_pressed(KeySpace)` is true only on the host cycle when Space went down,
-while `key_down` stays true for as long as a key is held. Use `key_pressed`
+`is_key_pressed(KeySpace)` is true only on the host cycle when Space went down,
+while `is_key_down` stays true for as long as a key is held. Use `is_key_pressed`
 for actions that happen once per press. xref:input.adoc#input[Input, time, and the window] covers the keyboard and
 mouse in full.
 
-`update!` only calls `advance` while at least one life is left, so
+`update!` uses `is_game_over` to decide when to stop calling `advance`, so
 `next.lives - 1` never goes below zero. A `U64` cannot hold a negative number,
 and subtracting past zero stops the app.
 

@@ -6,16 +6,19 @@
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 
-/// Select one layer by its prepared index.
-pub const selector_layer: u8 = 0;
-/// Select every layer matching one drawable role.
-pub const selector_role: u8 = 1;
-/// Select every ordinary drawable layer.
-pub const selector_all: u8 = 2;
-/// Prepared role code for collision layers that remain drawable.
-pub const role_solid: u8 = 1;
-/// Prepared role code excluded from ordinary role/all drawing.
-pub const role_hidden: u8 = 2;
+/// Prepared roles transferred by each tile layer.
+pub const LayerRole = @FieldType(abi.HostTilemap_drawArg0Layers, "role");
+
+/// The selected subset of the map's prepared layers.
+pub const LayerSelection = union(enum) {
+    all,
+    only: u64,
+    with_role: abi.DrawnOrSolid,
+};
+
+/// Inclusive cell bounds used to cull layers.
+pub const CellRange = abi.CellsOrEntireMapCells;
+
 /// Tiled global-ID horizontal flip flag.
 pub const flip_horizontal: u64 = 0x8000_0000;
 /// Tiled global-ID vertical flip flag.
@@ -36,13 +39,15 @@ pub const Quad = struct {
     top_right: abi.MathVec2,
 };
 
-fn layerSelected(args: anytype, layer_index: usize, layer: anytype) bool {
+fn layerSelected(selection: LayerSelection, layer_index: usize, layer: anytype) bool {
     if (!layer.visible) return false;
-    return switch (args.selector_kind) {
-        selector_layer => args.selector_value == layer_index,
-        selector_role => args.selector_value < role_hidden and layer.role == args.selector_value,
-        selector_all => layer.role <= role_solid,
-        else => false,
+    return switch (selection) {
+        .all => layer.role != .hidden,
+        .only => |index| layer_index == index,
+        .with_role => |role| switch (role) {
+            .drawn => layer.role == .drawn,
+            .solid => layer.role == .solid,
+        },
     };
 }
 
@@ -70,7 +75,8 @@ fn drawGid(args: anytype, context: anytype, submit: anytype, textureToken: anyty
     if (gid == 0) return false;
     const tileset_index = tilesetIndexForGid(args.tilesets, gid) orelse return false;
     const tileset = args.tilesets[tileset_index];
-    const columns = @max(tileset.columns, 1);
+    const columns = tileset.columns;
+    std.debug.assert(columns > 0);
     const local = gid - tileset.first_gid;
     const source: abi.MathRect = .{
         .x = @as(f32, @floatFromInt(local % columns)) * tileset.tile_width,
@@ -97,10 +103,11 @@ fn drawGid(args: anytype, context: anytype, submit: anytype, textureToken: anyty
 
 fn drawLayer(args: anytype, context: anytype, submit: anytype, textureToken: anytype, layer: anytype) usize {
     if (layer.width == 0 or layer.height == 0 or layer.gid_count == 0) return 0;
-    const min_col: u64 = if (args.culled) args.min_col else 0;
-    const min_row: u64 = if (args.culled) args.min_row else 0;
-    const max_col: u64 = @min(if (args.culled) args.max_col else layer.width - 1, layer.width - 1);
-    const max_row: u64 = @min(if (args.culled) args.max_row else layer.height - 1, layer.height - 1);
+    const within: ?CellRange = args.within;
+    const min_col: u64 = if (within) |bounds| bounds.min_col else 0;
+    const min_row: u64 = if (within) |bounds| bounds.min_row else 0;
+    const max_col: u64 = if (within) |bounds| @min(bounds.max_col, layer.width - 1) else layer.width - 1;
+    const max_row: u64 = if (within) |bounds| @min(bounds.max_row, layer.height - 1) else layer.height - 1;
     if (min_col > max_col or min_row > max_row) return 0;
 
     var submitted: usize = 0;
@@ -134,7 +141,7 @@ fn drawLayer(args: anytype, context: anytype, submit: anytype, textureToken: any
 pub fn draw(args: anytype, context: anytype, submit: anytype, textureToken: anytype) usize {
     var submitted: usize = 0;
     for (args.layers, 0..) |layer, layer_index| {
-        if (layerSelected(args, layer_index, layer)) {
+        if (layerSelected(args.selection, layer_index, layer)) {
             submitted += drawLayer(args, context, submit, textureToken, layer);
         }
     }

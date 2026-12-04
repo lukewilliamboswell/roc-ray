@@ -22,17 +22,17 @@ relative to that handle:
 [source,roc]
 ----
 init! = App.init(
-    App.default.with_app_id("dev.example.notes"),
+    { app_id: AppId("dev.example.notes") },
     |io| {
-        saves = io.files().app_data!()?
+        saves = io.files().open_app_data!()?
         Ok({ saves: saves })
     },
 )
 
 update! = |model, input, _io| {
-    if input.devices.key_pressed(KeyS) {
+    if input.devices.is_key_pressed(KeyS) {
         saves = model.saves
-        Task.spawn!(input, || Saved(saves.write_text!("slot1.json", encode(model))))
+        Task.spawn!(input, || Saved(saves.write_text!({ path: "slot1.json", contents: encode(model) })))
     }
     Ok(model)
 }
@@ -50,15 +50,15 @@ can only read. A write through a `ReadDir` does not compile.
 
 == Where a handle comes from
 
-Each of these is a method of `io.files()`, such as `io.files().app_data!()`.
+Each of these is a method of `io.files()`, such as `io.files().open_app_data!()`.
 
 [cols="2,1,3",options="header"]
 |===
 |Method |Returns |Needs
-|`app_data!()`, `app_config!()`, `app_cache!()` |`Dir` |No declaration, but the app must name itself with `+App.default.with_app_id(...)+`. These are the app's private directories under the user's home, created on first use.
-|`beside_executable!()` |`ReadDir` |Nothing. This is the directory the executable is in, where a packaged app keeps its own files.
-|`working_directory!()` |`Dir` |`WorkingDirectory(ReadWrite)` or `FilesAny(ReadWrite)`
-|`working_directory_read!()` |`ReadDir` |`WorkingDirectory` or `FilesAny`, in either mode
+|`open_app_data!()`, `open_app_config!()`, `open_app_cache!()` |`Dir` |No declaration, but the app must name itself with `app_id: AppId(id)`. These are the app's private directories under the user's home, created on first use.
+|`open_beside_executable!()` |`ReadDir` |Nothing. This is the directory the executable is in, where a packaged app keeps its own files.
+|`open_working_directory!()` |`Dir` |`WorkingDirectory(ReadWrite)` or `FilesAny(ReadWrite)`
+|`open_working_directory_read!()` |`ReadDir` |`WorkingDirectory` or `FilesAny`, in either mode
 |`open_dir!(path)` |`Dir` |A `ReadWrite` declaration covering `path`: a `Directory` it lies beneath, `WorkingDirectory` if `path` is relative, or `FilesAny`. The directory is created if it is not there.
 |`open_dir_read!(path)` |`ReadDir` |The same, in either mode
 |===
@@ -74,9 +74,9 @@ A relative one names a directory beneath the working directory.
 
 Two pure methods narrow a handle without touching the disk:
 
-* `dir.subdir("levels")` returns a handle to a directory beneath `dir`. It
-  returns `Try(_, [PathInvalid])`, because the name might not be a plain
-  relative path, so write `dir.subdir("levels")?` in `init!` or a task.
+* `dir.subdir("levels")` returns a handle to a directory beneath `dir`.
+  It accepts a `Files.RelativePath`. Use a quoted literal or call
+  `Files.RelativePath.from_str` for a dynamic path.
 * `dir.read_only()` turns a `Dir` into a `ReadDir`.
 
 Pass the narrowest handle a helper needs.
@@ -91,7 +91,7 @@ Every handle has:
   requested byte ceiling.
 * `list!(path)`: the entries of a directory, each a name and a kind (`File`,
   `Dir`, or `Other`);
-* `metadata!(path)`: a path's kind, size in bytes, and modification time.
+* `stat!(path)`: a path's kind, size in bytes, and modification time.
 
 A `Dir` adds `write_text!(path, text)` and `write_bytes!(path, bytes)`.
 
@@ -121,7 +121,7 @@ Each returns a typed error the app can `match` on. For a read:
 
 * `NotFound`: no file at that path;
 * `TooLarge`: a file past the size limit;
-* `LimitExceedsMax` means the requested ceiling is above the native host
+* `LimitExceedsMax({ requested, max })` reports that the requested ceiling is above the native host
   maximum of 64 MiB.
 * `NotUtf8`: a file that is not valid text (`read_text!` only);
 * `PathInvalid` and `PermissionDenied`: see below;
@@ -145,7 +145,7 @@ own directory.
 ----
 start_listing! : Files.ReadDir => Try(_, _)
 start_listing! = |repo| {
-    cursor = repo.open_cursor!("levels")?
+    cursor = repo.open_cursor!(At("levels"))?
     batch = cursor.next!()?
     Ok({ cursor, batch })
 }
@@ -166,19 +166,19 @@ the batch have been delivered.
 
 === Paths beneath a handle
 
-A path given to a handle is plainly relative: no leading `/`, no drive letter,
-no backslash, and no empty, `.`, or `..` component. Symbolic links beneath a
-handle are not followed, and a write never replaces one. A path that breaks
-either rule returns `PathInvalid`, whether or not it would lead outside the
-handle.
+A `Files.RelativePath` has no leading `/`, drive prefix, backslash, NUL,
+or empty, `.`, or `..` component. An invalid dynamic path returns
+`PathInvalid` from `Files.RelativePath.from_str`. Symbolic links beneath
+a handle also return `PathInvalid` when an effect would traverse or write
+through the link.
 
 `PermissionDenied` means the handle gives no access: it is a `stub` made for
 tests.
 
 When the operating system itself refuses, the result depends on the effect. A
-write, `metadata!`, or a directory open returns `AccessRefused`. A read
+write, `stat!`, or a directory open returns `AccessRefused`. A read
 returns `ReadFailed`, because the host cannot tell a refusal apart from other
-read failures; call `metadata!` on the path to find out which it was.
+read failures; call `stat!` on the path to find out which it was.
 
 [#files-designated]
 == Files the user chooses
@@ -202,7 +202,7 @@ match io.files().accept_drop!(drop.path) {
 A dropped path kept past that `update!` is only a string; it can no longer be
 accepted.
 
-A command-line argument is accepted with `io.files().from_arg!(arg)`. It is
+A command-line argument is accepted with `io.files().accept_arg!(arg)`. It is
 accepted only if it is exactly one of the arguments the app was launched with.
 
 There is no file-picker dialog.
@@ -222,7 +222,8 @@ on how the app runs:
 +
 [source,roc]
 ----
-App.default.with_permission(Directory("assets", ReadOnly))
+config : App.Config
+config = { permissions: [Directory({ path: "assets", mode: ReadOnly })] }
 
 # In init!:
 store = Assets.open!(io.files().open_dir_read!("assets")?, IgnoreManifest)?
@@ -232,8 +233,8 @@ store = Assets.open!(io.files().open_dir_read!("assets")?, IgnoreManifest)?
 +
 [source,roc]
 ----
-exe_dir = io.files().beside_executable!()?
-store = Assets.open!(exe_dir.subdir("assets")?, IgnoreManifest)?
+exe_dir = io.files().open_beside_executable!()?
+store = Assets.open!(exe_dir.subdir("assets"), IgnoreManifest)?
 ----
 
 `roc main.roc` builds the executable in the compiler's cache, so nothing is
@@ -241,7 +242,7 @@ beside it during development. xref:shipping.adoc#shipping[Ship your game] shows 
 source directory while you develop and the directory beside the executable
 once the game is packaged. The repository's examples run from their own app
 directory, so they declare the assets beside their source, such as
-`Directory("assets", ReadOnly)`.
+`Directory({ path: "assets", mode: ReadOnly })`.
 
 Load from a store with:
 
@@ -253,7 +254,7 @@ Load from a store with:
 |`Audio.load_music!(store, path)` |A music track, streamed
 |`Tilemap.load_tmx!(store, path)` |A parsed Tiled map, ready to bind to textures
 |`Draw.load_store_font!(store, font)` |A font
-|`Shader.from_store!(store, shader, initial_uniforms)` |A shader typed by its validated uniform record
+|`Shader.load!(store, stages, initial_uniforms)` |A shader typed by its validated uniform record
 |===
 
 Opening a store and loading from it wait, so they belong in `init!` or a
@@ -261,9 +262,10 @@ task. Load long-lived resources once in `init!` and keep them in the model. To
 load something after startup, load it in a task and keep the resource that its
 message contains.
 
-A path given to a loader is relative to the store. One that would leave the
-store, or that meets a symbolic link, returns `PathInvalid` rather than being
-rewritten.
+Asset loaders take a `Files.RelativePath` beneath the store. Validate a
+dynamic path with `Files.RelativePath.from_str`. A symbolic link beneath
+the store returns `PathInvalid` when the loader would traverse it. Shader
+stages use `Fragment(path)`, `Vertex(path)`, or `Both({ vertex, fragment })`.
 
 The host keeps a fixed number of each kind of resource: for example, 128
 textures and 128 sounds at once. A load past that number returns
@@ -279,13 +281,23 @@ every app wants.
 `RequireManifest(expectation)` fails the open unless a `roc-assets.manifest`
 file in the store declares the expected asset set, schema version, content
 version, and, optionally, a SHA-256 content hash. The open compares these
-against what the manifest declares; it does not read or hash the asset files,
+against what the manifest declares. It does not read or hash the asset files,
 so opening a store stays fast however many assets it holds. It confirms the
 store is the release you packaged, not that its files are intact.
 
-The repository's `scripts/asset_manifest.py` generates and verifies a
-deterministic manifest for a directory of loose assets, which gives packaging
-and CI a stable content revision.
+For an exact content expectation, pass `Sha256` with a validated
+`Assets.Sha256` digest. Quoted literals are checked at compile time.
+Use `Assets.Sha256.from_hex` for a digest supplied at runtime.
+
+Use `blueprint run asset-manifest` to generate a deterministic manifest for
+a directory of loose assets. Run the same command with `check` to verify the
+manifest during packaging or CI.
+
+[source,bash]
+----
+blueprint run asset-manifest -- write assets --asset-set demo --schema 1 --content-version 4
+blueprint run asset-manifest -- check assets --asset-set demo --schema 1 --content-version 4
+----
 
 == SQLite databases
 
@@ -294,16 +306,16 @@ usually the handle for the app's own data directory:
 
 [source,roc]
 ----
-data = io.files().app_data!()?
-db = io.sqlite().open!(data, "scores.db")?
-db.exec_script!(schema)?
+data = io.files().open_app_data!()?
+db = io.sqlite().open!(data, { path: "scores.db" })?
+db.execute_script!(schema)?
 rows = db.query!(top_ten, [])?
 ----
 
-* `io.sqlite().open!(dir, name)` opens or creates a database beneath a `Dir`.
-* `io.sqlite().open_read!(read_dir, name)` opens one read-only beneath a
+* `io.sqlite().open!(dir, { path })` opens or creates a database beneath a `Dir`.
+* `io.sqlite().open_read!(read_dir, { path })` opens one read-only beneath a
   `ReadDir`.
-* `io.sqlite().open_memory!()` creates a private in-memory database, which
+* `io.sqlite().open_memory!({})` creates a private in-memory database, which
   needs no handle.
 
 Every database effect waits, so it runs in `init!` or a task. Use
@@ -318,25 +330,31 @@ file outside its handle. At most eight connections and sixty-four statements
 may be open. A query whose result exceeds one million cells, or the configured
 byte limit (16 MiB by default), is refused rather than truncated.
 Databases and statements close automatically when their last reference goes
-away; `Db.close!` closes one early.
+away; `db.close!()` closes a connection early.
 
-The configured methods accept the same per-connection limits on each kind
-of handle:
+Pass connection limits in the options record:
 
 [source,roc]
 ----
-writable = io.sqlite().open_configured!(data, { path: "scores.db", busy_timeout_ms: 0 })?
-readonly = io.sqlite().open_read_with!(data.read_only(), {
+writable = io.sqlite().open!(data, { path: "scores.db", busy_timeout_ms: 0 })?
+readonly = io.sqlite().open_read!(data.read_only(), {
     path: "scores.db",
     max_result_bytes: 4 * 1024 * 1024,
 })?
-scratch = io.sqlite().open_memory_with!({ max_result_bytes: 0 })?
+scratch = io.sqlite().open_memory!({ max_result_bytes: 0 })?
 ----
 
 The lock timeout defaults to five seconds. Zero means try acquiring the
 lock once. The result ceiling defaults to 16 MiB, with a maximum of 64 MiB.
 A ceiling of zero allows integer, real, null, empty text, and empty blob
-results. The one-million-cell limit applies to every result.
+results. Requests above the supported ceilings return `LimitExceedsMax`.
+The one-million-cell limit applies to every result. If all eight SQLite
+worker slots are in use, the effect returns `WorkerPoolFull`.
+
+A binding with an unknown name returns `UnknownParameter(name)`. Queries
+that encounter invalid UTF-8 in a text cell return
+`TextNotUtf8({ row, column })`, with zero-based indices. Read arbitrary bytes
+from a blob column.
 
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/sqlite_scores/main.roc[SQLite Scores] keeps a high-score table
 that survives a restart.

@@ -3,11 +3,10 @@ app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 }
 
-import cli.Cmd
+import cli.IOErr
 import cli.OsStr
 import cli.Path
-import cli.Stderr
-import cli.Stdout
+import src/Run
 
 ## Everything `blueprint run check` checks, in order. Run from the repository
 ## root, inside the Blueprint environment.
@@ -22,42 +21,60 @@ import cli.Stdout
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
 	if !args.is_empty() {
-		_ = Stderr.line!("usage: scripts/check_all.roc")
-		return Err(Exit(2))
+		return Run.fail!({ message: "usage: scripts/check_all.roc", code: 2 })
 	}
 	match run!({}) {
 		Ok({}) => Ok({})
-		Err(_) => Err(Exit(1))
+		Err(error) => Run.fail!({ message: "error: ${describe(error)}", code: 1 })
 	}
 }
 
-run! : {} => Try({}, [ScriptFailed])
+CheckError : [ProcessError(Run.Error), DirectoryLookupFailed({ path : Str, cause : IOErr })]
+
+describe : CheckError -> Str
+describe = |error|
+	match error {
+		ProcessError(cause) => Run.describe(cause)
+		DirectoryLookupFailed({ path, cause }) => "could not list ${path}. ${cause.to_str()}"
+	}
+
+run! : {} => Try({}, CheckError)
 run! = |{}| {
-	section!("Compilers")?
-	succeed!("roc-stable", ["version"])?
+	Run.say!("\n== Compilers") ? ProcessError
+	echo!({ program: "roc-stable", args: ["version"] })?
 
-	section!("Compiler pins")?
-	succeed!("scripts/check_no_pins.roc", [])?
+	Run.say!("\n== Compiler pins") ? ProcessError
+	echo!({ program: "scripts/check_no_pins.roc", args: [] })?
 
-	section!("Scripts")?
+	Run.say!("\n== Scripts") ? ProcessError
 	for source in roc_files!("scripts/src")? {
-		succeed!("roc-stable", ["test", source])?
+		echo!({ program: "roc-stable", args: ["test", source] })?
 	}
 	for script in roc_files!("scripts")? {
-		succeed!("roc-stable", ["check", script])?
+		echo!({ program: "roc-stable", args: ["check", script] })?
 	}
-	succeed!("roc-stable", ["fmt", "--check", "scripts"])?
+	echo!({ program: "roc-stable", args: ["fmt", "--check", "scripts"] })?
 
-	section!("Lints")?
-	succeed!("zig", ["build", "lint"])
+	Run.say!("\n== Lints") ? ProcessError
+	echo!({ program: "zig", args: ["build", "lint"] })
+}
+
+## This entry point displays each command before running it.
+echo! : Run.Command => Try({}, CheckError)
+echo! = |command| {
+	Run.say!("+ ${Run.show(command)}") ? ProcessError
+	match Run.succeed!(command) {
+		Ok({}) => Ok({})
+		Err(cause) => Err(ProcessError(cause))
+	}
 }
 
 # The `.roc` files directly inside `directory`, in a stable order.
-roc_files! : Str => Try(List(Str), [ScriptFailed])
+roc_files! : Str => Try(List(Str), CheckError)
 roc_files! = |directory|
 	match Path.list!(Path.unix(directory)) {
 		Ok(entries) => Ok(entries.map(Path.display).keep_if(|path| path.ends_with(".roc")).sort_with(by_name))
-		Err(_) => fail!("could not list ${directory}")
+		Err(PathErr(cause, _)) => Err(DirectoryLookupFailed({ path: directory, cause }))
 	}
 
 # Byte order, so listings are the same on every file system.
@@ -72,40 +89,3 @@ by_bytes = |a, b|
 		(_, []) => After
 		([x, .. as rest_a], [y, .. as rest_b]) => if (x < y) Before else if (x > y) After else by_bytes(rest_a, rest_b)
 	}
-
-section! : Str => Try({}, [ScriptFailed])
-section! = |name|
-	match Stdout.line!("\n== ${name}") {
-		Ok({}) => Ok({})
-		Err(_) => Err(ScriptFailed)
-	}
-
-fail! : Str => Try(_, [ScriptFailed])
-fail! = |message| {
-	_ = Stderr.line!("error: ${message}")
-	Err(ScriptFailed)
-}
-
-## Print a command, then run it with inherited output; a non-zero exit is an
-## error.
-succeed! : Str, List(Str) => Try({}, [ScriptFailed])
-succeed! = |program, args| {
-	_ = Stdout.line!("+ ${program} ${Str.join_with(args, " ")}")
-	match exit_code!(program, args) {
-		Ok(0) => Ok({})
-		Ok(code) => fail!("${program} ${Str.join_with(args, " ")} exited with code ${code.to_str()}")
-		Err(_) => fail!("could not run ${program}")
-	}
-}
-
-# Keep child output on the terminal and preserve its exit status for git diff.
-exit_code! : Str, List(Str) => Try(I32, [ScriptFailed])
-exit_code! = |program, args| {
-	match Cmd.new(OsStr.from_str(program)).args(args.map(OsStr.from_str)).stdout(Inherit).stderr(Inherit).run!() {
-		Ok(output) => match output.status {
-			Exited(code) => Ok(code)
-			Signaled(signal) => fail!("${program} terminated by signal ${signal.to_str()}")
-		}
-		Err(_) => fail!("could not run ${program}")
-	}
-}

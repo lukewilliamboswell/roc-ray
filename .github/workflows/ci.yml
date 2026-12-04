@@ -7,8 +7,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   # The platform names no compiler; it is tested with the latest nightly. That
@@ -18,6 +17,8 @@ jobs:
     name: Resolve the latest Roc nightly
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       nightly-tag: ${{ steps.nightly.outputs.tag }}
     steps:
@@ -48,8 +49,11 @@ jobs:
   # all_tests.py checks no built example leaves one for the dynamic linker.
   graphical-smoke:
     name: Graphical smoke tests (${{ matrix.os }})
+    needs: resolve
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +71,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The host build uses the pinned script compiler for its installers.
+      - name: Install the script compiler for host builds
+        uses: ./.github/actions/setup-toolchain
+        with:
+          nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
+          zig: "false"
 
       - name: Install Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -83,8 +96,13 @@ jobs:
             libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev \
             libgl1-mesa-dev libglx-mesa0 mesa-utils
 
+      # Xvfb's software GLX can grant zero samples when the app asks for four.
+      # The smoke checks the driver outcome and still exercises both readbacks.
       - name: Run graphical smoke tests (Xvfb)
         if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
         run: xvfb-run -a zig build graphical-smoke
 
       - name: Run graphical smoke tests
@@ -112,12 +130,53 @@ jobs:
         # driver, which the runner's virtual GPU cannot service.
         env:
           GALLIUM_DRIVER: llvmpipe
+          ROC_RAY_REQUIRE_MULTISAMPLING: "1"
         run: ./zig-out/bin/graphical-smoke.exe
+
+      - name: Install Roc for the windowed capture probe
+        uses: ./.github/actions/setup-toolchain
+        with:
+          release-version: "0.1.0"
+          zig: "false"
+
+      - name: Check multisampled screenshot and recording
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          ROC_RAY_WINDOWED_DLL_DIR: ${{ runner.os == 'Windows' && 'zig-out/bin' || '' }}
+          ROC_RAY_REQUIRE_MULTISAMPLING: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: |
+          zig build
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a blueprint run check-msaa-capture-roc
+          else
+            python3 scripts/check_msaa_capture.py --roc-verifier
+          fi
+
+      - name: Install Wayland capture dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y weston libdecor-0-plugin-1-gtk \
+            libegl1 libegl-mesa0 libgl1-mesa-dri python3-pil
+
+      # Weston's X11 backend publishes a Wayland seat. Pixman composites its
+      # Xvfb window while the Wayland app uses Mesa EGL for its own framebuffer.
+      - name: Check strictly multisampled Wayland screenshot and recording
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          ROC_RAY_REQUIRE_MULTISAMPLING: "1"
+        run: |
+          xvfb-run -a bash -euo pipefail scripts/check_wayland_msaa_capture.sh
 
   build-and-test:
     name: Build and Test (${{ matrix.os }})
     needs: resolve
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     env:
       # This nightly's LLVM speed pipeline exceeds hosted-runner limits on the
       # larger examples. The native backend still validates linking and runtime.
@@ -138,6 +197,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the toolchain
         uses: ./.github/actions/setup-toolchain
@@ -191,19 +252,7 @@ jobs:
 
       - name: Test Wayland bundle package
         if: runner.os == 'Linux'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          import scripts.all_tests as tests
-
-          root = Path(".").resolve()
-          failures = tests.run_wayland_bundle_test(root, root / "examples/hello_world/main.roc", False)
-          if failures:
-              for failure in failures:
-                  print(f"FAILED: {failure}")
-              raise SystemExit(1)
-          PY
+        run: blueprint run check-wayland-bundle
 
       # Every example exactly as it is checked in, the way a contributor runs
       # it: the working tree's platform by path, and a warning fails. The
@@ -213,27 +262,18 @@ jobs:
       - name: Check the examples as written
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          python3 - <<'PY_CHECK'
-          from pathlib import Path
-          import subprocess
-          from scripts.roc_options import compiler_args
+        run: blueprint run check-examples-as-written
 
-          for app in sorted(Path("examples").glob("*/main.roc")):
-              subprocess.run(["roc", "check", *compiler_args("roc", "check", app), str(app)], check=True)
-          PY_CHECK
-
-      # all_tests.py bundles the complete platform and serves
-      # it on a loopback port, and builds copies of the examples that point at
-      # the served URLs. It used to take three steps here to bundle, serve on a
-      # fixed port 8000, and rewrite the checked-in example headers in place.
-      # --platform-mode=bundle makes bundling mandatory, so a host that cannot
-      # bundle fails loudly instead of quietly falling back to building the
-      # examples against the platform sources.
+      # Serve the complete platform over loopback and check staged copies of
+      # the examples. Bundle mode requires the package to build successfully.
       - name: Run Roc check/fmt/test
         # Skip on Windows - roc executable PATH issues and MSVC requirements
         if: runner.os != 'Windows'
-        run: scripts/all_tests.py --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+        run: blueprint run test-driver-roc -- --skip-platform-build --skip-roc-build --skip-bundle-test --platform-mode=bundle
+
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        uses: ./.github/actions/setup-windows-sqlite
 
       # Headless mode exists so every platform can build and run its examples
       # without a display, so run it on every platform. Linking is also what
@@ -245,19 +285,36 @@ jobs:
       # six-hour job limit.
       - name: Build and run examples headlessly
         timeout-minutes: 20
-        run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
+        run: |
+          args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
+          else
+            blueprint run test-driver-roc -- "${args[@]}"
+          fi
 
       # The first-game tutorial's apps are the manual's longest code; every
       # step must check, pass its tests, build, and run as printed.
       - name: Check the tutorial's apps
         timeout-minutes: 10
-        run: python3 scripts/check_tutorial.py
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            roc-stable scripts/check_tutorial.roc
+          else
+            blueprint run check-tutorial
+          fi
 
       # Exercise the contributor helper and Roc's default dev run path.
       - name: Link and run a default-mode native example
         if: runner.os == 'macOS' || runner.os == 'Windows'
         timeout-minutes: 10
-        run: scripts/run-example.py --skip-platform-build examples/hello_world -- --host-headless-frames=3
+        run: |
+          args=(--skip-platform-build examples/hello_world -- --host-headless-frames=3)
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            blueprint run run-example -- "${args[@]}"
+          else
+            scripts/run-example.py "${args[@]}"
+          fi
 
       # This exercises LLVM's optimized Windows ABI/linker path, independently
       # of the dev backend used by the routine example suite.
@@ -266,13 +323,13 @@ jobs:
         timeout-minutes: 10
         env:
           ROC_BUILD_OPT: speed
-        run: scripts/all_tests.py --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
+        run: python3 scripts/all_tests.py --roc-driver --only hello_world --skip-platform-build --runtime-only --skip-bundle-test --skip-integration-probes --skip-windowed --platform-mode=bundle
 
       # The headless run above never calls raylib, so window, GL, texture,
       # font, audio and capture code would otherwise never execute on any
       # runner. The windowed sweep runs the same examples against the real
       # backend, with a real hidden window, and scripts keys into the ones with
-      # key-driven features (scripts/test_spec.json). Pixels are not compared;
+      # key-driven features (tests/windowed-spec.json). Pixels are not compared;
       # the graphical-smoke job is the pixel-level test.
       #
       # Where it cannot run, and why:
@@ -342,19 +399,20 @@ jobs:
         timeout-minutes: 25
         env:
           ROC_RAY_WINDOWED_DLL_DIR: ${{ runner.os == 'Windows' && 'ci-gl' || '' }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
         run: |
           set -euo pipefail
-          SWEEP=(scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test
-                 --platform-mode=bundle --skip-runtime --windowed)
+          args=(--skip-platform-build --runtime-only --skip-bundle-test
+                --platform-mode=bundle --skip-runtime --windowed)
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a "${SWEEP[@]}"
+            xvfb-run -a blueprint run test-driver-roc -- "${args[@]}"
           else
-            "${SWEEP[@]}"
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
           fi
 
-  # The repository checks that run once, on one machine (the compiler-pin
-  # check, the Roc scripts, the lints), then the host's Zig ABI. That ABI is
+  # The repository checks that run once on one machine (compiler pins,
+  # Roc scripts, lints, and model simulation), then the host's Zig ABI. That ABI is
   # generated by the compiler's glue specification, so a new compiler can change
   # it with no change here: regenerate it with the compiler under test and
   # require the committed file to match. Blueprint provides the rest of the
@@ -377,18 +435,36 @@ jobs:
           nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
           zig: "false"
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - uses: ./.github/actions/setup-blueprint
         with:
           install-nix: "true"
           cache: "true"
-          cache-workload: dev
+          cache-workload: check
 
       - run: blueprint run compiler-version
       - run: blueprint run check
+      - run: blueprint run test-asset-manifest
       - name: Check the generated ABI
         env:
           GH_TOKEN: ${{ github.token }}
         run: blueprint run glue
+
+  models-verify:
+    name: Verify host models with TLC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blueprint
+        with:
+          cache: "true"
+          cache-workload: models
+      - run: blueprint run models-verify
 
   required:
     name: CI required
@@ -398,9 +474,10 @@ jobs:
       - graphical-smoke
       - build-and-test
       - generated-abi
+      - models-verify
     runs-on: ubuntu-24.04
     steps:
       - name: Require all CI jobs
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: test "$RESULTS" = "success success success success"
+        run: test "$RESULTS" = "success success success success success"

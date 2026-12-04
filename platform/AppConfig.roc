@@ -1,264 +1,266 @@
-## Internal host transport for validated startup configuration.
-##
-## `App` owns the application-facing `Config` and its methods. This module
-## holds only the flattening to the native ABI record, and is deliberately
-## omitted from the platform's `exposes` list so an app cannot import it.
-##
-## It reads a Config through `App`'s public methods rather than its fields:
-## a `::` nominal is opaque outside the module that declares it.
+## Validate startup configuration and prepare its private native transport.
 import App
-import Capture
 import Host
 import Keys
 import Mouse
 import Permission
 import Url
 
-capture_format_code = |value|
-	match value {
-		Png => 0
-		Gif => 1
-		WebM => 2
-	}
-
-capture_timing_code = |value|
-	match value {
-		RealTime => 0
-		FixedStep => 1
-	}
-
-capture_cursor_code = |value|
-	match value {
-		NoCursor => 0
-		DrawCursor => 1
-	}
-
-capture_quality_code = |value|
-	match value {
-		Fast => 0
-		Balanced => 1
-		Best => 2
-	}
-
-capture_scale_ratio = |value|
-	match value {
-		Full => { numerator: 1, denominator: 1 }
-		Half => { numerator: 1, denominator: 2 }
-		Quarter => { numerator: 1, denominator: 4 }
-		Ratio(r) =>
-			if r.numerator == 0 or r.denominator == 0 {
-				{ numerator: 1, denominator: 1 }
-			} else {
-				{ numerator: r.numerator, denominator: r.denominator }
-			}
-	}
-
 AppHostConfig : {
 	title : Str,
 	width : I32,
 	height : I32,
-	min_width : I32,
-	min_height : I32,
-	target_fps : I32,
-	resizable : Bool,
-	fullscreen : Bool,
-	msaa : Bool,
-	vsync : Bool,
-	cursor_mode : U8,
-	exit_key_code : I32,
-	deliver_close_request : Bool,
-	visible : Bool,
+	min_size : [Unconstrained, AtLeast(App.Dimensions)],
+	frame_pacing : App.FramePacing,
+	resizing : [Fixed, Resizable],
+	display : [Windowed, Fullscreen],
+	antialiasing : [NoAntialiasing, PreferMsaa4x],
+	cursor_mode : Mouse.CursorMode,
+	exit_key : [NoExitKey, ExitKey(I32)],
+	close_request : App.CloseRequest,
+	visibility : [Visible, Hidden],
 	output_dir : Str,
-	record_enabled : Bool,
-	record_path : Str,
-	record_format : U8,
-	record_fps : I32,
-	record_max_frames : U64,
-	record_scale_numerator : U32,
-	record_scale_denominator : U32,
-	record_every_nth : U32,
-	record_timing : U8,
-	record_cursor : U8,
-	record_quality : U8,
-	default_font_path : Str,
-	default_font_size : I32,
-	app_id : Str,
+	default_font : [BuiltIn, FontFile({ path : Str, size : I32 })],
+	app_id : [NoAppId, AppId(Str)],
 	permissions : List(Host.PermissionDeclaration),
 }
 
 AppConfig := [].{
 
-	## Flatten validated choices to the stable native ABI record. This is a
-	## module function, not a Config method, and AppConfig is not exposed.
+	## Validated values handed to the host before it opens the window.
 	HostConfig : AppHostConfig
 
-	to_host : {}, App.Config -> HostConfig
-	to_host = |_, cfg| {
-		pacing = host_pacing(cfg.frame_pacing())
-		size = cfg.size()
-		min_size = cfg.min_size()
-		record = host_recording(cfg.recording())
-		default_font = cfg.default_font()
-		{
-			title: cfg.title(),
-			width: size.width,
-			height: size.height,
-			min_width: min_size.width,
-			min_height: min_size.height,
-			target_fps: pacing.target_fps,
-			resizable: cfg.resizable(),
-			fullscreen: cfg.fullscreen(),
-			msaa: cfg.msaa(),
-			vsync: pacing.vsync,
-			cursor_mode: Mouse.cursor_mode_code(cfg.cursor_mode()),
-			exit_key_code: Keys.exit_key_code(cfg.exit_key()),
-			deliver_close_request: cfg.close_request() == Deliver,
-			visible: cfg.visible(),
-			output_dir: cfg.output_dir(),
-			record_enabled: record.enabled,
-			record_path: record.path,
-			record_format: record.format,
-			record_fps: record.fps,
-			record_max_frames: record.max_frames,
-			record_scale_numerator: record.scale_numerator,
-			record_scale_denominator: record.scale_denominator,
-			record_every_nth: record.every_nth,
-			record_timing: record.timing,
-			record_cursor: record.cursor,
-			record_quality: record.quality,
-			default_font_path: default_font.path,
-			default_font_size: default_font.size,
-			app_id: cfg.app_id(),
-			permissions: cfg.permissions().map(permission_for_host),
+	## Refuse malformed configuration without repairing the application value.
+	to_host : App.Config -> Try(HostConfig, App.ConfigError)
+	to_host = |cfg| {
+		if (cfg.title.contains("\u(0)")) return Err(InvalidTitle(cfg.title))
+		if (!has_positive_size(cfg.size)) return Err(InvalidSize(cfg.size))
+		match cfg.min_size {
+			AtLeast(size) if !has_positive_size(size) => return Err(InvalidMinimumSize(size))
+			_ => {}
 		}
+		match cfg.frame_pacing {
+			Capped(fps) if fps <= 0 => return Err(InvalidFrameRate(fps))
+			_ => {}
+		}
+		if (!is_safe_output_dir(cfg.output_dir)) return Err(InvalidOutputDirectory(cfg.output_dir))
+		match cfg.default_font {
+			FontFile(font) if !is_valid_font(font) => return Err(InvalidDefaultFont(font))
+			_ => {}
+		}
+		exit_key = Keys.validate_exit_key(cfg.exit_key)?
+		Ok({
+			title: cfg.title,
+			width: cfg.size.width,
+			height: cfg.size.height,
+			min_size: cfg.min_size,
+			frame_pacing: cfg.frame_pacing,
+			resizing: cfg.resizing,
+			display: cfg.display,
+			antialiasing: cfg.antialiasing,
+			cursor_mode: cfg.cursor_mode,
+			exit_key,
+			close_request: cfg.close_request,
+			visibility: cfg.visibility,
+			output_dir: cfg.output_dir,
+			default_font: cfg.default_font,
+			app_id: match cfg.app_id {
+				NoAppId => NoAppId
+				AppId(id) => AppId(id.to_str())
+			},
+			permissions: cfg.permissions.map(permission_for_host),
+		})
 	}
 }
 
-## Flatten the optional startup recording to the flat ABI fields.
-##
-## `NoRecording` still has to fill every field, so it supplies inert values the
-## host ignores while `record_enabled` is false.
-host_recording : [NoRecording, Record(Capture.Recording)] -> {
-	enabled : Bool,
-	path : Str,
-	format : U8,
-	fps : I32,
-	max_frames : U64,
-	scale_numerator : U32,
-	scale_denominator : U32,
-	every_nth : U32,
-	timing : U8,
-	cursor : U8,
-	quality : U8,
-}
-host_recording = |value|
-	match value {
-		NoRecording => {
-			enabled: Bool.False,
-			path: "",
-			format: 0,
-			fps: 0,
-			max_frames: 0,
-			scale_numerator: 1,
-			scale_denominator: 1,
-			every_nth: 1,
-			timing: 0,
-			cursor: 0,
-			quality: capture_quality_code(Balanced),
-		}
-		Record(recording) => {
-			ratio = capture_scale_ratio(recording.scale())
-			{
-				enabled: Bool.True,
-				path: recording.path(),
-				format: capture_format_code(recording.format()),
-				fps: recording.fps(),
-				max_frames: recording.max_frames(),
-				scale_numerator: ratio.numerator,
-				scale_denominator: ratio.denominator,
-				every_nth: recording.every_nth(),
-				timing: capture_timing_code(recording.timing()),
-				cursor: capture_cursor_code(recording.cursor()),
-				quality: capture_quality_code(recording.quality()),
-			}
-		}
-	}
+has_positive_size : App.Dimensions -> Bool
+has_positive_size = |size| size.width > 0 and size.height > 0
 
-host_pacing : App.FramePacing -> { target_fps : I32, vsync : Bool }
-host_pacing = |value|
-	match value {
-		VSync => { target_fps: 0, vsync: Bool.True }
-		Capped(fps) => { target_fps: fps, vsync: Bool.False }
-		Uncapped => { target_fps: 0, vsync: Bool.False }
-	}
-
-expect {
-	cfg = App.default.with_title("Test").with_size({ width: 320, height: 240 })
-	host = AppConfig.to_host({}, cfg)
-	host.title == "Test" and host.width == 320 and host.height == 240 and host.target_fps == 240 and !(host.vsync) and host.cursor_mode == 0
-}
-expect AppConfig.to_host({}, App.default.with_cursor_mode(Locked)).cursor_mode == 2
-expect AppConfig.to_host({}, App.default.with_frame_pacing(Capped(120))) == { ..AppConfig.to_host({}, App.default), target_fps: 120 }
-expect {
-	host = AppConfig.to_host({}, App.default.with_resizable(Bool.True).with_fullscreen(Bool.True))
-	host.resizable and host.fullscreen
-}
-expect !(AppConfig.to_host({}, App.default).msaa)
-expect AppConfig.to_host({}, App.default.with_msaa(Bool.True)).msaa
-expect AppConfig.to_host({}, App.default.with_size({ width: 0, height: -5 })) == AppConfig.to_host({}, App.default)
-expect {
-	host = AppConfig.to_host({}, App.default.with_min_size({ width: 640, height: -1 }))
-	host.min_width == 640 and host.min_height == 0
-}
-expect AppConfig.to_host({}, App.default).exit_key_code == 256
-expect AppConfig.to_host({}, App.default.with_exit_key(NoExitKey)).exit_key_code == 0
-expect AppConfig.to_host({}, App.default.with_exit_key(ExitKey(KeyQ))).exit_key_code == 81
-expect !(AppConfig.to_host({}, App.default).deliver_close_request)
-expect AppConfig.to_host({}, App.default.with_close_request(Deliver)).deliver_close_request
-expect AppConfig.to_host({}, App.default).visible
-expect !(AppConfig.to_host({}, App.default.with_visible(Bool.False)).visible)
-expect AppConfig.to_host({}, App.default).output_dir == "."
-expect AppConfig.to_host({}, App.default.with_output_dir("captures")).output_dir == "captures"
-expect !(AppConfig.to_host({}, App.default).record_enabled)
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_enabled and host.record_path == "recording.gif" and host.record_format == 1 and host.record_fps == 25
-}
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_max_frames == 300 and host.record_scale_numerator == 1 and host.record_scale_denominator == 2
-}
-expect {
-	host = AppConfig.to_host({}, App.default.with_recording(Capture.default))
-	host.record_every_nth == 1 and host.record_timing == 1 and host.record_cursor == 0
-}
-expect AppConfig.to_host({}, App.default.with_recording(Capture.default)).record_quality == 1
-expect {
-	host = AppConfig.to_host({}, App.default.with_default_font({ path: "assets/body.ttf", size: 32 }))
-	host.default_font_path == "assets/body.ttf" and host.default_font_size == 32
-}
-expect {
-	fast = Capture.default.with_quality(Fast)
-	best = Capture.default.with_quality(Best)
-	AppConfig.to_host({}, App.default.with_recording(fast)).record_quality == 0 and AppConfig.to_host({}, App.default.with_recording(best)).record_quality == 2
-}
-expect {
-	custom =
-		Capture.default
-			.with_path("demo.webm")
-			.with_format(WebM)
-			.with_scale(Quarter)
-			.with_timing(RealTime)
-			.with_cursor(DrawCursor)
-			.with_every_nth(4)
-	host = AppConfig.to_host({}, App.default.with_recording(custom))
-	host.record_path == "demo.webm" and host.record_format == 2 and host.record_scale_denominator == 4 and host.record_timing == 0 and host.record_cursor == 1 and host.record_every_nth == 4
+## The host capture buffer holds at most 1024 bytes, as in `src/capture.zig`.
+is_safe_output_dir : Str -> Bool
+is_safe_output_dir = |value| {
+	components = value.replace_each("\\", "/").split_on("/")
+	value == "."
+		or (value.count_utf8_bytes() <= 1024
+			and !value.starts_with("/")
+			and !value.starts_with("\\")
+			and !value.starts_with("~")
+			and !value.contains(":")
+			and !value.contains("\u(0)")
+			and components.all(|component| component != "..")
+			and components.any(|component| component != "" and component != "."))
 }
 
-## A disabled recording still fills every ABI field with inert values.
+is_valid_font : { path : Str, size : I32 } -> Bool
+is_valid_font = |font|
+	font.size > 0
+		and !font.path.contains("\\")
+		and !font.path.contains(":")
+		and !font.path.contains("\u(0)")
+		and font.path.split_on("/").all(|component| component != "" and component != "." and component != "..")
+
+## Defaults produce the documented startup values.
 expect {
-	host = AppConfig.to_host({}, App.default)
-	host.record_path == "" and host.record_scale_denominator == 1 and host.record_every_nth == 1 and host.record_quality == 1
+	host = AppConfig.to_host({})?
+	actual =
+		\\title: ${Str.inspect(host.title)}
+		\\width: ${Str.inspect(host.width)}
+		\\height: ${Str.inspect(host.height)}
+		\\minimum: ${Str.inspect(host.min_size)}
+		\\frame pacing: ${Str.inspect(host.frame_pacing)}
+		\\resizing: ${Str.inspect(host.resizing)}
+		\\display: ${Str.inspect(host.display)}
+		\\antialiasing: ${Str.inspect(host.antialiasing)}
+		\\cursor: ${Str.inspect(host.cursor_mode)}
+		\\exit key: ${Str.inspect(host.exit_key)}
+		\\close request: ${Str.inspect(host.close_request)}
+		\\visibility: ${Str.inspect(host.visibility)}
+		\\output directory: ${Str.inspect(host.output_dir)}
+		\\font: ${Str.inspect(host.default_font)}
+		\\app id: ${Str.inspect(host.app_id)}
+		\\permissions: ${Str.inspect(host.permissions)}
+	expected =
+		\\title: "RocRay"
+		\\width: 800
+		\\height: 600
+		\\minimum: Unconstrained
+		\\frame pacing: Capped(240)
+		\\resizing: Fixed
+		\\display: Windowed
+		\\antialiasing: NoAntialiasing
+		\\cursor: Visible
+		\\exit key: ExitKey(256)
+		\\close request: Exit
+		\\visibility: Visible
+		\\output directory: "."
+		\\font: BuiltIn
+		\\app id: NoAppId
+		\\permissions: []
+	actual == expected
+}
+
+## VSync crosses the boundary as a tag.
+expect {
+	host = AppConfig.to_host({ frame_pacing: VSync })?
+	host.frame_pacing == VSync
+}
+
+## Uncapped crosses the boundary as a tag.
+expect {
+	host = AppConfig.to_host({ frame_pacing: Uncapped })?
+	host.frame_pacing == Uncapped
+}
+
+## A positive frame cap crosses with its value.
+expect {
+	host = AppConfig.to_host({ frame_pacing: Capped(120) })?
+	host.frame_pacing == Capped(120)
+}
+
+## Explicit window choices and minimum dimensions stay distinct.
+expect {
+	host = AppConfig.to_host({
+		min_size: AtLeast({ width: 320, height: 240 }),
+		resizing: Resizable,
+		display: Fullscreen,
+		antialiasing: PreferMsaa4x,
+		cursor_mode: Locked,
+		close_request: Deliver,
+		visibility: Hidden,
+	})?
+	actual =
+		\\minimum matches: ${Str.inspect(host.min_size == AtLeast({ width: 320, height: 240 }))}
+		\\resizing: ${Str.inspect(host.resizing)}
+		\\display: ${Str.inspect(host.display)}
+		\\antialiasing: ${Str.inspect(host.antialiasing)}
+		\\cursor: ${Str.inspect(host.cursor_mode)}
+		\\close: ${Str.inspect(host.close_request)}
+		\\visibility: ${Str.inspect(host.visibility)}
+	expected =
+		\\minimum matches: True
+		\\resizing: Resizable
+		\\display: Fullscreen
+		\\antialiasing: PreferMsaa4x
+		\\cursor: Locked
+		\\close: Deliver
+		\\visibility: Hidden
+	actual == expected
+}
+
+## A disabled exit key crosses as a tag.
+expect {
+	host = AppConfig.to_host({ exit_key: NoExitKey })?
+	host.exit_key == NoExitKey
+}
+
+## App identifiers cross with their validated spelling.
+expect {
+	host = AppConfig.to_host({ app_id: AppId("dev.example.game") })?
+	host.app_id == AppId("dev.example.game")
+}
+
+## A title with a NUL is refused rather than truncated.
+expect {
+	title = "A\u(0)B"
+	AppConfig.to_host(
+		{ title: title },
+	).map_ok(|_| {}) == Err(InvalidTitle(title))
+}
+
+## Invalid initial dimensions are reported with their original values.
+expect {
+	size = { width: 0, height: -5 }
+	AppConfig.to_host(
+		{ size: size },
+	).map_ok(|_| {}) == Err(InvalidSize(size))
+}
+
+## A zero minimum dimension cannot stand for an unconstrained axis.
+expect {
+	size = { width: 640, height: 0 }
+	AppConfig.to_host({ min_size: AtLeast(size) }).map_ok(|_| {}) == Err(InvalidMinimumSize(size))
+}
+
+## A zero frame cap is refused rather than changed to Uncapped.
+expect AppConfig.to_host({ frame_pacing: Capped(0) }).map_ok(|_| {}) == Err(InvalidFrameRate(0))
+
+## A negative frame cap is also refused.
+expect AppConfig.to_host({ frame_pacing: Capped(-5) }).map_ok(|_| {}) == Err(InvalidFrameRate(-5))
+
+## A raw zero cannot stand for a disabled exit key.
+expect {
+	key = Keys.from_code(0) ?? crash "expected an unnamed key"
+	AppConfig.to_host({ exit_key: ExitKey(key) }).map_ok(|_| {}) == Err(InvalidExitKey(0))
+}
+
+## A raw key beyond the snapshot range is refused.
+expect Keys.from_code(1000) == Err(InvalidKeyCode(1000))
+
+## A capture directory cannot escape its working directory.
+expect AppConfig.to_host({ output_dir: "../outside" }).map_ok(|_| {}) == Err(InvalidOutputDirectory("../outside"))
+
+## The working directory has one explicit spelling.
+expect AppConfig.to_host({ output_dir: "" }).map_ok(|_| {}) == Err(InvalidOutputDirectory(""))
+
+## A spelling consisting of only dots and separators is refused.
+expect AppConfig.to_host({ output_dir: "./" }).map_ok(|_| {}) == Err(InvalidOutputDirectory("./"))
+
+## A nested capture directory keeps its relative spelling.
+expect {
+	host = AppConfig.to_host({ output_dir: "./captures/" })?
+	host.output_dir == "./captures/"
+}
+
+## A default font file needs a relative path and a positive size.
+expect {
+	font = { path: "assets/body.ttf", size: 0 }
+	AppConfig.to_host({ default_font: FontFile(font) }).map_ok(|_| {}) == Err(InvalidDefaultFont(font))
+}
+
+## A default font file cannot escape the working directory.
+expect {
+	font = { path: "assets/../body.ttf", size: 20 }
+	AppConfig.to_host({ default_font: FontFile(font) }).map_ok(|_| {}) == Err(InvalidDefaultFont(font))
 }
 
 ## One declaration as the host validates it: the same tag, with an
@@ -266,10 +268,10 @@ expect {
 permission_for_host : Permission -> Host.PermissionDeclaration
 permission_for_host = |permission|
 	match permission {
-		HttpOrigin(url) => HttpOrigin(origin_of(url))
+		HttpOrigin(url) => HttpOrigin(url.origin())
 		HttpAny => HttpAny
 		UdpBind(port) => UdpBind(port)
-		UdpPeer(address, port) => UdpPeer({ address, port })
+		UdpPeer(peer) => UdpPeer(peer)
 		UdpLoopback => UdpLoopback
 		UdpAny => UdpAny
 		Command(program) => Command(program)
@@ -279,26 +281,26 @@ permission_for_host = |permission|
 		ClipboardRead => ClipboardRead
 		ClipboardWrite => ClipboardWrite
 		WorkingDirectory(mode) => WorkingDirectory(mode)
-		Directory(path, mode) => Directory({ path, mode })
+		Directory(directory) => Directory(directory)
 		FilesAny(mode) => FilesAny(mode)
 	}
 
-## A URL's origin, `scheme://host[:port]`: the only part of an `HttpOrigin`
-## the host checks against.
-origin_of : Url -> Str
-origin_of = |url| {
-	scheme = match url.scheme() {
-		Http => "http"
-		Https => "https"
-	}
-	port = match url.port() {
-		Some(number) => ":${U16.to_str(number)}"
-		None => ""
-	}
-	"${scheme}://${url.host()}${port}"
-}
-
+## A simple HTTP origin reaches the host unchanged.
 expect permission_for_host(HttpOrigin("https://api.example.com")) == HttpOrigin("https://api.example.com")
+
+## The HTTP grant retains its origin and discards request data.
 expect permission_for_host(HttpOrigin("http://Example.test:8080/data.json?q=1")) == HttpOrigin("http://example.test:8080")
-expect permission_for_host(UdpPeer("127.0.0.1", 9000)) == UdpPeer({ address: "127.0.0.1", port: 9000 })
-expect permission_for_host(Directory("/srv/data", ReadWrite)) == Directory({ path: "/srv/data", mode: ReadWrite })
+
+## A bracketed IPv6 grant omits the scheme's default port.
+expect permission_for_host(HttpOrigin("https://[::1]:443/example?query#fragment"))
+	== HttpOrigin("https://[0:0:0:0:0:0:0:1]")
+
+## A bracketed IPv6 grant retains a non-default port.
+expect permission_for_host(HttpOrigin("http://[::1]:8080/example"))
+	== HttpOrigin("http://[0:0:0:0:0:0:0:1]:8080")
+
+## A UDP peer permission retains the address and port.
+expect permission_for_host(UdpPeer({ address: "127.0.0.1", port: 9000 })) == UdpPeer({ address: "127.0.0.1", port: 9000 })
+
+## A directory grant retains its path and access mode.
+expect permission_for_host(Directory({ path: "/srv/data", mode: ReadWrite })) == Directory({ path: "/srv/data", mode: ReadWrite })

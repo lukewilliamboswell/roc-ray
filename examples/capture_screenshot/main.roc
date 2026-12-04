@@ -6,6 +6,7 @@ app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
 import rr.Capture
+import rr.Files
 import rr.Task
 import rr.Time
 import rr.Color
@@ -32,12 +33,12 @@ Model : {
 	outcome : Outcome,
 
 	## The name this run writes, fixed at startup from the wall clock.
-	shot_path : Str,
+	shot_path : Files.RelativePath,
 }
 
 ## The latest screenshot result. `NoCapture` remains until the task returns a
 ## message, because saving may finish several cycles later.
-Outcome := [NoCapture, Saved, SaveFailed, Refused].{
+Outcome := [NoCapture, Saved, SaveFailed(Capture.ScreenshotError), Refused(Capture.ScreenshotError), UnexpectedSave].{
 	is_eq : _
 }
 
@@ -47,24 +48,29 @@ Msg : [EscapingScreenshotFinished(Try({}, Capture.ScreenshotError)), SavedScreen
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, InvalidNanosecond(U32), PathInvalid, ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay Capture Screenshot")
-		.with_size({ width: 720, height: 420 })
-		.with_output_dir("shots"),
+	{
+		title: "RocRay Capture Screenshot",
+		size: { width: 720, height: 420 },
+		output_dir: "shots",
+	},
 	|_io|
 		{
-			font = Draw.default_font!()
-			shot_path = "scene-${Time.now!().to_file_stamp()}.png"
+			font = Draw.read_builtin_font!()
+			at = match Time.now!() {
+				Ok(timestamp) => timestamp
+				Err(InvalidNanosecond(value)) => return Err(InvalidNanosecond(value))
+			}
+			shot_path = Files.RelativePath.from_str("scene-${at.to_file_stamp()}.png")?
 			Ok({
-				title: Text.from("A picture of this frame", font).size(26).prepare!()?,
-				subtitle: Text.from("saved in a task, then reported back as a message", font).size(14).prepare!()?,
-				help: Text.from("S  save        E  try a path outside shots/        ESC  quit", font).size(13).spacing(2.0).prepare!()?,
-				idle: Text.from("no capture yet", font).size(16).prepare!()?,
-				saved: Text.from("saved shots/${shot_path}", font).size(16).prepare!()?,
-				save_failed: Text.from("could not write shots/${shot_path}", font).size(16).prepare!()?,
-				refused: Text.from("refused ../escaped.png -- PathEscapesOutputDir", font).size(16).prepare!()?,
+				title: Text.Run.{ content: "A picture of this frame", font, size: 26 }.prepare!()?,
+				subtitle: Text.Run.{ content: "saved in a task, then reported back as a message", font, size: 14 }.prepare!()?,
+				help: Text.Run.{ content: "S  save        E  try a path outside shots/        ESC  quit", font, size: 13, spacing: 2.0 }.prepare!()?,
+				idle: Text.Run.{ content: "no capture yet", font, size: 16 }.prepare!()?,
+				saved: Text.Run.{ content: "saved shots/${shot_path.to_str()}", font, size: 16 }.prepare!()?,
+				save_failed: Text.Run.{ content: "could not write shots/${shot_path.to_str()}", font, size: 16 }.prepare!()?,
+				refused: Text.Run.{ content: "refused ../escaped.png -- PathInvalid", font, size: 16 }.prepare!()?,
 				outcome: NoCapture,
 				shot_path: shot_path,
 			})
@@ -81,12 +87,11 @@ update! = |model, input, io| {
 	# is folded from messages rather than guessed from how many cycles passed.
 	outcome = apply_messages(model.outcome, input.messages)
 
-	if devices.key_pressed(KeyE) {
-		# `..` cannot reach outside the output directory, so this comes back as
-		# PathEscapesOutputDir rather than writing beside the example source.
-		Task.spawn!(input, || EscapingScreenshotFinished(io.capture().screenshot!("../escaped.png")))
+	if devices.is_key_pressed(KeyE) {
+		# The relative path parser refuses the parent component.
+		Task.spawn!(input, || EscapingScreenshotFinished(screenshot_at!(io.capture(), "../escaped.png")))
 	}
-	if devices.key_pressed(KeyS) {
+	if devices.is_key_pressed(KeyS) {
 		# Read out of the model before spawning: the closure captures the name,
 		# and a task cannot reach into the model for it.
 		shot_path = model.shot_path
@@ -95,6 +100,10 @@ update! = |model, input, io| {
 
 	Ok({ ..model, outcome })
 }
+
+## Validate a path supplied as text before asking for a screenshot.
+screenshot_at! : Capture.Writer, Str => Try({}, Capture.ScreenshotError)
+screenshot_at! = |capture, text| capture.screenshot!(Files.RelativePath.from_str(text)?)
 
 ## Fold every message this cycle delivered, in the order the tasks finished.
 apply_messages : Outcome, List(Msg) -> Outcome
@@ -105,29 +114,41 @@ apply_messages = |outcome, messages| List.fold(messages, outcome, apply_message)
 apply_message : Outcome, Msg -> Outcome
 apply_message = |_outcome, message|
 	match message {
-		EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused
-		EscapingScreenshotFinished(_) => SaveFailed
+		EscapingScreenshotFinished(Err(PathInvalid)) => Refused(PathInvalid)
+		EscapingScreenshotFinished(Err(PathEscapesOutputDir)) => Refused(PathEscapesOutputDir)
+		EscapingScreenshotFinished(Err(error)) => SaveFailed(error)
+		EscapingScreenshotFinished(Ok(_)) => UnexpectedSave
 		SavedScreenshotFinished(Ok(_)) => Saved
-		SavedScreenshotFinished(Err(_)) => SaveFailed
+		SavedScreenshotFinished(Err(error)) => SaveFailed(error)
 	}
 
 ## The refusal is its own outcome: the path was rejected before
 ## anything was written, which is not the same as a write that failed.
-expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathEscapesOutputDir))) == Refused
-expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed
+## A rejected relative path is reported by its own task.
+expect apply_message(NoCapture, EscapingScreenshotFinished(Err(PathInvalid))) == Refused(PathInvalid)
+
+## An ordinary write failure is shown separately.
+expect apply_message(NoCapture, EscapingScreenshotFinished(Err(WriteFailed))) == SaveFailed(WriteFailed)
+
+## An unexpected escape success stays distinct from an actual write failure.
+expect apply_message(NoCapture, EscapingScreenshotFinished(Ok({}))) == UnexpectedSave
+
+## The normal screenshot task can complete successfully.
 expect apply_message(NoCapture, SavedScreenshotFinished(Ok({}))) == Saved
-expect apply_message(NoCapture, SavedScreenshotFinished(Err(WriteFailed))) == SaveFailed
+
+## The normal screenshot task reports write failures.
+expect apply_message(NoCapture, SavedScreenshotFinished(Err(WriteFailed))) == SaveFailed(WriteFailed)
 
 ## Nothing delivered leaves the outcome alone: the card keeps saying "waiting"
 ## until a task answers.
 expect apply_messages(NoCapture, []) == NoCapture
 
 ## Both tasks can finish on one cycle; they are folded in the order they did.
-expect apply_messages(NoCapture, [SavedScreenshotFinished(Ok({})), EscapingScreenshotFinished(Err(PathEscapesOutputDir))]) == Refused
+expect apply_messages(NoCapture, [SavedScreenshotFinished(Ok({})), EscapingScreenshotFinished(Err(PathEscapesOutputDir))]) == Refused(PathEscapesOutputDir)
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 
 	# Something worth photographing: a still motif, so two runs of the example
@@ -139,20 +160,20 @@ render! = |model, frame| {
 	frame.circle!({ center: center, radius: 94, style: Draw.outlined(Color.with_alpha(accent, 45), 1) })
 	frame.circle!({ center: { x: center.x + 56, y: center.y - 56 }, radius: 7, style: Draw.filled(accent) })
 
-	model.title.draw!(frame, { pos: { x: 36, y: 34 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 36, y: 68 }, color: muted })
+	model.title.draw!(frame, { position: { x: 36, y: 34 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 36, y: 68 }, color: muted })
 
 	# The outcome card. Its accent is the whole report: green for a file on
 	# disk, amber for a path the output directory refused, red for a write that failed.
 	color = outcome_color(model.outcome)
-	frame.rounded_rectangle!({ x: 36, y: 236, width: 404, height: 72, radius: 0.16, segments: 8, style: Draw.filled_and_outlined(card, card_edge, 1) })
+	frame.rounded_rectangle!({ x: 36, y: 236, width: 404, height: 72, radius: 0.16, segments: 8, style: Draw.filled_and_outlined({ fill: card, outline: card_edge, thickness: 1 }) })
 	frame.rounded_rectangle!({ x: 36, y: 248, width: 4, height: 48, radius: 1, segments: 4, style: Draw.filled(color) })
 	frame.circle!({ center: { x: 78, y: 272 }, radius: 11, style: Draw.outlined(Color.with_alpha(color, 70), 1.5) })
 	frame.circle!({ center: { x: 78, y: 272 }, radius: 5, style: Draw.filled(color) })
-	frame.text_at!({ pos: { x: 108, y: 250 }, text: outcome_label(model.outcome), size: 13, color: faint })
-	outcome_text(model).draw!(frame, { pos: { x: 108, y: 270 }, color: color })
+	frame.text_at!({ position: { x: 108, y: 250 }, text: outcome_label(model.outcome), size: 13, color: faint })
+	outcome_text(model).draw!(frame, { position: { x: 108, y: 270 }, color: color })
 
-	model.help.draw!(frame, { pos: { x: 36, y: size.height - 38 }, color: faint })
+	model.help.draw!(frame, { position: { x: 36, y: size.height - 38 }, color: faint })
 	Ok({})
 }
 
@@ -162,8 +183,8 @@ outcome_text = |model|
 	match model.outcome {
 		NoCapture => model.idle
 		Saved => model.saved
-		SaveFailed => model.save_failed
-		Refused => model.refused
+		SaveFailed(_) | UnexpectedSave => model.save_failed
+		Refused(_) => model.refused
 	}
 
 outcome_label : Outcome -> Str
@@ -171,8 +192,8 @@ outcome_label = |outcome|
 	match outcome {
 		NoCapture => "WAITING FOR A TASK"
 		Saved => "Capture.screenshot!"
-		SaveFailed => "Capture.screenshot!"
-		Refused => "OUTPUT DIRECTORY"
+		SaveFailed(_) | UnexpectedSave => "Capture.screenshot!"
+		Refused(_) => "OUTPUT DIRECTORY"
 	}
 
 outcome_color : Outcome -> Color.Rgba
@@ -180,11 +201,12 @@ outcome_color = |outcome|
 	match outcome {
 		NoCapture => muted
 		Saved => Color.from_hex_rgb(0x7fd6a2)
-		SaveFailed => Color.from_hex_rgb(0xef7d7d)
-		Refused => Color.from_hex_rgb(0xf2c777)
+		SaveFailed(_) | UnexpectedSave => Color.from_hex_rgb(0xef7d7d)
+		Refused(_) => Color.from_hex_rgb(0xf2c777)
 	}
 
-expect outcome_color(Saved) != outcome_color(Refused)
+## Success and refusal use distinct status colors.
+expect outcome_color(Saved) != outcome_color(Refused(PathInvalid))
 
 bg_top = Color.from_hex_rgb(0x0b0e17)
 

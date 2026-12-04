@@ -21,7 +21,7 @@ Msg : [NextLevelReady]
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
     next = List.fold(input.messages, model, apply_message)
-    if next.state == Playing and input.devices.key_pressed(KeyEnter) {
+    if next.state == Playing and input.devices.is_key_pressed(KeyEnter) {
         # The level is cleared: show "Well done!" for two seconds, then move on.
         Task.spawn!(
             input,
@@ -171,7 +171,7 @@ waiting.
 When the app ends, tasks that are still running are cancelled, and their
 messages never arrive. A task that must finish, such as writing a save file,
 needs the app to wait for its message before exiting. With
-`with_close_request(Deliver)`, closing the window becomes a message to
+`close_request: Deliver`, closing the window becomes a message to
 `update!` rather than an immediate exit, so the app can start the save and
 exit when the save's message arrives. xref:app-model.adoc#app-model-closing[Closing the window] shows the whole
 pattern.

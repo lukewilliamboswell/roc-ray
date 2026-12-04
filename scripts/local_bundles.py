@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,7 +58,7 @@ STALE_SCRATCH_SECONDS = 24 * 60 * 60
 PACKAGE_LIMIT_ARGS = ["--max-transitive-mb=512"]
 
 # The platform reference in an app header: `app [..] { rr: platform "<ref>" }`.
-# Deliberately broader than the release-flow regex in release_helpers.py so that
+# This accepts more than the release package's two supported header forms so that
 # an already-rewritten header (a localhost URL from an outer CI step, say) is
 # still recognized and re-pointed rather than silently left alone.
 PLATFORM_REF_RE = re.compile(r'platform\s+"[^"]*"')
@@ -215,66 +216,30 @@ def _bundle_env(output_dir: Path) -> dict[str, str]:
     return env
 
 
-def find_bash() -> str | None:
-    """Locate bash, including the Git Bash that Windows runners ship.
-
-    `bundle.sh` is the only thing here that needs a shell, and on Windows it is
-    reachable through Git's bash even when PATH lookup misses it.
-    """
-    found = shutil.which("bash")
-    if found:
-        return found
-    if not IS_WINDOWS:
-        return None
-    for candidate in (
-        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Git" / "bin" / "bash.exe",
-        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
-        / "Git"
-        / "bin"
-        / "bash.exe",
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def bundle_platform(
     root: Path,
     output_dir: Path,
     package: str = "default",
     roc: str = "roc",
+    *,
+    worker: Path | None = None,
 ) -> str:
-    """Bundle the platform into `output_dir` via `scripts/bundle.sh`.
+    """Bundle the platform into `output_dir` and return its archive filename."""
+    from bundle_platform import run_bundle
 
-    `bundle.sh` owns the modules, native inputs, and notices in the archive.
-    Return the platform bundle filename.
-    """
     output_dir.mkdir(parents=True, exist_ok=True)
-    env = {**_bundle_env(output_dir), "ROC": roc}
-    bash = find_bash()
-    if bash is None:
-        raise LocalBundleError("bash was not found, and scripts/bundle.sh needs it")
+    source = Path("scripts") / "bundle.roc"
+    if not IS_WINDOWS:
+        source = root / source
+    program = [str(worker)] if worker is not None else ["roc-stable", str(source)]
+    command = [*program, "--root", str(root), "--platform", package, "--output-dir", str(output_dir), "--roc", roc]
     try:
-        result = subprocess.run(
-            [
-                bash,
-                str(root / "scripts" / "bundle.sh"),
-                "--platform",
-                package,
-                "--output-dir",
-                str(output_dir),
-            ],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
+        result = run_bundle(root, command, cwd=root, env=_bundle_env(output_dir), capture_output=True)
     except OSError as err:
-        raise LocalBundleError(f"could not run scripts/bundle.sh: {err}") from err
-
+        raise LocalBundleError(f"could not run the Roc bundler: {err}") from err
     if result.returncode != 0:
         raise LocalBundleError(
-            "scripts/bundle.sh failed:\n"
+            "Roc bundler failed:\n"
             + (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
         )
 
@@ -290,8 +255,8 @@ def bundle_platform(
 def stage_platform_source(root: Path, dest: Path) -> Path:
     """Copy the platform's `.roc` files to `dest`, preserving module paths.
 
-    `targets/` is linked (or copied when links are unavailable) so the header's
-    `inputs_dir: "targets/"` still resolves. Returns the staged `main.roc`.
+    Stage `targets/` as physical files on Windows and prefer links on Unix.
+    This preserves the header's `inputs_dir: "targets/"` lookup.
     """
     dest.mkdir(parents=True, exist_ok=True)
     for module in sorted((root / "platform").rglob("*.roc")):
@@ -313,26 +278,33 @@ def stage_platform_source(root: Path, dest: Path) -> Path:
         targets_dest.mkdir()
         for entry in targets_src.iterdir():
             source = candidate if entry.name == "macos-sysroot" else entry
-            destination = targets_dest / entry.name
-            try:
-                destination.symlink_to(source, target_is_directory=source.is_dir())
-            except (OSError, NotImplementedError):
-                if source.is_dir():
-                    shutil.copytree(source, destination)
-                else:
-                    shutil.copyfile(source, destination)
+            _stage_platform_target(source, targets_dest / entry.name, directory=source.is_dir())
     elif not targets_dest.exists():
-        try:
-            targets_dest.symlink_to(targets_src, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            # Windows without developer mode, or a filesystem with no links.
-            shutil.copytree(targets_src, targets_dest)
+        _stage_platform_target(targets_src, targets_dest, directory=True)
     return staged_main
+
+
+def _stage_platform_target(source: Path, destination: Path, *, directory: bool) -> None:
+    if not IS_WINDOWS:
+        try:
+            destination.symlink_to(source, target_is_directory=directory)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            return
+    if directory:
+        copy = shutil.copyfile if IS_WINDOWS else shutil.copy2
+        shutil.copytree(source, destination, copy_function=copy)
+    else:
+        shutil.copyfile(source, destination)
 
 
 # --------------------------------------------------------------------------
 # The whole flow
 # --------------------------------------------------------------------------
+
+
+AppStager = Callable[[Path, "ServedPackages", Path], Path]
 
 
 @dataclass
@@ -346,6 +318,7 @@ class ServedPackages:
     served_dir: Path
     scratch_dir: Path
     notes: list[str] = field(default_factory=list)
+    app_stager: AppStager | None = None
 
     @property
     def platform_ref(self) -> str:
@@ -375,6 +348,9 @@ def serve_packages(
     verbose: bool = False,
     roc: str = "roc",
     stable_port: bool = True,
+    source_stager: Callable[[Path, Path], Path] | None = None,
+    bundle_builder: Callable[[Path, Path, str, str], str] | None = None,
+    app_stager: AppStager | None = None,
 ):
     """Bundle and serve roc-ray's packages; yield a `ServedPackages`.
 
@@ -382,6 +358,11 @@ def serve_packages(
     "bundle" (fail if the platform cannot be bundled) or "source".
     `stable_port` prefers this checkout's derived port so the bundle hashes --
     and the Roc package cache entries behind them -- stay put between runs.
+
+    `source_stager` may prepare the fallback source tree instead of the Python
+    implementation. It receives the repository and its caller-owned output path.
+    `bundle_builder` may build the archive with the held Roc worker.
+    `app_stager` may prepare the staged apps using the resulting package references.
 
     Everything lives in a scratch directory outside the repository, so no exit
     path -- including SIGKILL -- can dirty the working tree.
@@ -415,9 +396,8 @@ def serve_packages(
             resolved_mode = mode
             if mode in ("auto", "bundle"):
                 try:
-                    platform_name = bundle_platform(
-                        root, served, package=package, roc=roc
-                    )
+                    build_bundle = bundle_builder or bundle_platform
+                    platform_name = build_bundle(root, served, package, roc)
                     platform_url = f"{base_url}/{platform_name}"
                     if not wait_for_url(platform_url):
                         raise LocalBundleError(
@@ -432,9 +412,8 @@ def serve_packages(
 
             platform_source: Path | None = None
             if resolved_mode != "bundle":
-                platform_source = stage_platform_source(
-                    root, scratch / "platform-src"
-                )
+                stage_source = source_stager or stage_platform_source
+                platform_source = stage_source(root, scratch / "platform-src")
                 platform_url = None
                 resolved_mode = "source"
 
@@ -446,10 +425,22 @@ def serve_packages(
                 served_dir=served,
                 scratch_dir=scratch,
                 notes=notes,
+                app_stager=app_stager,
             )
     finally:
         _cleanup_scratch()
         atexit.unregister(_cleanup_scratch)
+
+
+def stage_source_with_roc(root: Path, destination: Path, *, env: dict[str, str] | None = None) -> Path:
+    driver = root / "scripts" / "stage_platform_source.roc"
+    result = run_staged_roc_script(
+        driver, str(root), str(destination), cwd=root, env=env, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stdout.strip() + "\n" + result.stderr.strip()).strip()
+        raise LocalBundleError(detail or f"{driver.name} exited with code {result.returncode}")
+    return destination / "main.roc"
 
 
 def stage_app(entry: Path, packages: "ServedPackages", dest: Path) -> Path:
@@ -472,6 +463,9 @@ def stage_app(entry: Path, packages: "ServedPackages", dest: Path) -> Path:
 
     Returns the staged entrypoint.
     """
+    if packages.app_stager is not None:
+        return packages.app_stager(entry, packages, dest)
+
     source_dir = entry.parent
     dest.mkdir(parents=True, exist_ok=True)
     for module in sorted(source_dir.rglob("*.roc")):
@@ -569,6 +563,53 @@ def terminating_signals():
                 signal.signal(signum, old)  # type: ignore[arg-type]
             except (OSError, ValueError):
                 pass
+
+
+def terminate_worker(process: subprocess.Popen) -> None:
+    """Stop the worker's process group before deleting its input files."""
+    if process.poll() is not None:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            process.kill()
+        process.wait()
+
+
+def run_staged_worker(
+    command: list[str], *, capture_output: bool = False, timeout: float | None = None, **options,
+) -> subprocess.CompletedProcess:
+    """Run a worker whose process group must stop before staging is removed."""
+    sys.stdout.flush()
+    stream = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(
+        command, start_new_session=os.name == "posix", stdout=stream, stderr=stream, **options,
+    ) as worker:
+        try:
+            stdout, stderr = worker.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(command, worker.returncode, stdout, stderr)
+        finally:
+            terminate_worker(worker)
+
+
+def run_staged_roc_script(script: Path, *args: str, cwd: Path, **options) -> subprocess.CompletedProcess:
+    # A relative source keeps the pinned Windows watcher from trying to stat
+    # the bare `\\?\` prefix of an absolute verbatim script path.
+    source = script.relative_to(cwd) if IS_WINDOWS else script
+    return run_staged_worker(["roc-stable", str(source), "--", *args], cwd=cwd, **options)
 
 
 def _main(argv: list[str]) -> int:

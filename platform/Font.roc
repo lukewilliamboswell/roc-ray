@@ -2,9 +2,11 @@
 ##
 ## A font pairs an opaque, reference-counted native resource identity with an
 ## immutable scalar metric snapshot. Pure application code can retain and measure
-## it without calling the host. `Text.Font` and `Draw.Font` name this same type.
+## it without calling the host. `Text.Font` names this same type.
 
 import Resource
+
+import Math
 
 Font := {
 	handle : FontHandle,
@@ -40,18 +42,11 @@ Font := {
 		spacing : F32,
 	}
 
-	## Text measurement result, in the units the requested size was given in.
-	Size : {
-		width : F32,
-		height : F32,
-	}
-
 	## Resource-free synthetic monospace font for pure layout tests.
 	##
-	## Its handle never resolves to a host resource, so drawing falls back to
-	## the platform's built-in font. One fallback glyph advances one unit at a
-	## base size of one, making measurements deterministic. Do not use it to
-	## test drawing, loading, resource lifetime, or rasterized-font parity.
+	## One fallback glyph advances one unit at a base size of one, making
+	## measurements deterministic. The handle is resource-free. Use a live
+	## font for drawing and preparation.
 	stub : Font
 	stub = {
 		handle: Resource.Handle.stub({}),
@@ -69,7 +64,7 @@ Font := {
 	## package, or in an `expect`. Newlines advance by the requested size plus
 	## line spacing, missing codepoints use the fallback glyph, and spacing
 	## counts Unicode codepoints. U+0000 is an ordinary Roc string codepoint.
-	measure : Font, Measure -> Size
+	measure : Font, Measure -> Math.Size
 	measure = |font, { text, size, spacing }| {
 		if Str.is_empty(text) {
 			{ width: 0, height: 0 }
@@ -163,7 +158,7 @@ text_codepoints = |text| {
 					while $index < width {
 						byte = match List.get(bytes, offset + $index) {
 							Ok(value) => value
-							Err(OutOfBounds) => crash "Roc string contains truncated UTF-8"
+							Err(OutOfBounds) => crash "Font.text_codepoints: Roc string contains a truncated UTF-8 sequence"
 						}
 						$scalar = $scalar * 64 + byte.to_u32() - 128
 						$index = $index + 1
@@ -175,13 +170,14 @@ text_codepoints = |text| {
 	)
 }
 
+## Empty text produces an empty codepoint sequence.
 expect List.from_iter(text_codepoints("")) == []
-expect List.from_iter(text_codepoints("a\u(0000)é€😀")) == [97, 0, 233, 8364, 128512]
-expect List.from_iter(text_codepoints("\u(007F)\u(0080)\u(07FF)\u(0800)\u(D7FF)\u(E000)\u(FFFF)\u(10000)\u(10FFFF)")) == [127, 128, 2047, 2048, 55295, 57344, 65535, 65536, 1114111]
 
-## Iterate over bytes as codepoints when the text is known to be ASCII.
-text_codepoints_ascii : Str -> Iter(U32)
-text_codepoints_ascii = |text| Str.to_utf8(text).iter().map(|byte| byte.to_u32())
+## Text iteration preserves NUL and mixed-width codepoints.
+expect List.from_iter(text_codepoints("a\u(0000)é€😀")) == [97, 0, 233, 8364, 128512]
+
+## UTF-8 iteration decodes the scalar values at width boundaries.
+expect List.from_iter(text_codepoints("\u(007F)\u(0080)\u(07FF)\u(0800)\u(D7FF)\u(E000)\u(FFFF)\u(10000)\u(10FFFF)")) == [127, 128, 2047, 2048, 55295, 57344, 65535, 65536, 1114111]
 
 binary_search_by : List(a), key, (a -> key) -> Try(a, [NotFound]) where [key.is_eq : key, key -> Bool, key.is_lt : key, key -> Bool]
 binary_search_by = |items, needle, key_of| binary_search_range(items, needle, key_of, 0, List.len(items))
@@ -214,12 +210,6 @@ max_f32 = |a, b| if (a > b) a else b
 max_u64 : U64, U64 -> U64
 max_u64 = |a, b| if (a > b) a else b
 
-iterator_done : Iter(a) -> Bool
-iterator_done = |iter| match Iter.next(iter) {
-	Done => Bool.True
-	_ => Bool.False
-}
-
 test_font : Font
 test_font = {
 	handle: Font.stub.handle,
@@ -239,81 +229,56 @@ test_font = {
 
 # Font.measure
 
-# Empty text has no bounds, regardless of requested size or spacing.
+## Empty text has zero width and height.
 expect Font.stub.measure({ text: "", size: 20, spacing: 1 }) == { width: 0, height: 0 }
 
-# The synthetic fallback advances once per codepoint and spaces adjacent codepoints.
+## The stub font gives deterministic metrics for a single line.
 expect Font.stub.measure({ text: "abc", size: 20, spacing: 1 }) == { width: 62, height: 20 }
 
-# A newline starts another font-sized line without contributing horizontal advance.
+## The stub font counts both lines in multiline text.
 expect Font.stub.measure({ text: "a\nb", size: 20, spacing: 0 }) == { width: 20, height: 40 }
 
-# Raylib combines the greatest glyph width and greatest codepoint count across lines.
+## The longest line determines width and line spacing sets height.
 expect test_font.measure({ text: "a\nbc", size: 10, spacing: 3 }) == { width: 13, height: 23 }
 
-# A present glyph is selected by codepoint while an absent glyph uses the fallback.
+## An unknown glyph uses the font's fallback advance.
 expect test_font.measure({ text: "a?", size: 10, spacing: 0 }) == { width: 15, height: 10 }
 
-# A zero glyph advance falls back to glyph width plus horizontal offset.
+## An absent fallback glyph uses the default advance.
 expect test_font.measure({ text: "z", size: 10, spacing: 0 }) == { width: 8, height: 10 }
 
-# Glyph advances scale from the font's base size before spacing is added.
+## Spacing is added between glyphs.
 expect test_font.measure({ text: "ab", size: 20, spacing: 3 }) == { width: 31, height: 20 }
 
-# A leading newline includes an empty first line and configured line spacing.
+## A leading newline contributes a line of height.
 expect test_font.measure({ text: "\na", size: 10, spacing: 0 }) == { width: 10, height: 23 }
 
-# A trailing newline includes an empty final line and configured line spacing.
+## A trailing newline contributes a line of height.
 expect test_font.measure({ text: "a\n", size: 10, spacing: 0 }) == { width: 10, height: 23 }
 
-# Consecutive newlines include every intervening empty line.
+## An empty interior line contributes a line of height.
 expect test_font.measure({ text: "a\n\nb", size: 10, spacing: 0 }) == { width: 10, height: 36 }
 
-# A multibyte Unicode scalar is measured as one missing codepoint, not UTF-8 bytes.
+## A multibyte codepoint is measured as one glyph.
 expect test_font.measure({ text: "é", size: 10, spacing: 2 }) == { width: 5, height: 10 }
 
 # text_codepoints
 
-# A multibyte UTF-8 sequence produces one Unicode codepoint.
-expect match Iter.next(text_codepoints("é")) {
-	One({ item, rest }) => item == 233 and iterator_done(rest)
-	_ => Bool.False
-}
+## A multibyte UTF-8 sequence produces one Unicode codepoint.
+expect List.from_iter(text_codepoints("é")) == [233]
 
-# U+0000 is an ordinary Roc string codepoint rather than a terminator.
-expect match Iter.next(text_codepoints("a\u(0000)b")) {
-	One({ item, rest }) =>
-		item == 97 and match Iter.next(rest) {
-			One({ item: nul, rest: after_nul }) => nul == 0 and match Iter.next(after_nul) {
-				One({ item: final, rest: done }) => final == 98 and iterator_done(done)
-				_ => Bool.False
-			}
-			_ => Bool.False
-		}
-	_ => Bool.False
-}
-
-# text_codepoints_ascii
-
-# Known ASCII text can be iterated directly from its UTF-8 bytes.
-expect match Iter.next(text_codepoints_ascii("A\n")) {
-	One({ item, rest }) =>
-		item == 65 and match Iter.next(rest) {
-			One({ item: newline, rest: done }) => newline == 10 and iterator_done(done)
-			_ => Bool.False
-		}
-	_ => Bool.False
-}
+## U+0000 is preserved as an ordinary codepoint.
+expect List.from_iter(text_codepoints("a\u(0000)b")) == [97, 0, 98]
 
 # binary_search_by
 
-# A sorted collection returns the element whose extracted key matches.
+## Binary search returns the matching element.
 expect binary_search_by([{ key: 1 }, { key: 3 }, { key: 5 }], 3, |item| item.key) == Ok({ key: 3 })
 
-# A key absent from a sorted collection reports NotFound.
+## Binary search reports NotFound for an absent key.
 expect binary_search_by([{ key: 1 }, { key: 3 }, { key: 5 }], 4, |item| item.key) == Err(NotFound)
 
 # Font.FontHandle
 
-# Handle equality and hashing support keyed collections.
+## The stub font handle can be used as a dictionary key.
 expect Dict.single(Font.stub.handle, 42).get(Font.stub.handle) == Ok(42)

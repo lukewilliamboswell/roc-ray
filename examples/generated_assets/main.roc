@@ -2,7 +2,7 @@
 ## graphics and sound.
 ##
 ## Drag to paint, press 1-4 to choose a colour, C to reset, and Escape to quit.
-## Run with `--record-demo` to write `examples/gallery/generated_assets.gif`. This
+## Run with `--record-demo` to write `docs/gallery/generated_assets.gif`. This
 ## example shows generated assets, updating part of a texture, and keeping
 ## drawing data separate from the effects that upload pixels and play sound.
 app [Model, program] {
@@ -36,10 +36,11 @@ Model : {
 	palette : U64,
 	last_cell : PaintState,
 	mouse : Math.Vec2,
-	demo : Bool,
-	demo_frame : U64,
+	mode : Mode,
 	ui : { title : Text.Prepared, help : Text.Prepared, palette : Text.Prepared },
 }
+
+Mode : [Interactive, RecordingDemo({ frame : U64 })]
 
 program = { init!, update!, render! }
 
@@ -59,7 +60,7 @@ canvas_bounds = Math.rect(canvas_x, canvas_y, canvas_size, canvas_size)
 
 ## Recording mode. `--record-demo` hides the window, paints from `demo_input`
 ## instead of the mouse and keyboard, and writes a GIF for the README gallery
-## into `examples/gallery/`. The recording stops itself after `demo_frames`
+## into `docs/gallery/`. The recording stops itself after `demo_frames`
 ## frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -67,29 +68,22 @@ demo_frames = 100.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("generated_assets.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Half)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "generated_assets.gif",
+		limit: Frames(demo_frames),
+	}) ?? crash "generated_assets: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 generated_assets_config : List(Str) -> App.Config
 generated_assets_config = |args| {
-	base = App.default.with_title("RocRay Pixel Workshop").with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = { title: "RocRay Pixel Workshop", frame_pacing: Capped(120) }
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "docs/gallery",
+	} else base
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 ## The brush is quiet next to the tone it is generated from. Named once, because
 ## every `Play` edit has to state it: a `Playback` carries volume, pitch, and pan
@@ -123,21 +117,23 @@ initial_pixels = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
+init! : App.Init(Model, [AlreadyRecording, DurationOutOfRange(Audio.DurationError), FontUnavailable, NotMutable, PermissionDenied, PixelCountMismatch, ResourceLimit, SoundGenerationFailed, TextureGenerationFailed])
 init! = App.init_for_args(
 	generated_assets_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
-		if demo {
+		mode = if io.read_args!().contains(record_demo_flag) {
 			io.capture().start!(demo_recording)?
+			RecordingDemo({ frame: 0 })
+		} else {
+			Interactive
 		}
 
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		texture = Assets.generate_color_texture!({ width: 16, height: 16, color: Color.white })?
 		Assets.update_texture!(texture, initial_pixels)?
 		Assets.set_texture_filter!(texture, Point)
 		Assets.set_texture_wrap!(texture, Clamp)
-		paint_sound = Audio.gen_tone!({ freq: 520, ms: 35 })?
+		paint_sound = Audio.generate_sound!({ frequency_hz: 520, duration_ms: 35 })?
 		Ok({
 			font,
 			texture,
@@ -146,12 +142,11 @@ init! = App.init_for_args(
 			palette: 1,
 			last_cell: Idle,
 			mouse: { x: 0, y: 0 },
-			demo,
-			demo_frame: 0,
+			mode,
 			ui: {
-				title: Text.from("Pixel Workshop", font).size(26).prepare!()?,
-				help: Text.from("Drag to paint  |  1-4 pick a colour  |  C restores the design  |  ESC quits", font).size(14).prepare!()?,
-				palette: Text.from("Palette", font).size(22).prepare!()?,
+				title: Text.Run.{ content: "Pixel Workshop", font, size: 26 }.prepare!()?,
+				help: Text.Run.{ content: "Drag to paint  |  1-4 pick a colour  |  C restores the design  |  ESC quits", font, size: 14 }.prepare!()?,
+				palette: Text.Run.{ content: "Palette", font, size: 22 }.prepare!()?,
 			},
 		})
 	},
@@ -159,7 +154,7 @@ init! = App.init_for_args(
 
 palette_from_input : U64, Devices.Snapshot -> U64
 palette_from_input = |current, input|
-	if (input.key_pressed(Key1)) 0 else if (input.key_pressed(Key2)) 1 else if (input.key_pressed(Key3)) 2 else if (input.key_pressed(Key4)) 3 else current
+	if (input.is_key_pressed(Key1)) 0 else if (input.is_key_pressed(Key2)) 1 else if (input.is_key_pressed(Key3)) 2 else if (input.is_key_pressed(Key4)) 3 else current
 
 ## Paints a deterministic ribbon through the editor's normal device-input
 ## path, changing colour as it crosses each quarter of the grid.
@@ -211,7 +206,7 @@ cell_at = |point| {
 Edit : [
 	Upload(List(Color.Rgba)),
 	UploadRegion(Assets.Region),
-	Play(Audio.Playback),
+	Play({ sound : Audio.Sound, playback : Audio.Playback }),
 ]
 
 Edited : {
@@ -224,7 +219,7 @@ update_editor = |model, input| {
 	palette = palette_from_input(model.palette, input)
 	base = { ..model, palette }
 
-	if input.key_pressed(KeyC) {
+	if input.is_key_pressed(KeyC) {
 		{
 			model: { ..base, pixels: initial_pixels, last_cell: Idle },
 			edits: [
@@ -232,7 +227,7 @@ update_editor = |model, input| {
 				paint(base.paint_sound, 0.7),
 			],
 		}
-	} else if input.mouse.button_down(Left) {
+	} else if input.mouse.is_button_down(Left) {
 		match cell_at(Math.Vec2.{ x: input.mouse.x, y: input.mouse.y }) {
 			Err(_) => { model: { ..base, last_cell: Idle }, edits: [] }
 			Ok(index) =>
@@ -269,11 +264,10 @@ update_editor = |model, input| {
 
 ## One brush stroke, at the pitch this stroke chose.
 ##
-## Pitch and playback travel as a single `Playback`, so a stroke can no longer be
-## heard at the previous stroke's pitch.
+## Each edit carries its sound and playback parameters to the effect.
 paint : Audio.Sound, F32 -> Edit
 paint = |sound, pitch|
-	Play(sound.playback().with_volume(paint_volume).with_pitch(pitch))
+	Play({ sound, playback: { volume: paint_volume, pitch } })
 
 ## The shared surface palette for the workshop's chrome. The four paint
 ## colours are the artwork; everything around them stays quiet.
@@ -292,8 +286,8 @@ theme = {
 swatch_bounds : U64 -> Math.Rect
 swatch_bounds = |index| Math.rect(610, 180 + U64.to_f32(index) * 70, 118, 50)
 
-draw_swatch! : Draw.Frame, Text.Font, U64, U64, Math.Vec2 => {}
-draw_swatch! = |frame, font, index, selected, mouse| {
+draw_swatch! : Draw.Frame, { font : Text.Font, index : U64, selected : U64, mouse : Math.Vec2 } => {}
+draw_swatch! = |frame, { font, index, selected, mouse }| {
 	bounds = swatch_bounds(index)
 	chosen = index == selected
 	hovered = bounds.contains(mouse)
@@ -303,9 +297,9 @@ draw_swatch! = |frame, font, index, selected, mouse| {
 	if chosen {
 		frame.rounded_rectangle!({ x: bounds.x - 5, y: bounds.y - 5, width: bounds.width + 10, height: bounds.height + 10, radius: 11, segments: 8, style: Draw.outlined(theme.accent, 2) })
 	}
-	frame.rounded_rectangle!({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, radius: 8, segments: 8, style: Draw.filled_and_outlined(palette_color(index), edge, if (chosen) 3 else 2) })
-	Text.from(U64.to_str(index + 1), font)
-		.draw!(frame, { pos: { x: 752, y: bounds.y + 25 }, color: if (chosen) theme.ink else theme.faint, align: (Middle, Center) })
+	frame.rounded_rectangle!({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, radius: 8, segments: 8, style: Draw.filled_and_outlined({ fill: palette_color(index), outline: edge, thickness: if (chosen) 3 else 2 }) })
+	Text.Run.{ content: U64.to_str(index + 1), font }
+		.draw!(frame, { position: { x: 752, y: bounds.y + 25 }, color: if (chosen) theme.ink else theme.faint, align: { vertical: Middle, horizontal: Center } })
 }
 
 ## Perform one edit. A mismatched upload is a programmer error -- the editor
@@ -317,14 +311,14 @@ perform_edit! = |texture, edit| {
 		match edit {
 			Upload(pixels) => Assets.update_texture!(texture, pixels)
 			UploadRegion(region) => Assets.update_texture_region!(texture, region)
-			Play(playback) => {
-				playback.play!()
+			Play({ sound, playback }) => {
+				sound.play_with!(playback)
 				Ok({})
 			}
 		}
 	match result {
 		Ok({}) => {}
-		Err(_) => crash "generated_assets: a texture upload did not fit its texture"
+		Err(error) => crash "generated_assets.perform_edit!: the editor could not upload pixels to its mutable texture (${Str.inspect(error)})"
 	}
 }
 
@@ -332,7 +326,10 @@ Msg : []
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	devices = if (model.demo) demo_input(model.demo_frame) else input.devices
+	devices = match model.mode {
+		Interactive => input.devices
+		RecordingDemo({ frame }) => demo_input(frame)
+	}
 
 	next = update_editor(model, devices)
 	for edit in next.edits {
@@ -340,17 +337,23 @@ update! = |model, input, _io| {
 	}
 
 	mouse = Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
-	Mouse.set_cursor!(
-		match cell_at(mouse) {
-			Ok(_) => Crosshair
-			Err(_) => Arrow
-		},
-	)
-
-	if model.demo {
-		demo_finished(input.capture)?
+	# Headless runs have no native cursor.
+	cursor = match cell_at(mouse) {
+		Ok(_) => Crosshair
+		Err(Outside) => Arrow
 	}
-	Ok({ ..next.model, mouse, demo_frame: model.demo_frame + 1 })
+	match Mouse.set_cursor!(cursor) {
+		Ok({}) | Err(NotSupported) => {}
+	}
+
+	mode = match model.mode {
+		Interactive => Interactive
+		RecordingDemo({ frame }) => {
+			input.capture.exit_when_finished()?
+			RecordingDemo({ frame: frame + 1 })
+		}
+	}
+	Ok({ ..next.model, mouse, mode })
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -358,20 +361,13 @@ render! = |model, frame| {
 	ui = model.ui
 
 	frame.clear!(theme.bg)
-	ui.title.draw!(frame, { pos: { x: canvas_x, y: 12 }, color: theme.ink })
-	frame.text_at!({ pos: { x: canvas_x, y: 42 }, text: "Canvas, palette and brush sound all generated at startup", size: 13, color: theme.muted })
+	ui.title.draw!(frame, { position: { x: canvas_x, y: 12 }, color: theme.ink })
+	frame.text_at!({ position: { x: canvas_x, y: 42 }, text: "Canvas, palette and brush sound all generated at startup", size: 13, color: theme.muted })
 
 	# A card under the canvas, so the pixel art sits on a surface instead of
 	# floating on the background.
-	frame.rounded_rectangle!({ x: canvas_bounds.x - 14, y: canvas_bounds.y - 14, width: canvas_bounds.width + 28, height: canvas_bounds.height + 28, radius: 12, segments: 8, style: Draw.filled_and_outlined(theme.panel, theme.edge, 1) })
-	frame.texture!({
-		texture: model.texture,
-		source: { x: 0, y: 0, width: model.texture.width, height: model.texture.height },
-		dest: canvas_bounds,
-		origin: Math.zero,
-		rotation: 0,
-		tint: Color.white,
-	})
+	frame.rounded_rectangle!({ x: canvas_bounds.x - 14, y: canvas_bounds.y - 14, width: canvas_bounds.width + 28, height: canvas_bounds.height + 28, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
+	frame.texture!({ texture: model.texture, placement: Into(canvas_bounds) })
 	frame.rectangle!({ x: canvas_bounds.x - 2, y: canvas_bounds.y - 2, width: canvas_bounds.width + 4, height: canvas_bounds.height + 4, style: Draw.outlined(theme.edge, 2) })
 
 	match cell_at(model.mouse) {
@@ -383,26 +379,36 @@ render! = |model, frame| {
 		}
 	}
 
-	frame.rounded_rectangle!({ x: 594, y: 108, width: 150, height: 348, radius: 12, segments: 8, style: Draw.filled_and_outlined(theme.panel, theme.edge, 1) })
-	ui.palette.draw!(frame, { pos: { x: 610, y: 126 }, color: theme.ink })
-	draw_swatch!(frame, model.font, 0, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 1, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 2, model.palette, model.mouse)
-	draw_swatch!(frame, model.font, 3, model.palette, model.mouse)
-	ui.help.draw!(frame, { pos: { x: canvas_x, y: 562 }, color: theme.faint })
+	frame.rounded_rectangle!({ x: 594, y: 108, width: 150, height: 348, radius: 12, segments: 8, style: Draw.filled_and_outlined({ fill: theme.panel, outline: theme.edge, thickness: 1 }) })
+	ui.palette.draw!(frame, { position: { x: 610, y: 126 }, color: theme.ink })
+	draw_swatch!(frame, { font: model.font, index: 0, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 1, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 2, selected: model.palette, mouse: model.mouse })
+	draw_swatch!(frame, { font: model.font, index: 3, selected: model.palette, mouse: model.mouse })
+	ui.help.draw!(frame, { position: { x: canvas_x, y: 562 }, color: theme.faint })
 
 	Ok({})
 }
 
 ## Every swatch stays inside the palette panel, which is what makes the hover
 ## test against the same rectangle honest.
-expect swatch_bounds(0).x >= 594 and swatch_bounds(3).y + swatch_bounds(3).height <= 456
+expect {
+	report = { within_left: swatch_bounds(0).x >= 594, within_bottom: swatch_bounds(3).bottom() <= 456 }
+	report == { within_left: Bool.True, within_bottom: Bool.True }
+}
 
+## Key 3 selects the third paint color.
 expect palette_from_input(0, Devices.none.with_key_pressed(Key3)) == 2
+
+## Without a key press the brush keeps its color.
 expect palette_from_input(2, Devices.none) == 2
 
 ## The canvas maps the pointer to a cell index; anything off it is `Outside`,
 ## which is also what switches the cursor back to an arrow.
 expect cell_at({ x: canvas_x + cell_size * 1.5, y: canvas_y + cell_size * 2.5 }) == Ok(2 * grid_side + 1)
+
+## A point left of the canvas cannot paint.
 expect cell_at({ x: canvas_x - 1, y: canvas_y }) == Err(Outside)
+
+## The right border is outside the last paint cell.
 expect cell_at({ x: canvas_x + canvas_size, y: canvas_y }) == Err(Outside)

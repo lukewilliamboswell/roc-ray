@@ -251,3 +251,48 @@ test "links beneath the root are refused, wherever they point" {
     try std.testing.expectEqualStrings("outside", untouched);
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "elsewhere/new.txt", .{}));
 }
+
+test "fuzz parser input: relative path validation checks each component" {
+    for ([_][]const u8{ "", "one", "one/two", "a..b", "one//two", "one/./two", "one/../two", "/one", "one\x00", "one\\two" }) |path| {
+        try expectPathFuzzProperties(path);
+    }
+    try std.testing.fuzz({}, fuzzRelativePath, .{});
+}
+
+fn fuzzRelativePath(_: void, smith: *std.testing.Smith) !void {
+    var bytes: [256]u8 = undefined;
+    const len = smith.sliceWeightedBytes(&bytes, &.{
+        .rangeAtMost(u8, 0, 255, 1),
+        .rangeAtMost(u8, 'a', 'z', 3),
+        .value(u8, '/', 5),
+        .value(u8, '.', 4),
+    });
+    try expectPathFuzzProperties(bytes[0..len]);
+}
+
+fn expectPathFuzzProperties(path: []const u8) !void {
+    // Check components by offsets, independently of the parser's splitter.
+    var expected = path.len != 0;
+    var start: usize = 0;
+    for (path, 0..) |byte, index| {
+        switch (byte) {
+            '\\', ':', 0 => expected = false,
+            '/' => {
+                expected = validFuzzComponent(path[start..index]) and expected;
+                start = index + 1;
+            },
+            else => {},
+        }
+    }
+    expected = validFuzzComponent(path[start..]) and expected;
+    try std.testing.expectEqual(expected, isSafeRelative(path));
+}
+
+fn validFuzzComponent(component: []const u8) bool {
+    return switch (component.len) {
+        0 => false,
+        1 => component[0] != '.',
+        2 => component[0] != '.' or component[1] != '.',
+        else => true,
+    };
+}

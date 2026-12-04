@@ -1,12 +1,15 @@
 name: Install the RocRay toolchain
 description: >-
-  Install Zig 0.17.1 and the Roc nightly this run resolved once, in its first
-  job, and report the compiler.
+  Install Zig 0.17.1 and either the workflow's resolved nightly or a numbered
+  Roc release.
 
 inputs:
   nightly-tag:
     description: The roc-lang/nightlies tag the run's first job resolved
-    required: true
+    required: false
+  release-version:
+    description: Exact roc-lang/roc release version, such as 0.1.0
+    required: false
   zig:
     description: Also install Zig (jobs that only run a bundled platform do not need it)
     required: false
@@ -15,8 +18,20 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Validate compiler selection
+      shell: bash
+      env:
+        ROC_NIGHTLY: ${{ inputs.nightly-tag }}
+        ROC_RELEASE: ${{ inputs.release-version }}
+      run: |
+        if [[ -n "$ROC_NIGHTLY" && -n "$ROC_RELEASE" || -z "$ROC_NIGHTLY" && -z "$ROC_RELEASE" ]]; then
+          echo "Specify exactly one of nightly-tag and release-version." >&2
+          exit 1
+        fi
+
     - name: Set up Blueprint and cache verified binaries
-      uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      if: inputs.nightly-tag != ''
+      uses: ./.github/actions/setup-blueprint
       with:
         cache-binary: "true"
         cache: "true"
@@ -27,15 +42,16 @@ runs:
       with:
         version: 0.17.1
 
-    # The platform names no compiler: every job of a run installs the one
-    # nightly that run resolved, so one run never mixes compilers.
+    # Every nightly job uses the compiler lock that the first job resolved.
     - name: Download the workflow's compiler manifest
+      if: inputs.nightly-tag != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: roc-toolchain-${{ inputs.nightly-tag }}
         path: ${{ runner.temp }}/roc-toolchain
 
-    - name: Install Roc
+    - name: Install the resolved nightly
+      if: inputs.nightly-tag != ''
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -46,6 +62,24 @@ runs:
         --directory "$RUNNER_TEMP/roc-toolchain"
         --github-path "$GITHUB_PATH"
 
+    - name: Install the numbered Roc release with a fresh cache
+      if: inputs.release-version != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ROC_RELEASE: ${{ inputs.release-version }}
+      run: >-
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/setup_roc_release.py"
+        "$ROC_RELEASE" "$RUNNER_TEMP" "$GITHUB_PATH" "$GITHUB_ENV"
+
     - name: Report the compiler
       shell: bash
-      run: echo "Using $(roc version) ($(command -v roc))"
+      env:
+        EXPECTED_ROC: ${{ inputs.nightly-tag || inputs.release-version }}
+      run: |
+        version="$(roc version)"
+        if [[ "$version" != "Roc compiler version $EXPECTED_ROC" ]]; then
+          echo "Expected Roc $EXPECTED_ROC, found $version" >&2
+          exit 1
+        fi
+        echo "Using $version ($(command -v roc))"

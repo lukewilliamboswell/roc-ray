@@ -43,11 +43,26 @@ contains = |haystack, needle| {
 	}
 }
 
+## The scanner finds the debug allocator name in a library.
 expect contains("a heap.debug_allocator.DebugAllocator here".to_utf8(), "heap.debug_allocator.DebugAllocator".to_utf8())
+
+## A partial marker does not match.
 expect !contains("heap.debug_allocator.Debug".to_utf8(), "heap.debug_allocator.DebugAllocator".to_utf8())
+
+## An empty needle is present at the start of any archive.
 expect contains("abc".to_utf8(), [])
+
+## An empty archive cannot contain a nonempty marker.
 expect !contains([], "a".to_utf8())
+
+## An overlapping prefix does not hide the next match.
 expect contains("aab".to_utf8(), "ab".to_utf8())
+
+## Ordinary binary bytes contain no debug markers.
 expect Hosts.markers_in([0, 1, 2]) == []
+
+## The stack trace marker is also reported.
 expect Hosts.markers_in("x debug.captureCurrentStackTrace y".to_utf8()) == ["debug.captureCurrentStackTrace"]
+
+## Every native release profile has a host library.
 expect Hosts.libraries.len() == 4

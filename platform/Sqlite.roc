@@ -5,35 +5,32 @@
 ## `update!` and `render!`.
 ##
 ## Use `db.query!` and `db.execute!` for one-off SQL. Retain a prepared
-## `Stmt` from `db.prepare!` when reusing the same query or command. Transactions use
+## `Statement` from `db.prepare!` when reusing the same query or command. Transactions use
 ## explicit `BEGIN`, `COMMIT`, and `ROLLBACK` SQL.
 ##
-## `Db` and `Stmt` are reference-counted host resources. Final release closes
-## them automatically; `Db.close!` provides deliberate early closure.
+## `Database` and `Statement` are reference-counted host resources. Final release closes
+## them automatically; `Database.close!` provides deliberate early closure.
 ##
 ## A database file is named beneath a `Files` directory handle, so it lives
-## where the app may write -- usually `io.files().app_data!()` -- and nowhere
+## where the app may write -- usually `io.files().open_app_data!()` -- and nowhere
 ## else. `open_memory!` creates a private in-memory database, which needs no
 ## handle. `ATTACH` is disabled on every connection: a database cannot open a
 ## second file.
 ##
-## At most eight connections and sixty-four statements may be open. Queries
-## refuse results above one million cells or `Config.max_result_bytes` rather
-## than truncating them. The default byte limit is sixteen megabytes.
+## At most eight connections and sixty-four statements may be open.
+## Queries return `ResultTooLarge` above one million cells or the
+## connection's `max_result_bytes` limit, which defaults to 16 MiB.
+## When eight SQLite jobs are already queued or running, the next call
+## returns `WorkerPoolFull`. SQLite reports database locks as `Busy`.
 import Resource
 import Host
 import Files
 
 Sqlite := [].{
 
-	## A value stored in, or read out of, a database column.
-	Value : [
-		Null,
-		Integer(I64),
-		Real(F64),
-		String(Str),
-		Bytes(List(U8)),
-	]
+	## A value stored in, or read out of, a database column. Use `Null`,
+	## `Integer(I64)`, `Real(F64)`, `String(Str)`, or `Bytes(List(U8))`.
+	Value : Host.SqliteValue
 
 	## The five things a `Value` can be, without the payload. Reported by
 	## `UnexpectedType` when a column held something other than what a decoder
@@ -43,11 +40,9 @@ Sqlite := [].{
 	## A named parameter binding. `name` includes SQLite's parameter prefix, so
 	## `{ name: ":id", value: Integer(42) }` binds `:id`.
 	##
-	## A binding whose name the statement does not mention is a
-	## `SqliteErr(OutOfRange, _)` rather than a silent no-op: a typo in a
-	## parameter name would otherwise run the query with a NULL nobody asked
-	## for.
-	Binding : { name : Str, value : Value }
+	## An unknown binding name reports `UnknownParameter(name)` before
+	## the statement runs.
+	Binding : Host.SqliteBinding
 
 	## SQLite's own result codes.
 	##
@@ -59,10 +54,10 @@ Sqlite := [].{
 	## `Interrupt` is what shutdown looks like from inside a query. Rather than
 	## making the window wait for a long statement to finish, the host
 	## interrupts every connection with a statement still running, and each of
-	## those calls returns `SqliteErr(Interrupt, _)`. A task that treats it as a database
+	## those calls returns `SqliteError(Interrupt, _)`. A task that treats it as a database
 	## failure will report one on the way out; a task that is about to be
 	## cancelled anyway has nothing to report.
-	ErrCode : [
+	ErrorCode : [
 		Error,
 		Internal,
 		Perm,
@@ -98,38 +93,75 @@ Sqlite := [].{
 
 	## Why a connection was not opened.
 	##
-	## `PathInvalid` is a path that is not plainly relative, or that meets a
-	## symbolic link, as for a `Files` read. `PermissionDenied` is a stub
-	## directory handle, which gives no access. `TooManyConnections` means
-	## eight are already open; releasing a `Db` the app no longer needs frees
-	## a slot. An unsupported result ceiling or lock timeout is
-	## SqliteErr(OutOfRange, _). If the blocking pool cannot accept work, the
-	## operation returns SqliteErr(Busy, _) and performs no I/O.
-	OpenErr : [PermissionDenied, PathInvalid, SqliteErr(ErrCode, Str), TooManyConnections]
+	## `PathInvalid` is a path that leaves its root or meets a symbolic link.
+	## `PermissionDenied` means the directory or service supplies no authority.
+	## `TooManyConnections` means eight connections are already open.
+	## `LimitExceedsMax` gives the requested limit and ceiling.
+	OpenError : [
+		LimitExceedsMax({ requested : U64, max : U64 }),
+		PathInvalid,
+		PermissionDenied,
+		SqliteError(ErrorCode, Str),
+		TooManyConnections,
+		WorkerPoolFull,
+	]
 
 	## Why a statement was not prepared.
 	##
-	## `MultipleStatements` is a query string holding more than one statement;
-	## `exec_script!` is the call that runs several. `TooManyStatements` means
-	## sixty-four are already prepared.
-	PrepareErr : [SqliteErr(ErrCode, Str), TooManyStatements, MultipleStatements]
+	## `MultipleStatements` is a string holding more than one statement.
+	## Use `execute_script!` to run several. `TooManyStatements` means the
+	## platform already has sixty-four prepared statements.
+	PrepareError : [MultipleStatements, PermissionDenied, SqliteError(ErrorCode, Str), TooManyStatements, WorkerPoolFull]
 
 	## Why a query produced no rows to decode.
 	##
-	## `ResultTooLarge` is the per-connection cap on a single result, and it is
-	## a refusal: nothing is delivered, because a truncated result set is wrong
-	## data rather than an error. Narrow the query, or raise
-	## `Config.max_result_bytes`.
-	QueryErr : [SqliteErr(ErrCode, Str), ResultTooLarge, MultipleStatements]
+	## `ResultTooLarge` reports a result exceeding the cell or byte limit.
+	## `TextNotUtf8` names an invalid TEXT cell by its zero-based row and
+	## column. `ColumnNameNotUtf8` reports a column name by its zero-based index.
+	QueryError : [
+		ColumnNameNotUtf8(U64),
+		InvalidResultShape,
+		MultipleStatements,
+		PermissionDenied,
+		ResultTooLarge,
+		SqliteError(ErrorCode, Str),
+		TextNotUtf8({ row : U64, column : U64 }),
+		UnknownParameter(Str),
+		WorkerPoolFull,
+	]
 
-	## Why a statement that should change data did not.
+	## Why a statement that should change data did not answer with a count.
 	##
-	## `RowsReturnedUseQueryInstead` is a `SELECT` handed to `execute!`, which
-	## has nowhere to put the rows.
-	ExecuteErr : [SqliteErr(ErrCode, Str), ResultTooLarge, MultipleStatements, RowsReturnedUseQueryInstead]
+	## `RowsReturnedUseQueryInstead` reports that the statement produced rows.
+	ExecuteError : [
+		ColumnNameNotUtf8(U64),
+		MultipleStatements,
+		PermissionDenied,
+		ResultTooLarge,
+		RowsReturnedUseQueryInstead,
+		SqliteError(ErrorCode, Str),
+		TextNotUtf8({ row : U64, column : U64 }),
+		UnknownParameter(Str),
+		WorkerPoolFull,
+	]
 
 	## Why a query did not produce exactly one row.
-	ExactlyOneErr : [SqliteErr(ErrCode, Str), ResultTooLarge, MultipleStatements, NoRowsReturned, TooManyRowsReturned]
+	ExactlyOneError : [
+		ColumnNameNotUtf8(U64),
+		InvalidResultShape,
+		MultipleStatements,
+		NoRowsReturned,
+		PermissionDenied,
+		ResultTooLarge,
+		SqliteError(ErrorCode, Str),
+		TextNotUtf8({ row : U64, column : U64 }),
+		TooManyRowsReturned,
+		UnknownParameter(Str),
+		WorkerPoolFull,
+	]
+
+	## Why closing a connection or running a script failed.
+	StatusError : [PermissionDenied, SqliteError(ErrorCode, Str), WorkerPoolFull]
 
 	## Why a column did not decode.
 	##
@@ -137,7 +169,7 @@ Sqlite := [].{
 	## that does not match the `SELECT`. `UnexpectedType` reports what was
 	## actually there. `IntOutOfBounds` is an integer that does not fit the
 	## width asked for.
-	DecodeErr : [NoSuchField(Str), UnexpectedType(ValueKind), IntOutOfBounds]
+	DecodeError : [NoSuchField(Str), UnexpectedType(ValueKind), IntOutOfBounds]
 
 	## How a connection is opened.
 	##
@@ -146,34 +178,17 @@ Sqlite := [].{
 	## connection down further: schema-rewriting tricks are disabled and
 	## `ATTACH` cannot open a second file, so a connection opened to visualize
 	## someone else's data cannot be talked into writing.
-	Mode : [ReadWriteCreate, ReadWrite, ReadOnly]
-
-	## Per-connection limits.
-	##
-	## `busy_timeout_ms` is how long a statement waits for another process's
-	## write lock before returning `SqliteErr(Busy, _)`.
-	##
-	## `max_result_bytes` caps the text and blob payload of one query. A query
-	## that would exceed it fails with `ResultTooLarge` rather than returning
-	## part of its rows. Zero permits results without any text or blob bytes.
-	## The supported payload ceiling is at most 64 MiB. The maximum
-	## busy_timeout_ms is 2_147_483_647; zero attempts the lock once.
-	##
-	## A plain record; build one with
-	## `{ ..Sqlite.default_config, mode: ReadOnly }` rather than a chain of
-	## `with_*` calls.
-	Config : { mode : Mode, busy_timeout_ms : U64, max_result_bytes : U64 }
-
-	## Read/write/create, a five second busy timeout, sixteen megabytes of
-	## result payload.
-	default_config : Config
-	default_config = {
-		mode: ReadWriteCreate,
-		busy_timeout_ms: default_busy_timeout_ms,
-		max_result_bytes: default_max_result_bytes,
-	}
+	Mode : Host.SqliteMode
 
 	## Open a database beneath a writable directory with defaulted options.
+	##
+	## `busy_timeout_ms` bounds how long a statement waits for a database
+	## lock before SQLite reports `Busy`. Zero attempts the lock once.
+	## `max_result_bytes` caps text and blob bytes in one result. Zero
+	## permits results without text or blob bytes.
+	##
+	## The maximum lock wait is 2,147,483,647 milliseconds. The maximum
+	## result payload is 64 MiB.
 	OpenRequest := {
 		path : Str,
 		mode : Mode ?? ReadWriteCreate,
@@ -207,7 +222,7 @@ Sqlite := [].{
 	## The host owns the connection; this is a reference-counted handle to it.
 	## Keep it in the model, copy it freely, and let the last reference close
 	## it.
-	Db :: Resource.Db.{
+	Database :: Resource.Db.{
 
 		## Close this connection now rather than when its last handle is
 		## released.
@@ -219,34 +234,31 @@ Sqlite := [].{
 		## dropped in.
 		##
 		## Prepared statements retain the connection. Explicitly closing it
-		## makes later queries fail with SqliteErr(Misuse, _); SQLite defers
+		## makes later queries fail with SqliteError(Misuse, _); SQLite defers
 		## releasing its native handle until its statements are finalized.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		close! : Db => Try({}, [SqliteErr(ErrCode, Str)])
-		close! = |Db.(db)|
-			# closed error union to open error union
-			match Host.sqlite_close!(db) {
-				Ok({}) => Ok({})
-				Err(SqliteErr(failure)) => Err(sqlite_err(failure))
-			}
+		close! : Database => Try({}, StatusError)
+		close! = |Database.(db)| status(Host.sqlite_close!(db))
 
 		## Compile one statement for repeated use.
 		##
 		## The string must hold exactly one statement; several is
-		## `MultipleStatements`, and `exec_script!` is the call that runs those.
+		## `MultipleStatements`, and `execute_script!` is the call that runs those.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		prepare! : Db, Str => Try(Stmt, PrepareErr)
-		prepare! = |Db.(db), query| {
+		prepare! : Database, Str => Try(Statement, PrepareError)
+		prepare! = |Database.(db), query| {
 			# closed error union to open error union
 			match Host.sqlite_prepare!(db, query) {
-				Ok(stmt) => Ok(Stmt.(stmt))
+				Ok(stmt) => Ok(Statement.(stmt))
 				Err(TooManyStatements) => Err(TooManyStatements)
+				Err(PermissionDenied) => Err(PermissionDenied)
+				Err(WorkerPoolFull) => Err(WorkerPoolFull)
 				Err(MultipleStatements) => Err(MultipleStatements)
-				Err(SqliteErr(failure)) => Err(sqlite_err(failure))
+				Err(SqliteError(failure)) => Err(sqlite_err(failure))
 			}
 		}
 
@@ -258,25 +270,25 @@ Sqlite := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		execute! : Db, Str, List(Binding) => Try(Outcome, ExecuteErr)
-		execute! = |Db.(db), query, bindings|
-			executed(Host.sqlite_run_once!(db, query, List.map(bindings, binding_wire)))
+		execute! : Database, Str, List(Binding) => Try(Outcome, ExecuteError)
+		execute! = |Database.(db), query, bindings|
+			executed(Host.sqlite_run_once!(db, query, bindings))
 
 		## Run one query and decode every row it returns.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		query! : Db, Str, List(Binding) => Try(List(Row), QueryErr)
-		query! = |Db.(db), query, bindings|
-			queried(Host.sqlite_run_once!(db, query, List.map(bindings, binding_wire)))
+		query! : Database, Str, List(Binding) => Try(List(Row), QueryError)
+		query! = |Database.(db), query, bindings|
+			queried(Host.sqlite_run_once!(db, query, bindings))
 
 		## Run one query that must return exactly one row.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		query_exactly_one! : Db, Str, List(Binding) => Try(Row, ExactlyOneErr)
-		query_exactly_one! = |Db.(db), query, bindings|
-			exactly_one(Host.sqlite_run_once!(db, query, List.map(bindings, binding_wire)))
+		query_exactly_one! : Database, Str, List(Binding) => Try(Row, ExactlyOneError)
+		query_exactly_one! = |Database.(db), query, bindings|
+			exactly_one(Host.sqlite_run_once!(db, query, bindings))
 
 		## Run every statement in a script, for schema setup and migrations.
 		##
@@ -286,23 +298,14 @@ Sqlite := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		exec_script! : Db, Str => Try({}, [SqliteErr(ErrCode, Str)])
-		exec_script! = |Db.(db), script|
-			# closed error union to open error union
-			match Host.sqlite_exec_script!(db, script) {
-				Ok({}) => Ok({})
-				Err(SqliteErr(failure)) => Err(sqlite_err(failure))
-			}
+		execute_script! : Database, Str => Try({}, StatusError)
+		execute_script! = |Database.(db), script| status(Host.sqlite_exec_script!(db, script))
 
-		## Resource-free connection value for pure tests.
+		## Resource-free connection for building a model in a pure `expect`.
 		##
-		## The handle never resolves to an open database, so every call through
-		## it fails as `SqliteErr(Misuse, _)`, the same way a call through a
-		## released handle does. It exists for the app that keeps a `Db` in its
-		## model, to let a pure `expect` build that model. Do not use it to
-		## test queries or resource lifetime.
-		stub : Db
-		stub = Db.(Resource.Handle.stub({}))
+		## Database effects through this stub return `PermissionDenied`.
+		stub : Database
+		stub = Database.(Resource.Handle.stub({}))
 	}
 
 	## One row of a result, with its column names.
@@ -310,34 +313,33 @@ Sqlite := [].{
 	## A row is ordinary Roc data by the time an app sees it: the whole result
 	## crossed the boundary at once, so reading a column is a lookup rather
 	## than an effect. Decode with the methods below.
-	Row := { names : List(Str), values : List(Value) }.{
+	Row :: List({ name : Str, value : Value }).{
 
-		## Two rows are equal when their names and values are. Worth having so
-		## a decoded result can be compared to an expected one in a test.
+		## Two rows are equal when their names and values are.
 		is_eq : _
+
+		## Construct a row from columns in query order.
+		from_columns : List({ name : Str, value : Value }) -> Row
+		from_columns = |columns| Row.(columns)
 
 		## This row's column names, in the order the query selected them.
 		names : Row -> List(Str)
-		names = |Row.(row)| row.names
+		names = |Row.(columns)| columns.map(|column| column.name)
 
 		## This row's values, in column order.
 		values : Row -> List(Value)
-		values = |Row.(row)| row.values
+		values = |Row.(columns)| columns.map(|column| column.value)
 
-		## The value in a named column, still tagged.
+		## The value in the first column with a given name, still tagged.
 		value : Row, Str -> Try(Value, [NoSuchField(Str)])
-		value = |Row.(row), name|
-			match List.find_first_index(row.names, |candidate| candidate == name) {
-				Ok(index) =>
-					match List.get(row.values, index) {
-						Ok(found) => Ok(found)
-						Err(_) => Err(NoSuchField(name))
-					}
+		value = |Row.(columns), name|
+			match columns.find_first(|column| column.name == name) {
+				Ok(column) => Ok(column.value)
 				Err(_) => Err(NoSuchField(name))
 			}
 
 		## Decode a `TEXT` column.
-		str : Row, Str -> Try(Str, DecodeErr)
+		str : Row, Str -> Try(Str, DecodeError)
 		str = |row, name|
 			match Row.value(row, name)? {
 				String(text) => Ok(text)
@@ -345,7 +347,7 @@ Sqlite := [].{
 			}
 
 		## Decode a `BLOB` column.
-		bytes : Row, Str -> Try(List(U8), DecodeErr)
+		bytes : Row, Str -> Try(List(U8), DecodeError)
 		bytes = |row, name|
 			match Row.value(row, name)? {
 				Bytes(blob) => Ok(blob)
@@ -353,93 +355,81 @@ Sqlite := [].{
 			}
 
 		## Decode a `REAL` column.
-		f64 : Row, Str -> Try(F64, DecodeErr)
+		f64 : Row, Str -> Try(F64, DecodeError)
 		f64 = |row, name|
 			match Row.value(row, name)? {
 				Real(number) => Ok(number)
 				other => Err(UnexpectedType(kind_of(other)))
 			}
 
-		## Decode an `INTEGER` column.
-		i64 : Row, Str -> Try(I64, DecodeErr)
-		i64 = |row, name| Row.integer(row, name)
-
 		## Decode an `INTEGER` column that must fit in an `I32`.
-		i32 : Row, Str -> Try(I32, DecodeErr)
-		i32 = |row, name| in_bounds(I64.to_i32_try(Row.integer(row, name)?))
+		i32 : Row, Str -> Try(I32, DecodeError)
+		i32 = |row, name| in_bounds(I64.to_i32_try(Row.i64(row, name)?))
 
 		## Decode an `INTEGER` column that must fit in an `I16`.
-		i16 : Row, Str -> Try(I16, DecodeErr)
-		i16 = |row, name| in_bounds(I64.to_i16_try(Row.integer(row, name)?))
+		i16 : Row, Str -> Try(I16, DecodeError)
+		i16 = |row, name| in_bounds(I64.to_i16_try(Row.i64(row, name)?))
 
 		## Decode an `INTEGER` column that must fit in an `I8`.
-		i8 : Row, Str -> Try(I8, DecodeErr)
-		i8 = |row, name| in_bounds(I64.to_i8_try(Row.integer(row, name)?))
+		i8 : Row, Str -> Try(I8, DecodeError)
+		i8 = |row, name| in_bounds(I64.to_i8_try(Row.i64(row, name)?))
 
 		## Decode a non-negative `INTEGER` column.
-		u64 : Row, Str -> Try(U64, DecodeErr)
-		u64 = |row, name| in_bounds(I64.to_u64_try(Row.integer(row, name)?))
+		u64 : Row, Str -> Try(U64, DecodeError)
+		u64 = |row, name| in_bounds(I64.to_u64_try(Row.i64(row, name)?))
 
 		## Decode an `INTEGER` column that must fit in a `U32`.
-		u32 : Row, Str -> Try(U32, DecodeErr)
-		u32 = |row, name| in_bounds(I64.to_u32_try(Row.integer(row, name)?))
+		u32 : Row, Str -> Try(U32, DecodeError)
+		u32 = |row, name| in_bounds(I64.to_u32_try(Row.i64(row, name)?))
 
 		## Decode an `INTEGER` column that must fit in a `U16`.
-		u16 : Row, Str -> Try(U16, DecodeErr)
-		u16 = |row, name| in_bounds(I64.to_u16_try(Row.integer(row, name)?))
+		u16 : Row, Str -> Try(U16, DecodeError)
+		u16 = |row, name| in_bounds(I64.to_u16_try(Row.i64(row, name)?))
 
 		## Decode an `INTEGER` column that must fit in a `U8`.
-		u8 : Row, Str -> Try(U8, DecodeErr)
-		u8 = |row, name| in_bounds(I64.to_u8_try(Row.integer(row, name)?))
+		u8 : Row, Str -> Try(U8, DecodeError)
+		u8 = |row, name| in_bounds(I64.to_u8_try(Row.i64(row, name)?))
 
 		## Decode a nullable `TEXT` column.
-		nullable_str : Row, Str -> Try([NotNull(Str), Null], DecodeErr)
+		nullable_str : Row, Str -> Try([String(Str), Null], DecodeError)
 		nullable_str = |row, name|
 			match Row.value(row, name)? {
 				Null => Ok(Null)
-				String(text) => Ok(NotNull(text))
+				String(text) => Ok(String(text))
 				other => Err(UnexpectedType(kind_of(other)))
 			}
 
 		## Decode a nullable `BLOB` column.
-		nullable_bytes : Row, Str -> Try([NotNull(List(U8)), Null], DecodeErr)
+		nullable_bytes : Row, Str -> Try([Bytes(List(U8)), Null], DecodeError)
 		nullable_bytes = |row, name|
 			match Row.value(row, name)? {
 				Null => Ok(Null)
-				Bytes(blob) => Ok(NotNull(blob))
+				Bytes(blob) => Ok(Bytes(blob))
 				other => Err(UnexpectedType(kind_of(other)))
 			}
 
 		## Decode a nullable `REAL` column.
-		nullable_f64 : Row, Str -> Try([NotNull(F64), Null], DecodeErr)
+		nullable_f64 : Row, Str -> Try([Real(F64), Null], DecodeError)
 		nullable_f64 = |row, name|
 			match Row.value(row, name)? {
 				Null => Ok(Null)
-				Real(number) => Ok(NotNull(number))
+				Real(number) => Ok(Real(number))
 				other => Err(UnexpectedType(kind_of(other)))
 			}
 
 		## Decode a nullable `INTEGER` column.
-		nullable_i64 : Row, Str -> Try([NotNull(I64), Null], DecodeErr)
+		nullable_i64 : Row, Str -> Try([Integer(I64), Null], DecodeError)
 		nullable_i64 = |row, name|
 			match Row.value(row, name)? {
 				Null => Ok(Null)
-				Integer(number) => Ok(NotNull(number))
+				Integer(number) => Ok(Integer(number))
 				other => Err(UnexpectedType(kind_of(other)))
 			}
 
-		## Build a row without a database, for pure tests.
-		##
-		## Row decoding is where an app's own logic usually sits -- which
-		## column means what, and what to do when one is missing -- so it is
-		## worth an `expect`. `names` and `values` are paired by position.
-		for_tests : List(Str), List(Value) -> Row
-		for_tests = |column_names, column_values| Row.({ names: column_names, values: column_values })
-
-		## Read an `INTEGER` column without a width conversion.
-		integer : Row, Str -> Try(I64, DecodeErr)
-		integer = |row, name|
-			match Row.value(row, name)? {
+		## Decode an `INTEGER` column.
+		i64 : Row, Str -> Try(I64, DecodeError)
+		i64 = |row, name|
+			match row.value(name)? {
 				Integer(number) => Ok(number)
 				other => Err(UnexpectedType(kind_of(other)))
 			}
@@ -451,39 +441,39 @@ Sqlite := [].{
 	## what a per-frame or per-record write wants. The host owns the compiled
 	## statement; the last handle released finalizes it, and the connection it
 	## came from stays open at least that long.
-	Stmt :: Resource.Stmt.{
+	Statement :: Resource.Stmt.{
 
 		## Run this statement, which must not return rows.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		execute! : Stmt, List(Binding) => Try(Outcome, ExecuteErr)
-		execute! = |Stmt.(stmt), bindings|
-			executed(Host.sqlite_run_stmt!(stmt, List.map(bindings, binding_wire)))
+		execute! : Statement, List(Binding) => Try(Outcome, ExecuteError)
+		execute! = |Statement.(stmt), bindings|
+			executed(Host.sqlite_run_stmt!(stmt, bindings))
 
 		## Run this statement and decode every row it returns.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		query! : Stmt, List(Binding) => Try(List(Row), QueryErr)
-		query! = |Stmt.(stmt), bindings|
-			queried(Host.sqlite_run_stmt!(stmt, List.map(bindings, binding_wire)))
+		query! : Statement, List(Binding) => Try(List(Row), QueryError)
+		query! = |Statement.(stmt), bindings|
+			queried(Host.sqlite_run_stmt!(stmt, bindings))
 
 		## Run this statement, which must return exactly one row.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		query_exactly_one! : Stmt, List(Binding) => Try(Row, ExactlyOneErr)
-		query_exactly_one! = |Stmt.(stmt), bindings|
-			exactly_one(Host.sqlite_run_stmt!(stmt, List.map(bindings, binding_wire)))
+		query_exactly_one! : Statement, List(Binding) => Try(Row, ExactlyOneError)
+		query_exactly_one! = |Statement.(stmt), bindings|
+			exactly_one(Host.sqlite_run_stmt!(stmt, bindings))
 
-		## Resource-free statement value for pure tests. See `Db.stub`.
-		stub : Stmt
-		stub = Stmt.(Resource.Handle.stub({}))
+		## Resource-free statement value for pure tests. See `Database.stub`.
+		stub : Statement
+		stub = Statement.(Resource.Handle.stub({}))
 	}
 
 	## Describe an error code, for a log line or an error screen.
-	errcode_to_str : ErrCode -> Str
+	errcode_to_str : ErrorCode -> Str
 	errcode_to_str = |code|
 		match code {
 			Error => "Error: SQL error or missing database"
@@ -527,72 +517,34 @@ Sqlite := [].{
 		for_host : Resource.Authority -> Service
 		for_host = |authority| Service.(authority)
 
-		## Open or create a database beneath a writable directory, under
-		## `default_config`. Missing directories on the way are created.
+		## Open a database beneath a writable directory.
 		##
-		## ```roc
-		## data = io.files().app_data!()?
-		## db = io.sqlite().open!(data, "scores.db")?
-		## ```
-		##
-		## A path that is not plainly relative, or that meets a symbolic link,
-		## is `PathInvalid`, as for a `Files` read. Legal in `init!`, where it blocks startup, and in
-		## tasks, where it parks the task; refused in `update!` and `render!`.
-		open! : Service, Files.Dir, Str => Try(Db, OpenErr)
-		open! = |Service.(authority), dir, path| perform_open!(authority, dir.for_host(), path, Sqlite.default_config)
-
-		## Open a database beneath a writable directory with explicit limits and
-		## access mode.
+		## Use `{ path: "scores.db" }` for read/write/create mode and the
+		## default limits. A path that leaves its root or meets a symbolic
+		## link returns `PathInvalid`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		open_with! : Service, Files.Dir, Str, Config => Try(Db, OpenErr)
-		open_with! = |Service.(authority), dir, path, config| perform_open!(authority, dir.for_host(), path, config)
+		open! : Service, Files.Dir, OpenRequest => Try(Database, OpenError)
+		open! = |Service.(authority), dir, { path, mode, busy_timeout_ms, max_result_bytes }|
+			perform_open!({ authority, target: OnDisk({ dir: dir.for_host(), path }), mode, busy_timeout_ms, max_result_bytes })
 
-		## Open a database beneath a writable directory with a named path and
-		## defaulted options.
-		##
-		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
-		## the task; refused in `update!` and `render!`.
-		open_configured! : Service, Files.Dir, OpenRequest => Try(Db, OpenErr)
-		open_configured! = |Service.(authority), dir, { path, mode, busy_timeout_ms, max_result_bytes }|
-			perform_open!(authority, dir.for_host(), path, { mode, busy_timeout_ms, max_result_bytes })
-
-		## Open an existing database read-only beneath any directory handle.
-		## The connection is locked down so it cannot be turned into a writer.
+		## Open an existing database beneath any directory handle, read-only.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		open_read! : Service, Files.ReadDir, Str => Try(Db, OpenErr)
-		open_read! = |Service.(authority), dir, path| perform_open!(authority, dir.for_host(), path, { ..Sqlite.default_config, mode: ReadOnly })
+		open_read! : Service, Files.ReadDir, OpenReadRequest => Try(Database, OpenError)
+		open_read! = |Service.(authority), dir, { path, busy_timeout_ms, max_result_bytes }|
+			perform_open!({ authority, target: OnDisk({ dir: dir.for_host(), path }), mode: ReadOnly, busy_timeout_ms, max_result_bytes })
 
-		## Open a read-only database with explicit connection limits.
-		##
-		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
-		## the task; refused in `update!` and `render!`.
-		open_read_with! : Service, Files.ReadDir, OpenReadRequest => Try(Db, OpenErr)
-		open_read_with! = |Service.(authority), dir, { path, busy_timeout_ms, max_result_bytes }|
-			perform_open!(authority, dir.for_host(), path, { mode: ReadOnly, busy_timeout_ms, max_result_bytes })
-
-		## Open a private in-memory database, gone when its last reference is.
+		## Open a private in-memory database with defaulted limits.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		open_memory! : Service => Try(Db, OpenErr)
-		open_memory! = |Service.(authority)| perform_open!(authority, { authority, root: "", path: "" }, memory_path, Sqlite.default_config)
+		open_memory! : Service, MemoryOptions => Try(Database, OpenError)
+		open_memory! = |Service.(authority), { busy_timeout_ms, max_result_bytes }|
+			perform_open!({ authority, target: InMemory, mode: ReadWriteCreate, busy_timeout_ms, max_result_bytes })
 
-		## Create a private in-memory database with explicit connection limits.
-		##
-		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
-		## the task; refused in `update!` and `render!`.
-		open_memory_with! : Service, MemoryOptions => Try(Db, OpenErr)
-		open_memory_with! = |Service.(authority), { busy_timeout_ms, max_result_bytes }|
-			perform_open!(
-				authority,
-				{ authority, root: "", path: "" },
-				memory_path,
-				{ mode: ReadWriteCreate, busy_timeout_ms, max_result_bytes },
-			)
 	}
 
 }
@@ -602,35 +554,6 @@ default_busy_timeout_ms = 5_000
 
 default_max_result_bytes : U64
 default_max_result_bytes = 16 * 1024 * 1024
-
-## Access mode as the host numbers it. Mirrored in `src/sqlite_effect.zig`.
-mode_code : Sqlite.Mode -> U8
-mode_code = |mode|
-	match mode {
-		ReadWriteCreate => 0
-		ReadWrite => 1
-		ReadOnly => 2
-	}
-
-expect mode_code(ReadWriteCreate) == 0
-expect mode_code(ReadOnly) == 2
-
-## Column type codes, as SQLite numbers them. Mirrored in
-## `src/sqlite_effect.zig`.
-cell_integer : U8
-cell_integer = 1
-
-cell_real : U8
-cell_real = 2
-
-cell_text : U8
-cell_text = 3
-
-cell_blob : U8
-cell_blob = 4
-
-cell_null : U8
-cell_null = 5
 
 kind_of : Sqlite.Value -> Sqlite.ValueKind
 kind_of = |value|
@@ -642,8 +565,19 @@ kind_of = |value|
 		Bytes(_) => Bytes
 	}
 
+## A null value reports the null kind.
 expect kind_of(Null) == Null
+
+## An integer value reports the integer kind.
 expect kind_of(Integer(1)) == Integer
+
+## A real value reports the real kind.
+expect kind_of(Real(2.5)) == Real
+
+## A string value reports the string kind.
+expect kind_of(String("name")) == String
+
+## A byte list reports the bytes kind.
 expect kind_of(Bytes([1, 2])) == Bytes
 
 in_bounds : Try(a, b) -> Try(a, [IntOutOfBounds])
@@ -653,7 +587,10 @@ in_bounds = |result|
 		Err(_) => Err(IntOutOfBounds)
 	}
 
+## A representable integer conversion keeps its value.
 expect in_bounds(Ok(1)) == Ok(1)
+
+## An out-of-bounds integer conversion reports the range error.
 expect in_bounds(I64.to_u8_try(-1)) == Err(IntOutOfBounds)
 
 ## Rebuild the tag union from the host's code and message.
@@ -663,10 +600,10 @@ expect in_bounds(I64.to_u8_try(-1)) == Err(IntOutOfBounds)
 ## `Constraint` and the detail stays in the message. Without this an app
 ## matching on `Constraint` would miss every constraint SQLite bothered to be
 ## specific about.
-sqlite_err : Host.SqliteFailure -> [SqliteErr(Sqlite.ErrCode, Str)]
-sqlite_err = |{ code, message }| SqliteErr(errcode_from_i64(code % 256), message)
+sqlite_err : Host.SqliteFailure -> [SqliteError(Sqlite.ErrorCode, Str)]
+sqlite_err = |{ code, message }| SqliteError(errcode_from_i64(code % 256), message)
 
-errcode_from_i64 : I64 -> Sqlite.ErrCode
+errcode_from_i64 : I64 -> Sqlite.ErrorCode
 errcode_from_i64 = |code|
 	match code {
 		1 => Error
@@ -702,248 +639,352 @@ errcode_from_i64 = |code|
 		other => Unknown(other)
 	}
 
-expect errcode_from_i64(1) == Error
-expect errcode_from_i64(5) == Busy
-expect errcode_from_i64(19) == Constraint
-expect errcode_from_i64(21) == Misuse
-expect errcode_from_i64(101) == Done
-expect errcode_from_i64(77) == Unknown(77)
+## Decode every SQLite primary result code and retain unknown codes.
+expect {
+	codes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 100, 101, 77]
+	expected : List(Sqlite.ErrorCode)
+	expected = [
+		Error,
+		Internal,
+		Perm,
+		Abort,
+		Busy,
+		Locked,
+		NoMem,
+		ReadOnly,
+		Interrupt,
+		IOErr,
+		Corrupt,
+		NotFound,
+		Full,
+		CanNotOpen,
+		Protocol,
+		Empty,
+		Schema,
+		TooBig,
+		Constraint,
+		Mismatch,
+		Misuse,
+		NoLFS,
+		AuthDenied,
+		Format,
+		OutOfRange,
+		NotADatabase,
+		Notice,
+		Warning,
+		Row,
+		Done,
+		Unknown(77),
+	]
+	codes.map(errcode_from_i64) == expected
+}
+
+## The diagnostic descriptions name every known SQLite result code.
+expect {
+	codes = [
+		Error,
+		Internal,
+		Perm,
+		Abort,
+		Busy,
+		Locked,
+		NoMem,
+		ReadOnly,
+		Interrupt,
+		IOErr,
+		Corrupt,
+		NotFound,
+		Full,
+		CanNotOpen,
+		Protocol,
+		Empty,
+		Schema,
+		TooBig,
+		Constraint,
+		Mismatch,
+		Misuse,
+		NoLFS,
+		AuthDenied,
+		Format,
+		OutOfRange,
+		NotADatabase,
+		Notice,
+		Warning,
+		Row,
+		Done,
+	]
+	actual_report = codes.map(|code| Sqlite.errcode_to_str(code).split_on(":").first())
+	expected_report = codes.map(|code| Ok(Str.inspect(code)))
+	actual_report == expected_report
+}
+
+## An unrecognized SQLite result has a number in its diagnostic.
+expect Sqlite.errcode_to_str(Unknown(77)) == "Unknown: result code 77"
 
 ## 2067 is SQLITE_CONSTRAINT_UNIQUE: primary code 19 with detail 8 above it.
-expect sqlite_err({ code: 2067, message: "unique" }) == SqliteErr(Constraint, "unique")
-expect sqlite_err({ code: 5, message: "busy" }) == SqliteErr(Busy, "busy")
+expect sqlite_err({ code: 2067, message: "unique" }) == SqliteError(Constraint, "unique")
 
-## Flatten one binding for the host. Only the field `kind` names is read, so
-## the others carry whatever is cheapest to write down.
-binding_wire : Sqlite.Binding -> Host.SqliteBindingWire
-binding_wire = |{ name, value }|
-	match value {
-		Null => { name, kind: cell_null, integer: 0, real: 0, text: "", blob: [] }
-		Integer(number) => { name, kind: cell_integer, integer: number, real: 0, text: "", blob: [] }
-		Real(number) => { name, kind: cell_real, integer: 0, real: number, text: "", blob: [] }
-		String(text) => { name, kind: cell_text, integer: 0, real: 0, text, blob: [] }
-		Bytes(blob) => { name, kind: cell_blob, integer: 0, real: 0, text: "", blob }
+## A busy SQLite error preserves its diagnostic text.
+expect sqlite_err({ code: 5, message: "busy" }) == SqliteError(Busy, "busy")
+
+## Translate a closed hosted status result to the public error variants.
+status : Try({}, Host.SqliteStatusError) -> Try({}, Sqlite.StatusError)
+status = |result|
+	match result {
+		Ok({}) => Ok({})
+		Err(PermissionDenied) => Err(PermissionDenied)
+		Err(SqliteError(failure)) => Err(sqlite_err(failure))
+		Err(WorkerPoolFull) => Err(WorkerPoolFull)
 	}
 
-expect binding_wire({ name: ":a", value: Integer(7) }).kind == cell_integer
-expect binding_wire({ name: ":a", value: Integer(7) }).integer == 7
-expect binding_wire({ name: ":a", value: Null }).kind == cell_null
-expect binding_wire({ name: ":a", value: String("hi") }).text == "hi"
+## Translate a closed hosted query error to the public error variants.
+query_error : Host.SqliteQueryError -> [
+	ColumnNameNotUtf8(U64),
+	MultipleStatements,
+	PermissionDenied,
+	ResultTooLarge,
+	SqliteError(Sqlite.ErrorCode, Str),
+	TextNotUtf8({ row : U64, column : U64 }),
+	UnknownParameter(Str),
+	WorkerPoolFull,
+]
+query_error = |error|
+	match error {
+		ColumnNameNotUtf8(column) => ColumnNameNotUtf8(column)
+		MultipleStatements => MultipleStatements
+		PermissionDenied => PermissionDenied
+		ResultTooLarge => ResultTooLarge
+		SqliteError(failure) => sqlite_err(failure)
+		TextNotUtf8(location) => TextNotUtf8(location)
+		UnknownParameter(name) => UnknownParameter(name)
+		WorkerPoolFull => WorkerPoolFull
+	}
 
 ## Turn a finished query into rows, or into the reason there are none.
-queried : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(List(Sqlite.Row), Sqlite.QueryErr)
+queried : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(List(Sqlite.Row), Sqlite.QueryError)
 queried = |result|
-	# closed error union to open error union
 	match result {
-		Ok(rows) => Ok(decode_rows(rows))
-		Err(ResultTooLarge) => Err(ResultTooLarge)
-		Err(MultipleStatements) => Err(MultipleStatements)
-		Err(SqliteErr(failure)) => Err(sqlite_err(failure))
+		Ok(rows) => decode_rows(rows)
+		Err(error) => Err(query_error(error))
 	}
 
-## Turn a finished statement into what it changed.
-##
-## A statement that produced rows is refused rather than reported as a
-## successful write: `execute!` has nowhere to put them, and silently dropping
-## a `SELECT`'s output would hide the mistake.
-executed : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(Sqlite.Outcome, Sqlite.ExecuteErr)
+## Read the outcome of a statement that produced no rows.
+executed : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(Sqlite.Outcome, Sqlite.ExecuteError)
 executed = |result|
-	# closed error union to open error union
-	match result {
-		Ok(rows) =>
-			if rows.row_count > 0 {
-				Err(RowsReturnedUseQueryInstead)
-			} else {
-				Ok({ changes: rows.changes, last_insert_rowid: rows.last_insert_rowid })
-			}
-		Err(ResultTooLarge) => Err(ResultTooLarge)
-		Err(MultipleStatements) => Err(MultipleStatements)
-		Err(SqliteErr(failure)) => Err(sqlite_err(failure))
-	}
-
-## Turn a finished query into its single row.
-exactly_one : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(Sqlite.Row, Sqlite.ExactlyOneErr)
-exactly_one = |result|
-	# closed error union to open error union
 	match result {
 		Ok(rows) =>
 			if rows.row_count == 0 {
-				Err(NoRowsReturned)
-			} else if rows.row_count > 1 {
-				Err(TooManyRowsReturned)
+				Ok({ changes: rows.changes, last_insert_rowid: rows.last_insert_rowid })
 			} else {
-				match List.first(decode_rows(rows)) {
-					Ok(row) => Ok(row)
-					Err(_) => Err(NoRowsReturned)
-				}
+				Err(RowsReturnedUseQueryInstead)
 			}
-		Err(ResultTooLarge) => Err(ResultTooLarge)
-		Err(MultipleStatements) => Err(MultipleStatements)
-		Err(SqliteErr(failure)) => Err(sqlite_err(failure))
+		Err(error) => Err(query_error(error))
 	}
 
-## Decode a whole result into rows.
-##
-## The host delivered three things: `ncols` NUL-terminated column names, one
-## flat array of `ncols * row_count` scalar cells, and the shared byte payload
-## that names, text and blobs all point into. Nothing here can fail: a cell the
-## host did not write is not reachable, and a short buffer ends the decode
-## rather than being guessed at.
-decode_rows : Host.SqliteRows -> List(Sqlite.Row)
-decode_rows = |result| {
-	names = decode_names(result.names, 0, [])
-	decode_row_at(result, names, 0, [])
-}
-
-decode_row_at : Host.SqliteRows, List(Str), U64, List(Sqlite.Row) -> List(Sqlite.Row)
-decode_row_at = |result, names, row, found|
-	if row >= result.row_count {
-		found
-	} else {
-		decode_row_at(
-			result,
-			names,
-			row + 1,
-			List.append(found, Sqlite.Row.for_tests(names, decode_cells(result, row * result.ncols, result.ncols, []))),
-		)
-	}
-
-decode_cells : Host.SqliteRows, U64, U64, List(Sqlite.Value) -> List(Sqlite.Value)
-decode_cells = |result, at, remaining, found|
-	if remaining == 0 {
-		found
-	} else {
-		match List.get(result.cells, at) {
-			Err(_) => found
-			Ok(cell) =>
-				decode_cells(result, at + 1, remaining - 1, List.append(found, decode_cell(cell, result.payload)))
-		}
-	}
-
-decode_cell : Host.SqliteCell, List(U8) -> Sqlite.Value
-decode_cell = |cell, payload|
-	if cell.kind == cell_integer {
-		Integer(cell.integer)
-	} else if cell.kind == cell_real {
-		Real(cell.real)
-	} else if cell.kind == cell_text {
-		String(Str.from_utf8_lossy(payload_slice(payload, cell.start, cell.len)))
-	} else if cell.kind == cell_blob {
-		Bytes(payload_slice(payload, cell.start, cell.len))
-	} else {
-		Null
-	}
-
-## Copy one value out of the shared payload.
-##
-## The copy is the point, exactly as in `Files.decode_listing`: a sublist of a
-## host-delivered list is a view onto the host's buffer, so a single retained
-## string would pin the whole result for as long as the app held it.
-## `release_excess_capacity` gives it storage of its own, and it has to happen
-## before `from_utf8_lossy`, which may share what it is given.
-payload_slice : List(U8), U64, U64 -> List(U8)
-payload_slice = |payload, start, len|
-	List.release_excess_capacity(List.sublist(payload, { start, len }))
-
-## Split the NUL-terminated column names the host wrote.
-decode_names : List(U8), U64, List(Str) -> List(Str)
-decode_names = |bytes, at, found|
-	if at >= List.len(bytes) {
-		found
-	} else {
-		match index_of_nul(bytes, at) {
-			Err(_) => found
-			Ok(end) =>
-				decode_names(
-					bytes,
-					end + 1,
-					List.append(found, Str.from_utf8_lossy(payload_slice(bytes, at, end - at))),
-				)
-		}
-	}
-
-index_of_nul : List(U8), U64 -> Try(U64, [NotFound])
-index_of_nul = |bytes, at|
-	match List.get(bytes, at) {
-		Err(_) => Err(NotFound)
-		Ok(byte) =>
-			if byte == 0 {
-				Ok(at)
-			} else {
-				index_of_nul(bytes, at + 1)
-			}
-	}
-
-expect decode_names([], 0, []) == []
-expect decode_names(['i', 'd', 0], 0, []) == ["id"]
-expect decode_names(['i', 'd', 0, 'n', 0], 0, []) == ["id", "n"]
-
-## A name with no terminator ends the list rather than being guessed at. The
-## host writes the terminator, so this cannot happen; returning the names
-## that were whole is what keeps this total.
-expect decode_names(['i', 'd', 0, 'n'], 0, []) == ["id"]
-
-expect decode_cell({ kind: 1, integer: 42, real: 0, start: 0, len: 0 }, []) == Integer(42)
-expect decode_cell({ kind: 2, integer: 0, real: 1.5, start: 0, len: 0 }, []) == Real(1.5)
-expect decode_cell({ kind: 5, integer: 0, real: 0, start: 0, len: 0 }, []) == Null
-expect decode_cell({ kind: 3, integer: 0, real: 0, start: 1, len: 2 }, ['x', 'h', 'i']) == String("hi")
-expect decode_cell({ kind: 4, integer: 0, real: 0, start: 0, len: 2 }, [7, 8, 9]) == Bytes([7, 8])
-
-## An unknown kind byte decodes as `Null` rather than crashing. The host only
-## ever writes the five SQLite defines, so this is unreachable; it is here
-## because a total function is cheaper than a guarantee.
-expect decode_cell({ kind: 99, integer: 0, real: 0, start: 0, len: 0 }, []) == Null
-
-expect Sqlite.Row.i64(Sqlite.Row.for_tests(["id", "name"], [Integer(3), String("ok")]), "id") == Ok(3)
-
-expect Sqlite.Row.str(Sqlite.Row.for_tests(["id", "name"], [Integer(3), String("ok")]), "name") == Ok("ok")
-
-expect Sqlite.Row.str(Sqlite.Row.for_tests(["id"], [Integer(3)]), "id") == Err(UnexpectedType(Integer))
-
-expect Sqlite.Row.i64(Sqlite.Row.for_tests(["id"], [Integer(3)]), "missing") == Err(NoSuchField("missing"))
-
-expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(-1)]), "id") == Err(IntOutOfBounds)
-
-expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(300)]), "id") == Err(IntOutOfBounds)
-
-expect Sqlite.Row.u8(Sqlite.Row.for_tests(["id"], [Integer(200)]), "id") == Ok(200)
-
-expect Sqlite.Row.nullable_str(Sqlite.Row.for_tests(["n"], [Null]), "n") == Ok(Null)
-
-expect Sqlite.Row.nullable_str(Sqlite.Row.for_tests(["n"], [String("x")]), "n") == Ok(NotNull("x"))
-
-expect Sqlite.Row.nullable_f64(Sqlite.Row.for_tests(["n"], [Real(2.5)]), "n") == Ok(NotNull(2.5))
-
-expect Sqlite.Row.bytes(Sqlite.Row.for_tests(["b"], [Bytes([1, 2])]), "b") == Ok([1, 2])
-
-expect Sqlite.Row.names(Sqlite.Row.for_tests(["a", "b"], [Integer(1), Integer(2)])) == ["a", "b"]
-
-expect Sqlite.Row.values(Sqlite.Row.for_tests(["a"], [Integer(1)])) == [Integer(1)]
-
-## SQLite's name for a private in-memory database. Only `open_memory!` sends
-## it, with no root; the host refuses it from anywhere else.
-memory_path = ":memory:"
-
-## Private authority-taking implementation.
-perform_open! : Resource.Authority, { authority : Resource.Authority, root : Str, path : Str }, Str, Sqlite.Config => Try(Sqlite.Db, Sqlite.OpenErr)
-perform_open! = |authority, handle, path, config| {
-	result = Host.sqlite_open!(
-		authority,
-		handle.root,
-		joined_path(handle.path, path),
-		mode_code(config.mode),
-		config.busy_timeout_ms,
-		config.max_result_bytes,
-	)
-	# closed error union to open error union
+## Decode the only row or report that the query did not return exactly one.
+exactly_one : Try(Host.SqliteRows, Host.SqliteQueryError) -> Try(Sqlite.Row, Sqlite.ExactlyOneError)
+exactly_one = |result|
 	match result {
-		Ok(db) => Ok(Sqlite.Db.(db))
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(PathInvalid) => Err(PathInvalid)
-		Err(TooManyConnections) => Err(TooManyConnections)
-		Err(SqliteErr(failure)) => Err(sqlite_err(failure))
+		Err(error) => Err(query_error(error))
+		Ok(rows) =>
+			match rows.row_count {
+				0 => Err(NoRowsReturned)
+				1 =>
+					match decode_rows(rows)? {
+						[row] => Ok(row)
+						_ => Err(InvalidResultShape)
+					}
+				_ => Err(TooManyRowsReturned)
+			}
+	}
+
+## Pair the column names and values in each row after checking the shape.
+decode_rows : Host.SqliteRows -> Try(List(Sqlite.Row), [InvalidResultShape])
+decode_rows = |result| {
+	width = result.names.len()
+	cell_count = result.cells.len()
+	if result.row_count == 0 {
+		if (cell_count == 0) Ok([]) else Err(InvalidResultShape)
+	} else if width == 0 {
+		Err(InvalidResultShape)
+	} else if cell_count / width != result.row_count or cell_count % width != 0 {
+		Err(InvalidResultShape)
+	} else {
+		var $rows = []
+		var $offset = 0
+		while $offset < cell_count {
+			var $columns = []
+			for name in result.names {
+				value = result.cells.get($offset) ? |_| InvalidResultShape
+				$columns = $columns.append({ name, value })
+				$offset = $offset + 1
+			}
+			$rows = $rows.append(Sqlite.Row.from_columns($columns))
+		}
+		Ok($rows)
 	}
 }
 
-joined_path : Str, Str -> Str
-joined_path = |prefix, path| if (prefix == "") path else "${prefix}/${path}"
+empty_rows : Host.SqliteRows
+empty_rows = { names: [], cells: [], row_count: 0, changes: 3, last_insert_rowid: 7 }
+
+two_rows : Host.SqliteRows
+two_rows = {
+	names: ["id", "ratio", "label", "blob", "optional"],
+	cells: [Integer(8), Real(1.5), String("one"), Bytes([0xff]), Null, Integer(9), Real(2.5), String("two"), Bytes([]), Null],
+	row_count: 2,
+	changes: 0,
+	last_insert_rowid: 7,
+}
+
+## The status adapter preserves success, typed refusals, and SQLite errors.
+expect {
+	actual =
+		\\success: ${Str.inspect(status(Ok({})))}
+		\\stub: ${Str.inspect(status(Err(PermissionDenied)))}
+		\\pool: ${Str.inspect(status(Err(WorkerPoolFull)))}
+		\\SQLite: ${Str.inspect(status(Err(SqliteError({ code: 5, message: "locked" }))))}
+	expected =
+		\\success: Ok({})
+		\\stub: Err(PermissionDenied)
+		\\pool: Err(WorkerPoolFull)
+		\\SQLite: Err(SqliteError(Busy, "locked"))
+	actual == expected
+}
+
+## The query adapter preserves every named failure and its payload.
+expect {
+	inputs : List(Host.SqliteQueryError)
+	inputs = [
+		ColumnNameNotUtf8(2),
+		MultipleStatements,
+		PermissionDenied,
+		ResultTooLarge,
+		SqliteError({ code: 5, message: "locked" }),
+		TextNotUtf8({ row: 3, column: 2 }),
+		UnknownParameter(":alias"),
+		WorkerPoolFull,
+	]
+	expected = [
+		Err(ColumnNameNotUtf8(2)),
+		Err(MultipleStatements),
+		Err(PermissionDenied),
+		Err(ResultTooLarge),
+		Err(SqliteError(Busy, "locked")),
+		Err(TextNotUtf8({ row: 3, column: 2 })),
+		Err(UnknownParameter(":alias")),
+		Err(WorkerPoolFull),
+	]
+	inputs.map(|error| queried(Err(error))) == expected
+}
+
+## A query can return zero rows.
+expect queried(Ok(empty_rows)) == Ok([])
+
+## Row-major values retain their types, names, and row order.
+expect {
+	rows = decode_rows(two_rows)?
+	expected_values : List(List(Sqlite.Value))
+	expected_values = [
+		[Integer(8), Real(1.5), String("one"), Bytes([0xff]), Null],
+		[Integer(9), Real(2.5), String("two"), Bytes([]), Null],
+	]
+	actual =
+		\\names: ${Str.inspect(rows.map(Sqlite.Row.names) == [two_rows.names, two_rows.names])}
+		\\values: ${Str.inspect(rows.map(Sqlite.Row.values) == expected_values)}
+	expected =
+		\\names: True
+		\\values: True
+	actual == expected
+}
+
+## An incomplete final row is rejected instead of dropped or padded.
+expect decode_rows({ ..two_rows, cells: [Integer(8)] }) == Err(InvalidResultShape)
+
+## Unexpected cells cannot disappear from an empty result.
+expect decode_rows({ ..empty_rows, cells: [Null] }) == Err(InvalidResultShape)
+
+## A nonempty result must name its columns.
+expect decode_rows({ ..two_rows, names: [] }) == Err(InvalidResultShape)
+
+## Execute reports the counts when a statement returns no rows.
+expect executed(Ok(empty_rows)) == Ok({ changes: 3, last_insert_rowid: 7 })
+
+## Execute refuses results that belong to query.
+expect executed(Ok(two_rows)) == Err(RowsReturnedUseQueryInstead)
+
+## Execute preserves a typed worker refusal.
+expect executed(Err(WorkerPoolFull)) == Err(WorkerPoolFull)
+
+## Exactly one returns the sole row.
+expect exactly_one(Ok({ ..two_rows, names: ["id"], cells: [Integer(8)], row_count: 1 }))
+	== Ok(Sqlite.Row.from_columns([{ name: "id", value: Integer(8) }]))
+
+## Exactly one distinguishes an empty result from too many rows.
+expect {
+	actual =
+		\\empty: ${Str.inspect(exactly_one(Ok(empty_rows)))}
+		\\two rows: ${Str.inspect(exactly_one(Ok(two_rows)))}
+	expected =
+		\\empty: Err(NoRowsReturned)
+		\\two rows: Err(TooManyRowsReturned)
+	actual == expected
+}
+
+## A claimed single row missing its cells is a malformed result.
+expect exactly_one(Ok({ ..empty_rows, names: ["id"], row_count: 1 })) == Err(InvalidResultShape)
+
+## Exactly one retains a typed SQLite result failure.
+expect exactly_one(Err(UnknownParameter(":id"))) == Err(UnknownParameter(":id"))
+
+## An integer column is accessible by name.
+expect Sqlite.Row.i64(Sqlite.Row.from_columns([{ name: "id", value: Integer(3) }, { name: "name", value: String("ok") }]), "id") == Ok(3)
+
+## A text column is accessible by name.
+expect Sqlite.Row.str(Sqlite.Row.from_columns([{ name: "id", value: Integer(3) }, { name: "name", value: String("ok") }]), "name") == Ok("ok")
+
+## A mismatched column type reports its actual kind.
+expect Sqlite.Row.str(Sqlite.Row.from_columns([{ name: "id", value: Integer(3) }]), "id") == Err(UnexpectedType(Integer))
+
+## A missing name is reported with the requested name.
+expect Sqlite.Row.i64(Sqlite.Row.from_columns([{ name: "id", value: Integer(3) }]), "missing") == Err(NoSuchField("missing"))
+
+## An integer below U8's range is rejected.
+expect Sqlite.Row.u8(Sqlite.Row.from_columns([{ name: "id", value: Integer(-1) }]), "id") == Err(IntOutOfBounds)
+
+## An integer above U8's range is rejected.
+expect Sqlite.Row.u8(Sqlite.Row.from_columns([{ name: "id", value: Integer(300) }]), "id") == Err(IntOutOfBounds)
+
+## An integer in U8's range is converted.
+expect Sqlite.Row.u8(Sqlite.Row.from_columns([{ name: "id", value: Integer(200) }]), "id") == Ok(200)
+
+## A nullable text column reports a null value.
+expect Sqlite.Row.nullable_str(Sqlite.Row.from_columns([{ name: "n", value: Null }]), "n") == Ok(Null)
+
+## A nullable text column wraps a present value.
+expect Sqlite.Row.nullable_str(Sqlite.Row.from_columns([{ name: "n", value: String("x") }]), "n") == Ok(String("x"))
+
+## A nullable real column wraps a present value.
+expect Sqlite.Row.nullable_f64(Sqlite.Row.from_columns([{ name: "n", value: Real(2.5) }]), "n") == Ok(Real(2.5))
+
+## A byte column preserves its bytes.
+expect Sqlite.Row.bytes(Sqlite.Row.from_columns([{ name: "b", value: Bytes([1, 2]) }]), "b") == Ok([1, 2])
+
+## The row preserves its column names in order.
+expect Sqlite.Row.names(Sqlite.Row.from_columns([{ name: "a", value: Integer(1) }, { name: "b", value: Integer(2) }])) == ["a", "b"]
+
+## The row preserves its column values in order.
+expect Sqlite.Row.values(Sqlite.Row.from_columns([{ name: "a", value: Integer(1) }])) == [Integer(1)]
+
+## Open a connection with the service's authority and normalized props.
+perform_open! : Host.SqliteOpenArgs => Try(Sqlite.Database, Sqlite.OpenError)
+perform_open! = |args|
+	match Host.sqlite_open!(args) {
+		Ok(db) => Ok(Sqlite.Database.(db))
+		Err(LimitExceedsMax(limit)) => Err(LimitExceedsMax(limit))
+		Err(PathInvalid) => Err(PathInvalid)
+		Err(PermissionDenied) => Err(PermissionDenied)
+		Err(SqliteError(failure)) => Err(sqlite_err(failure))
+		Err(TooManyConnections) => Err(TooManyConnections)
+		Err(WorkerPoolFull) => Err(WorkerPoolFull)
+	}

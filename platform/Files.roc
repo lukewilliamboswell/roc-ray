@@ -5,17 +5,17 @@
 ##
 ## ```roc
 ## init! = App.init(
-##     App.default.with_app_id("dev.example.notes"),
+##     { app_id: AppId("dev.example.notes") },
 ##     |io| {
-##         saves = io.files().app_data!()?
+##         saves = io.files().open_app_data!()?
 ##         Ok({ saves: saves })
 ##     },
 ## )
 ##
 ## update! = |model, input, _io| {
-##     if input.devices.key_pressed(KeyS) {
+##     if input.devices.is_key_pressed(KeyS) {
 ##         saves = model.saves
-##         Task.spawn!(input, || Saved(saves.write_text!("slot1.json", encode(model))))
+##         Task.spawn!(input, || Saved(saves.write_text!({ path: "slot1.json", contents: encode(model) })))
 ##     }
 ##     Ok(model)
 ## }
@@ -23,15 +23,15 @@
 ##
 ## Where a handle can come from:
 ##
-## - `app_data!`, `app_config!`, `app_cache!`: the app's private storage under
-##   the user's home, created on first use. Needs `App.Config.with_app_id`.
-## - `beside_executable!`: the directory the executable is in, read-only -- the
+## - `open_app_data!`, `open_app_config!`, `open_app_cache!`: the app's private storage under
+##   the user's home, created on first use. Needs `App.Config.app_id`.
+## - `open_beside_executable!`: the directory the executable is in, read-only -- the
 ##   app's own bundle.
-## - `working_directory!` and `working_directory_read!`: the launch directory,
+## - `open_working_directory!` and `open_working_directory_read!`: the launch directory,
 ##   when the app declares `WorkingDirectory`.
 ## - `open_dir!` and `open_dir_read!`: a directory a `Directory`,
 ##   `WorkingDirectory`, or `FilesAny` declaration covers.
-## - `accept_drop!` and `from_arg!`: a file or directory the user dropped on
+## - `accept_drop!` and `accept_arg!`: a file or directory the user dropped on
 ##   the window or named as an argument, as a `Designated` item.
 ##
 ## A `Dir` can write; a `ReadDir` cannot, and `Dir.read_only` narrows one to
@@ -40,7 +40,7 @@
 ## task. Code that has the handle can access what is inside that directory,
 ## and nothing else.
 ##
-## A path given to a handle is plainly relative: no leading `/`, no drive, no
+## Paths beneath a handle use `RelativePath`: no leading `/`, no drive, no
 ## backslash, and no empty, `.`, or `..` component. Symbolic links beneath a
 ## handle are not followed, and an existing link where a write would land is
 ## not written through.
@@ -55,7 +55,7 @@
 ##   the user to choose the item.
 ##
 ## Every effect here waits except `subdir`, `read_only`, `dir`,
-## `accept_drop!` and `from_arg!`, which open nothing. A
+## `accept_drop!` and `accept_arg!`, which open nothing. A
 ## waiting effect is legal in `init!`, where it blocks startup, and in tasks,
 ## where it parks the task; it is refused in `update!` and `render!`.
 import Host
@@ -64,11 +64,43 @@ import Time
 
 Files := [].{
 
+	## A nonempty path with components confined beneath a directory handle.
+	RelativePath :: Str.{
+
+		## Validate a dynamic path for use beneath a handle.
+		from_str : Str -> Try(RelativePath, [PathInvalid])
+		from_str = |path| if (is_safe_relative(path)) Ok(RelativePath.(path)) else Err(PathInvalid)
+
+		## Validate a quoted literal at compile time.
+		from_quote : Str -> Try(RelativePath, [BadQuotedBytes(Str)])
+		from_quote = |path|
+			match from_str(path) {
+				Ok(relative) => Ok(relative)
+				Err(PathInvalid) => Err(BadQuotedBytes("Expected a nonempty relative path with no drive, backslash, NUL, or empty, dot, or parent component."))
+			}
+
+		## The validated path text.
+		to_str : RelativePath -> Str
+		to_str = |RelativePath.(path)| path
+
+		## Compare validated path text.
+		is_eq : _
+
+		## Hash validated path text.
+		to_hash : _
+	}
+
+	## Select the directory represented by a handle or a path beneath it.
+	PathTarget : [ThisDirectory, At(RelativePath)]
+
+	## Permission to read a directory or to read and write it.
+	DirectoryMode : Host.DirectoryMode
+
 	## One entry returned by `list!` or `DirectoryCursor.next!`.
-	Entry : { name : Str, kind : EntryKind }
+	Entry : Host.FilesEntry
 
 	## The filesystem kind relevant to a non-recursive directory walk.
-	EntryKind : [File, Dir, Other]
+	EntryKind : Host.FilesEntryKind
 
 	## Why `read_text!` produced no UTF-8 string.
 	##
@@ -85,7 +117,7 @@ Files := [].{
 	##
 	## `ReadFailed` is every other refusal, and a permission the process does
 	## not have is one of them: the host does not distinguish it from a read
-	## that failed for any other reason. `metadata!` does, so a path that may be
+	## that failed for any other reason. `stat!` does, so a path that may be
 	## unreadable can be stat'd first to tell the two apart.
 	ReadTextError : [PermissionDenied, PathInvalid, NotFound, ReadFailed, Busy, Unavailable, TooLarge, NotUtf8]
 
@@ -100,9 +132,15 @@ Files := [].{
 	## Options for a whole-file read. The ceiling includes the entire file.
 	## Zero permits only an empty file.
 	ReadBytesRequest := {
-		path : Str,
+		path : RelativePath,
 		max_bytes : U64 ?? default_read_bytes_max,
 	}
+
+	## Replace a file with UTF-8 text.
+	WriteTextRequest : { path : RelativePath, contents : Str }
+
+	## Replace a file with bytes.
+	WriteBytesRequest : { path : RelativePath, contents : List(U8) }
 
 	## Whole-file read options for a file that was already designated.
 	ReadBytesOptions := {
@@ -112,15 +150,15 @@ Files := [].{
 	## `TooLarge` means the file exceeds the request's limit.
 	## `LimitExceedsMax` means the requested limit exceeds the host's 64 MiB
 	## per-file maximum. `Busy` means the host cannot admit this read now.
-	ReadBytesWithError : [PermissionDenied, PathInvalid, NotFound, ReadFailed, Busy, Unavailable, TooLarge, LimitExceedsMax]
+	ReadBytesWithError : [PermissionDenied, PathInvalid, NotFound, ReadFailed, Busy, Unavailable, TooLarge, LimitExceedsMax({ requested : U64, max : U64 })]
 
 	## Why `list!` produced no directory entries.
 	##
 	## `NotADirectory` is a path that is there and is a file. `TooLarge` is a
 	## directory whose listing would exceed 8192 entries or one mebibyte of
 	## encoded names, whichever binds first. The rest mean what they mean for a
-	## read, `ReadFailed` included.
-	ListError : [PermissionDenied, PathInvalid, NotFound, NotADirectory, ReadFailed, Busy, Unavailable, TooLarge]
+	## read, `ReadFailed` included. `InvalidName` is a name the host cannot represent as UTF-8.
+	ListError : [PermissionDenied, PathInvalid, NotFound, NotADirectory, ReadFailed, Busy, Unavailable, TooLarge, InvalidName]
 
 	## Why a directory cursor could not be opened. `Busy` means the host
 	## has no cursor slot or could not admit the worker operation.
@@ -159,7 +197,8 @@ Files := [].{
 		next! : DirectoryCursor => Try(CursorBatch, CursorReadError)
 		next! = |DirectoryCursor.(handle)|
 			match Host.files_cursor_next!(handle) {
-				Ok(bytes) => if (List.is_empty(bytes)) Ok(End) else Ok(Entries(decode_listing(bytes)))
+				Ok(Batch(entries)) => Ok(Entries(entries))
+				Ok(End) => Ok(End)
 				Err(PermissionDenied) => Err(PermissionDenied)
 				Err(Busy) => Err(Busy)
 				Err(InvalidName) => Err(InvalidName)
@@ -177,7 +216,7 @@ Files := [].{
 	## is not comparable with `input.time`.
 	Metadata : { kind : EntryKind, size_bytes : U64, modified : Time.Timestamp }
 
-	## Why `metadata!` could not describe the path.
+	## Why `stat!` could not describe the path.
 	##
 	## `NotFound` is nothing at that path, including a path a component of
 	## which is a file rather than a directory, and a name this filesystem
@@ -219,11 +258,6 @@ Files := [].{
 	## down while the open was parked.
 	OpenError : [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable]
 
-	## Why a path given to `subdir` is not one a handle accepts: it is empty,
-	## absolute, or has a backslash, a drive, a NUL, or an empty, `.`, or `..`
-	## component.
-	PathInvalid : [PathInvalid]
-
 	## A directory the app may read beneath, and nothing else.
 	##
 	## Get one from `io.files()`, from `Dir.read_only`, or from `subdir`.
@@ -236,8 +270,8 @@ Files := [].{
 
 		## The directory `path` names beneath this one. Pure: nothing is
 		## opened, and a directory that is not there is found out on first use.
-		subdir : ReadDir, Str -> Try(ReadDir, [PathInvalid])
-		subdir = |ReadDir.(handle), path| Ok(ReadDir.(beneath(handle, path)?))
+		subdir : ReadDir, RelativePath -> ReadDir
+		subdir = |ReadDir.(handle), path| ReadDir.({ ..handle, prefix: joined(handle.prefix, path.to_str()) })
 
 		## Read a bounded UTF-8 file into a `Str`: at most 64 kibibytes, and a
 		## file past that is `TooLarge` rather than truncated. One that is not
@@ -245,8 +279,8 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		read_text! : ReadDir, Str => Try(Str, ReadTextError)
-		read_text! = |ReadDir.(handle), path| perform_read_text!(handle, path)
+		read_text! : ReadDir, RelativePath => Try(Str, ReadTextError)
+		read_text! = |ReadDir.(handle), path| perform_read_text!(handle, path.to_str())
 
 		## Read a bounded file as ordinary Roc bytes: at most 16 mebibytes, and
 		## a file past that is `TooLarge`.
@@ -257,8 +291,8 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		read_bytes! : ReadDir, Str => Try(List(U8), ReadBytesError)
-		read_bytes! = |ReadDir.(handle), path| perform_read_bytes!(handle, path)
+		read_bytes! : ReadDir, RelativePath => Try(List(U8), ReadBytesError)
+		read_bytes! = |ReadDir.(handle), path| perform_read_bytes!(handle, path.to_str())
 
 		## Read the entire file within the request's ceiling. The worker hands
 		## its buffer to Roc without a payload copy.
@@ -266,16 +300,16 @@ Files := [].{
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
 		read_bytes_with! : ReadDir, ReadBytesRequest => Try(List(U8), ReadBytesWithError)
-		read_bytes_with! = |ReadDir.(handle), { path, max_bytes }| perform_read_bytes_with!(handle, path, max_bytes)
+		read_bytes_with! = |ReadDir.(handle), { path, max_bytes }| perform_read_bytes_with!(handle, path.to_str(), max_bytes)
 
-		## List one directory without walking its children; `""` lists this
-		## handle's own directory. Entry order is the filesystem's, unsorted.
+		## List one directory without walking its children. `ThisDirectory`
+		## selects this handle's directory. Entry order is the filesystem's, unsorted.
 		## A listing is bounded at 8192 entries and one mebibyte of encoded
 		## names, and a directory past either is `TooLarge`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		list! : ReadDir, Str => Try(List(Entry), ListError)
+		list! : ReadDir, PathTarget => Try(List(Entry), ListError)
 		list! = |ReadDir.(handle), path| perform_list!(handle, path)
 
 		## Open a cursor beneath this handle. Use `""` to enumerate the
@@ -284,7 +318,7 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		open_cursor! : ReadDir, Str => Try(DirectoryCursor, CursorOpenError)
+		open_cursor! : ReadDir, PathTarget => Try(DirectoryCursor, CursorOpenError)
 		open_cursor! = |ReadDir.(handle), path| perform_open_cursor!(handle, path)
 
 		## What one path is, how big it is, and when it last changed; `""` is
@@ -296,13 +330,13 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		metadata! : ReadDir, Str => Try(Metadata, MetadataError)
-		metadata! = |ReadDir.(handle), path| perform_metadata!(handle, path)
+		stat! : ReadDir, PathTarget => Try(Metadata, MetadataError)
+		stat! = |ReadDir.(handle), path| perform_stat!(handle, path)
 
 		## Internal bridge for platform operations that open things beneath a
 		## handle, such as an asset store or a database.
-		for_host : ReadDir -> { authority : Resource.Authority, root : Str, path : Str }
-		for_host = |ReadDir.(handle)| { authority: handle.authority, root: handle.root, path: handle.prefix }
+		for_host : ReadDir -> Resource.Dir
+		for_host = |ReadDir.(handle)| Resource.Dir.for_host(handle)
 	}
 
 	## A directory the app may read and write beneath, and nothing else.
@@ -321,50 +355,50 @@ Files := [].{
 
 		## The directory `path` names beneath this one. Pure, as for `ReadDir`;
 		## a missing directory is created by the first write into it.
-		subdir : Dir, Str -> Try(Dir, [PathInvalid])
-		subdir = |Dir.(handle), path| Ok(Dir.(beneath(handle, path)?))
+		subdir : Dir, RelativePath -> Dir
+		subdir = |Dir.(handle), path| Dir.({ ..handle, prefix: joined(handle.prefix, path.to_str()) })
 
 		## As `ReadDir.read_text!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		read_text! : Dir, Str => Try(Str, ReadTextError)
-		read_text! = |Dir.(handle), path| perform_read_text!(handle, path)
+		read_text! : Dir, RelativePath => Try(Str, ReadTextError)
+		read_text! = |Dir.(handle), path| perform_read_text!(handle, path.to_str())
 
 		## As `ReadDir.read_bytes!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		read_bytes! : Dir, Str => Try(List(U8), ReadBytesError)
-		read_bytes! = |Dir.(handle), path| perform_read_bytes!(handle, path)
+		read_bytes! : Dir, RelativePath => Try(List(U8), ReadBytesError)
+		read_bytes! = |Dir.(handle), path| perform_read_bytes!(handle, path.to_str())
 
 		## As `ReadDir.read_bytes_with!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
 		read_bytes_with! : Dir, ReadBytesRequest => Try(List(U8), ReadBytesWithError)
-		read_bytes_with! = |Dir.(handle), { path, max_bytes }| perform_read_bytes_with!(handle, path, max_bytes)
+		read_bytes_with! = |Dir.(handle), { path, max_bytes }| perform_read_bytes_with!(handle, path.to_str(), max_bytes)
 
 		## As `ReadDir.list!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		list! : Dir, Str => Try(List(Entry), ListError)
+		list! : Dir, PathTarget => Try(List(Entry), ListError)
 		list! = |Dir.(handle), path| perform_list!(handle, path)
 
 		## As `ReadDir.open_cursor!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it
 		## parks the task; refused in `update!` and `render!`.
-		open_cursor! : Dir, Str => Try(DirectoryCursor, CursorOpenError)
+		open_cursor! : Dir, PathTarget => Try(DirectoryCursor, CursorOpenError)
 		open_cursor! = |Dir.(handle), path| perform_open_cursor!(handle, path)
 
-		## As `ReadDir.metadata!`.
+		## As `ReadDir.stat!`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		metadata! : Dir, Str => Try(Metadata, MetadataError)
-		metadata! = |Dir.(handle), path| perform_metadata!(handle, path)
+		stat! : Dir, PathTarget => Try(Metadata, MetadataError)
+		stat! = |Dir.(handle), path| perform_stat!(handle, path)
 
 		## Replace a file's contents with a `Str`, creating it and any missing
 		## directories on the way. The write replaces the whole file: there is
@@ -373,21 +407,21 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		write_text! : Dir, Str, Str => Try({}, WriteError)
-		write_text! = |Dir.(handle), path, contents| perform_write_text!(handle, path, contents)
+		write_text! : Dir, WriteTextRequest => Try({}, WriteError)
+		write_text! = |Dir.(handle), { path, contents }| perform_write_text!(handle, { path, contents })
 
 		## Replace a file's contents with ordinary Roc bytes, exactly as
 		## `write_text!` does with a string.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		write_bytes! : Dir, Str, List(U8) => Try({}, WriteError)
-		write_bytes! = |Dir.(handle), path, bytes| perform_write_bytes!(handle, path, bytes)
+		write_bytes! : Dir, WriteBytesRequest => Try({}, WriteError)
+		write_bytes! = |Dir.(handle), { path, contents }| perform_write_bytes!(handle, { path, contents })
 
 		## Internal bridge for platform operations that open things beneath a
 		## handle, such as a database.
-		for_host : Dir -> { authority : Resource.Authority, root : Str, path : Str }
-		for_host = |Dir.(handle)| { authority: handle.authority, root: handle.root, path: handle.prefix }
+		for_host : Dir -> Resource.Dir
+		for_host = |Dir.(handle)| Resource.Dir.for_host(handle)
 	}
 
 	## One file or directory the user chose for the app: dropped on its window,
@@ -395,7 +429,7 @@ Files := [].{
 	## as permission, so none is declared, and the handle gives access to
 	## exactly that item and nothing beside it.
 	##
-	## Read it as a file with `read_text!`, `read_bytes!`, and `metadata!`, or,
+	## Read it as a file with `read_text!`, `read_bytes!`, and `stat!`, or,
 	## when it is a directory, open what is inside it with `dir`.
 	Designated :: { authority : Resource.Authority, path : Str, parent : Str, name : Str }.{
 
@@ -433,8 +467,8 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		metadata! : Designated => Try(Metadata, MetadataError)
-		metadata! = |Designated.(item)| perform_metadata!(parent_handle(item), item.name)
+		stat! : Designated => Try(Metadata, MetadataError)
+		stat! = |Designated.(item)| perform_stat_at!(parent_handle(item), At(item.name))
 
 		## The designated item as a directory, when it is one. Pure; an item that
 		## is not a directory is found out on first use.
@@ -452,49 +486,49 @@ Files := [].{
 
 		## The app's private data directory, created on first use: saves,
 		## databases, anything the app keeps for itself. Needs
-		## `App.Config.with_app_id`; without one the app stops, naming it.
+		## `App.Config.app_id`; without one the app stops, naming it.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		app_data! : Access => Try(Dir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		app_data! = |Access.(authority)| open_root!(authority, AppData, Bool.True) |> map_dir
+		open_app_data! : Access => Try(Dir, OpenError)
+		open_app_data! = |Access.(authority)| open_root!(authority, { root: AppData, mode: ReadWrite }) |> map_dir
 
 		## The app's private configuration directory, created on first use.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		app_config! : Access => Try(Dir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		app_config! = |Access.(authority)| open_root!(authority, AppConfig, Bool.True) |> map_dir
+		open_app_config! : Access => Try(Dir, OpenError)
+		open_app_config! = |Access.(authority)| open_root!(authority, { root: AppConfig, mode: ReadWrite }) |> map_dir
 
 		## The app's private cache directory, created on first use: files it
 		## can recreate if the user clears it.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		app_cache! : Access => Try(Dir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		app_cache! = |Access.(authority)| open_root!(authority, AppCache, Bool.True) |> map_dir
+		open_app_cache! : Access => Try(Dir, OpenError)
+		open_app_cache! = |Access.(authority)| open_root!(authority, { root: AppCache, mode: ReadWrite }) |> map_dir
 
 		## The directory the executable is in, read-only: the app's own bundle.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		beside_executable! : Access => Try(ReadDir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		beside_executable! = |Access.(authority)| open_root!(authority, BesideExecutable, Bool.False) |> map_read_dir
+		open_beside_executable! : Access => Try(ReadDir, OpenError)
+		open_beside_executable! = |Access.(authority)| open_root!(authority, { root: BesideExecutable, mode: ReadOnly }) |> map_read_dir
 
 		## The launch directory, writable. Needs `WorkingDirectory(ReadWrite)`.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		working_directory! : Access => Try(Dir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		working_directory! = |Access.(authority)| open_root!(authority, WorkingDirectory, Bool.True) |> map_dir
+		open_working_directory! : Access => Try(Dir, OpenError)
+		open_working_directory! = |Access.(authority)| open_root!(authority, { root: WorkingDirectory, mode: ReadWrite }) |> map_dir
 
 		## The launch directory, read-only. Needs `WorkingDirectory` in either
 		## mode.
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		working_directory_read! : Access => Try(ReadDir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		working_directory_read! = |Access.(authority)| open_root!(authority, WorkingDirectory, Bool.False) |> map_read_dir
+		open_working_directory_read! : Access => Try(ReadDir, OpenError)
+		open_working_directory_read! = |Access.(authority)| open_root!(authority, { root: WorkingDirectory, mode: ReadOnly }) |> map_read_dir
 
 		## A declared directory, writable. A directory that is not there is
 		## created, with any missing parents, so the first run of an app finds
@@ -521,8 +555,8 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		open_dir! : Access, Str => Try(Dir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		open_dir! = |Access.(authority), path| open_root!(authority, Declared(path), Bool.True) |> map_dir
+		open_dir! : Access, Str => Try(Dir, OpenError)
+		open_dir! = |Access.(authority), path| open_root!(authority, { root: Declared(path), mode: ReadWrite }) |> map_dir
 
 		## Accept a file or directory the user dropped on the window, from the
 		## `update!` whose `input.dropped` delivered it.
@@ -551,13 +585,13 @@ Files := [].{
 		## as `my-tool data.csv`. The operator naming it is the grant.
 		##
 		## Only a string byte-identical to one of the app's arguments (what
-		## `io.args!()` returns in `init!`) is accepted, and the item is
+		## `io.read_args!()` returns in `init!`) is accepted, and the item is
 		## read-only. Anything else is `PermissionDenied`: the operator did not
 		## name it. A relative argument names an item beneath the directory the
 		## app was launched in, fixed when it is accepted. Legal in `init!`,
 		## `update!`, and tasks; refused in `render!`.
-		from_arg! : Access, Str => Try(Designated, [PermissionDenied])
-		from_arg! = |Access.(authority), arg| designate!(authority, Arg(arg))
+		accept_arg! : Access, Str => Try(Designated, [PermissionDenied])
+		accept_arg! = |Access.(authority), arg| designate!(authority, Arg(arg))
 
 		## A declared directory, read-only, covered by a declaration in either
 		## mode. Coverage is decided as for `open_dir!`, but nothing is created:
@@ -565,8 +599,8 @@ Files := [].{
 		##
 		## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 		## the task; refused in `update!` and `render!`.
-		open_dir_read! : Access, Str => Try(ReadDir, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-		open_dir_read! = |Access.(authority), path| open_root!(authority, Declared(path), Bool.False) |> map_read_dir
+		open_dir_read! : Access, Str => Try(ReadDir, OpenError)
+		open_dir_read! = |Access.(authority), path| open_root!(authority, { root: Declared(path), mode: ReadOnly }) |> map_read_dir
 	}
 
 }
@@ -579,13 +613,13 @@ Handle : { authority : Resource.Authority, root : Str, prefix : Str }
 stub_handle : Handle
 stub_handle = { authority: Resource.Authority.stub, root: "", prefix: "" }
 
-## Join a validated relative path onto a handle's prefix.
-beneath : Handle, Str -> Try(Handle, [PathInvalid])
-beneath = |handle, path|
-	if is_safe_relative(path) {
-		Ok({ ..handle, prefix: joined(handle.prefix, path) })
-	} else {
-		Err(PathInvalid)
+## Resolve a path selector beneath the handle's already validated prefix.
+target_for_host : Str, Files.PathTarget -> Host.FilesTarget
+target_for_host = |prefix, target|
+	match target {
+		ThisDirectory if prefix == "" => ThisDirectory
+		ThisDirectory => At(prefix)
+		At(path) => At(joined(prefix, path.to_str()))
 	}
 
 joined : Str, Str -> Str
@@ -608,15 +642,65 @@ is_safe_relative = |path|
 		Str.split_on(path, "/").all(|part| part != "" and part != "." and part != "..")
 	}
 
+## An ordinary nested file path is relative.
 expect is_safe_relative("saves/slot1.json")
+
+## Parent traversal is refused.
 expect !is_safe_relative("../up")
+
+## A dot component is refused.
 expect !is_safe_relative("a/./b")
+
+## An absolute path is refused.
 expect !is_safe_relative("/etc")
+
+## An empty path component is refused.
 expect !is_safe_relative("a//b")
+
+## An empty path is refused for subdirectories.
 expect !is_safe_relative("")
+
+## A drive-qualified path is refused.
 expect !is_safe_relative("C:x")
+
+## The Roc constructor accepts the same common nested paths as the host.
+expect List.all(["a.txt", "dir/a.txt", "a/b/c"], |path| Files.RelativePath.from_str(path).map_ok(|relative| relative.to_str()) == Ok(path))
+
+## The Roc constructor rejects the same invalid paths as the host.
+expect List.all(
+	["", "/etc/passwd", "../up", "a/../b", "./a", "a//b", "a/", "a\\b", "C:x", "a\u(0)b"],
+	|path| Files.RelativePath.from_str(path) == Err(PathInvalid),
+)
+
+## A quoted path is validated with the same constructor.
+expect {
+	path : Files.RelativePath
+	path = "saves/config.json"
+	path.to_str() == "saves/config.json"
+}
+
+## A malformed path literal returns a compile-time diagnostic.
+expect match Files.RelativePath.from_quote("../outside") {
+	Err(BadQuotedBytes(_)) => True
+	Ok(_) => False
+}
+
+## A root selector encodes the directory itself.
+expect target_for_host("", ThisDirectory) == ThisDirectory
+
+## A relative selector encodes its validated path.
+expect target_for_host("profile", At("saves")) == At("profile/saves")
+
+## Selecting a narrowed handle itself keeps its prefix.
+expect target_for_host("profile", ThisDirectory) == At("profile")
+
+## An empty prefix keeps the relative path.
 expect joined("", "a") == "a"
+
+## An empty relative path keeps the prefix.
 expect joined("a", "") == "a"
+
+## A nested path is joined beneath its prefix.
 expect joined("a", "b/c") == "a/b/c"
 
 designate! : Resource.Authority, Host.FilesDesignation => Try(Files.Designated, [PermissionDenied])
@@ -629,9 +713,9 @@ designate! = |authority, source|
 parent_handle : { authority : Resource.Authority, path : Str, parent : Str, name : Str } -> Handle
 parent_handle = |item| { authority: item.authority, root: item.parent, prefix: "" }
 
-open_root! : Resource.Authority, Host.FilesRoot, Bool => Try(Handle, [PermissionDenied, PathInvalid, NotFound, NotADirectory, AccessRefused, OpenFailed, Unavailable])
-open_root! = |authority, root, writable|
-	match Host.files_open_root!(authority, root, writable) {
+open_root! : Resource.Authority, Host.FilesOpenRootArgs => Try(Handle, Files.OpenError)
+open_root! = |authority, args|
+	match Host.files_open_root!(authority, args) {
 		Ok(path) => Ok({ authority, root: path, prefix: "" })
 		Err(AccessRefused) => Err(AccessRefused)
 		Err(NotADirectory) => Err(NotADirectory)
@@ -662,97 +746,12 @@ lifted = |result|
 		Err(WriteFailed) => Err(WriteFailed)
 	}
 
-## Decode a listing's bytes into entries.
-##
-## The encoding is one entry after another, each a kind byte, the entry's name,
-## and a NUL. A name cannot contain a NUL on any platform the host runs on, so
-## the terminator is unambiguous and the whole listing is one host allocation
-## that reached Roc without being copied.
-##
-## Truncated input -- a kind byte with no terminator after it -- ends the
-## listing rather than being guessed at. The host writes the terminator, so
-## that cannot happen; returning the entries that were whole is what keeps
-## this total.
-decode_listing : List(U8) -> List(Files.Entry)
-decode_listing = |bytes| decode_entries(bytes, 0, [])
-
-decode_entries : List(U8), U64, List(Files.Entry) -> List(Files.Entry)
-decode_entries = |bytes, at, found|
-	if at >= List.len(bytes) {
-		found
-	} else {
-		match List.get(bytes, at) {
-			Err(_) => found
-			Ok(code) =>
-				match index_of_nul(bytes, at + 1) {
-					Err(_) => found
-					Ok(end) =>
-						decode_entries(
-							bytes,
-							end + 1,
-							List.append(found, { name: entry_name(bytes, at + 1, end), kind: entry_kind(code) }),
-						)
-				}
-		}
-	}
-
-## Copy one entry's name out of the listing.
-##
-## The copy is the point. A sublist of a host-delivered list is a seamless view
-## onto the host's buffer, so a name retained that way would pin the whole
-## listing for as long as the app held it. `release_excess_capacity` gives the
-## name storage of its own -- and it has to happen before `from_utf8_lossy`,
-## which may share the storage it is given.
-entry_name : List(U8), U64, U64 -> Str
-entry_name = |bytes, start, end|
-	Str.from_utf8_lossy(List.release_excess_capacity(List.sublist(bytes, { start: start, len: end - start })))
-
-## Entry kinds in an encoded listing. Mirrored in `src/host_native.zig`.
-dir_entry_file : U8
-dir_entry_file = 1
-
-dir_entry_dir : U8
-dir_entry_dir = 2
-
-entry_kind : U8 -> Files.EntryKind
-entry_kind = |code|
-	if code == dir_entry_file {
-		File
-	} else if code == dir_entry_dir {
-		Dir
-	} else {
-		Other
-	}
-
-index_of_nul : List(U8), U64 -> Try(U64, [NotFound])
-index_of_nul = |bytes, at|
-	match List.get(bytes, at) {
-		Err(_) => Err(NotFound)
-		Ok(byte) =>
-			if byte == 0 {
-				Ok(at)
-			} else {
-				index_of_nul(bytes, at + 1)
-			}
-	}
-
-expect decode_listing([]) == []
-expect decode_listing([1, 'a', 0]) == [{ name: "a", kind: File }]
-expect decode_listing([2, 's', 'r', 'c', 0, 1, 'a', '.', 't', 0]) == [
-	{ name: "src", kind: Dir },
-	{ name: "a.t", kind: File },
-]
-
-## A kind byte with no terminator after it ends the listing rather than being
-## guessed at, so a truncated buffer still yields the entries that were whole.
-expect decode_listing([1, 'a', 0, 2, 'b']) == [{ name: "a", kind: File }]
-
 ## Private handle-taking implementations. Each passes the handle's root and
 ## the path beneath it; the host checks the path again and walks it without
 ## following a link.
 perform_read_text! : Handle, Str => Try(Str, Files.ReadTextError)
 perform_read_text! = |handle, path|
-	match Host.files_read_text!(handle.authority, handle.root, joined(handle.prefix, path)) {
+	match Host.files_read_text!(handle.authority, { root: handle.root, path: joined(handle.prefix, path) }) {
 		# closed error union to open error union
 		Ok(contents) => Ok(contents)
 		Err(PermissionDenied) => Err(PermissionDenied)
@@ -771,18 +770,18 @@ default_read_bytes_max = 16 * 1024 * 1024
 perform_read_bytes! : Handle, Str => Try(List(U8), Files.ReadBytesError)
 perform_read_bytes! = |handle, path|
 	read_bytes_result(
-		Host.files_read_bytes!(handle.authority, handle.root, joined(handle.prefix, path), default_read_bytes_max),
-		|| crash "Files.read_bytes!: the host must admit the default per-file limit",
+		Host.files_read_bytes!(handle.authority, { root: handle.root, path: joined(handle.prefix, path), max_bytes: default_read_bytes_max }),
+		|_limit| crash "Files.read_bytes!: the host must admit the default per-file limit",
 	)
 
 perform_read_bytes_with! : Handle, Str, U64 => Try(List(U8), Files.ReadBytesWithError)
 perform_read_bytes_with! = |handle, path, max_bytes|
 	read_bytes_result(
-		Host.files_read_bytes!(handle.authority, handle.root, joined(handle.prefix, path), max_bytes),
-		|| Err(LimitExceedsMax),
+		Host.files_read_bytes!(handle.authority, { root: handle.root, path: joined(handle.prefix, path), max_bytes }),
+		|limit| Err(LimitExceedsMax(limit)),
 	)
 
-read_bytes_result : Try(List(U8), Host.FilesReadBytesError), (() -> Try(List(U8), _)) -> Try(List(U8), _)
+read_bytes_result : Try(List(U8), Host.FilesReadBytesError), ({ requested : U64, max : U64 } -> Try(List(U8), _)) -> Try(List(U8), _)
 read_bytes_result = |result, on_limit_exceeded|
 	match result {
 		Ok(bytes) => Ok(bytes)
@@ -793,14 +792,15 @@ read_bytes_result = |result, on_limit_exceeded|
 		Err(ReadFailed) => Err(ReadFailed)
 		Err(TooLarge) => Err(TooLarge)
 		Err(Unavailable) => Err(Unavailable)
-		Err(LimitExceedsMax) => on_limit_exceeded()
+		Err(LimitExceedsMax(limit)) => on_limit_exceeded(limit)
 	}
 
-perform_list! : Handle, Str => Try(List(Files.Entry), Files.ListError)
+perform_list! : Handle, Files.PathTarget => Try(List(Files.Entry), Files.ListError)
 perform_list! = |handle, path|
-	match Host.files_list!(handle.authority, handle.root, joined(handle.prefix, path)) {
+	match Host.files_list!(handle.authority, { root: handle.root, target: target_for_host(handle.prefix, path) }) {
 		# closed error union to open error union
-		Ok(bytes) => Ok(decode_listing(bytes))
+		Ok(entries) => Ok(entries)
+		Err(InvalidName) => Err(InvalidName)
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(PathInvalid) => Err(PathInvalid)
 		Err(Busy) => Err(Busy)
@@ -811,9 +811,9 @@ perform_list! = |handle, path|
 		Err(Unavailable) => Err(Unavailable)
 	}
 
-perform_open_cursor! : Handle, Str => Try(Files.DirectoryCursor, Files.CursorOpenError)
+perform_open_cursor! : Handle, Files.PathTarget => Try(Files.DirectoryCursor, Files.CursorOpenError)
 perform_open_cursor! = |handle, path|
-	match Host.files_open_cursor!(handle.authority, handle.root, joined(handle.prefix, path)) {
+	match Host.files_open_cursor!(handle.authority, { root: handle.root, target: target_for_host(handle.prefix, path) }) {
 		Ok(cursor) => Ok(Files.DirectoryCursor.(cursor))
 		Err(PermissionDenied) => Err(PermissionDenied)
 		Err(PathInvalid) => Err(PathInvalid)
@@ -824,9 +824,12 @@ perform_open_cursor! = |handle, path|
 		Err(Unavailable) => Err(Unavailable)
 	}
 
-perform_metadata! : Handle, Str => Try(Files.Metadata, Files.MetadataError)
-perform_metadata! = |handle, path|
-	match Host.files_metadata!(handle.authority, handle.root, joined(handle.prefix, path)) {
+perform_stat! : Handle, Files.PathTarget => Try(Files.Metadata, Files.MetadataError)
+perform_stat! = |handle, path| perform_stat_at!(handle, target_for_host(handle.prefix, path))
+
+perform_stat_at! : Handle, Host.FilesTarget => Try(Files.Metadata, Files.MetadataError)
+perform_stat_at! = |handle, target|
+	match Host.files_stat!(handle.authority, { root: handle.root, target }) {
 		# closed error union to open error union
 		Ok(stat) =>
 		# The host normalizes the instant before it crosses, so the only
@@ -834,8 +837,8 @@ perform_metadata! = |handle, path|
 		# Saying so is more use than reporting it as a filesystem error an
 		# app could act on.
 			match Time.Timestamp.from_parts({ seconds: stat.modified_seconds, nanosecond: stat.modified_nanosecond }) {
-				Ok(modified) => Ok({ kind: entry_kind(stat.kind), size_bytes: stat.size_bytes, modified: modified })
-				Err(InvalidNanosecond) => crash ("roc-ray: Files metadata! received a modification time the host had not normalized")
+				Ok(modified) => Ok({ kind: stat.kind, size_bytes: stat.size_bytes, modified: modified })
+				Err(InvalidNanosecond(_)) => crash ("roc-ray: Files.stat! received a modification time the host had not normalized")
 			}
 		Err(NotFound) => Err(NotFound)
 		Err(AccessRefused) => Err(AccessRefused)
@@ -845,8 +848,10 @@ perform_metadata! = |handle, path|
 		Err(Unavailable) => Err(Unavailable)
 	}
 
-perform_write_text! : Handle, Str, Str => Try({}, Files.WriteError)
-perform_write_text! = |handle, path, contents| lifted(Host.files_write_text!(handle.authority, handle.root, joined(handle.prefix, path), contents))
+perform_write_text! : Handle, Files.WriteTextRequest => Try({}, Files.WriteError)
+perform_write_text! = |handle, { path, contents }|
+	lifted(Host.files_write_text!(handle.authority, { root: handle.root, path: joined(handle.prefix, path.to_str()), contents }))
 
-perform_write_bytes! : Handle, Str, List(U8) => Try({}, Files.WriteError)
-perform_write_bytes! = |handle, path, bytes| lifted(Host.files_write_bytes!(handle.authority, handle.root, joined(handle.prefix, path), bytes))
+perform_write_bytes! : Handle, Files.WriteBytesRequest => Try({}, Files.WriteError)
+perform_write_bytes! = |handle, { path, contents }|
+	lifted(Host.files_write_bytes!(handle.authority, { root: handle.root, path: joined(handle.prefix, path.to_str()), contents }))

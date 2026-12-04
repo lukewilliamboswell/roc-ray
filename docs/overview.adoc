@@ -74,47 +74,48 @@ https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/snake/main.roc[
 These larger apps are also in the repository's `examples/` directory, roughly
 from simplest to most involved. Each links to its complete Roc source.
 
-// Each picture is a still from the app's recording in examples/gallery/,
-// which the README shows. scripts/prepare_docs_images.py makes the stills.
+// Each picture is a still from the app's recording in docs/gallery/,
+// which the README shows. Generate the stills with
+// blueprint run check-docs-images -- --update.
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/breakout/main.roc[*Breakout*]: arcade gameplay, sounds made in code, recording. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/breakout.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/breakout/main.roc[*Breakout*]: arcade gameplay, sounds made in code, recording. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/breakout.webp[Watch the recording].
 
 image::images/gallery/breakout.png[Breakout gameplay]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/generated_assets/main.roc[*Pixel Workshop*]: drawing pixels and creating sounds in code. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/generated_assets.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/generated_assets/main.roc[*Pixel Workshop*]: drawing pixels and creating sounds in code. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/generated_assets.webp[Watch the recording].
 
 image::images/gallery/generated_assets.png[Painting in Pixel Workshop]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/responsive_ui/main.roc[*Responsive Settings*]: keyboard, mouse, resizing, display scaling. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/responsive_ui.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/responsive_ui/main.roc[*Responsive Settings*]: keyboard, mouse, resizing, display scaling. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/responsive_ui.webp[Watch the recording].
 
 image::images/gallery/responsive_ui.png[Navigating the responsive settings interface]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/postcard_studio/main.roc[*Postcard Studio*]: generative art and saving larger images. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/postcard_studio.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/postcard_studio/main.roc[*Postcard Studio*]: generative art and saving larger images. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/postcard_studio.webp[Watch the recording].
 
 image::images/gallery/postcard_studio.png[An animated postcard composition]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/particles/main.roc[*Particles*]: thousands of moving images at once. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/particles.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/particles/main.roc[*Particles*]: thousands of moving images at once. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/particles.webp[Watch the recording].
 
 image::images/gallery/particles.png[A moving fountain of particles]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/capture_ui_demo/main.roc[*Capture UI Demo*]: automated controls and GIF recording. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/capture_ui_demo.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/capture_ui_demo/main.roc[*Capture UI Demo*]: automated controls and GIF recording. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/capture_ui_demo.webp[Watch the recording].
 
 image::images/gallery/capture_ui_demo.png[A scripted responsive interface demonstration]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/live_plot/main.roc[*Live Plot*]: loading and drawing hundreds of thousands of lines. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/live_plot.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/live_plot/main.roc[*Live Plot*]: loading and drawing hundreds of thousands of lines. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/live_plot.webp[Watch the recording].
 
 image::images/gallery/live_plot.png[Source files appearing in Live Plot]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/top_down/main.roc[*Spark Run*]: a designed map, characters, music, game states. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/top_down.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/top_down/main.roc[*Spark Run*]: a designed map, characters, music, game states. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/top_down.webp[Watch the recording].
 
 image::images/gallery/top_down.png[Spark Run gameplay]
 
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/cave_climb/main.roc[*Cave Climb*]: a designed level, jumping, camera, sound. https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/cave_climb.webp[Watch the recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/cave_climb/main.roc[*Cave Climb*]: a designed level, jumping, camera, sound. https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/cave_climb.webp[Watch the recording].
 
 image::images/gallery/cave_climb.png[Cave Climb gameplay]
 
 An app can also record itself to a video file, such as this
-https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/gallery/capture_plot.webm[WebM plot recording].
+https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/gallery/capture_plot.webm[WebM plot recording].
 
 == Stability
 

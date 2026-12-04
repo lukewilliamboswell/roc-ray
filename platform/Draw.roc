@@ -17,39 +17,29 @@
 ## callback returns `Err`.
 ##
 ## Every effect that takes a `Frame` is legal only in `render!`. Resource
-## constructors `default_font!`, `font_from_bytes!`,
-## `RenderTexture.load!` and `Shader.from_source!` allocate host resources from
+## constructors `read_builtin_font!`, `decode_font!`,
+## `RenderTexture.load!` and `Shader.compile!` allocate host resources from
 ## what the app already has, so they are
 ## legal in `init!`, `update!`, and tasks. The two
 ## that read files out of an asset store, `load_store_font!` and
-## `Shader.from_store!`, wait instead: each is legal in `init!`, where it
+## `Shader.load!`, wait instead: each is legal in `init!`, where it
 ## blocks startup, and in tasks, where it parks the task, and refused in
 ## `update!` and `render!`. Create long-lived resources in `init!` and retain
 ## them in the model.
 ##
-## Most shapes support equivalent method and free-function forms, such as
-## `frame.circle!(cfg)` and `Draw.circle!(frame, cfg)`.
-##
-## `Draw.text!` draws at an already-resolved top-left origin without a layout
+## `frame.text!` draws at an already-resolved top-left origin without a layout
 ## pass. Use `Text` for optional anchor alignment or prepared text.
 import Resource
 
 import Assets
+import Files
 import Camera
 import Color
 import Host
 import Font
 import Math
 import Shader
-
-TextureDrawConfig : {
-	texture : Assets.Texture,
-	source : Math.Rect,
-	dest : Math.Rect,
-	origin : Math.Vec2,
-	rotation : F32,
-	tint : Color.Rgba,
-}
+import Texture
 
 TextureInstanceConfig : {
 	source : Math.Rect,
@@ -57,131 +47,6 @@ TextureInstanceConfig : {
 	origin : Math.Vec2,
 	rotation : F32,
 	tint : Color.Rgba,
-}
-
-TextureDrawOptions : {
-	source : Math.Rect,
-	source_set : Bool,
-	dest : Math.Rect,
-	dest_set : Bool,
-	pos : Math.Vec2,
-	origin : Math.Vec2,
-	origin_set : Bool,
-	origin_center : Bool,
-	rotation : F32,
-	scale : Math.Vec2,
-	tint : Color.Rgba,
-}
-
-TextureDrawBuilder(field) := {
-	value : field,
-	apply : TextureDrawOptions -> TextureDrawOptions,
-}.{
-
-	default_options : TextureDrawOptions
-	default_options = {
-		source: Math.rect(0, 0, 0, 0),
-		source_set: Bool.False,
-		dest: Math.rect(0, 0, 0, 0),
-		dest_set: Bool.False,
-		pos: Math.zero,
-		origin: Math.zero,
-		origin_set: Bool.False,
-		origin_center: Bool.False,
-		rotation: 0,
-		scale: { x: 1, y: 1 },
-		tint: Color.white,
-	}
-
-	map2 : TextureDrawBuilder(a), TextureDrawBuilder(b), (a, b -> c) -> TextureDrawBuilder(c)
-	map2 = |left, right, combine| {
-		value: combine(left.value, right.value),
-		apply: |options| (right.apply)((left.apply)(options)),
-	}
-
-	empty : TextureDrawBuilder({})
-	empty = { value: {}, apply: |options| options }
-
-	run : TextureDrawBuilder(a), Assets.Texture -> TextureDrawConfig
-	run = |builder, texture| {
-		options = (builder.apply)(TextureDrawBuilder.default_options)
-		source_value = if (options.source_set) options.source else Math.rect(0, 0, texture.width, texture.height)
-
-		dest_value = if options.dest_set {
-			options.dest
-		} else {
-			{
-				x: options.pos.x,
-				y: options.pos.y,
-				width: source_value.width * options.scale.x,
-				height: source_value.height * options.scale.y,
-			}
-		}
-
-		origin_value = if options.origin_set {
-			options.origin
-		} else if options.origin_center {
-			{ x: dest_value.width * 0.5, y: dest_value.height * 0.5 }
-		} else {
-			Math.zero
-		}
-
-		{ texture, source: source_value, dest: dest_value, origin: origin_value, rotation: options.rotation, tint: options.tint }
-	}
-
-	pos : Math.Vec2 -> TextureDrawBuilder(Math.Vec2)
-	pos = |value| {
-		value,
-		apply: |options| { ..options, pos: value },
-	}
-
-	source : Math.Rect -> TextureDrawBuilder(Math.Rect)
-	source = |value| {
-		value,
-		apply: |options| { ..options, source: value, source_set: Bool.True },
-	}
-
-	dest : Math.Rect -> TextureDrawBuilder(Math.Rect)
-	dest = |value| {
-		value,
-		apply: |options| { ..options, dest: value, dest_set: Bool.True },
-	}
-
-	origin : Math.Vec2 -> TextureDrawBuilder(Math.Vec2)
-	origin = |value| {
-		value,
-		apply: |options| { ..options, origin: value, origin_set: Bool.True, origin_center: Bool.False },
-	}
-
-	origin_center : TextureDrawBuilder({})
-	origin_center = {
-		value: {},
-		apply: |options| { ..options, origin_set: Bool.False, origin_center: Bool.True },
-	}
-
-	rotation : F32 -> TextureDrawBuilder(F32)
-	rotation = |value| {
-		value,
-		apply: |options| { ..options, rotation: value },
-	}
-
-	scale : F32 -> TextureDrawBuilder(F32)
-	scale = |value| {
-		value,
-		apply: |options| { ..options, scale: { x: value, y: value } },
-	}
-
-	scale_xy : Math.Vec2 -> TextureDrawBuilder(Math.Vec2)
-	scale_xy = |value| {
-		value,
-		apply: |options| { ..options, scale: value },
-	}
-
-	tint : Color.Rgba -> TextureDrawBuilder(Color.Rgba)
-	tint = |value| {
-		value,
-		apply: |options| { ..options, tint: value },
-	}
 }
 
 vec_is_finite : Math.Vec2 -> Bool
@@ -203,96 +68,194 @@ DrawFrame :: Host.DrawFrame.{
 	## An empty list is a no-op; a non-empty count not divisible by three is a
 	## programmer error. Legal in `render!` only.
 	triangles! : DrawFrame, Draw.TrianglePoints => {}
-	triangles! = Draw.triangles!
+	triangles! = |_frame, config| {
+		if List.is_empty(config.points) {
+			{}
+		} else {
+			Host.draw_triangles!(config)
+		}
+	}
 
 	## Draw a triangle fan: the first point is the centre and later points form
 	## its perimeter. Fewer than three points are a no-op. Legal in `render!` only.
 	triangle_fan! : DrawFrame, Draw.TrianglePoints => {}
-	triangle_fan! = Draw.triangle_fan!
+	triangle_fan! = |_frame, config| {
+		if List.len(config.points) < 3 {
+			{}
+		} else {
+			Host.draw_triangle_fan!(config)
+		}
+	}
 
 	## Draw a triangle strip. Each point after the first two adds one triangle.
 	## Fewer than three points are a no-op. Legal in `render!` only.
 	triangle_strip! : DrawFrame, Draw.TrianglePoints => {}
-	triangle_strip! = Draw.triangle_strip!
+	triangle_strip! = |_frame, config| {
+		if List.len(config.points) < 3 {
+			{}
+		} else {
+			Host.draw_triangle_strip!(config)
+		}
+	}
 
 	## Draw an open polyline. `NoStroke` and fewer than two points are no-ops.
 	## Curve flattening and dash splitting remain pure Roc policy. Legal in `render!` only.
 	line_strip! : DrawFrame, Draw.LineStrip => {}
-	line_strip! = Draw.line_strip!
+	line_strip! = |_frame, config|
+		match config.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) =>
+				if List.len(config.points) < 2 {
+					{}
+				} else {
+					Host.draw_line_strip!({ points: config.points, color: stroke_config.color, thickness: stroke_config.thickness })
+				}
+		}
 
 	## Draw a filled and/or outlined circular sector. Angles are degrees and
 	## `segments` must be at least three. Legal in `render!` only.
 	circle_sector! : DrawFrame, Draw.CircleSector => {}
-	circle_sector! = Draw.circle_sector!
+	circle_sector! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_circle_sector!({ center: config.center, radius: config.radius, start_angle: config.start_angle, end_angle: config.end_angle, segments: config.segments, color })
+		}
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_circle_sector_lines!({ center: config.center, radius: config.radius, start_angle: config.start_angle, end_angle: config.end_angle, segments: config.segments, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a filled and/or outlined axis-aligned ellipse. Legal in `render!` only.
 	ellipse! : DrawFrame, Draw.Ellipse => {}
-	ellipse! = Draw.ellipse!
+	ellipse! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_ellipse!({ center: config.center, radius_x: config.radius_x, radius_y: config.radius_y, color })
+		}
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_ellipse_lines!({ center: config.center, radius_x: config.radius_x, radius_y: config.radius_y, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a filled and/or outlined annular sector. Angles are degrees and
 	## `segments` must be at least three. Legal in `render!` only.
 	ring! : DrawFrame, Draw.Ring => {}
-	ring! = Draw.ring!
+	ring! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_ring!({ center: config.center, inner_radius: config.inner_radius, outer_radius: config.outer_radius, start_angle: config.start_angle, end_angle: config.end_angle, segments: config.segments, color })
+		}
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_ring_lines!({ center: config.center, inner_radius: config.inner_radius, outer_radius: config.outer_radius, start_angle: config.start_angle, end_angle: config.end_angle, segments: config.segments, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Clear the active drawing target to a solid color.
 	##
 	## Legal in `render!` only.
 	clear! : DrawFrame, Color.Rgba => {}
-	clear! = Draw.clear!
+	clear! = |_frame, color| Host.draw_clear!(color)
 
 	## Draw a vertical rectangle gradient.
 	##
 	## Legal in `render!` only.
 	rectangle_gradient_v! : DrawFrame, Draw.RectangleGradientV => {}
-	rectangle_gradient_v! = Draw.rectangle_gradient_v!
+	rectangle_gradient_v! = |_frame, config| Host.draw_rectangle_gradient_v!(config)
 
 	## Draw a horizontal rectangle gradient.
 	##
 	## Legal in `render!` only.
 	rectangle_gradient_h! : DrawFrame, Draw.RectangleGradientH => {}
-	rectangle_gradient_h! = Draw.rectangle_gradient_h!
+	rectangle_gradient_h! = |_frame, config| Host.draw_rectangle_gradient_h!(config)
 
 	## Draw a radial circle gradient.
 	##
 	## Legal in `render!` only.
 	circle_gradient! : DrawFrame, Draw.CircleGradient => {}
-	circle_gradient! = Draw.circle_gradient!
+	circle_gradient! = |_frame, config| Host.draw_circle_gradient!(config)
 
 	## Draw raylib's current frames-per-second counter.
 	##
 	## Legal in `render!` only.
 	fps! : DrawFrame, Draw.Fps => {}
-	fps! = Draw.fps!
+	fps! = |_frame, config| Host.draw_fps!(config)
 
 	## Draw a filled and/or outlined axis-aligned rectangle.
 	##
 	## Legal in `render!` only.
 	rectangle! : DrawFrame, Draw.Rectangle => {}
-	rectangle! = Draw.rectangle!
+	rectangle! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_rectangle!({ x: config.x, y: config.y, width: config.width, height: config.height, color })
+		}
+
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_rectangle_lines!({ x: config.x, y: config.y, width: config.width, height: config.height, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a filled and/or outlined rounded rectangle.
 	##
 	## Legal in `render!` only.
 	rounded_rectangle! : DrawFrame, Draw.RoundedRectangle => {}
-	rounded_rectangle! = Draw.rounded_rectangle!
+	rounded_rectangle! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_rounded_rectangle!({ x: config.x, y: config.y, width: config.width, height: config.height, radius: config.radius, segments: config.segments, color })
+		}
+
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_rounded_rectangle_lines!({ x: config.x, y: config.y, width: config.width, height: config.height, radius: config.radius, segments: config.segments, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a filled and/or outlined circle.
 	##
 	## Legal in `render!` only.
 	circle! : DrawFrame, Draw.Circle => {}
-	circle! = Draw.circle!
+	circle! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_circle!({ center: config.center, radius: config.radius, color })
+		}
+
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_circle_lines!({ center: config.center, radius: config.radius, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a stroked line segment. `NoStroke` performs no drawing.
 	##
 	## Legal in `render!` only.
 	line! : DrawFrame, Draw.Line => {}
-	line! = Draw.line!
+	line! = |_frame, config|
+		match config.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_line!({ start: config.start, end: config.end, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
 
 	## Draw a filled and/or outlined triangle.
 	##
 	## Legal in `render!` only.
 	triangle! : DrawFrame, Draw.Triangle => {}
-	triangle! = Draw.triangle!
+	triangle! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_triangle!({ a: config.a, b: config.b, c: config.c, color })
+		}
+
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_triangle_lines!({ a: config.a, b: config.b, c: config.c, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
 
 	## Draw a convex filled polygon and/or an ordered polygon outline. The host
 	## triangulates the fill without allocating; fewer than three points do not
@@ -300,14 +263,32 @@ DrawFrame :: Host.DrawFrame.{
 	##
 	## Legal in `render!` only.
 	convex_polygon! : DrawFrame, Draw.ConvexPolygon => {}
-	convex_polygon! = Draw.convex_polygon!
+	convex_polygon! = |_frame, config| {
+		match config.style.fill {
+			NoFill => {}
+			Fill(color) => Host.draw_polygon!({ points: config.points, color })
+		}
 
-	## Draw a texture with explicit source, destination, origin, rotation, and
-	## tint.
-	##
+		match config.style.stroke {
+			NoStroke => {}
+			Stroke(stroke_config) => Host.draw_polygon_lines!({ points: config.points, color: stroke_config.color, thickness: stroke_config.thickness })
+		}
+	}
+
+	## Draw a texture with the supplied sampling and placement properties.
 	## Legal in `render!` only.
 	texture! : DrawFrame, Draw.TextureDraw => {}
-	texture! = Draw.texture!
+	texture! = |_frame, props| {
+		instance = texture_instance(props)
+		Host.draw_texture!({
+			texture: props.texture,
+			source: instance.source,
+			dest: instance.dest,
+			origin: instance.origin,
+			rotation: instance.rotation,
+			tint: instance.tint,
+		})
+	}
 
 	## Draw one borrowed indexed batch of perspective-correct textured triangles.
 	## The vertex and index list lengths explicitly bound all work in this call;
@@ -317,7 +298,8 @@ DrawFrame :: Host.DrawFrame.{
 	##
 	## Legal in `render!` only. Normally called inside `with_camera_3d!`.
 	textured_triangles_3d! : DrawFrame, Draw.TexturedTriangles3D => {}
-	textured_triangles_3d! = Draw.textured_triangles_3d!
+	textured_triangles_3d! = |_frame, config|
+		if (List.len(config.indices) == 0) {} else Host.draw_textured_triangles_3d!(config)
 
 	## Draw many instances of one texture, in list order, with a single hosted
 	## call.
@@ -329,15 +311,33 @@ DrawFrame :: Host.DrawFrame.{
 	## it straight through; an empty list does not cross at all.
 	##
 	## Legal in `render!` only.
-	texture_instances! : DrawFrame, Draw.Texture, List(Draw.TextureInstance) => {}
-	texture_instances! = Draw.texture_instances!
+	texture_instances! : DrawFrame, { texture : Draw.Texture, instances : List(Draw.TextureInstance) } => {}
+	texture_instances! = |_frame, { texture, instances }| {
+		if List.len(instances) == 0 {
+			{}
+		} else {
+			Host.draw_texture_instances!({ texture, instances })
+		}
+	}
 
 	## Project a texture onto a validated planar quad with exact homogeneous UV
 	## interpolation. This remains one hosted call and preserves active shaders.
 	##
 	## Legal in `render!` only.
 	projective_texture! : DrawFrame, Draw.ProjectiveTexture => {}
-	projective_texture! = Draw.projective_texture!
+	projective_texture! = |_frame, config| Host.draw_texture_quad!({
+		texture: config.texture,
+		source: config.source,
+		top_left: config.quad.top_left,
+		bottom_left: config.quad.bottom_left,
+		bottom_right: config.quad.bottom_right,
+		top_right: config.quad.top_right,
+		q_top_left: config.quad.q_top_left,
+		q_bottom_left: config.quad.q_bottom_left,
+		q_bottom_right: config.quad.q_bottom_right,
+		q_top_right: config.quad.q_top_right,
+		tint: config.tint,
+	})
 
 	## Scope offscreen rendering so BeginTextureMode/EndTextureMode stay paired.
 	## Callback errors are returned only after the native target has been
@@ -345,7 +345,19 @@ DrawFrame :: Host.DrawFrame.{
 	##
 	## Legal in `render!` only.
 	with_render_texture! : DrawFrame, Draw.RenderTexture, (DrawFrame => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])) => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])
-	with_render_texture! = Draw.with_render_texture!
+	with_render_texture! = |frame, target, callback| {
+		# closed error union to open error union. The scope is closed on every
+		# path the callback can take, error included.
+		match Host.draw_begin_render_texture!(target.for_host()) {
+			Ok({}) => {
+				result = callback(frame)
+				Host.draw_end_render_texture!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => Err(ScopeUnavailable)
+		}
+	}
 
 	## Scope shader application and upload its complete uniform record before the
 	## callback draws. Callback errors are returned only after the previous
@@ -353,27 +365,75 @@ DrawFrame :: Host.DrawFrame.{
 	##
 	## Legal in `render!` only.
 	with_shader! : DrawFrame, Shader(uniforms), (DrawFrame => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])) => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])
-	with_shader! = Draw.with_shader!
+	with_shader! = |frame, shader, callback| {
+		values = shader.for_frame()
+		# closed error union to open error union. The scope is closed on every
+		# path the callback can take, error included.
+		match Host.draw_begin_shader!(values.resource, values.values) {
+			Ok({}) => {
+				result = callback(frame)
+				Host.draw_end_shader!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => Err(ScopeUnavailable)
+		}
+	}
 
 	## Scope one of raylib's built-in blend equations. Custom blend factors are
 	## deliberately excluded until they can be represented without global state.
 	##
 	## Legal in `render!` only.
 	with_blend_mode! : DrawFrame, Draw.BlendMode, (DrawFrame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_blend_mode! = Draw.with_blend_mode!
+	with_blend_mode! = |frame, mode, callback| {
+		# closed error union to open error union. The scope is closed on every
+		# path the callback can take, error included. Every blend mode
+		# belongs to the closed host transport type.
+		match Host.draw_begin_blend!(mode) {
+			Ok({}) => {
+				result = callback(frame)
+				Host.draw_end_blend!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => crash "Draw.Frame.with_blend_mode!: native host refused a supported blend mode"
+		}
+	}
 
 	## Draw the callback in world space using this camera.
 	##
 	## Legal in `render!` only.
 	with_camera! : DrawFrame, Draw.Camera2D, (DrawFrame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_camera! = Draw.with_camera!
+	with_camera! = |frame, camera, callback| {
+		# closed error union to open error union. The scope is closed on every
+		# path the callback can take, error included.
+		match Host.draw_begin_camera!(camera) {
+			Ok({}) => {
+				result = callback(frame)
+				Host.draw_end_camera!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => crash "Draw.Frame.with_camera!: native host could not open a 2D camera scope"
+		}
+	}
 
 	## Draw the callback in 3D world space using a perspective camera. Depth
 	## testing and depth writes are active until the callback returns.
 	##
 	## Legal in `render!` only.
 	with_camera_3d! : DrawFrame, Draw.Camera3D, (DrawFrame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_camera_3d! = Draw.with_camera_3d!
+	with_camera_3d! = |frame, camera, callback| {
+		match Host.draw_begin_camera_3d!(camera) {
+			Ok(_) => {
+				result = callback(frame)
+				Host.draw_end_camera_3d!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => crash "Draw.Frame.with_camera_3d!: native host could not open a 3D camera scope"
+		}
+	}
 
 	## Restrict callback drawing to screen-space `bounds`, and close the scissor
 	## however the callback ends, error included.
@@ -383,26 +443,56 @@ DrawFrame :: Host.DrawFrame.{
 	##
 	## Legal in `render!` only.
 	with_scissor! : DrawFrame, Math.Rect, (DrawFrame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_scissor! = Draw.with_scissor!
+	with_scissor! = |frame, bounds, callback| {
+		# Reconstruct the internal transport record at the hosted boundary. Keeping
+		# this annotation explicit prevents the compiler from specializing the
+		# extern with Math.Rect's public ability-bearing alias.
+		scissor : Host.DrawScissor
+		scissor = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+		# closed error union to open error union. The scope is closed on every
+		# path the callback can take, error included.
+		match Host.draw_begin_scissor!(scissor) {
+			Ok({}) => {
+				result = callback(frame)
+				Host.draw_end_scissor!()
+				result
+			}
+			Err(ScopeLimit) => Err(ScopeLimit)
+			Err(ScopeUnavailable) => crash "Draw.Frame.with_scissor!: native host could not open a scissor scope"
+		}
+	}
 
 	## Draw text using an explicit font, spacing, color, and resolved top-left
 	## origin. This performs no measurement or alignment pass.
 	##
 	## Legal in `render!` only.
 	text! : DrawFrame, Draw.Text => {}
-	text! = Draw.text!
-
-	## Draw top-left aligned text with the built-in font and default spacing.
-	##
-	## Legal in `render!` only.
-	debug_text! : DrawFrame, Draw.DebugText => {}
-	debug_text! = Draw.debug_text!
+	text! = |_frame, config|
+		Host.draw_text!({
+			position: config.position,
+			text: config.text,
+			size: config.size,
+			spacing: config.spacing,
+			color: config.color,
+			font: match config.font {
+				BuiltIn => BuiltIn
+				Loaded(font) => Loaded(font.handle)
+			},
+		})
 
 	## Draw simple top-left aligned text with the built-in font.
 	##
 	## Legal in `render!` only.
 	text_at! : DrawFrame, Draw.SimpleText => {}
-	text_at! = Draw.text_at!
+	text_at! = |frame, config|
+		frame.text!({
+			position: config.position,
+			text: config.text,
+			size: config.size,
+			spacing: Draw.default_spacing,
+			color: config.color,
+			font: BuiltIn,
+		})
 
 	from_host : Host.DrawFrame -> DrawFrame
 	from_host = |frame| DrawFrame.(frame)
@@ -428,8 +518,8 @@ DrawFrame :: Host.DrawFrame.{
 	## them.
 	##
 	## Legal in `render!` only.
-	size! : DrawFrame => Draw.FrameSize
-	size! = |_frame| Host.draw_frame_size!()
+	read_size! : DrawFrame => Math.Size
+	read_size! = |_frame| Host.draw_frame_size!()
 }
 
 Draw := [].{
@@ -447,21 +537,12 @@ Draw := [].{
 	## callback's own frame down through helpers.
 	Frame : DrawFrame
 
-	## Dimensions of the surface `render!` is currently drawing to.
-	FrameSize : {
-		width : F32,
-		height : F32,
-	}
-
 	## Host-owned GPU texture, the same type `Assets` loads and generates.
 	##
 	## Named here as well so drawing code can keep a texture in its model
 	## without importing `Assets`; `Draw.Texture`, `Assets.Texture` and the
 	## platform's `Texture` are one type, not three.
 	Texture : Assets.Texture
-
-	## Two-dimensional vector used by drawing records.
-	Vector2 : Math.Vec2
 
 	## Axis-aligned rectangle used by drawing records.
 	Rect : Math.Rect
@@ -476,7 +557,7 @@ Draw := [].{
 	Vector3 : Math.Vec3
 
 	## One vertex in an immediate textured triangle batch.
-	TexturedVertex3D : { position : Vector3, uv : Vector2, tint : Color.Rgba }
+	TexturedVertex3D : { position : Vector3, uv : Math.Vec2, tint : Color.Rgba }
 
 	## A borrowed indexed triangle batch. Every consecutive group of three indices
 	## is one triangle. Indices must be in range and their count a multiple of three.
@@ -536,14 +617,14 @@ Draw := [].{
 
 	## Circle and its style.
 	Circle : {
-		center : Vector2,
+		center : Math.Vec2,
 		radius : F32,
 		style : ShapeStyle,
 	}
 
 	## Radial gradient from inner to outer color.
 	CircleGradient : {
-		center : Vector2,
+		center : Math.Vec2,
 		radius : F32,
 		color_inner : Color.Rgba,
 		color_outer : Color.Rgba,
@@ -551,16 +632,16 @@ Draw := [].{
 
 	## Line segment and stroke.
 	Line : {
-		start : Vector2,
-		end : Vector2,
+		start : Math.Vec2,
+		end : Math.Vec2,
 		stroke : Stroke,
 	}
 
 	## Triangle vertices and style.
 	Triangle : {
-		a : Vector2,
-		b : Vector2,
-		c : Vector2,
+		a : Math.Vec2,
+		b : Math.Vec2,
+		c : Math.Vec2,
 		style : ShapeStyle,
 	}
 
@@ -568,7 +649,7 @@ Draw := [].{
 	## or counter-clockwise). Filled concave or self-intersecting polygons are not
 	## supported; outlines accept any ordered point path.
 	ConvexPolygon : {
-		points : List(Vector2),
+		points : List(Math.Vec2),
 		style : ShapeStyle,
 	}
 
@@ -576,19 +657,19 @@ Draw := [].{
 	## `points` is not a path: contour, winding, and hole handling belong to the
 	## pure Roc tessellator that produced this list.
 	TrianglePoints : {
-		points : List(Vector2),
+		points : List(Math.Vec2),
 		color : Color.Rgba,
 	}
 
 	## An ordered, open polyline. Each adjacent pair is drawn with `stroke`.
 	LineStrip : {
-		points : List(Vector2),
+		points : List(Math.Vec2),
 		stroke : Stroke,
 	}
 
 	## A circular sector from `start_angle` to `end_angle`, measured in degrees.
 	CircleSector : {
-		center : Vector2,
+		center : Math.Vec2,
 		radius : F32,
 		start_angle : F32,
 		end_angle : F32,
@@ -598,7 +679,7 @@ Draw := [].{
 
 	## An axis-aligned ellipse with independent horizontal and vertical radii.
 	Ellipse : {
-		center : Vector2,
+		center : Math.Vec2,
 		radius_x : F32,
 		radius_y : F32,
 		style : ShapeStyle,
@@ -606,7 +687,7 @@ Draw := [].{
 
 	## An annular sector from `start_angle` to `end_angle`, measured in degrees.
 	Ring : {
-		center : Vector2,
+		center : Math.Vec2,
 		inner_radius : F32,
 		outer_radius : F32,
 		start_angle : F32,
@@ -617,45 +698,25 @@ Draw := [].{
 
 	## Position, size, and color for the FPS counter.
 	Fps : {
-		pos : Vector2,
+		position : Math.Vec2,
 		size : F32,
 		color : Color.Rgba,
 	}
 
-	## Scalar metrics for one glyph, shared with platform-independent packages.
-	GlyphMetrics : {
-		codepoint : U32,
-		advance_x : F32,
-		offset_x : F32,
-		offset_y : F32,
-		width : F32,
-		height : F32,
-	}
-
-	## Text measurement result.
-	TextSize : { width : F32, height : F32 }
-
-	## Fully configured text draw at a resolved top-left origin.
+	## Fully configured text draw at a resolved top-left origin. Use `BuiltIn`
+	## for the backend font or `Loaded(font)` for a live font handle.
 	Text : {
-		pos : Vector2,
+		position : Math.Vec2,
 		text : Str,
 		size : F32,
 		spacing : F32,
 		color : Color.Rgba,
-		font : Font,
-	}
-
-	## Built-in-font text intended for quick diagnostics.
-	DebugText : {
-		pos : Vector2,
-		text : Str,
-		size : F32,
-		color : Color.Rgba,
+		font : [BuiltIn, Loaded(Font)],
 	}
 
 	## Built-in-font text with default spacing.
 	SimpleText : {
-		pos : Vector2,
+		position : Math.Vec2,
 		text : Str,
 		size : F32,
 		color : Color.Rgba,
@@ -663,23 +724,26 @@ Draw := [].{
 
 	## Font path and base pixel size.
 	LoadFont : {
-		path : Str,
+		path : Files.RelativePath,
 		size : I32,
 	}
 
-	## Resolved texture draw configuration: which texture, which part of it,
-	## where it goes, and how it is rotated and tinted.
-	##
-	## `TextureDrawConfig` in the signature is the module-private record this
-	## aliases; `Draw.TextureDraw` is the name to write. Build one with
-	## `texture_draw`, `texture_at`, or the `TextureDrawBuilder` combinators.
-	TextureDraw : TextureDrawConfig
+	## How to sample and place a texture. `At` places the origin at the given
+	## position and sizes the destination from the source and scale. `Into`
+	## gives the destination rectangle directly. Its size takes precedence over
+	## scale. `Offset` is measured in destination units, like `Center`.
+	TextureDraw := {
+		texture : Assets.Texture,
+		source : [WholeTexture, Region(Math.Rect)] ?? WholeTexture,
+		placement : [At(Math.Vec2), Into(Math.Rect)] ?? At(Math.zero),
+		scale : Math.Vec2 ?? { x: 1, y: 1 },
+		origin : [TopLeft, Center, Offset(Math.Vec2)] ?? TopLeft,
+		rotation : F32 ?? 0,
+		tint : Color.Rgba ?? Color.white,
+	}
 
-	## One instance of a batched texture draw. These are the fields of
-	## `TextureDraw` minus the texture, which the batch supplies once.
-	##
-	## `TextureInstanceConfig` in the signature is the module-private record
-	## this aliases; `Draw.TextureInstance` is the name to write.
+	## One resolved instance of a batched texture draw. The batch supplies the
+	## texture once and the host draws these rectangles in list order.
 	TextureInstance : TextureInstanceConfig
 
 	## Four ordered corners of a projected planar surface.
@@ -815,7 +879,7 @@ Draw := [].{
 
 		## Read-only view of this render target's color attachment.
 		texture : RenderTexture -> Texture
-		texture = |RenderTexture.(target)| target
+		texture = |target| target.for_host()
 
 		## Vertically inverted full-source rectangle for drawing the color attachment.
 		source : RenderTexture -> Math.Rect
@@ -835,7 +899,7 @@ Draw := [].{
 		stub : RenderTexture
 		stub = RenderTexture.(Texture.stub)
 
-		## Internal bridge for capture operations that use a render target.
+		## Unwrap a render target for a hosted effect.
 		for_host : RenderTexture -> Host.TextureRenderTarget
 		for_host = |RenderTexture.(target)| target
 	}
@@ -849,7 +913,7 @@ Draw := [].{
 	## Which font file format `FontBytes` holds. The bytes are decoded by
 	## format rather than by sniffing them, so a mislabelled file fails to load
 	## instead of loading as something else.
-	FontFormat := [Ttf, Otf]
+	FontFormat : Host.DrawFontFormat
 
 	## An authored font embedded with a compile-time file import, plus the pixel
 	## size to rasterize its glyph atlas at. `size` is baked into the atlas, so
@@ -858,18 +922,7 @@ Draw := [].{
 	FontBytes : { format : FontFormat, bytes : List(U8), size : I32 }
 
 	## Built-in blend equations with scoped application through `with_blend_mode!`.
-	BlendMode : [
-		Alpha,
-		Additive,
-		Multiplied,
-		AddColors,
-		SubtractColors,
-		AlphaPremultiply,
-	]
-
-	## A scoped renderer could not be opened because its bounded native stack is
-	## full or a transferred host resource no longer resolves.
-	ScopeError : [ScopeLimit, ScopeUnavailable]
+	BlendMode : Host.DrawBlendMode
 
 	## Conventional source-alpha compositing.
 	alpha_blend : BlendMode
@@ -908,248 +961,28 @@ Draw := [].{
 	outlined = |color, thickness| { fill: NoFill, stroke: Draw.stroke(color, thickness) }
 
 	## Create a shape style with both fill and outline.
-	filled_and_outlined : Color.Rgba, Color.Rgba, F32 -> ShapeStyle
-	filled_and_outlined = |fill, outline, thickness| { fill: Fill(fill), stroke: Draw.stroke(outline, thickness) }
+	filled_and_outlined : { fill : Color.Rgba, outline : Color.Rgba, thickness : F32 } -> ShapeStyle
+	filled_and_outlined = |{ fill, outline, thickness }| { fill: Fill(fill), stroke: Draw.stroke(outline, thickness) }
 
 	## Snapshot raylib's built-in font, metrics included.
 	##
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	default_font! : () => Font
-	default_font! = || Host.text_default_font!()
+	read_builtin_font! : () => Font
+	read_builtin_font! = || Host.text_default_font!()
 
 	## Default text glyph spacing in logical pixels.
 	default_spacing : F32
 	default_spacing = 1
-
-	## Find the top-left position that centers measured text in a rectangle.
-	center_in_rect : Rectangle, TextSize -> Vector2
-	center_in_rect = |rect, size| {
-		{
-			x: rect.x + rect.width * 0.5 - size.width * 0.5,
-			y: rect.y + rect.height * 0.5 - size.height * 0.5,
-		}
-	}
-
-	## Clear the active drawing target to a solid color.
-	##
-	## Legal in `render!` only.
-	clear! : Frame, Color.Rgba => {}
-	clear! = |_frame, color| Host.draw_clear!(color)
-
-	## Draw a vertical rectangle gradient.
-	##
-	## Legal in `render!` only.
-	rectangle_gradient_v! : Frame, RectangleGradientV => {}
-	rectangle_gradient_v! = |_frame, cfg| Host.draw_rectangle_gradient_v!(cfg)
-
-	## Draw a horizontal rectangle gradient.
-	##
-	## Legal in `render!` only.
-	rectangle_gradient_h! : Frame, RectangleGradientH => {}
-	rectangle_gradient_h! = |_frame, cfg| Host.draw_rectangle_gradient_h!(cfg)
-
-	## Draw a radial circle gradient.
-	##
-	## Legal in `render!` only.
-	circle_gradient! : Frame, CircleGradient => {}
-	circle_gradient! = |_frame, cfg| Host.draw_circle_gradient!(cfg)
-
-	## Draw raylib's current frames-per-second counter.
-	##
-	## Legal in `render!` only.
-	fps! : Frame, Fps => {}
-	fps! = |_frame, cfg| Host.draw_fps!(cfg)
-
-	## Draw a filled and/or outlined axis-aligned rectangle.
-	##
-	## Legal in `render!` only.
-	rectangle! : Frame, Rectangle => {}
-	rectangle! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_rectangle!({ x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, color })
-		}
-
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_rectangle_lines!({ x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a filled and/or outlined rounded rectangle.
-	##
-	## Legal in `render!` only.
-	rounded_rectangle! : Frame, RoundedRectangle => {}
-	rounded_rectangle! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_rounded_rectangle!({ x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, radius: cfg.radius, segments: cfg.segments, color })
-		}
-
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_rounded_rectangle_lines!({ x: cfg.x, y: cfg.y, width: cfg.width, height: cfg.height, radius: cfg.radius, segments: cfg.segments, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a filled and/or outlined circle.
-	##
-	## Legal in `render!` only.
-	circle! : Frame, Circle => {}
-	circle! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_circle!({ center: cfg.center, radius: cfg.radius, color })
-		}
-
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_circle_lines!({ center: cfg.center, radius: cfg.radius, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a stroked line segment. `NoStroke` performs no drawing.
-	##
-	## Legal in `render!` only.
-	line! : Frame, Line => {}
-	line! = |_frame, cfg|
-		match cfg.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_line!({ start: cfg.start, end: cfg.end, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-
-	## Draw a filled and/or outlined triangle.
-	##
-	## Legal in `render!` only.
-	triangle! : Frame, Triangle => {}
-	triangle! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_triangle!({ a: cfg.a, b: cfg.b, c: cfg.c, color })
-		}
-
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_triangle_lines!({ a: cfg.a, b: cfg.b, c: cfg.c, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a convex filled polygon and/or an ordered polygon outline. The host
-	## triangulates the fill without allocating; fewer than three points do not
-	## fill.
-	##
-	## Legal in `render!` only.
-	convex_polygon! : Frame, ConvexPolygon => {}
-	convex_polygon! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_polygon!({ points: cfg.points, color })
-		}
-
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_polygon_lines!({ points: cfg.points, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw independent triangles. Every consecutive triple is one triangle.
-	## An empty list is a no-op; a non-empty count not divisible by three is a
-	## programmer error. Legal in `render!` only.
-	triangles! : Frame, TrianglePoints => {}
-	triangles! = |_frame, cfg| {
-		if List.is_empty(cfg.points) {
-			{}
-		} else {
-			Host.draw_triangles!(cfg)
-		}
-	}
-
-	## Draw a triangle fan: the first point is the centre and later points form
-	## its perimeter. Fewer than three points are a no-op. Legal in `render!` only.
-	triangle_fan! : Frame, TrianglePoints => {}
-	triangle_fan! = |_frame, cfg| {
-		if List.len(cfg.points) < 3 {
-			{}
-		} else {
-			Host.draw_triangle_fan!(cfg)
-		}
-	}
-
-	## Draw a triangle strip. Each point after the first two adds one triangle.
-	## Fewer than three points are a no-op. Legal in `render!` only.
-	triangle_strip! : Frame, TrianglePoints => {}
-	triangle_strip! = |_frame, cfg| {
-		if List.len(cfg.points) < 3 {
-			{}
-		} else {
-			Host.draw_triangle_strip!(cfg)
-		}
-	}
-
-	## Draw an open polyline. `NoStroke` and fewer than two points are no-ops.
-	## Curve flattening and dash splitting remain pure Roc policy. Legal in `render!` only.
-	line_strip! : Frame, LineStrip => {}
-	line_strip! = |_frame, cfg|
-		match cfg.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) =>
-				if List.len(cfg.points) < 2 {
-					{}
-				} else {
-					Host.draw_line_strip!({ points: cfg.points, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-				}
-		}
-
-	## Draw a filled and/or outlined circular sector. Angles are degrees and
-	## `segments` must be at least three. Legal in `render!` only.
-	circle_sector! : Frame, CircleSector => {}
-	circle_sector! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_circle_sector!({ center: cfg.center, radius: cfg.radius, start_angle: cfg.start_angle, end_angle: cfg.end_angle, segments: cfg.segments, color })
-		}
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_circle_sector_lines!({ center: cfg.center, radius: cfg.radius, start_angle: cfg.start_angle, end_angle: cfg.end_angle, segments: cfg.segments, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a filled and/or outlined axis-aligned ellipse. Legal in `render!` only.
-	ellipse! : Frame, Ellipse => {}
-	ellipse! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_ellipse!({ center: cfg.center, radius_x: cfg.radius_x, radius_y: cfg.radius_y, color })
-		}
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_ellipse_lines!({ center: cfg.center, radius_x: cfg.radius_x, radius_y: cfg.radius_y, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
-
-	## Draw a filled and/or outlined annular sector. Angles are degrees and
-	## `segments` must be at least three. Legal in `render!` only.
-	ring! : Frame, Ring => {}
-	ring! = |_frame, cfg| {
-		match cfg.style.fill {
-			NoFill => {}
-			Fill(color) => Host.draw_ring!({ center: cfg.center, inner_radius: cfg.inner_radius, outer_radius: cfg.outer_radius, start_angle: cfg.start_angle, end_angle: cfg.end_angle, segments: cfg.segments, color })
-		}
-		match cfg.style.stroke {
-			NoStroke => {}
-			Stroke(stroke_cfg) => Host.draw_ring_lines!({ center: cfg.center, inner_radius: cfg.inner_radius, outer_radius: cfg.outer_radius, start_angle: cfg.start_angle, end_angle: cfg.end_angle, segments: cfg.segments, color: stroke_cfg.color, thickness: stroke_cfg.thickness })
-		}
-	}
 
 	## Load a font relative to an explicit asset store.
 	##
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 	## the task; refused in `update!` and `render!`. The file is read off the
 	## frame thread and rasterized when the bytes are back. To load a font from
-	## `update!`, use `font_from_bytes!` with bytes the app already holds.
+	## `update!`, use `decode_font!` with bytes the app already holds.
 	load_store_font! : Assets.Store, LoadFont => Try(Font, [PathInvalid, NotFound, ReadFailed, FontLoadFailed, ResourceLimit])
-	load_store_font! = |store, cfg|
-		match Host.text_load_store_font!({ store: store.for_host(), path: cfg.path, size: cfg.size }) {
+	load_store_font! = |store, config|
+		match Host.text_load_store_font!({ store: store.for_host(), path: config.path.to_str(), size: config.size }) {
 			Ok(font) => Ok(font)
 			Err(PathInvalid) => Err(PathInvalid)
 			Err(NotFound) => Err(NotFound)
@@ -1163,282 +996,76 @@ Draw := [].{
 	## The bytes are borrowed while raylib copies and decodes them, so no extra
 	## Roc payload-sized buffer is created. Legal in `init!`, `update!`, and
 	## tasks; refused in `render!`.
-	font_from_bytes! : FontBytes => Try(Font, [FontLoadFailed, ResourceLimit])
-	font_from_bytes! = |cfg|
-		match Host.text_load_font!({ format: font_format_code(cfg.format), bytes: cfg.bytes, size: cfg.size }) {
+	decode_font! : FontBytes => Try(Font, [FontLoadFailed, ResourceLimit])
+	decode_font! = |config|
+		match Host.text_load_font!({ format: config.format, bytes: config.bytes, size: config.size }) {
 			Ok(font) => Ok(font)
 			Err(FontLoadFailed) => Err(FontLoadFailed)
 			Err(ResourceLimit) => Err(ResourceLimit)
 		}
 
-	## Create a draw configuration covering the whole texture at the origin.
-	texture_draw : Texture -> TextureDraw
-	texture_draw = |texture| TextureDrawBuilder.run(TextureDrawBuilder.empty, texture)
-
-	## Create a draw configuration covering the whole texture at `pos`.
-	texture_at : Texture, Math.Vec2 -> TextureDraw
-	texture_at = |texture, pos| TextureDrawBuilder.run(TextureDrawBuilder.pos(pos), texture)
-
-	## Draw a texture with explicit source, destination, origin, rotation, and
-	## tint.
-	##
-	## Legal in `render!` only.
-	texture! : Frame, TextureDraw => {}
-	texture! = |_frame, cfg| {
-		Host.draw_draw_texture!({
-			texture: cfg.texture,
-			source: cfg.source,
-			dest: cfg.dest,
-			origin: cfg.origin,
-			rotation: cfg.rotation,
-			tint: cfg.tint,
-		})
-	}
-
-	## Draw one borrowed indexed batch of perspective-correct textured triangles.
-	## The vertex and index list lengths explicitly bound all work in this call;
-	## the host consumes both synchronously and retains no geometry. The index
-	## count must be a multiple of three and every index must name a vertex.
-	## Violating either condition is a programmer error.
-	##
-	## Legal in `render!` only. Normally called inside `with_camera_3d!`.
-	textured_triangles_3d! : Frame, TexturedTriangles3D => {}
-	textured_triangles_3d! = |_frame, cfg|
-		if (List.len(cfg.indices) == 0) {} else Host.draw_draw_textured_triangles_3d!(cfg)
-
-	## Draw many instances of one texture, in list order, with a single hosted
-	## call.
-	##
-	## `texture!` crosses the Roc/host boundary once per sprite, and that crossing
-	## is what caps how many sprites a frame can afford. This crosses once for the
-	## whole batch and lets the host loop over it, so the cost per instance is the
-	## `DrawTexturePro` call alone. Build the list from application state and pass
-	## it straight through; an empty list does not cross at all.
-	##
-	## Legal in `render!` only.
-	texture_instances! : Frame, Texture, List(TextureInstance) => {}
-	texture_instances! = |_frame, texture, instances| {
-		if List.len(instances) == 0 {
-			{}
-		} else {
-			Host.draw_draw_texture_instances!({ texture, instances })
-		}
-	}
-
-	## Project a texture onto a validated planar quad with exact homogeneous UV
-	## interpolation. This remains one hosted call and preserves active shaders.
-	##
-	## Legal in `render!` only.
-	projective_texture! : Frame, ProjectiveTexture => {}
-	projective_texture! = |_frame, cfg| Host.draw_draw_texture_quad!({
-		texture: cfg.texture,
-		source: cfg.source,
-		top_left: cfg.quad.top_left,
-		bottom_left: cfg.quad.bottom_left,
-		bottom_right: cfg.quad.bottom_right,
-		top_right: cfg.quad.top_right,
-		q_top_left: cfg.quad.q_top_left,
-		q_bottom_left: cfg.quad.q_bottom_left,
-		q_bottom_right: cfg.quad.q_bottom_right,
-		q_top_right: cfg.quad.q_top_right,
-		tint: cfg.tint,
-	})
-
-	## Scope offscreen rendering so BeginTextureMode/EndTextureMode stay paired.
-	## Callback errors are returned only after the native target has been
-	## restored.
-	##
-	## Legal in `render!` only.
-	with_render_texture! : Frame, RenderTexture, (Frame => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])) => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])
-	with_render_texture! = |frame, RenderTexture.(target), callback| {
-		# closed error union to open error union. The scope is closed on every
-		# path the callback can take, error included.
-		match Host.draw_begin_render_texture!(target) {
-			Ok({}) => {
-				result = callback(frame)
-				Host.draw_end_render_texture!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => Err(ScopeUnavailable)
-		}
-	}
-
-	## Scope shader application and upload its complete uniform record before the
-	## callback draws. Callback errors are returned only after the previous
-	## shader and all of its uniform values have been restored.
-	##
-	## Legal in `render!` only.
-	with_shader! : Frame, Shader(uniforms), (Frame => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])) => Try(result, [ScopeLimit, ScopeUnavailable, ..errors])
-	with_shader! = |frame, shader, callback| {
-		values = shader.for_frame()
-		# closed error union to open error union. The scope is closed on every
-		# path the callback can take, error included.
-		match Host.draw_begin_shader!(values.resource, values.values) {
-			Ok({}) => {
-				result = callback(frame)
-				Host.draw_end_shader!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => Err(ScopeUnavailable)
-		}
-	}
-
-	## Scope one of raylib's built-in blend equations. Custom blend factors are
-	## deliberately excluded until they can be represented without global state.
-	##
-	## Legal in `render!` only.
-	with_blend_mode! : Frame, BlendMode, (Frame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_blend_mode! = |frame, mode, callback| {
-		# closed error union to open error union. The scope is closed on every
-		# path the callback can take, error included. `blend_mode_code` only
-		# ever produces a mode the backend accepts, so `ScopeUnavailable` here
-		# means the platform disagreed with itself.
-		match Host.draw_begin_blend!(blend_mode_code(mode)) {
-			Ok({}) => {
-				result = callback(frame)
-				Host.draw_end_blend!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => crash "blend scope host invariant failed"
-		}
-	}
-
-	## Draw the callback in world space using this camera.
-	##
-	## Legal in `render!` only.
-	with_camera! : Frame, Camera2D, (Frame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_camera! = |frame, camera, callback| {
-		# closed error union to open error union. The scope is closed on every
-		# path the callback can take, error included.
-		match Host.draw_begin_camera!(camera) {
-			Ok({}) => {
-				result = callback(frame)
-				Host.draw_end_camera!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => crash "camera scope host invariant failed"
-		}
-	}
-
-	## Draw the callback in 3D world space using a perspective camera. Depth
-	## testing and depth writes are active until the callback returns.
-	##
-	## Legal in `render!` only.
-	with_camera_3d! : Frame, Camera3D, (Frame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_camera_3d! = |frame, camera, callback| {
-		match Host.draw_begin_camera_3d!(camera) {
-			Ok(_) => {
-				result = callback(frame)
-				Host.draw_end_camera_3d!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => crash "3D camera scope host invariant failed"
-		}
-	}
-
-	## Restrict callback drawing to screen-space `bounds`, and close the scissor
-	## however the callback ends, error included.
-	##
-	## `bounds` is in the same logical coordinates as every other drawing call,
-	## so it is a rectangle on the surface rather than in framebuffer pixels.
-	##
-	## Legal in `render!` only.
-	with_scissor! : Frame, Math.Rect, (Frame => Try(result, [ScopeLimit, ..errors])) => Try(result, [ScopeLimit, ..errors])
-	with_scissor! = |frame, bounds, callback| {
-		# Reconstruct the internal transport record at the hosted boundary. Keeping
-		# this annotation explicit prevents the compiler from specializing the
-		# extern with Math.Rect's public ability-bearing alias.
-		scissor : Host.DrawScissor
-		scissor = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
-		# closed error union to open error union. The scope is closed on every
-		# path the callback can take, error included.
-		match Host.draw_begin_scissor!(scissor) {
-			Ok({}) => {
-				result = callback(frame)
-				Host.draw_end_scissor!()
-				result
-			}
-			Err(ScopeLimit) => Err(ScopeLimit)
-			Err(ScopeUnavailable) => crash "scissor scope host invariant failed"
-		}
-	}
-
-	## Draw text using an explicit font, spacing, color, and resolved top-left
-	## origin. This performs no measurement or alignment pass.
-	##
-	## Legal in `render!` only.
-	text! : Frame, Text => {}
-	text! = |_frame, cfg|
-		Host.draw_text!({
-			pos: cfg.pos,
-			text: cfg.text,
-			size: cfg.size,
-			spacing: cfg.spacing,
-			color: cfg.color,
-			font: cfg.font.handle,
-		})
-
-	## Draw top-left aligned text with the built-in font and default spacing.
-	##
-	## Legal in `render!` only.
-	debug_text! : Frame, DebugText => {}
-	debug_text! = |frame, cfg|
-		Draw.text!(
-			frame,
-			{
-				pos: cfg.pos,
-				text: cfg.text,
-				size: cfg.size,
-				spacing: Draw.default_spacing,
-				color: cfg.color,
-				font: Font.stub,
-			},
-		)
-
-	## Draw simple top-left aligned text with the built-in font.
-	##
-	## Legal in `render!` only.
-	text_at! : Frame, SimpleText => {}
-	text_at! = |frame, cfg|
-		Draw.text!(
-			frame,
-			{
-				pos: cfg.pos,
-				text: cfg.text,
-				size: cfg.size,
-				spacing: Draw.default_spacing,
-				color: cfg.color,
-				font: Font.stub,
-			},
-		)
-
 }
 
-blend_mode_code : Draw.BlendMode -> U8
-blend_mode_code = |mode|
-	match mode {
-		Alpha => 0
-		Additive => 1
-		Multiplied => 2
-		AddColors => 3
-		SubtractColors => 4
-		AlphaPremultiply => 5
+texture_instance : Draw.TextureDraw -> TextureInstanceConfig
+texture_instance = |props| {
+	source = match props.source {
+		WholeTexture => Math.rect(0, 0, props.texture.width, props.texture.height)
+		Region(region) => region
 	}
-
-font_format_code : Draw.FontFormat -> U8
-font_format_code = |format|
-	match format {
-		Ttf => 0
-		Otf => 1
+	dest = match props.placement {
+		At(position) => Math.rect(position.x, position.y, source.width * props.scale.x, source.height * props.scale.y)
+		Into(rect) => rect
 	}
+	origin = match props.origin {
+		TopLeft => Math.zero
+		Center => { x: dest.width * 0.5, y: dest.height * 0.5 }
+		Offset(offset) => offset
+	}
+	{ source, dest, origin, rotation: props.rotation, tint: props.tint }
+}
 
-expect blend_mode_code(Draw.alpha_blend) == 0
-expect blend_mode_code(Draw.premultiplied_alpha_blend) == 5
+## Default texture drawing uses the entire texture at unit scale and top-left origin.
+expect texture_instance({ texture: { ..Texture.stub, width: 10, height: 20 } }) == {
+	source: Math.rect(0, 0, 10, 20),
+	dest: Math.rect(0, 0, 10, 20),
+	origin: Math.zero,
+	rotation: 0,
+	tint: Color.white,
+}
+
+## At sizes the destination from the region and scale, then centers its origin.
+expect texture_instance({
+	texture: Texture.stub,
+	source: Region(Math.rect(2, 3, 4, 5)),
+	placement: At({ x: 11, y: 13 }),
+	scale: { x: 2, y: 3 },
+	origin: Center,
+	rotation: 90,
+	tint: Color.red,
+}) == {
+	source: Math.rect(2, 3, 4, 5),
+	dest: Math.rect(11, 13, 8, 15),
+	origin: { x: 4, y: 7.5 },
+	rotation: 90,
+	tint: Color.red,
+}
+
+## Into uses the supplied destination and preserves flips and explicit origin.
+expect texture_instance({
+	texture: Texture.stub,
+	source: Region(Math.rect(2, 3, 4, -5)),
+	placement: Into(Math.rect(11, 13, 8, 15)),
+	scale: { x: 2, y: 3 },
+	origin: Offset({ x: 4, y: 6 }),
+}) == {
+	source: Math.rect(2, 3, 4, -5),
+	dest: Math.rect(11, 13, 8, 15),
+	origin: { x: 4, y: 6 },
+	rotation: 0,
+	tint: Color.white,
+}
+
+## An axis-aligned quad projects its midpoint to the center.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1448,6 +1075,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Ok(quad) => quad.project({ x: 0.5, y: 0.5 }) == { x: 10, y: 5 }
 	Err(_) => False
 }
+
+## A perspective quad projects its midpoint on both axes.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 130, y: 90 },
 	bottom_left: { x: 75, y: 525 },
@@ -1456,10 +1085,18 @@ expect match Draw.ProjectiveQuad.from_corners({
 }) {
 	Ok(quad) => {
 		center = quad.project({ x: 0.5, y: 0.5 })
-		F32.abs(center.x - 426.54004) < 0.001 and F32.abs(center.y - 281.87885) < 0.001
+		actual =
+			\\x within tolerance: ${Str.inspect(F32.abs(center.x - 426.54004) < 0.001)}
+			\\y within tolerance: ${Str.inspect(F32.abs(center.y - 281.87885) < 0.001)}
+		expected =
+			\\x within tolerance: True
+			\\y within tolerance: True
+		actual == expected
 	}
 	Err(_) => False
 }
+
+## A quad with a nonfinite corner is rejected.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: F32.nan, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1469,6 +1106,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(NonFiniteQuad) => True
 	_ => False
 }
+
+## Collinear corners form a degenerate quad.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 1, y: 1 },
@@ -1478,6 +1117,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(DegenerateQuad) => True
 	_ => False
 }
+
+## A concave quad cannot define a projective transform.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1487,6 +1128,8 @@ expect match Draw.ProjectiveQuad.from_corners({
 	Err(NonConvexQuad) => True
 	_ => False
 }
+
+## A quad that crosses the projective horizon is rejected.
 expect match Draw.ProjectiveQuad.from_corners({
 	top_left: { x: 0, y: 0 },
 	bottom_left: { x: 0, y: 10 },
@@ -1505,16 +1148,26 @@ expect match Draw.ProjectiveQuad.from_corners({
 ## compared -- a type reaching a host-resource box does not support equality --
 ## so these read the ordinary data beside the handle instead.
 expect Font.stub.metrics.base_size == 1
+
+## The stub font has zero line spacing.
 expect Font.stub.metrics.line_spacing == 0
+
+## The stub font has one synthetic glyph.
 expect List.len(Font.stub.metrics.glyphs) == 1
 
 ## The synthetic stub measures one advance per Unicode scalar.
 expect Font.measure(Font.stub, { text: "", size: 20, spacing: 1 }) == { width: 0, height: 0 }
+
+## Stub metrics advance once for each scalar in nonempty text.
 expect Font.measure(Font.stub, { text: "inert", size: 20, spacing: 0 }) == { width: 100, height: 20 }
 
 ## A stub render target's colour attachment is the platform's
 ## `Texture.stub`, so it has no area and its vertically flipped source
 ## rectangle has none either.
 expect Draw.RenderTexture.stub.texture().width == 0
+
+## The stub render target has zero texture height.
 expect Draw.RenderTexture.stub.texture().height == 0
+
+## The stub render target has zero source width.
 expect Draw.RenderTexture.stub.source().width == 0

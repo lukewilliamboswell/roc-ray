@@ -5,14 +5,16 @@
 ## returns rows as a later Message.
 ##
 ## It also shows private storage. The config names the app with
-## `with_app_id`, and `io.files().app_data!()` opens the directory the system
+## `app_id`, and `io.files().open_app_data!()` opens the directory the system
 ## keeps for it -- `~/.local/share/dev.roc-ray.sqlite-scores` on Linux -- with
 ## no permission to declare, because it is the app's own.
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
 import rr.Color
+import rr.Devices
 import rr.Draw
+import rr.Files
 import rr.Random
 import rr.Sqlite
 import rr.Task
@@ -24,11 +26,10 @@ import rr.Time
 ## drawing resources, and animation time. Keeping the last confirmed rows here
 ## ensures the screen changes only after the database task reports its result.
 Model : {
-	db : Sqlite.Db,
-	insert : Sqlite.Stmt,
-	rows : List(Entry),
+	db : Sqlite.Database,
+	insert : Sqlite.Statement,
+	rows : List(Run),
 	status : Status,
-	pending : Bool,
 	rng : Random.State,
 	font : Text.Font,
 
@@ -45,11 +46,24 @@ Model : {
 ## `played_at` is a wall-clock instant rather than a count of simulation
 ## seconds, because it has to mean the same thing across the two runs of the
 ## process that the database spans.
-Entry : { name : Str, score : I64, played_at : Time.Timestamp }
+Run : { name : Str, score : I64, played_at : Time.Timestamp }
 
-Status : [Ready, Working, Failed(Str)]
+Problem : [
+	OpenData(Files.OpenError),
+	OpenBoard(Sqlite.OpenError),
+	CreateSchema(Sqlite.StatusError),
+	PrepareInsert(Sqlite.PrepareError),
+	QueryBoard(Sqlite.QueryError),
+	DecodeRun(Sqlite.DecodeError),
+	WriteRun(Sqlite.ExecuteError),
+	ClearBoard(Sqlite.ExecuteError),
+	InvalidClock(U32),
+	AlreadyRecorded(Str),
+]
 
-Msg : [Refreshed(List(Entry)), Failed(Str)]
+Status : [Ready, Working, Failed(Problem)]
+
+Msg : [Refreshed(List(Run)), Failed(Problem)]
 
 ## `Files` creates the directory on its way; opening a database does not.
 ## The database's name beneath the app's private data directory.
@@ -78,31 +92,31 @@ runner_names = ["ada", "grace", "alan", "edsger", "barbara", "ken", "donald", "m
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit])
+init! : App.Init(Model, [FontUnavailable, ResourceLimit])
 init! = App.init(
-	App.default
-		.with_title("RocRay SQLite Scores")
-		.with_size({ width: 880, height: 560 })
-		.with_frame_pacing(Capped(60))
-		.with_app_id("dev.roc-ray.sqlite-scores"),
+	{
+		title: "RocRay SQLite Scores",
+		size: { width: 880, height: 560 },
+		frame_pacing: Capped(60),
+		app_id: AppId("dev.roc-ray.sqlite-scores"),
+	},
 	|io| {
-		rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
-		font = Draw.default_font!()
-		title = Text.from("High scores that outlive the process", font).size(26).prepare!()?
-		subtitle = Text.from("the write and the re-read share one task, so the board is told what the database holds", font).size(15).prepare!()?
-		hint = Text.from("SPACE  record a run        R  reset the board        ESC  quit", font).size(14).spacing(2.0).prepare!()?
+		rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
+		font = Draw.read_builtin_font!()
+		title = Text.Run.{ content: "High scores that outlive the process", font, size: 26 }.prepare!()?
+		subtitle = Text.Run.{ content: "the write and the re-read share one task, so the board is told what the database holds", font, size: 15 }.prepare!()?
+		hint = Text.Run.{ content: "SPACE  record a run        R  reset the board        ESC  quit", font, size: 14, spacing: 2.0 }.prepare!()?
 
 		# A store that will not open is shown rather than fatal: the stub
 		# handles keep the model well-formed, every later call through them
-		# answers `Misuse`, and the status line says what went wrong.
+		# answers `PermissionDenied`, and the status line says what went wrong.
 		match open_board!(io) {
 			Err(reason) =>
 				Ok({
-					db: Sqlite.Db.stub,
-					insert: Sqlite.Stmt.stub,
+					db: Sqlite.Database.stub,
+					insert: Sqlite.Statement.stub,
 					rows: [],
 					status: Failed(reason),
-					pending: Bool.False,
 					rng,
 					font,
 					elapsed: 0,
@@ -116,7 +130,6 @@ init! = App.init(
 					insert: opened.insert,
 					rows: opened.rows,
 					status: Ready,
-					pending: Bool.False,
 					rng,
 					font,
 					elapsed: 0,
@@ -129,12 +142,12 @@ init! = App.init(
 )
 
 ## Open the store and read the first board. Waits, which `init!` permits.
-open_board! : App.Io => Try({ db : Sqlite.Db, insert : Sqlite.Stmt, rows : List(Entry) }, Str)
+open_board! : App.Io => Try({ db : Sqlite.Database, insert : Sqlite.Statement, rows : List(Run) }, Problem)
 open_board! = |io| {
-	data = io.files().app_data!() ? |_| "the app's data directory could not be opened"
-	db = io.sqlite().open!(data, db_name) ? |err| describe(err)
-	db.exec_script!(schema) ? |err| describe(err)
-	insert = db.prepare!(insert_run) ? |err| describe(err)
+	data = io.files().open_app_data!() ? OpenData
+	db = io.sqlite().open!(data, { path: db_name }) ? OpenBoard
+	db.execute_script!(schema) ? CreateSchema
+	insert = db.prepare!(insert_run) ? PrepareInsert
 	rows = read_board!(db)?
 	Ok({ db, insert, rows })
 }
@@ -142,49 +155,35 @@ open_board! = |io| {
 ## Read the board and decode it into the app's own rows.
 ##
 ## Waits, so it is only ever reached from `init!` or from inside a task.
-read_board! : Sqlite.Db => Try(List(Entry), Str)
+read_board! : Sqlite.Database => Try(List(Run), Problem)
 read_board! = |db| {
-	rows = db.query!(top_ten, []) ? |err| describe(err)
-	Ok(List.map(rows, decode_entry))
+	rows = db.query!(top_ten, []) ? QueryBoard
+	List.fold(
+		rows,
+		Ok([]),
+		|runs, row| {
+			finished = runs?
+			run = decode_run(row)?
+			Ok(finished.append(run))
+		},
+	)
 }
 
-## One row, in the app's vocabulary.
-##
-## A column that is missing or holds the wrong type falls back rather than
-## failing the whole read: this board would rather show nine rows and a zero
-## than nothing at all. An app that must not paper over a schema change should
-## propagate the `DecodeErr` instead.
-decode_entry : Sqlite.Row -> Entry
-decode_entry = |row| {
-	name: or_else_str(Sqlite.Row.str(row, "name"), "?"),
-	score: or_else_i64(Sqlite.Row.i64(row, "score"), 0),
-	played_at: to_timestamp(or_else_i64(Sqlite.Row.i64(row, "played_s"), 0)),
+## Read the expected columns before presenting the row.
+decode_run : Sqlite.Row -> Try(Run, Problem)
+decode_run = |row| {
+	name = row.str("name") ? DecodeRun
+	score = row.i64("score") ? DecodeRun
+	seconds = row.i64("played_s") ? DecodeRun
+	Ok({ name, score, played_at: to_timestamp(seconds) })
 }
 
-## Rebuild the instant a run was recorded from the whole seconds the query
-## casts it down to.
-##
-## A second is always a valid instant, so the fallback only names a value
-## `from_parts` will not produce here rather than a state the board can reach.
+## Rebuild the instant stored as whole seconds.
 to_timestamp : I64 -> Time.Timestamp
 to_timestamp = |seconds|
 	match Time.Timestamp.from_parts({ seconds, nanosecond: 0 }) {
 		Ok(at) => at
-		Err(InvalidNanosecond) => Time.Timestamp.epoch
-	}
-
-or_else_str : Try(Str, _), Str -> Str
-or_else_str = |result, fallback|
-	match result {
-		Ok(found) => found
-		Err(_) => fallback
-	}
-
-or_else_i64 : Try(I64, _), I64 -> I64
-or_else_i64 = |result, fallback|
-	match result {
-		Ok(found) => found
-		Err(_) => fallback
+		Err(InvalidNanosecond(_)) => crash "sqlite_scores.to_timestamp: zero fractional nanoseconds could not make a timestamp"
 	}
 
 ## Record one run and read the board back, on a task.
@@ -192,12 +191,15 @@ or_else_i64 = |result, fallback|
 ## Write and read inside one closure, so the message carries the board as it is
 ## after the write. Two separate tasks could answer out of order and leave the
 ## model showing a board that never existed.
-record_run! : Sqlite.Db, Sqlite.Stmt, Str, I64 => Msg
-record_run! = |db, insert, name, score| {
+record_run! : Sqlite.Database, { insert : Sqlite.Statement, name : Str, score : I64 } => Msg
+record_run! = |db, { insert, name, score }| {
 	# The clock is read here rather than in `update!`, so the row is stamped
 	# with the instant the write happened. `Time.now!` does not wait, so it
 	# costs the task nothing to ask on its own.
-	played_at = Time.now!()
+	played_at = match Time.now!() {
+		Ok(timestamp) => timestamp
+		Err(InvalidNanosecond(value)) => return Failed(InvalidClock(value))
+	}
 	written =
 		insert.execute!([
 			{ name: ":name", value: String(name) },
@@ -206,11 +208,11 @@ record_run! = |db, insert, name, score| {
 		])
 
 	match written {
-		Err(SqliteErr(Constraint, _)) =>
+		Err(SqliteError(Constraint, _)) =>
 		# `name` is UNIQUE, so a repeat is an ordinary outcome to report
 		# rather than a failure to recover from.
-			Failed("${name} already has a run")
-		Err(other) => Failed(describe(other))
+			Failed(AlreadyRecorded(name))
+		Err(other) => Failed(WriteRun(other))
 		Ok(_outcome) =>
 			match read_board!(db) {
 				Ok(rows) => Refreshed(rows)
@@ -225,10 +227,10 @@ record_run! = |db, insert, name, score| {
 ## answers with what the table now holds, so an app that shows an empty board
 ## is showing one the database agrees is empty. A one-shot `execute!` serves
 ## here because the statement runs rarely and has nothing to bind.
-reset_board! : Sqlite.Db => Msg
+reset_board! : Sqlite.Database => Msg
 reset_board! = |db| {
 	match db.execute!(clear_runs, []) {
-		Err(err) => Failed(describe(err))
+		Err(err) => Failed(ClearBoard(err))
 		Ok(_outcome) =>
 			match read_board!(db) {
 				Ok(rows) => Refreshed(rows)
@@ -245,27 +247,35 @@ epoch_seconds = |at|
 	I64.to_f64(Time.Timestamp.seconds_since_epoch(at))
 		+ U32.to_f64(Time.Timestamp.subsecond_nanoseconds(at)) / 1_000_000_000
 
-## Turn any of this module's errors into a line worth putting on screen.
-##
-## `SqliteErr` is the only one carrying detail the database chose, so it is the
-## only one that gets the code spelled out.
-##
-## The union stays open, so the one function serves every call that can fail
-## here -- `open!`, `prepare!`, `query!`, and `execute!` each add refusals of
-## their own that this catch-all covers.
-describe : [SqliteErr(Sqlite.ErrCode, Str), ..] -> Str
-describe = |err|
-	match err {
-		SqliteErr(code, message) => "${Sqlite.errcode_to_str(code)} (${message})"
-		_ => "the platform refused the query"
+## Render the failed operation and the error it returned.
+describe : Problem -> Str
+describe = |problem|
+	match problem {
+		OpenData(error) => "could not open the app’s data directory (${Str.inspect(error)})"
+		OpenBoard(error) => "could not open the board (${describe_sqlite(error)})"
+		CreateSchema(error) => "could not create the table (${describe_sqlite(error)})"
+		PrepareInsert(error) => "could not prepare the insert (${describe_sqlite(error)})"
+		QueryBoard(error) => "could not read the board (${describe_sqlite(error)})"
+		DecodeRun(error) => "could not read a run (${Str.inspect(error)})"
+		WriteRun(error) => "could not save the run (${describe_sqlite(error)})"
+		ClearBoard(error) => "could not clear the board (${describe_sqlite(error)})"
+		InvalidClock(value) => "the wall clock reported an invalid fractional second (${value.to_str()} ns)"
+		AlreadyRecorded(name) => "${name} already has a run"
+	}
+
+describe_sqlite : [SqliteError(Sqlite.ErrorCode, Str), ..] -> Str
+describe_sqlite = |failure|
+	match failure {
+		SqliteError(code, message) => "${Sqlite.errcode_to_str(code)} (${message})"
+		other => Str.inspect(other)
 	}
 
 ## Fold one message into the model. Pure, so an `expect` can exercise it.
 apply_message : Model, Msg -> Model
 apply_message = |model, message|
 	match message {
-		Refreshed(rows) => { ..model, rows, status: Ready, pending: Bool.False }
-		Failed(reason) => { ..model, status: Failed(reason), pending: Bool.False }
+		Refreshed(rows) => { ..model, rows, status: Ready }
+		Failed(reason) => { ..model, status: Failed(reason) }
 	}
 
 ## Draw one run's name and score, and the next generator state.
@@ -273,98 +283,112 @@ apply_message = |model, message|
 ## Pure, so the choice of who ran and how well is testable without a database.
 next_run : Random.State -> { name : Str, score : I64, state : Random.State }
 next_run = |state| {
-	picked = Random.step(state, Random.bounded_u64(0, 9))
+	picked = Random.step(state, Random.bounded_u64(0, runner_names.len() - 1))
 	scored = Random.step(picked.state, Random.bounded_i32(1, 9999))
+	name = match runner_names.get(picked.value) {
+		Ok(value) => value
+		Err(_) => crash "sqlite_scores.next_run: random index was outside runner_names"
+	}
 	{
-		name: or_else_str(List.get(runner_names, picked.value), "anonymous"),
+		name,
 		score: I32.to_i64(scored.value),
 		state: scored.state,
 	}
 }
 
-update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
-update! = |model, input, _io| {
-	devices = input.devices
-	folded = List.fold(input.messages, { ..model, elapsed: model.elapsed + input.time.elapsed_seconds }, apply_message)
+BoardRequest : [RecordRun, ResetBoard, NoRequest]
 
-	# One database operation in flight at a time. A second would answer with a
-	# board that does not include the first, and the later reply would win.
-	if folded.pending {
-		return Ok(folded)
+## Admit one database request at a time so replies cannot overtake each other.
+request_for : Status, Devices.Snapshot -> BoardRequest
+request_for = |status, devices|
+	match status {
+		Working => NoRequest
+		_ =>
+			if devices.is_key_pressed(KeySpace) {
+				RecordRun
+			} else if devices.is_key_pressed(KeyR) {
+				ResetBoard
+			} else {
+				NoRequest
+			}
 	}
 
-	if devices.key_pressed(KeySpace) {
-		run = next_run(folded.rng)
-		db = folded.db
-		insert = folded.insert
-		Task.spawn!(input, || record_run!(db, insert, run.name, run.score))
-		Ok({ ..folded, rng: run.state, status: Working, pending: Bool.True })
-	} else if devices.key_pressed(KeyR) {
-		db = folded.db
-		Task.spawn!(input, || reset_board!(db))
-		Ok({ ..folded, status: Working, pending: Bool.True })
-	} else {
-		Ok(folded)
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! = |model, input, _io| {
+	folded = List.fold(input.messages, { ..model, elapsed: model.elapsed + input.time.elapsed_seconds }, apply_message)
+	db = folded.db
+	match request_for(folded.status, input.devices) {
+		RecordRun => {
+			run = next_run(folded.rng)
+			insert = folded.insert
+			Task.spawn!(input, || record_run!(db, { insert, name: run.name, score: run.score }))
+			Ok({ ..folded, rng: run.state, status: Working })
+		}
+		ResetBoard => {
+			Task.spawn!(input, || reset_board!(db))
+			Ok({ ..folded, status: Working })
+		}
+		NoRequest => Ok(folded)
 	}
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
-	size = frame.size!()
+	size = frame.read_size!()
 	frame.rectangle_gradient_v!({ x: 0, y: 0, width: size.width, height: size.height, color_top: bg_top, color_bottom: bg_bottom })
 	frame.circle_gradient!({ center: { x: size.width * 0.5, y: -40 }, radius: size.height, color_inner: Color.from_hex_rgba(0x3a5f9c33), color_outer: Color.from_hex_rgba(0x00000000) })
 
-	model.title.draw!(frame, { pos: { x: 44, y: 36 }, color: ink })
-	model.subtitle.draw!(frame, { pos: { x: 44, y: 72 }, color: muted })
+	model.title.draw!(frame, { position: { x: 44, y: 36 }, color: ink })
+	model.subtitle.draw!(frame, { position: { x: 44, y: 72 }, color: muted })
 
 	width = size.width - 88
-	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 388, radius: 0.05, segments: 8, style: Draw.filled_and_outlined(panel, card_edge, 1) })
-	frame.text_at!({ pos: { x: 68, y: 126 }, text: "#", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 104, y: 126 }, text: "RUNNER", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 268, y: 126 }, text: "SCORE", size: 13, color: faint })
-	frame.text_at!({ pos: { x: 596, y: 126 }, text: "RECORDED", size: 13, color: faint })
+	frame.rounded_rectangle!({ x: 44, y: 112, width: width, height: 388, radius: 0.05, segments: 8, style: Draw.filled_and_outlined({ fill: panel, outline: card_edge, thickness: 1 }) })
+	frame.text_at!({ position: { x: 68, y: 126 }, text: "#", size: 13, color: faint })
+	frame.text_at!({ position: { x: 104, y: 126 }, text: "RUNNER", size: 13, color: faint })
+	frame.text_at!({ position: { x: 268, y: 126 }, text: "SCORE", size: 13, color: faint })
+	frame.text_at!({ position: { x: 596, y: 126 }, text: "RECORDED", size: 13, color: faint })
 	frame.line!({ start: { x: 44, y: 152 }, end: { x: 44 + width, y: 152 }, stroke: Stroke({ color: card_edge, thickness: 1 }) })
 
-	if List.is_empty(model.rows) {
-		frame.text_at!({ pos: { x: 68, y: 190 }, text: "No runs yet -- press SPACE to record one", size: 18, color: muted })
+	if model.rows.is_empty() {
+		frame.text_at!({ position: { x: 68, y: 190 }, text: "No runs yet -- press SPACE to record one", size: 18, color: muted })
 	} else {
 		best = List.fold(model.rows, 1, |top, entry| I64.max(top, entry.score))
 		for (index, entry) in model.rows.iter().with_index() {
-			draw_entry!(frame, index, entry, best, width)
+			draw_run!(frame, { index, run: entry, best, width })
 		}
 	}
 
-	draw_status!(frame, model.status, model.elapsed, size.height - 46)
-	model.hint.draw!(frame, { pos: { x: 44, y: size.height - 40 }, color: faint })
+	draw_status!(frame, { status: model.status, elapsed: model.elapsed, y: size.height - 46 })
+	model.hint.draw!(frame, { position: { x: 44, y: size.height - 40 }, color: faint })
 	Ok({})
 }
 
 ## One row: rank badge, name, score with a bar for its share of the best score,
 ## and the wall-clock instant the run was written.
-draw_entry! : Draw.Frame, U64, Entry, I64, F32 => {}
-draw_entry! = |frame, index, entry, best, width| {
+draw_run! : Draw.Frame, { index : U64, run : Run, best : I64, width : F32 } => {}
+draw_run! = |frame, { index, run, best, width }| {
 	y = 168 + U64.to_f32(index) * 32
 	if index % 2 == 1 {
 		frame.rectangle!({ x: 45, y: y - 6, width: width - 2, height: 30, style: Draw.filled(Color.from_hex_rgba(0xffffff06)) })
 	}
 	medal = if (index == 0) gold else if (index < 3) silver else faint
 	frame.circle!({ center: { x: 74, y: y + 9 }, radius: 11, style: Draw.filled(Color.with_alpha(medal, 40)) })
-	frame.text_at!({ pos: { x: if (index < 9) 70 else 66, y: y }, text: U64.to_str(index + 1), size: 16, color: medal })
-	frame.text_at!({ pos: { x: 104, y: y }, text: entry.name, size: 19, color: ink })
+	frame.text_at!({ position: { x: if (index < 9) 70 else 66, y: y }, text: U64.to_str(index + 1), size: 16, color: medal })
+	frame.text_at!({ position: { x: 104, y: y }, text: run.name, size: 19, color: ink })
 
 	# The bar is the row's score against the board's best, so the shape of the
 	# board is readable before any of the numbers are.
-	share = I64.to_f32(entry.score) / I64.to_f32(I64.max(best, 1))
+	share = I64.to_f32(run.score) / I64.to_f32(I64.max(best, 1))
 	frame.rectangle!({ x: 348, y: y + 6, width: 220, height: 6, style: Draw.filled(Color.from_hex_rgba(0xffffff0c)) })
 	frame.rectangle!({ x: 348, y: y + 6, width: 220 * share, height: 6, style: Draw.filled(Color.with_alpha(accent_ok, 190)) })
-	frame.text_at!({ pos: { x: 268, y: y }, text: I64.to_str(entry.score), size: 19, color: accent_ok })
-	frame.text_at!({ pos: { x: 596, y: y + 1 }, text: Time.Timestamp.to_iso_8601(entry.played_at), size: 15, color: faint })
+	frame.text_at!({ position: { x: 268, y: y }, text: I64.to_str(run.score), size: 19, color: accent_ok })
+	frame.text_at!({ position: { x: 596, y: y + 1 }, text: Time.Timestamp.to_iso_8601(run.played_at), size: 15, color: faint })
 }
 
 ## The status line, with a comet while a task is in flight and a resting dot
 ## once it has answered.
-draw_status! : Draw.Frame, Status, F32, F32 => {}
-draw_status! = |frame, status, elapsed, y| {
+draw_status! : Draw.Frame, { status : Status, elapsed : F32, y : F32 } => {}
+draw_status! = |frame, { status, elapsed, y }| {
 	color = status_color(status)
 	center = { x: 44 + width_of_indicator, y: y - 46 }
 	match status {
@@ -383,7 +407,7 @@ draw_status! = |frame, status, elapsed, y| {
 
 		_ => frame.circle!({ center: center, radius: 5, style: Draw.filled(color) })
 	}
-	frame.text_at!({ pos: { x: center.x + 20, y: center.y - 9 }, text: status_line(status), size: 16, color: color })
+	frame.text_at!({ position: { x: center.x + 20, y: center.y - 9 }, text: status_line(status), size: 16, color: color })
 }
 
 ## Half the indicator's width, so the status line has the same left margin as
@@ -423,7 +447,7 @@ status_line = |status|
 	match status {
 		Ready => "Ready"
 		Working => "Working..."
-		Failed(reason) => "Error: ${reason}"
+		Failed(reason) => "Error: ${describe(reason)}"
 	}
 
 status_color : Status -> Color.Rgba
@@ -434,26 +458,34 @@ status_color = |status|
 		Failed(_) => Color.from_hex_rgb(0xef7d7d)
 	}
 
+## An idle scoreboard shows its ready status.
 expect status_line(Ready) == "Ready"
-expect status_line(Failed("locked")) == "Error: locked"
 
-## A refresh replaces the board and clears the in-flight flag, so the next
-## keypress is accepted.
-expect
-	apply_message({ ..test_model, pending: Bool.True, status: Working }, Refreshed([test_entry])).rows == [test_entry]
+## A repeated runner's name is shown in the status.
+expect status_line(Failed(AlreadyRecorded("ada"))) == "Error: ada already has a run"
 
-expect apply_message({ ..test_model, pending: Bool.True, status: Working }, Refreshed([])).status == Ready
+## A refresh replaces the board.
+expect apply_message({ ..test_model, status: Working }, Refreshed([test_entry])).rows == [test_entry]
 
-expect !apply_message({ ..test_model, pending: Bool.True }, Refreshed([])).pending
+## A completed refresh returns to ready.
+expect status_line(apply_message({ ..test_model, status: Working }, Refreshed([])).status) == "Ready"
 
-## A failure keeps the board already on screen and says why.
-expect apply_message({ ..test_model, pending: Bool.True }, Failed("locked")).status == Failed("locked")
+## The insert key cannot queue another write during a database request.
+expect request_for(Working, Devices.none.with_key_pressed(KeySpace)) == NoRequest
 
-expect !apply_message({ ..test_model, pending: Bool.True }, Failed("locked")).pending
+## A ready board can record a run.
+expect request_for(Ready, Devices.none.with_key_pressed(KeySpace)) == RecordRun
+
+## The reset key can retry after a failure.
+expect request_for(Failed(AlreadyRecorded("ada")), Devices.none.with_key_pressed(KeyR)) == ResetBoard
+
+## A failure keeps the last confirmed board.
+expect apply_message({ ..test_model, rows: [test_entry], status: Working }, Failed(AlreadyRecorded("ada"))).rows == [test_entry]
 
 ## A stored second comes back as the instant that stamped it.
 expect Time.Timestamp.to_iso_8601(to_timestamp(0)) == "1970-01-01T00:00:00Z"
 
+## A stored date after the epoch retains its wall-clock time.
 expect Time.Timestamp.to_iso_8601(to_timestamp(1_700_000_000)) == "2023-11-14T22:13:20Z"
 
 ## Whole seconds survive the trip out through the REAL column and back.
@@ -462,23 +494,23 @@ expect epoch_seconds(to_timestamp(1_700_000_000)) == 1_700_000_000
 ## The same seed draws the same run, which is what makes a replay a replay.
 expect next_run(Random.seed(7)).name == next_run(Random.seed(7)).name
 
+## The seeded score is reproducible.
 expect next_run(Random.seed(7)).score == next_run(Random.seed(7)).score
 
 ## Every drawn name is one of the cast.
 expect List.contains(runner_names, next_run(Random.seed(11)).name)
 
-test_entry : Entry
+test_entry : Run
 test_entry = { name: "ada", score: 10, played_at: to_timestamp(1) }
 
 ## A resource-free model built from the `stub` handles, so the pure folds above
 ## can be exercised without a database.
 test_model : Model
 test_model = {
-	db: Sqlite.Db.stub,
-	insert: Sqlite.Stmt.stub,
+	db: Sqlite.Database.stub,
+	insert: Sqlite.Statement.stub,
 	rows: [],
 	status: Ready,
-	pending: Bool.False,
 	rng: Random.seed(1),
 	font: Text.font_stub,
 	elapsed: 0,

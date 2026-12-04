@@ -126,8 +126,17 @@ Color := [].{
 	yellow = Color.rgb(253, 249, 0)
 }
 
+## RGB construction supplies fully opaque alpha.
 expect Color.rgb(1, 2, 3) == Color.rgba(1, 2, 3, 255)
+
+## Hex RGB decodes each byte in channel order.
 expect Color.from_hex_rgb(0x0079F1) == Color.blue
+
+## Hex RGBA decodes the final byte as alpha.
 expect Color.from_hex_rgba(0xFFFFFF00) == Color.with_alpha(Color.white, 0)
+
+## Replacing alpha uses the supplied alpha channel.
 expect Color.with_alpha(Color.white, 55).a == 55
+
+## Transparent is black with zero alpha.
 expect Color.transparent == Color.rgba(0, 0, 0, 0)

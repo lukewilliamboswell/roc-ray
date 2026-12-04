@@ -2,7 +2,7 @@
 ##
 ## Move the pointer to steer the fountain, hold Space for a wider spray, and
 ## press Escape to quit. Run with `--record-demo` to write
-## `examples/gallery/particles.gif`.
+## `docs/gallery/particles.gif`.
 ## This example shows a frame-rate-independent particle update and drawing many
 ## copies of one texture in a single batch.
 app [Model, program] {
@@ -26,7 +26,7 @@ Model : {
 	particles : List(Particle),
 	instances : List(Draw.TextureInstance),
 	hud : Text.Prepared,
-	demo : Bool,
+	mode : Mode,
 }
 
 ## One particle. `seed` and `phase` are fixed per particle, so respawns are
@@ -43,8 +43,8 @@ Particle := {
 }.{
 
 	## Advance this particle, respawning it at the emitter when its life ends.
-	step : Particle, Math.Vec2, F32, F32 -> Particle
-	step = |particle, emitter, spread, dt| {
+	step : Particle, { emitter : Math.Vec2, spread : F32, dt : F32 } -> Particle
+	step = |particle, { emitter, spread, dt }| {
 		life = particle.life - dt
 		if life > 0 {
 			{
@@ -81,13 +81,17 @@ Particle := {
 
 Msg : []
 
+Mode := [Interactive, RecordingDemo].{
+	is_eq : _
+}
+
 program = { init!, update!, render! }
 
 particle_count = 4000.U64
 
 ## Recording mode. `--record-demo` hides the window, moves the fountain along
 ## `demo_emitter` instead of following the pointer, and writes a GIF for the
-## README gallery into `examples/gallery/`. The recording stops itself after
+## README gallery into `docs/gallery/`. The recording stops itself after
 ## `demo_frames` frames, and `update!` exits when it has been written.
 record_demo_flag = "--record-demo"
 
@@ -95,22 +99,26 @@ demo_frames = 125.U64
 
 demo_recording : Capture.Recording
 demo_recording =
-	Capture.default
-		.with_path("particles.gif")
-		.with_format(Gif)
-		.with_fps(25)
-		.with_max_frames(demo_frames)
-		.with_scale(Quarter)
-		.with_timing(FixedStep)
+	Capture.recording({
+		path: "particles.gif",
+		limit: Frames(demo_frames),
+		scale: Quarter,
+	}) ?? crash "particles: invalid fixed recording properties"
 
 ## Selects an interactive window or a hidden one that records the demo.
 particles_config : List(Str) -> App.Config
 particles_config = |args| {
-	base = App.default
-		.with_title("RocRay Particles")
-		.with_size({ width: 800, height: 600 })
-		.with_frame_pacing(Capped(120))
-	if (List.contains(args, record_demo_flag)) base.with_visible(Bool.False).with_output_dir("examples/gallery") else base
+	base : App.Config
+	base = {
+		title: "RocRay Particles",
+		size: { width: 800, height: 600 },
+		frame_pacing: Capped(120),
+	}
+	if (List.contains(args, record_demo_flag)) {
+		..base,
+		visibility: Hidden,
+		output_dir: "docs/gallery",
+	} else base
 }
 
 ## Where the demo's fountain sits on a given cycle: a slow figure-of-eight
@@ -120,15 +128,6 @@ demo_emitter = |cycle| {
 	phase = U64.to_f32(cycle) * 0.055
 	{ x: 400 + F32.sin(phase) * 170, y: 205 + F32.cos(phase * 0.7) * 45 }
 }
-
-## A demo run is over once its recording has been written, or has failed.
-demo_finished : Capture.Status -> Try({}, [Exit(I64)])
-demo_finished = |status|
-	match status {
-		Finished(_) => Err(Exit(0))
-		Failed(_) => Err(Exit(1))
-		_ => Ok({})
-	}
 
 sprite_source : Math.Rect
 sprite_source = Math.rect(0, 0, 8, 8)
@@ -169,23 +168,25 @@ initial_particles = List.map_with_index(
 
 ## `PermissionDenied` is in the error list only because `Capture.Writer.start!`
 ## can return it; the `io` that `init!` receives always has permission to record.
-init! : App.Init(Model, [PermissionDenied, ResourceLimit, TextureGenerationFailed])
+init! : App.Init(Model, [AlreadyRecording, FontUnavailable, PermissionDenied, ResourceLimit, TextureGenerationFailed])
 init! = App.init_for_args(
 	particles_config,
 	|io| {
-		demo = List.contains(io.args!(), record_demo_flag)
-		if demo {
+		mode = if io.read_args!().contains(record_demo_flag) {
 			io.capture().start!(demo_recording)?
+			RecordingDemo
+		} else {
+			Interactive
 		}
 
 		sprite = Assets.generate_color_texture!({ width: 8, height: 8, color: Color.white })?
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		Ok({
 			sprite: sprite,
 			particles: initial_particles,
 			instances: List.map(initial_particles, Particle.to_instance),
-			hud: Text.from("4000 sprites, one draw call - Space widens the spray, ESC quits", font).size(18).prepare!()?,
-			demo,
+			hud: Text.Run.{ content: "4000 sprites, one draw call - Space widens the spray, ESC quits", font, size: 18 }.prepare!()?,
+			mode,
 		})
 	},
 )
@@ -194,11 +195,11 @@ update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
 	devices = input.devices
 	# A long first cycle or a resize stall must not teleport the fountain.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.05)
-	spread = if (model.demo or devices.key_down(KeySpace)) 1.9 else 0.7
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.05 })
+	spread = if (model.mode == RecordingDemo or devices.is_key_down(KeySpace)) 1.9 else 0.7
 	pointer = Math.Vec2.{ x: devices.mouse.x, y: devices.mouse.y }
 	emitter =
-		if model.demo {
+		if model.mode == RecordingDemo {
 			demo_emitter(input.time.cycle_count)
 		} else if pointer.x == 0 and pointer.y == 0 {
 			{ x: I32.to_f32(input.window.size.width) / 2, y: I32.to_f32(input.window.size.height) / 3 }
@@ -207,11 +208,11 @@ update! = |model, input, _io| {
 		}
 
 	step_zone = Trace.begin!("advance particles")
-	particles = List.map(model.particles, |particle| particle.step(emitter, spread, dt))
+	particles = List.map(model.particles, |particle| particle.step({ emitter, spread, dt }))
 	Trace.end!(step_zone)
 
-	if model.demo {
-		demo_finished(input.capture)?
+	if model.mode == RecordingDemo {
+		input.capture.exit_when_finished()?
 	}
 
 	instance_zone = Trace.begin!("prepare particle instances")
@@ -223,40 +224,48 @@ update! = |model, input, _io| {
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x0d1425))
-	frame.texture_instances!(model.sprite, model.instances)
-	model.hud.draw!(frame, { pos: { x: 24, y: 24 }, color: Color.from_hex_rgb(0xa8b4cc) })
+	frame.texture_instances!({ texture: model.sprite, instances: model.instances })
+	model.hud.draw!(frame, { position: { x: 24, y: 24 }, color: Color.from_hex_rgb(0xa8b4cc) })
 
 	Ok({})
 }
 
+## An expired particle returns to the emitter.
 expect {
 	particle : Particle
 	particle = { pos: Math.zero, vel: Math.zero, life: 0.01, seed: 0.5, phase: 0.25, tint: Color.white }
-	respawned = particle.step({ x: 40, y: 60 }, 1, 0.02)
-	respawned.pos == { x: 40, y: 60 } and respawned.life > 1
+	respawned = particle.step({ emitter: { x: 40, y: 60 }, spread: 1, dt: 0.02 })
+	{ at: respawned.pos, has_life: respawned.life > 1 } == { at: Math.vec2(40, 60), has_life: Bool.True }
 }
 
+## A live particle moves and gains downward velocity.
 expect {
 	particle : Particle
 	particle = { pos: { x: 10, y: 10 }, vel: { x: 100, y: 0 }, life: 1, seed: 0.5, phase: 0.25, tint: Color.white }
-	moved = particle.step(Math.zero, 1, 0.1)
-	moved.pos == { x: 20, y: 10 } and moved.vel.y == 42
+	moved = particle.step({ emitter: Math.zero, spread: 1, dt: 0.1 })
+	{ position: moved.pos, vertical_speed: moved.vel.y } == { position: Math.vec2(20, 10), vertical_speed: 42 }
 }
 
+## A texture instance rotates around its center.
 expect {
 	particle : Particle
 	particle = { pos: { x: 12, y: 34 }, vel: Math.zero, life: 0.5, seed: 0, phase: 0, tint: Color.white }
 	instance = particle.to_instance()
-	instance.dest == Math.rect(12, 34, 3, 3) and instance.origin == { x: 1.5, y: 1.5 }
+	{ bounds: instance.dest, origin: instance.origin } == { bounds: Math.rect(12, 34, 3, 3), origin: Math.vec2(1.5, 1.5) }
 }
 
 ## Neighbouring particles, the far end of the list, and the two salts all land
 ## on different values. That is what keeps 4000 sprites from collapsing onto a
 ## handful of shared trajectories.
 expect {
-	distinct_indices = unit_hash(0, 0) != unit_hash(1, 0) and unit_hash(1, 0) != unit_hash(2, 0) and unit_hash(0, 0) != unit_hash(particle_count - 1, 0)
-	distinct_salts = unit_hash(7, 0) != unit_hash(7, 1) and unit_hash(2000, 0) != unit_hash(2000, 1)
-	distinct_indices and distinct_salts
+	report = {
+		adjacent: unit_hash(0, 0) != unit_hash(1, 0),
+		next: unit_hash(1, 0) != unit_hash(2, 0),
+		far: unit_hash(0, 0) != unit_hash(particle_count - 1, 0),
+		salt: unit_hash(7, 0) != unit_hash(7, 1),
+		second_salt: unit_hash(2000, 0) != unit_hash(2000, 1),
+	}
+	report == { adjacent: Bool.True, next: Bool.True, far: Bool.True, salt: Bool.True, second_salt: Bool.True }
 }
 
 ## Every derived value stays inside the unit interval the trajectories assume.

@@ -37,6 +37,7 @@ app
 !README.md
 !CONTRIBUTING.md
 !AGENTS.md
+!/SECURITY.md
 !THIRD-PARTY-LICENCES.md
 # Never ignore a third-party licence or attribution notice. Retaining
 # these is a redistribution condition for several vendored components,
@@ -85,7 +86,7 @@ zig-pkg/
 zig-cache/
 zig-out/
 
-# Digest-locked macOS interfaces materialized by scripts/prepare_dependencies.py.
+# Digest-locked macOS interfaces materialized by scripts/prepare_dependencies.roc.
 /platform/targets/macos-sysroot/
 build
 app
@@ -124,22 +125,22 @@ __pycache__/
 /async_read
 
 # Generated CLI integration executable.
-/test/cli_args/main
+/tests/cli_args/main
 
 # Generated model-allocation probe executable.
-/test/model_inplace/main
+/tests/model_inplace/main
 
 # Generated task-delivery probe executable.
-/test/task_delivery/main
+/tests/task_delivery/main
 
 # Generated task-cap probe executable.
-/test/task_cap/main
+/tests/task_cap/main
 
 # Generated HTTP client probe executable.
-/test/http_fetch/main
+/tests/http_fetch/main
 
 # Generated SQLite probe executable.
-/test/sqlite/main
+/tests/sqlite/main
 
 # Output written by the capture examples
 captures/

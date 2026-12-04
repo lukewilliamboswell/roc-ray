@@ -36,7 +36,7 @@
 ## The app ends when `update!` returns `Err(Exit(code))`, when the exit key is
 ## pressed, or when the user closes the window. By default the host closes the
 ## window itself. An app with work to finish first -- a save, say -- chooses
-## `App.Config.with_close_request(Deliver)`: the request then arrives as
+## `close_request: Deliver`: the request then arrives as
 ## `input.window.close_requested`, the window stays open, and the app exits when
 ## it is ready, typically once the message of the task it started arrives.
 ##
@@ -67,12 +67,6 @@ AppFramePacing := [VSync, Capped(I32), Uncapped].{
 		(Uncapped, Uncapped) => Bool.True
 		_ => Bool.False
 	}
-}
-
-AppRecording := [NoRecording, Record(Capture.Recording)].{
-
-	## Compare two of these values.
-	is_eq : _
 }
 
 import Devices
@@ -121,7 +115,7 @@ App := [].{
 	## is an interval event rather than a latest value: it is empty on almost
 	## every cycle, and exactly one call to `update!` sees any given drop. At
 	## most 64 paths are delivered per cycle; a single drop with more has
-	## its extra paths discarded, and `dropped_overflow` says so.
+	## its extra paths discarded, and `dropped_status` says so.
 	Input(msg) := {
 		devices : Devices.Snapshot,
 		window : Window.Snapshot,
@@ -129,20 +123,12 @@ App := [].{
 		messages : List(msg),
 		capture : Capture.Status,
 		dropped : List(Dropped),
-		dropped_overflow : Bool,
+		dropped_status : Devices.Status,
 	}.{
 
 		## Return the complete structural input for platform-independent libraries.
-		fields : Input(msg) -> {
-			devices : Devices.Snapshot,
-			window : Window.Snapshot,
-			time : Time.Cycle,
-			messages : List(msg),
-			capture : Capture.Status,
-			dropped : List(Dropped),
-			dropped_overflow : Bool,
-		}
-		fields = |input| { devices: input.devices, window: input.window, time: input.time, messages: input.messages, capture: input.capture, dropped: input.dropped, dropped_overflow: input.dropped_overflow }
+		fields : Input(msg) -> _
+		fields = |Input.(sampled)| sampled
 
 		## Build an input by stating every sampled field at once.
 		##
@@ -152,15 +138,7 @@ App := [].{
 		##
 		## Pass a structural record written out here. Use `fields` when reading an
 		## existing input and the `with_*` methods when changing one field.
-		from_fields : {
-			devices : Devices.Snapshot,
-			window : Window.Snapshot,
-			time : Time.Cycle,
-			messages : List(msg),
-			capture : Capture.Status,
-			dropped : List(Dropped),
-			dropped_overflow : Bool,
-		} -> Input(msg)
+		from_fields : _ -> Input(msg)
 		from_fields = |sampled| Input.(sampled)
 
 		## A neutral input for testing an app's pure update logic from an `expect`.
@@ -192,12 +170,12 @@ App := [].{
 			Input.(
 				{
 					devices: Devices.none,
-					window: { size: App.default_test_size, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False },
+					window: { size: App.default_test_size, focus: Focused, minimization: NotMinimized, close_requested: NoRequest },
 					time: Time.first_cycle,
 					messages: [],
 					capture: Idle,
 					dropped: [],
-					dropped_overflow: Bool.False,
+					dropped_status: Complete,
 				},
 			)
 
@@ -209,7 +187,7 @@ App := [].{
 		## whether the user asked the window to close:
 		##
 		## ```roc
-		## closing = input.with_window({ ..input.window, close_requested: Bool.True })
+		## closing = input.with_window({ ..input.window, close_requested: Requested })
 		## ```
 		with_window : Input(msg), Window.Snapshot -> Input(msg)
 		with_window = |Input.(sampled), window| Input.({ ..sampled, window: window })
@@ -236,9 +214,9 @@ App := [].{
 		with_dropped = |Input.(sampled), dropped| Input.({ ..sampled, dropped: dropped })
 
 		## Say that this cycle's drop carried more paths than the host delivers,
-		## which is what `input.dropped_overflow` reports.
-		with_dropped_overflow : Input(msg), Bool -> Input(msg)
-		with_dropped_overflow = |Input.(sampled), overflowed| Input.({ ..sampled, dropped_overflow: overflowed })
+		## which is what `input.dropped_status` reports.
+		with_dropped_status : Input(msg), Devices.Status -> Input(msg)
+		with_dropped_status = |Input.(sampled), overflowed| Input.({ ..sampled, dropped_status: overflowed })
 	}
 
 	## The window size `Input.for_tests` reports. Ordinary rather than special:
@@ -247,8 +225,7 @@ App := [].{
 	default_test_size = { width: 800, height: 600 }
 
 	## Mutually exclusive frame pacing strategy: `VSync`, `Capped(fps)`, or
-	## `Uncapped`. Config normalization maps a non-positive `Capped` value to
-	## `Uncapped` before a `Config` can be created.
+	## `Uncapped`. A cap must be positive.
 	##
 	## The signature names the module-private nominal this is an alias of;
 	## `App.FramePacing` is the name to write.
@@ -277,260 +254,86 @@ App := [].{
 	## The exit key is separate from both; see `ExitKey`.
 	CloseRequest : [Exit, Deliver]
 
-	## Validated startup configuration. Its fields cannot be updated directly;
-	## use its `with_*` methods so startup invariants are preserved.
-	Config :: {
-		title : Str,
-		width : I32,
-		height : I32,
-		min_width : I32,
-		min_height : I32,
-		frame_pacing : AppFramePacing,
-		resizable : Bool,
-		fullscreen : Bool,
-		msaa : Bool,
-		cursor : Mouse.CursorMode,
-		exit_key : Keys.ExitKey,
-		close_request : CloseRequest,
-		visible : Bool,
-		output_dir : Str,
-		recording : AppRecording,
-		default_font : { path : Str, size : I32 },
-		app_id : Str,
-		permissions : List(Permission),
-	}.{
+	## Dimensions in logical pixels. Both values must be positive.
+	Dimensions : { width : I32, height : I32 }
 
-		## Return a config with a different window title.
-		with_title : Config, Str -> Config
-		with_title = |cfg, value| { ..cfg, title: value }
+	## An identifier for an application's private data, config, and cache
+	## directories. Use a stable reverse-DNS name such as `dev.example.pong`.
+	## It must contain 1 to 128 ASCII letters, digits, dots, hyphens or
+	## underscores, start with a letter, digit or underscore, and contain no
+	## adjacent dots.
+	Id :: Str.{
 
-		## Return a config with different initial logical dimensions. Each
-		## non-positive dimension independently falls back to the 800x600 default.
-		with_size : Config, { width : I32, height : I32 } -> Config
-		with_size = |cfg, dims| {
-			..cfg,
-			width: normalize_dimension(dims.width, default_width),
-			height: normalize_dimension(dims.height, default_height),
+		## Validate an application identifier from runtime text.
+		from_str : Str -> Try(Id, [InvalidAppId(Str)])
+		from_str = |value| {
+			length = value.count_utf8_bytes()
+			if length < 1 or length > 128 or value.starts_with(".") or value.starts_with("-") or value.contains("..") or !value.to_utf8().all(is_app_id_byte) {
+				Err(InvalidAppId(value))
+			} else {
+				Ok(Id.(value))
+			}
 		}
 
-		## Return a config with a minimum window size the user cannot shrink
-		## past. Each negative dimension is clamped to `0`, which means "no
-		## limit" in that axis. A minimum only takes effect on a resizable
-		## window, so pair this with `with_resizable(Bool.True)`.
-		with_min_size : Config, { width : I32, height : I32 } -> Config
-		with_min_size = |cfg, dims| {
-			..cfg,
-			min_width: normalize_min_dimension(dims.width),
-			min_height: normalize_min_dimension(dims.height),
-		}
+		## Validate an application identifier written as a string literal.
+		from_quote : Str -> Try(Id, [BadQuotedBytes(Str)])
+		from_quote = |value| from_str(value).map_err(|_| BadQuotedBytes(value))
 
-		## Return a config with a validated frame-pacing strategy.
-		with_frame_pacing : Config, FramePacing -> Config
-		with_frame_pacing = |cfg, value| { ..cfg, frame_pacing: normalize_pacing(value) }
+		## The validated identifier, as text.
+		to_str : Id -> Str
+		to_str = |Id.(value)| value
 
-		## Return a config with a different exit key. `NoExitKey` stops any key
-		## from ending the app; the window's close button still works, as
-		## `with_close_request` says.
-		with_exit_key : Config, ExitKey -> Config
-		with_exit_key = |cfg, value| { ..cfg, exit_key: value }
+		is_eq : _
+	}
 
-		## Choose what the window's close button does: `Exit` (the default)
-		## ends the app, and `Deliver` reports the request to `update!` and
-		## leaves ending the app to it.
-		##
-		## ```roc
-		## config = App.default.with_close_request(Deliver)
-		##
-		## update! = |model, input, io| {
-		##     if input.window.close_requested and !model.saving {
-		##         saves = model.saves
-		##         Task.spawn!(input, || Saved(saves.write_text!("save.json", encode(model))))
-		##         Ok({ ..model, saving: Bool.True })
-		##     } else if model.saving and List.len(input.messages) > 0 {
-		##         Err(Exit(0))
-		##     } else {
-		##         Ok(model)
-		##     }
-		## }
-		## ```
-		##
-		## Under `Deliver` an app that never exits cannot be closed with the
-		## button, so return `Err(Exit(code))` once the request is handled.
-		## `--host-close=CYCLE` makes a request on a given cycle in a
-		## headless or hidden run, so a test can script it.
-		##
-		## The exit key is not a close request. Under either choice it ends the
-		## app directly, before `update!` sees the press, so with the default
-		## `ExitKey(KeyEscape)` Escape still quits a `Deliver` app without a
-		## save. An app that must finish work on every way out also sets
-		## `with_exit_key(NoExitKey)` and handles the key it wants in
-		## `update!`.
-		with_close_request : Config, CloseRequest -> Config
-		with_close_request = |cfg, value| { ..cfg, close_request: value }
+	## Why startup configuration was refused before the window or model exists.
+	ConfigError : [
+		InvalidTitle(Str),
+		InvalidSize(Dimensions),
+		InvalidMinimumSize(Dimensions),
+		InvalidFrameRate(I32),
+		InvalidExitKey(U64),
+		InvalidOutputDirectory(Str),
+		InvalidDefaultFont({ path : Str, size : I32 }),
+	]
 
-		## Return a config with a different initial cursor mode. `Locked` is
-		## retained by the host and reasserted when the real window first gains or
-		## later regains focus; the app does not need to repeat it from `init!`.
-		with_cursor_mode : Config, Mouse.CursorMode -> Config
-		with_cursor_mode = |cfg, value| { ..cfg, cursor: value }
+	## Startup configuration. Assign the fields the app needs to override.
+	## Invalid submitted values stop startup with a typed error before `init!`
+	## creates the model.
+	Config := {
+		title : Str ?? "RocRay",
+		size : Dimensions ?? { width: 800, height: 600 },
 
-		## Return a config that enables or disables native window resizing.
-		with_resizable : Config, Bool -> Config
-		with_resizable = |cfg, value| { ..cfg, resizable: value }
+		## A minimum applies to a resizable window.
+		min_size : [Unconstrained, AtLeast(Dimensions)] ?? Unconstrained,
+		frame_pacing : FramePacing ?? Capped(240),
+		resizing : [Fixed, Resizable] ?? Fixed,
+		display : [Windowed, Fullscreen] ?? Windowed,
 
-		## Return a config that starts in or out of fullscreen mode.
-		with_fullscreen : Config, Bool -> Config
-		with_fullscreen = |cfg, value| { ..cfg, fullscreen: value }
+		## Prefer four-sample anti-aliasing on the window where the graphics
+		## driver supports it. Render textures still have one sample per pixel.
+		antialiasing : [NoAntialiasing, PreferMsaa4x] ?? NoAntialiasing,
 
-		## Return a config that asks for 4x multisample anti-aliasing (MSAA) on
-		## the window, which smooths the stair-stepped edges of shapes and lines
-		## drawn to it. It is off by default.
-		##
-		## The graphics driver decides: one that cannot multisample the window
-		## may open it without, and the app runs the same either way. Only what
-		## is drawn to the window is multisampled. A render texture is not, so
-		## drawing scoped by `with_render_texture!` keeps hard edges.
-		with_msaa : Config, Bool -> Config
-		with_msaa = |cfg, value| { ..cfg, msaa: value }
+		## A locked cursor is reasserted when the window gains focus.
+		cursor_mode : Mouse.CursorMode ?? Visible,
+		exit_key : ExitKey ?? ExitKey(KeyEscape),
+		close_request : CloseRequest ?? Exit,
 
-		## Return a config whose window is shown or hidden at startup.
-		##
-		## A hidden window still renders on the GPU, so `Capture` works exactly
-		## as it does with a visible one -- useful for rendering a chart or a
-		## short clip to a file without a window appearing. This is not the same
-		## as the host's `--host-headless` flag, which draws nothing at all, and it
-		## still needs a display server (wrap it in `xvfb-run` on a machine
-		## without one).
-		with_visible : Config, Bool -> Config
-		with_visible = |cfg, value| { ..cfg, visible: value }
+		## A hidden window still renders on the GPU and needs a display server.
+		visibility : [Visible, Hidden] ?? Visible,
 
-		## Return a config whose captures are written under a different
-		## directory, created on first use.
-		##
-		## Captures are the app's own output, so writing them needs no
-		## permission; in exchange the directory is confined. It is relative to
-		## the working directory and may not be absolute or contain `..`, and
-		## the host refuses to start with one that does. Every `Capture` path
-		## resolves beneath it, and one that would escape it is refused rather
-		## than rewritten. An empty value means the working directory.
-		with_output_dir : Config, Str -> Config
-		with_output_dir = |cfg, value| { ..cfg, output_dir: value }
+		## A capture directory relative to the working directory. Use `.` for
+		## the working directory. Captures need no permission to write beneath it.
+		output_dir : Str ?? ".",
 
-		## Store a recording description in the configuration. This is pure data;
-		## start it explicitly with `io.capture().start!(recording)` in `init!`.
-		with_recording : Config, Capture.Recording -> Config
-		with_recording = |cfg, value| { ..cfg, recording: Record(value) }
+		## Optional recording data. Start it explicitly from the app.
+		recording : [NoRecording, Record(Capture.Recording)] ?? NoRecording,
 
-		## Return a config with startup recording disabled.
-		without_recording : Config -> Config
-		without_recording = |cfg| { ..cfg, recording: NoRecording }
-
-		## Load the startup default font from a working-directory-relative asset
-		## path at the requested base pixel size. The path is validated and loaded
-		## once before `Io.default_font!` returns it.
-		##
-		## Reading it needs a declared directory covering the path, such as
-		## `Directory("assets", ReadOnly)`.
-		with_default_font : Config, { path : Str, size : I32 } -> Config
-		with_default_font = |cfg, value| { ..cfg, default_font: value }
-
-		## Name the app for its private storage: the data, config, and cache
-		## directories `Files` keeps for it under the user's home.
-		##
-		## Use a reverse-DNS style name the app will keep, such as
-		## `"dev.example.pong"` -- 1 to 128 ASCII letters, digits, `.`, `-`, or
-		## `_`. It becomes a directory name, so if you change it later, the app
-		## can no longer find its saved data. An app that never touches private storage
-		## does not need one.
-		with_app_id : Config, Str -> Config
-		with_app_id = |cfg, value| { ..cfg, app_id: value }
-
-		## Declare access beyond the app's own resources: a network origin, a
-		## directory, a program, an environment variable, the clipboard. The
-		## declaration is the grant; see `Permission`.
-		##
-		## Call it once per declaration. Declarations accumulate, and a
-		## duplicate is harmless.
-		with_permission : Config, Permission -> Config
-		with_permission = |cfg, value| { ..cfg, permissions: cfg.permissions.append(value) }
-
-		## Declare several permissions at once, in order, as repeated
-		## `with_permission` calls would:
-		##
-		## ```roc
-		## App.default.with_permissions([HttpOrigin("https://api.example.com"), EnvVar("API_TOKEN")])
-		## ```
-		with_permissions : Config, List(Permission) -> Config
-		with_permissions = |cfg, values| { ..cfg, permissions: cfg.permissions.concat(values) }
-
-		## Inspect the window title.
-		title : Config -> Str
-		title = |cfg| cfg.title
-
-		## Inspect the initial logical window dimensions.
-		size : Config -> { width : I32, height : I32 }
-		size = |cfg| { width: cfg.width, height: cfg.height }
-
-		## Inspect the minimum window size. A `0` in either axis means the
-		## window is unconstrained in that direction.
-		min_size : Config -> { width : I32, height : I32 }
-		min_size = |cfg| { width: cfg.min_width, height: cfg.min_height }
-
-		## Inspect the selected frame-pacing strategy.
-		frame_pacing : Config -> FramePacing
-		frame_pacing = |cfg| cfg.frame_pacing
-
-		## Inspect the selected initial cursor mode.
-		cursor_mode : Config -> Mouse.CursorMode
-		cursor_mode = |cfg| cfg.cursor
-
-		## Inspect whether the window is natively resizable.
-		resizable : Config -> Bool
-		resizable = |cfg| cfg.resizable
-
-		## Inspect whether the window starts fullscreen.
-		fullscreen : Config -> Bool
-		fullscreen = |cfg| cfg.fullscreen
-
-		## Inspect whether the window asks for multisample anti-aliasing.
-		msaa : Config -> Bool
-		msaa = |cfg| cfg.msaa
-
-		## Inspect the selected exit key.
-		exit_key : Config -> ExitKey
-		exit_key = |cfg| cfg.exit_key
-
-		## Inspect what the window's close button does.
-		close_request : Config -> CloseRequest
-		close_request = |cfg| cfg.close_request
-
-		## Inspect whether the window is shown at startup.
-		visible : Config -> Bool
-		visible = |cfg| cfg.visible
-
-		## Inspect the directory captures are written under.
-		output_dir : Config -> Str
-		output_dir = |cfg| cfg.output_dir
-
-		## Inspect whether the app records itself from startup.
-		recording : Config -> [NoRecording, Record(Capture.Recording)]
-		recording = |cfg| match cfg.recording {
-			NoRecording => NoRecording
-			Record(value) => Record(value)
-		}
-
-		## Inspect the configured startup default-font intent. An empty path means
-		## the backend's built-in font.
-		default_font : Config -> { path : Str, size : I32 }
-		default_font = |cfg| cfg.default_font
-
-		## Inspect the app id. Empty means none was declared.
-		app_id : Config -> Str
-		app_id = |cfg| cfg.app_id
-
-		## Inspect the declared permissions, in declaration order.
-		permissions : Config -> List(Permission)
-		permissions = |cfg| cfg.permissions
+		## The startup default font. A font file is relative to the working
+		## directory and needs a covering declaration in `permissions`.
+		default_font : [BuiltIn, FontFile({ path : Str, size : I32 })] ?? BuiltIn,
+		app_id : [NoAppId, AppId(Id)] ?? NoAppId,
+		permissions : List(Permission) ?? [],
 	}
 
 	## Application-lifetime authority supplied by the host to init! and update!.
@@ -542,7 +345,8 @@ App := [].{
 		for_host : Resource.Authority -> Io
 		for_host = |authority| Io.(authority)
 
-		## IO for pure tests. The host refuses every effect made through it with `PermissionDenied`.
+		## IO for pure tests. The stub grants no declared or application-scoped
+		## authority. Effects that require such authority return `PermissionDenied`.
 		stub : Io
 		stub = Io.(Resource.Authority.stub)
 
@@ -580,11 +384,11 @@ App := [].{
 
 		## Select capture authority without performing an effect.
 		capture : Io -> Capture.Writer
-		capture = |Io.(authority)| Capture.Writer.for_host(authority)
+		capture = |Io.(authority)| Capture.Writer.from_host(authority)
 
 		## Select environment access.
-		env : Io -> Environment
-		env = |Io.(authority)| Environment.(authority)
+		environment : Io -> Environment
+		environment = |Io.(authority)| Environment.(authority)
 
 		## Stop the application with the given exit code at the end of the
 		## current host cycle.
@@ -597,8 +401,17 @@ App := [].{
 		## `update!` usually stops by returning `Err(Exit(code))`; this is the
 		## spelling for `init!` and for a task. Legal in `init!`, `update!`, and
 		## tasks; refused in `render!`.
-		exit! : Io, I32 => {}
-		exit! = |io, code| app_exit!(io, code)
+		## An exit code outside the signed 32-bit process status range returns
+		## `InvalidExitCode` and leaves the app running.
+		exit! : Io, I64 => Try({}, [InvalidExitCode(I64)])
+		exit! = |_io, code|
+			match I64.to_i32_try(code) {
+				Ok(_) => {
+					Host.app_exit!(code)
+					Ok({})
+				}
+				Err(_) => Err(InvalidExitCode(code))
+			}
 
 		## Return the complete process argument list supplied by the launcher.
 		##
@@ -609,8 +422,8 @@ App := [].{
 		## Legal only in `init!`. Keep what `update!` needs from it in the model.
 		## `App.init_for_args` is the other way to read argv, before the window
 		## exists.
-		args! : Io => List(Str)
-		args! = |io| app_args!(io)
+		read_args! : Io => List(Str)
+		read_args! = |_io| Host.app_args!()
 
 		## Draw one number from the operating system's entropy source.
 		##
@@ -618,7 +431,7 @@ App := [].{
 		## last one by itself, and it is deliberately the app's decision:
 		##
 		## ```roc
-		## seed = Random.seed(U64.to_u32_wrap(io.entropy!()))
+		## seed = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 		## ```
 		##
 		## Keep the returned `Random.State` in the model and draw with pure
@@ -633,67 +446,19 @@ App := [].{
 		## the same "random" number on every run.
 		##
 		## Legal only in `init!`.
-		entropy! : Io => U64
-		entropy! = |io| app_entropy!(io)
+		read_entropy! : Io => U64
+		read_entropy! = |_io| Host.random_entropy!()
 
-		## Get a varying startup number in the inclusive range `[min, max]`.
+		## Draw one varying startup number in the inclusive range `[min, max]`.
+		## `InvalidRange` reports reversed bounds or a range with more than
+		## 2,147,483,647 values. Legal only in `init!`.
 		##
-		## Legal only in `init!`. `entropy!` is the one to seed a generator from:
-		## it draws on the operating system rather than on the backend's own
-		## generator, and it says what it is for. This remains for a one-off value
-		## in a range, such as a jittered start position that nothing else depends
-		## on.
-		random_i32! : Io, I32, I32 => I32
-		random_i32! = |io, min, max| app_random_i32!(io, min, max)
-
-		## Suggest positive initial window dimensions to the window manager.
-		##
-		## Answers `Err(NotSupported)` on a target whose windows cannot be resized.
-		## Call as `io.suggest_window_size!(size)`. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		## A running app resizes itself with `Window.suggest_size!`, which makes
-		## the same host call, and only this spelling can report a refusal.
-		suggest_window_size! : Io, { width : I32, height : I32 } => Try({}, [InvalidSize, NotSupported])
-		suggest_window_size! = |io, size| app_suggest_window_size!(io, size)
-
-		## Suggest the smallest window size the user can drag the window down to.
-		##
-		## Each negative dimension is clamped to `0`, which leaves that axis
-		## unconstrained. The minimum only applies to a resizable window, so pair it
-		## with `App.default.with_resizable(Bool.True)`. Call as
-		## `io.suggest_window_min_size!(size)`. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		suggest_window_min_size! : Io, { width : I32, height : I32 } => {}
-		suggest_window_min_size! = |io, size| app_suggest_window_min_size!(io, size)
-
-		## Set raylib's CPU-side frame-rate cap.
-		##
-		## Values at or below zero render uncapped. This neither selects a software
-		## renderer nor controls VSync. Call as `io.set_target_fps!(fps)`.
-		## Legal in `init!`, `update!`, and tasks; refused in `render!`. A running app changes the cap with
-		## `Window.set_target_fps!`.
-		set_target_fps! : Io, I32 => {}
-		set_target_fps! = |io, fps| app_set_target_fps!(io, fps)
-
-		## Set which key ends the app, or `NoExitKey` to stop any key from
-		## ending it.
-		##
-		## The exit key ends the app directly, before `update!` sees the press,
-		## whatever `Config.with_close_request` chose; the window's close button
-		## follows `with_close_request` and is unaffected by this. Call as
-		## `io.set_exit_key!(NoExitKey)`. Legal in `init!`, `update!`, and
-		## tasks; refused in `render!`.
-		set_exit_key! : Io, ExitKey => {}
-		set_exit_key! = |io, key| app_set_exit_key!(io, key)
-
-		## Apply cursor visibility and capture atomically through one tagged
-		## operation. Legal in `init!`, `update!`, and tasks; refused in `render!`. `Mouse.set_cursor_mode!` is the same
-		## change from `update!` or a task.
-		set_cursor_mode! : Io, Mouse.CursorMode => {}
-		set_cursor_mode! = |io, mode| app_set_cursor_mode!(io, mode)
-
-		## Set the native operating-system cursor shape. Legal in `init!`, `update!`, and tasks; refused in `render!`.
-		## `Mouse.set_cursor!` is the same change from `update!` or a task.
-		set_cursor! : Io, Mouse.Cursor => {}
-		set_cursor! = |io, cursor| app_set_cursor!(io, cursor)
+		## Use `read_entropy!` when seeding a generator to retain in the model.
+		draw_random_i32! : Io, RandomRange => Try(I32, [InvalidRange(RandomRange)])
+		draw_random_i32! = |_io, range| {
+			if (!is_valid_random_range(range)) return Err(InvalidRange(range))
+			Ok(Host.random_i32!(range))
+		}
 
 		## Return the configured startup font, or the backend's built-in font when
 		## none was configured. A configured path is resolved from the process
@@ -703,9 +468,23 @@ App := [].{
 		## Reading a configured file needs a declared directory covering its path,
 		## such as `WorkingDirectory(ReadOnly)`; calling this with no
 		## file declaration at all stops the app with a message naming one.
-		default_font! : Io => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
-		default_font! = |io| app_default_font!(io)
+		load_default_font! : Io => Try(Font, DefaultFontError)
+		load_default_font! = |Io.(authority)| match Host.text_startup_default_font!(authority) {
+			Ok(font) => Ok(font)
+			Err(PermissionDenied) => Err(PermissionDenied)
+			Err(AssetPathInvalid) => Err(AssetPathInvalid)
+			Err(AssetNotFound) => Err(AssetNotFound)
+			Err(AssetReadFailed) => Err(AssetReadFailed)
+			Err(FontLoadFailed) => Err(FontLoadFailed)
+			Err(ResourceLimit) => Err(ResourceLimit)
+		}
 	}
+
+	## The inclusive bounds of a one-off startup random draw.
+	RandomRange : { min : I32, max : I32 }
+
+	## Why a configured startup font could not be loaded.
+	DefaultFontError : Host.StartupDefaultFontError
 
 	## Opaque access to startup environment variables.
 	Environment :: Resource.Authority.{
@@ -738,30 +517,7 @@ App := [].{
 		run! : InitCallback(model, errors),
 	}
 
-	## Default 800x600 window configuration capped at 240 FPS.
-	default : Config
-	default = {
-		title: "RocRay",
-		width: default_width,
-		height: default_height,
-		min_width: 0,
-		min_height: 0,
-		frame_pacing: Capped(240),
-		resizable: Bool.False,
-		fullscreen: Bool.False,
-		msaa: Bool.False,
-		cursor: Visible,
-		exit_key: ExitKey(KeyEscape),
-		close_request: Exit,
-		visible: Bool.True,
-		output_dir: ".",
-		recording: NoRecording,
-		default_font: { path: "", size: 20 },
-		app_id: "",
-		permissions: [],
-	}
-
-	## Build initialization from a static startup configuration.
+	## Build initialization from a fixed startup configuration.
 	init : Config, InitCallback(model, errors) -> Init(model, errors)
 	init = |config, callback!| { config: |_args| config, run!: callback! }
 
@@ -770,87 +526,67 @@ App := [].{
 	init_for_args = |config_for_args, callback!| { config: config_for_args, run!: callback! }
 }
 
-default_width : I32
-default_width = 800
+is_app_id_byte : U8 -> Bool
+is_app_id_byte = |byte|
+	(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '.' or byte == '-' or byte == '_'
 
-default_height : I32
-default_height = 600
+## An identifier literal validates and keeps its original spelling.
+expect {
+	id : App.Id
+	id = "dev.Example_1.game"
+	id.to_str() == "dev.Example_1.game"
+}
 
-normalize_pacing : AppFramePacing -> AppFramePacing
-normalize_pacing = |value|
-	match value {
-		Capped(fps) => if (fps <= 0) Uncapped else value
-		_ => value
-	}
+## An empty identifier is refused.
+expect App.Id.from_str("") == Err(InvalidAppId(""))
 
-normalize_dimension : I32, I32 -> I32
-normalize_dimension = |value, fallback| if (value > 0) value else fallback
+## A leading dot is refused.
+expect App.Id.from_str(".hidden") == Err(InvalidAppId(".hidden"))
 
-## Unlike `normalize_dimension`, `0` is a meaningful minimum: raylib maps it to
-## GLFW_DONT_CARE, leaving that axis unconstrained. Only negatives are clamped.
-normalize_min_dimension : I32 -> I32
-normalize_min_dimension = |value| if (value > 0) value else 0
+## A leading hyphen is refused.
+expect App.Id.from_str("-app") == Err(InvalidAppId("-app"))
 
-expect App.default.with_frame_pacing(VSync).frame_pacing() == VSync
-expect App.default.with_frame_pacing(Capped(-5)).frame_pacing() == Uncapped
-expect App.default.frame_pacing() == Capped(240)
-expect App.default.with_permission(HttpAny).with_permissions([EnvVar("A"), ClipboardRead]).permissions() == [HttpAny, EnvVar("A"), ClipboardRead]
-expect App.default.permissions() == []
-expect App.default.frame_pacing() != Capped(60)
-expect App.default.frame_pacing() != VSync
-expect App.default.with_frame_pacing(VSync).frame_pacing() != Uncapped
-expect App.default.with_frame_pacing(Uncapped).frame_pacing() != Capped(240)
-expect App.default.with_cursor_mode(Hidden).cursor_mode() == Hidden
-expect App.default.with_title("Test").title() == "Test"
-expect App.default.size() == { width: 800, height: 600 }
-expect App.default.with_size({ width: 320, height: 240 }).size() == { width: 320, height: 240 }
-expect App.default.with_size({ width: 0, height: -5 }).size() == { width: 800, height: 600 }
-expect App.default.with_size({ width: -1, height: 720 }).size() == { width: 800, height: 720 }
-expect App.default.min_size() == { width: 0, height: 0 }
-expect App.default.with_min_size({ width: 400, height: 300 }).min_size() == { width: 400, height: 300 }
-expect App.default.with_min_size({ width: -1, height: -20 }).min_size() == { width: 0, height: 0 }
-expect App.default.exit_key() == ExitKey(KeyEscape)
-expect App.default.with_exit_key(NoExitKey).exit_key() == NoExitKey
-expect App.default.exit_key() != ExitKey(KeySpace)
-expect App.default.exit_key() != NoExitKey
-expect App.default.with_exit_key(NoExitKey).exit_key() != ExitKey(KeyEscape)
-expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() == ExitKey(Raw(256))
-expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() != ExitKey(Raw(257))
-expect App.default.with_exit_key(ExitKey(Raw(256))).exit_key() != ExitKey(KeyEscape)
-expect App.default.close_request() == Exit
-expect App.default.with_close_request(Deliver).close_request() == Deliver
-expect App.default.with_close_request(Deliver).close_request() != Exit
-expect App.default.with_close_request(Deliver).with_close_request(Exit).close_request() == Exit
-expect App.default.with_resizable(Bool.True).resizable()
-expect App.default.with_fullscreen(Bool.True).fullscreen()
-expect !(App.default.msaa())
-expect App.default.with_msaa(Bool.True).msaa()
-expect App.default.visible()
-expect !(App.default.with_visible(Bool.False).visible())
-expect App.default.output_dir() == "."
-expect App.default.with_output_dir("captures").output_dir() == "captures"
-expect App.default.recording() == NoRecording
-expect App.default.with_recording(Capture.default).recording() == Record(Capture.default)
+## Consecutive dots are refused.
+expect App.Id.from_str("dev..example") == Err(InvalidAppId("dev..example"))
+
+## Non-ASCII letters are refused.
+expect App.Id.from_str("dev.café") == Err(InvalidAppId("dev.café"))
+
+## A path separator is refused.
+expect App.Id.from_str("dev/example") == Err(InvalidAppId("dev/example"))
+
+## An identifier may have exactly 128 bytes.
+expect {
+	value = "abcd".repeat(32)
+	id = App.Id.from_str(value)?
+	id.to_str() == value
+}
+
+## An identifier longer than 128 bytes is refused.
+expect {
+	value = "a".repeat(129)
+	App.Id.from_str(value) == Err(InvalidAppId(value))
+}
 
 # --- Constructing a Input, so a pure test can exercise an app's update logic ------
 
 ## A component's model and message, so the recipe `Input.for_tests` documents is
-## exercised here rather than only described. `counter_step` is the pure core
+## exercised here rather than only described. `counter_decide` is the pure core
 ## an app keeps behind its effectful `update!`: it applies the messages and
 ## decides what to do, and `update!` performs the decision.
 CounterModel : { ticks : U64, quitting : Bool }
 
 CounterMessage : [Tick]
 
-CounterStep : [Quit, Continue(CounterModel)]
+CounterDecision : [Quit, Continue(CounterModel)]
 
 fresh_counter : CounterModel
 fresh_counter = { ticks: 0, quitting: Bool.False }
 
-counter_step : CounterModel, App.Input(CounterMessage) -> CounterStep
-counter_step = |model, input| {
+counter_decide : CounterModel, App.Input(CounterMessage) -> CounterDecision
+counter_decide = |model, input| {
 	ticked = List.fold(input.messages, model, |acc, _message| { ..acc, ticks: acc.ticks + 1 })
-	if input.devices.key_pressed(KeyQ) {
+	if input.devices.is_key_pressed(KeyQ) {
 		Quit
 	} else {
 		Continue(ticked)
@@ -871,13 +607,29 @@ dropped_png = { path: "/home/user/pictures/holiday.png", position: { x: 120, y: 
 ## Every field of the neutral input, stated. A default nobody can see is a
 ## default nobody can rely on.
 expect neutral_input.messages == []
+
+## The neutral capture status is idle.
 expect neutral_input.capture == Idle
+
+## The neutral input has no dropped files.
 expect neutral_input.dropped == []
-expect !(neutral_input.dropped_overflow)
+
+## The neutral input has no drop overflow.
+expect neutral_input.dropped_status == Complete
+
+## The neutral input uses the first cycle's timing.
 expect neutral_input.time == Time.first_cycle
-expect neutral_input.window == { size: { width: 800, height: 600 }, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False }
-expect !(neutral_input.devices.key_pressed(KeyEscape))
-expect !(neutral_input.devices.mouse.button_down(Left))
+
+## The neutral window is focused, visible, and has no close request.
+expect neutral_input.window == { size: { width: 800, height: 600 }, focus: Focused, minimization: NotMinimized, close_requested: NoRequest }
+
+## The neutral input records no Escape press.
+expect !(neutral_input.devices.is_key_pressed(KeyEscape))
+
+## The neutral input has no held left mouse button.
+expect !(neutral_input.devices.mouse.is_button_down(Left))
+
+## The neutral input has no gamepad in slot one.
 expect match neutral_input.devices.gamepad(One) {
 	Disconnected => True
 	Connected(_) => False
@@ -885,24 +637,46 @@ expect match neutral_input.devices.gamepad(One) {
 
 ## The neutral input is `Devices.none`, so it is writable: this is the property
 ## that makes "SPACE was pressed this input" expressible at all.
-expect neutral_input.with_devices(Devices.none.with_key_pressed(KeySpace)).devices.key_pressed(KeySpace)
+expect neutral_input.with_devices(Devices.none.with_key_pressed(KeySpace)).devices.is_key_pressed(KeySpace)
 
 ## Each `with_*` replaces one field and leaves the rest of the sample alone.
 expect neutral_input.with_messages([Tick, Tick]).messages == [Tick, Tick]
+
+## Appending messages preserves their order.
 expect neutral_input.with_message(Tick).with_message(Tick).messages == [Tick, Tick]
+
+## The time can be replaced with a later cycle.
 expect neutral_input.with_time({ ..Time.first_cycle, cycle_count: 7, elapsed_seconds: 0.25 }).time.cycle_count == 7
-expect neutral_input.with_window({ size: { width: 320, height: 240 }, focused: Bool.False, minimized: Bool.True, close_requested: Bool.False }).window.size == { width: 320, height: 240 }
+
+## The window snapshot can be replaced with different geometry.
+expect neutral_input.with_window({ size: { width: 320, height: 240 }, focus: Unfocused, minimization: Minimized, close_requested: NoRequest }).window.size == { width: 320, height: 240 }
 
 ## A close request is expressible in a pure test, so the decision an app makes
 ## about it can be tested without a window.
-expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.close_requested
-expect neutral_input.with_window({ ..neutral_input.window, close_requested: Bool.True }).window.size == App.default_test_size
+expect neutral_input.with_window({ ..neutral_input.window, close_requested: Requested }).window.close_requested == Requested
+
+## A close request preserves the rest of the window snapshot.
+expect neutral_input.with_window({ ..neutral_input.window, close_requested: Requested }).window.size == App.default_test_size
+
+## A test input can report an active recording.
 expect neutral_input.with_capture(Active({ frames: 3, dropped: 0 })).capture == Active({ frames: 3, dropped: 0 })
+
+## Replacing messages preserves the window snapshot.
 expect neutral_input.with_messages([Tick]).window == neutral_input.window
+
+## A test input can carry a dropped file.
 expect neutral_input.with_dropped([dropped_png]).dropped == [dropped_png]
-expect neutral_input.with_dropped([dropped_png]).dropped_overflow == Bool.False
-expect neutral_input.with_dropped_overflow(Bool.True).dropped_overflow
-expect neutral_input.with_dropped_overflow(Bool.True).dropped == []
+
+## Setting dropped files preserves the overflow flag.
+expect neutral_input.with_dropped([dropped_png]).dropped_status == Complete
+
+## A test input can mark dropped file overflow.
+expect neutral_input.with_dropped_status(Overflowed).dropped_status == Overflowed
+
+## Drop overflow can be set independently of dropped files.
+expect neutral_input.with_dropped_status(Overflowed).dropped == []
+
+## A finished capture preserves the cycle timing.
 expect neutral_input.with_capture(Finished({ frames: 30, bytes: 4096 })).time == neutral_input.time
 
 ## `from_fields` states the whole sample at once, for a test that would rather
@@ -910,92 +684,52 @@ expect neutral_input.with_capture(Finished({ frames: 30, bytes: 4096 })).time ==
 expect
 	App.Input.from_fields({
 		devices: Devices.none.with_key_pressed(KeyEscape),
-		window: { size: { width: 320, height: 240 }, focused: Bool.False, minimized: Bool.True, close_requested: Bool.False },
+		window: { size: { width: 320, height: 240 }, focus: Unfocused, minimization: Minimized, close_requested: NoRequest },
 		time: Time.first_cycle,
 		messages: [Tick],
 		capture: Idle,
 		dropped: [],
-		dropped_overflow: Bool.False,
+		dropped_status: Complete,
 	})
 		.messages
 		== [Tick]
 
-## A drop is stated the same way, and `dropped_overflow` travels with it.
+## A drop is stated the same way, and `dropped_status` travels with it.
 expect
 	App.Input.from_fields({
 		devices: Devices.none,
-		window: { size: App.default_test_size, focused: Bool.True, minimized: Bool.False, close_requested: Bool.False },
+		window: { size: App.default_test_size, focus: Focused, minimization: NotMinimized, close_requested: NoRequest },
 		time: Time.first_cycle,
 		messages: [],
 		capture: Idle,
 		dropped: [dropped_png],
-		dropped_overflow: Bool.True,
+		dropped_status: Overflowed,
 	})
 		.dropped
 		== [dropped_png]
 
 ## Q decides to shut down. (Escape is the default exit key, which the host
 ## handles before `update!` sees it, so an app never checks it by hand.)
-expect counter_step(fresh_counter, neutral_input.with_devices(Devices.none.with_key_pressed(KeyQ))) == Quit
+expect counter_decide(fresh_counter, neutral_input.with_devices(Devices.none.with_key_pressed(KeyQ))) == Quit
 
 ## An ordinary input lets the app continue.
-expect counter_step(fresh_counter, neutral_input) == Continue(fresh_counter)
+expect counter_decide(fresh_counter, neutral_input) == Continue(fresh_counter)
 
 ## Delivered messages are applied in the order the input lists them.
-expect counter_step(fresh_counter, neutral_input.with_messages([Tick, Tick, Tick])) == Continue({ ticks: 3, quitting: Bool.False })
+expect counter_decide(fresh_counter, neutral_input.with_messages([Tick, Tick, Tick])) == Continue({ ticks: 3, quitting: Bool.False })
 
-## Private IO implementations.
-app_exit! : App.Io, I32 => {}
-app_exit! = |_startup, code| Host.app_exit!(code)
+is_valid_random_range : App.RandomRange -> Bool
+is_valid_random_range = |{ min, max }|
+	max >= min and I32.to_i64(max) - I32.to_i64(min) < 2147483647
 
-app_args! : App.Io => List(Str)
-app_args! = |_startup| Host.app_args!()
+## A one-element range is valid.
+expect is_valid_random_range({ min: 42, max: 42 })
 
-app_entropy! : App.Io => U64
-app_entropy! = |_startup| Host.random_entropy!()
+## Reversed bounds are refused.
+expect !is_valid_random_range({ min: 2, max: -2 })
 
-app_random_i32! : App.Io, I32, I32 => I32
-app_random_i32! = |_startup, min, max| Host.random_i32!(min, max)
+## The widest valid range has an inclusive count representable by the backend.
+expect is_valid_random_range({ min: -1, max: 2147483645 })
 
-app_suggest_window_size! : App.Io, { width : I32, height : I32 } => Try({}, [InvalidSize, NotSupported])
-app_suggest_window_size! = |_startup, size|
-	if size.width <= 0 or size.height <= 0 {
-		Err(InvalidSize)
-	} else {
-		match Host.window_suggest_size!(size) {
-			Ok({}) => Ok({})
-			Err(NotSupported) => Err(NotSupported)
-		}
-	}
-
-app_suggest_window_min_size! : App.Io, { width : I32, height : I32 } => {}
-app_suggest_window_min_size! = |_startup, size|
-	Host.window_suggest_min_size!({
-		width: if (size.width > 0) size.width else 0,
-		height: if (size.height > 0) size.height else 0,
-	})
-
-app_set_target_fps! : App.Io, I32 => {}
-app_set_target_fps! = |_startup, fps| Host.window_set_target_fps!(fps)
-
-app_set_exit_key! : App.Io, App.ExitKey => {}
-app_set_exit_key! = |_startup, key| Host.keys_set_exit_key!(Keys.exit_key_code(key))
-
-app_set_cursor_mode! : App.Io, Mouse.CursorMode => {}
-app_set_cursor_mode! = |_startup, mode| Host.mouse_set_cursor_mode!(Mouse.cursor_mode_code(mode))
-
-app_set_cursor! : App.Io, Mouse.Cursor => {}
-app_set_cursor! = |_startup, cursor| Host.mouse_set_cursor!(Mouse.cursor_code(cursor))
-
-app_default_font! : App.Io => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
-app_default_font! = |App.Io.(authority)|
-	# closed error union to open error union
-	match Host.text_startup_default_font!(authority) {
-		Ok(font) => Ok(font)
-		Err(PermissionDenied) => Err(PermissionDenied)
-		Err(AssetPathInvalid) => Err(AssetPathInvalid)
-		Err(AssetNotFound) => Err(AssetNotFound)
-		Err(AssetReadFailed) => Err(AssetReadFailed)
-		Err(FontLoadFailed) => Err(FontLoadFailed)
-		Err(ResourceLimit) => Err(ResourceLimit)
-	}
+## An inclusive count beyond the backend limit is refused.
+expect !is_valid_random_range({ min: -1, max: 2147483646 })

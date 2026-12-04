@@ -34,22 +34,22 @@ installed, and the Roc nightly as `roc` on `PATH`, run:
 
 [source,bash]
 ----
-blueprint shell              # Zig, Python, zstd and roc-stable on PATH
+blueprint shell              # Zig, Python, zstd, sqlite3 and roc-stable on PATH
 blueprint run glue           # the committed host ABI matches `roc glue`
 blueprint run check          # no compiler pins, the Roc scripts, zig build lint
 blueprint run test           # zig build test
 ----
 
-`roc-stable` is the compiler that runs the Roc scripts under `scripts/`, the
-nightly `Blueprint.roc` names; it is not the compiler the platform is tested
-with. The platform, its examples and its tests name no compiler: they are
-tested with the latest Roc nightly, which you install yourself as `roc`.
+`Blueprint.roc` pins a numbered Roc release as `roc-stable` to run the
+Roc scripts under `scripts/`. Install the latest Roc nightly as `roc` to
+work on the platform, examples and tests.
 Elsewhere, or without Nix, install:
 
 * https://ziglang.org/download/[Zig] 0.17.1
 * The https://github.com/roc-lang/nightlies/releases/latest[latest Roc nightly],
   available as `roc` on `PATH`
-* Python 3 and `zstd` for the full test and bundle checks
+* Python 3, `zstd` and the pinned `roc-stable` compiler for the full test and
+  bundle checks
 * SQLite's `sqlite3` command-line tool for inspecting Observatory captures
 
 `scripts/all_tests.py` resolves `roc` from `PATH`, so the latest nightly has to
@@ -61,7 +61,10 @@ request can turn red when a new nightly lands; update your nightly first when a
 failure has nothing to do with your change. Record the exact compiler identity
 when investigating a difference from CI.
 
-Build the native hosts:
+Build the native hosts with `roc-stable` and `sha256sum` on `PATH` so Zig
+can install the locked macOS interfaces and linker inputs. A build configured
+with `-Dmacos-interfaces-path=PATH` uses the supplied interface tree.
+
 
 [source,bash]
 ----
@@ -107,6 +110,8 @@ example in one step. Arguments after `--` go to the app.
   release ships, instead of the platform sources.
 
 To check the platform's own Roc code, run `roc check platform/main.roc`.
+Run `blueprint run check-examples-as-written` to check every example against
+its checked-in platform reference.
 `scripts/all_tests.py`, described below, checks and runs every example against
 a bundled copy of the platform, as a release ships it.
 
@@ -151,8 +156,9 @@ git config core.hooksPath .githooks
 |`src/` |Zig host, raylib backend, ABI types, resources, and native tests
 |`examples/` |Complete apps and focused, reusable patterns
 |`scripts/` |Local development, profiling, ABI, bundle, docs, and release helpers
-|`test/` |Probe apps and `test/compile_fail/`, which checks that internal platform details stay private
-|`docs/` |This manual, in AsciiDoc, and its theme
+|`tests/` |Probe apps, compile-fail fixtures, and expected-output specifications
+|`models/` |Quint models and standalone checks for host behavior
+|`docs/` |This manual, its theme, and the gallery recordings
 |`docs/releases/` |Release notes, one file per release
 |`dependencies/` |Reviewed recipes and records for the platform's linker inputs
 |===
@@ -170,7 +176,8 @@ zig build lint
 which fails when any Roc file outside `scripts/` names a compiler (a `roc:`
 header field), when a `.roc-version` file exists, or when a script under
 `scripts/` does not start with the `roc-stable` shebang, and after the tests,
-checks and formatting of the Roc scripts.
+checks and formatting of the Roc scripts. It also checks and simulates the
+xref:host-development.adoc#host-models[host models].
 
 Run the main test suite:
 
@@ -179,16 +186,20 @@ Run the main test suite:
 zig build test
 ----
 
-This covers lints, Zig tests, platform privacy checks, pure platform-value
-tests, and Roc checks/tests over the examples. The lower-level example driver is
-also useful while iterating:
+This covers lints, Zig tests, platform privacy checks, and Roc checks and tests.
+The example driver runs pure value tests from both platform roots,
+`platform/main.roc` and `platform/main-wayland.roc`, and reports each result.
+The Observatory report fixtures use `roc-stable` and the `sqlite3` CLI when
+Roc tests are enabled. The SQL corpus fixtures also run in native-only tests.
+The Roc release-command fixtures also use `bsdtar` and Perl.
+The lower-level driver is also useful while iterating:
 
 [source,bash]
 ----
-scripts/all_tests.py
-scripts/all_tests.py --skip-platform-build
-scripts/all_tests.py --skip-roc-build
-scripts/all_tests.py --only pong,snake
+python3 scripts/all_tests.py --roc-driver
+python3 scripts/all_tests.py --roc-driver --skip-platform-build
+python3 scripts/all_tests.py --roc-driver --skip-roc-build
+python3 scripts/all_tests.py --roc-driver --only pong,snake
 ----
 
 Routine builds use Roc's `dev` backend and compilation cache. The exceptions
@@ -197,11 +208,14 @@ November 18's cached `Devices` tests stall, cached Doom tests crash, and cached
 `top_down` checks crash. Its unspecialized native builds and tests also crash with
 fresh compilation, so this one example enables development specialization
 while retaining the cache. The November 23–25 nightlies still need uncached
-`top_down` checks and specialized builds and tests. The released examples specification requests a
-specialized build for nightly compatibility testing. On November 18,
+`top_down` checks and specialized builds and tests. Roc 0.1.0 also needs
+specialization to build `top_down`. The released examples specification
+requests a specialized build for nightly compatibility testing. On November 18,
 cached Pong, Snake, and SQLite Scores tests also
 fail with `OutOfMemory` on Intel macOS, as do the eight tutorial tests on
 Windows; those exact test commands compile from source on those hosts.
+The November 27 and 30 nightlies run both platform root tests from source
+because enabling the cache crashes the compiler even with an empty cache.
 Privacy fixtures compile from source so cached results cannot stand
 in for checking the current boundary; Windows CTFE regression checks force
 each evaluation to run. The shared nightly compatibility runner also disables
@@ -212,7 +226,7 @@ LLVM's separate ABI and linker path.
 The driver checks formatting and types, runs Roc tests, builds the apps and exercises
 both their headless paths and, in the windowed sweep, the real raylib backend:
 every example is run against a real (hidden) window for a fixed number of
-frames, with the cases in `scripts/test_spec.json` scripting keys and typed text
+frames, with the cases in `tests/windowed-spec.json` scripting keys and typed text
 into the examples with key-driven features and asserting the output, the exit
 code and the files they write. Add a case there when you add an example. The
 spec is checked against `examples/`, so a missing case fails the run. Pass
@@ -239,10 +253,10 @@ temporary copies of each app at a bundle of the working tree; the checked-in
 files are never rewritten. A release's examples zip differs from `examples/`
 only in the platform URL.
 
-Every development app stage resolves the platform over localhost. `scripts/bundle.sh`
-bundles the platform API and native inputs into a scratch directory,
-`scripts/local_bundles.py` serves that directory over HTTP, and each app is
-copied to a scratch directory with its header pointed at the served bundle.
+For a bundled development check, the test driver packages the platform API
+and native inputs in a scratch directory. `scripts/local_bundles.py` serves
+that directory over localhost. The driver copies each app to scratch and
+points its header at the served bundle.
 Examples are checked and built in the same dependency shape they ship in.
 No tracked file is rewritten, including when a run is interrupted.
 
@@ -295,19 +309,24 @@ Prefer operations on values an app already has:
 [source,roc]
 ----
 frame.circle!(config)
-input.devices.key_pressed(KeySpace)
+input.devices.is_key_pressed(KeySpace)
 camera.screen_to_world(point)
 Assets.update_texture!(texture, pixels)
 shader.with_uniforms({ time: elapsed })
 ----
 
 Use attached constructors such as `Draw.RenderTexture.load!` and
-`Shader.from_store!` when creation naturally belongs to the result type.
+`Shader.load!` when creation naturally belongs to the result type.
 Textures use standalone `Assets` functions for loading and mutation; their
 value type and pure helpers live in the platform's `Texture` module.
 
 Keep transport details inside the platform. Flattened ABI records, scalar
 handles, and hosted helpers should not leak into normal application code.
+
+Hosted effects return closed error unions with a fixed ABI layout. When a
+wrapper returns a wider error union, match the hosted result and reconstruct
+each error tag in the wrapper's result type. Propagate a hosted error
+directly with `?` when the wrapper returns the exact hosted error type.
 
 === Keep drawing frame-scoped
 
@@ -362,14 +381,15 @@ message type. No package needs startup authority to decide what it needs.
 
 === Validate before the hot path
 
-Opaque values such as cameras, projective quads, and `App.Config` prevent
-invalid states. Tilemap builders validate bindings and roles before rendering.
+Opaque values such as cameras and projective quads prevent invalid states.
+Tilemap builders validate bindings and roles before rendering.
 Prefer boundary validation that makes pure per-frame operations total and
 cheap.
 
-Startup configuration is one validated choice for frame pacing (`VSync`,
-`Capped(fps)`, or `Uncapped`) plus independent window and cursor settings. Keep
-the Roc representation and the native host's defensive normalization in sync.
+Startup configuration uses a defaulted `App.Config` record. The Roc adapter
+validates dimensions, paths, frame pacing and the other submitted fields
+before the host creates the window. Carry exclusive choices to the host as
+tags and use the validated values directly.
 
 == Examples and documentation
 
@@ -382,7 +402,7 @@ When adding an example:
 
 * Add it to xref:examples.adoc#examples[Example gallery] (`docs/examples.adoc`) with its purpose and reusable
   patterns.
-* Add a case for it to `scripts/test_spec.json`.
+* Add its released headless output to `tests/spec.json` and its desktop cases to `tests/windowed-spec.json`.
 * Run it from its own directory and keep asset roots relative to that directory,
   matching the published examples runner.
 * Put third-party licenses and attribution beside the relevant assets.
@@ -398,8 +418,8 @@ structured.
 
 === API documentation
 
-`scripts/build_docs.py` generates the complete API reference from the module
-documentation in `platform/`. Public values, pure methods, and effects are
+`blueprint run build-api-docs` generates the complete API reference from
+the module documentation in `platform/`. Public values, pure methods, and effects are
 documented in one site. Nothing generated is committed: the release workflow
 publishes the current release's reference to Pages under `api/` and attaches a
 copy to the release. `roc docs` attaches a nominal
@@ -417,15 +437,16 @@ Build and validate the reference locally:
 
 [source,bash]
 ----
-scripts/build_docs.py --check              # temp dir, touches nothing
-scripts/build_docs.py --version VERSION    # writes .docs-api/VERSION
+blueprint run build-api-docs -- --check              # preview in a temporary directory
+blueprint run build-api-docs -- --version VERSION    # writes .docs-api/VERSION
 ----
 
-`--check` fails on a module missing a page, a broken relative link, missing
-representative pure methods, an effect whose documentation does not state its
-phases, or prose that would render as something else. The versioned form
-validates the same way. The release workflow runs it on every pull request
-and release, and places the result under `api/` beside the manual.
+Both forms check that module pages and representative methods are present,
+relative links resolve, effect documentation states its phases, prose renders
+as intended, and private adapter entries stay hidden. Add `--roc COMPILER`
+to select the compiler or `--docs-root DIR` to choose where to write versioned
+output. The release workflow builds the validated reference on pull requests
+and releases and places it under `api/` beside the manual.
 
 [#contributing-manual]
 === This manual
@@ -481,14 +502,14 @@ which sets a few rules:
 * Use `[source,roc]` blocks for Roc. Include code from `docs/tutorial/` with
   `+include::tutorial/<file>.roc[tag=<name>,indent=0]+`, where the tagged
   region ends on code rather than a blank line;
-  `scripts/check_tutorial.py` compiles, tests and runs those files.
+  `blueprint run check-tutorial` compiles, tests and runs those files.
 * Raster images must be non-interlaced 8-bit RGB or RGBA PNGs. Write diagrams
   as `[mermaid]` blocks; the renderer produces website SVGs and vector PDF
   figures during the ordinary build. No separate diagram preparation is needed.
-* Run `scripts/prepare_docs_images.py --update` after changing a gallery
-  recording. It makes PNG stills from `examples/gallery/` for the manual,
-  which links to the original recordings. Updating needs Pillow with WebP
-  support; checking the stills in CI needs only Python.
+* Run `blueprint run check-docs-images -- --update` after changing a gallery
+  recording. It uses ImageMagick with WebP support to make PNG stills from
+  `docs/gallery/`. Run `blueprint run check-docs-images` to verify the stills
+  and their recorded digests with `sha256sum` and Perl.
 
 == Pull request checklist
 

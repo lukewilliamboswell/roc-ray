@@ -62,6 +62,9 @@ import Texture
 Host := [].{
 
 	## Texture resource interface
+	## Image format selects the decoder the host applies.
+	ImageFormat : [Png, Jpeg, Bmp, Gif, Qoi]
+
 	## Store-relative texture path.
 	TextureLoadStore : { store : Resource.Store, path : Str }
 
@@ -75,7 +78,7 @@ Host := [].{
 	TextureGenerateError : [ResourceLimit, TextureGenerationFailed]
 
 	## Encoded texture bytes and format code.
-	TextureBytes : { format : U8, bytes : List(U8) }
+	TextureBytes : { format : ImageFormat, bytes : List(U8) }
 
 	## Solid-color texture parameters.
 	TextureGenerateColor : { width : I32, height : I32, color : Color.Rgba }
@@ -137,13 +140,19 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	texture_update_region! : TextureUpdateRegion => Try({}, TextureUpdateRegionError)
 
+	## Texture scaling filters supported by the native backend.
+	TextureFilter : [Point, Bilinear, Trilinear, Anisotropic4x, Anisotropic8x, Anisotropic16x]
+
+	## Texture-coordinate behavior outside the normal 0-to-1 range.
+	TextureWrap : [Repeat, Clamp, MirrorRepeat, MirrorClamp]
+
 	## Set the texture scaling filter.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	texture_set_filter! : Texture, U8 => {}
+	texture_set_filter! : Texture, TextureFilter => {}
 
 	## Set the texture wrapping mode.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	texture_set_wrap! : Texture, U8 => {}
+	texture_set_wrap! : Texture, TextureWrap => {}
 
 	## Texture used as a render target.
 	TextureRenderTarget : Texture
@@ -158,20 +167,20 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	texture_load_render_target! : TextureRenderTargetSize => Try(TextureRenderTarget, TextureRenderTargetError)
 
-	## Text resource interface
-	FontResource : [FontResource]
-
 	## Text-preparation parameters.
 	TextPrepare : { text : Str, size : F32, spacing : F32, font : Font.FontHandle }
 
 	## Failures while preparing text.
-	TextPrepareError : [ResourceLimit, InvalidResource]
+	TextPrepareError : [ResourceLimit, FontUnavailable]
 
 	## Prepared text and its measured size.
 	TextPreparedResult : { prepared : Resource.Prepared, width : F32, height : F32 }
 
+	## Declared file formats for decoding embedded font bytes.
+	DrawFontFormat : [Ttf, Otf]
+
 	## Font bytes, format, and pixel size.
-	TextLoadFontBytes : { format : U8, bytes : List(U8), size : I32 }
+	TextLoadFontBytes : { format : DrawFontFormat, bytes : List(U8), size : I32 }
 
 	## Store-relative font path and pixel size.
 	TextLoadStoreFont : { store : Resource.Store, path : Str, size : I32 }
@@ -186,9 +195,11 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	text_default_font! : () => Font
 
-	## Get the default font during startup.
+	StartupDefaultFontError : [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit]
+
+	## Load the configured or built-in font during startup.
 	## Legal only in `init!`.
-	text_startup_default_font! : Resource.Authority => Try(Font, [PermissionDenied, AssetPathInvalid, AssetNotFound, AssetReadFailed, FontLoadFailed, ResourceLimit])
+	text_startup_default_font! : Resource.Authority => Try(Font, StartupDefaultFontError)
 
 	## Load a font from encoded bytes.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -202,15 +213,15 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	text_prepare! : TextPrepare => Try(TextPreparedResult, TextPrepareError)
 
-	## Vertex and fragment shader sources.
-	ShaderLoadSource : { vertex_source : Str, fragment_source : Str }
+	## Authored shader stages carrying GLSL source or a store-relative path.
+	ShaderStages : [Fragment(Str), Vertex(Str), Both({ vertex : Str, fragment : Str })]
 
-	## Store-relative vertex and fragment shader paths.
-	ShaderLoadStore : { store : Resource.Store, vertex_path : Str, fragment_path : Str }
+	ShaderLoadStore : { store : Resource.Store, stages : ShaderStages }
 
-	## One application uniform in a shader's closed record schema. `kind` uses
-	## the private table documented beside the encoder in `Draw.roc`.
 	ShaderUniformKind : [Float, Int, Bool, Vec2, Vec3, Vec4, Sampler2D]
+
+	## One application uniform in a shader's closed record schema.
+	## The uniform encoder in `Shader.roc` selects the transport kind.
 	ShaderUniformSchema : { kind : ShaderUniformKind, name : Str }
 
 	## Compiler workaround: current Roc nightly crashes on imported closed-union
@@ -250,7 +261,7 @@ Host := [].{
 
 	## Load a shader from source strings.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	shader_load_source! : ShaderLoadSource => Try(Resource.Shader, ShaderLoadSourceError)
+	shader_load_source! : ShaderStages => Try(Resource.Shader, ShaderLoadSourceError)
 
 	## Load a shader from an asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
@@ -304,33 +315,33 @@ Host := [].{
 	## One file named beneath an asset store.
 	StoreAsset : { store : Resource.Store, path : Str }
 
-	## Parameters for opening a confined asset store.
-	StoreOpen : {
-		root : Str,
-		path : Str,
-		manifest_required : Bool,
-		asset_set : Str,
-		schema : U32,
-		content_version : U32,
-		content_hash_mode : U8,
-		content_hash : Str,
-	}
+	## Content identity a store manifest must declare.
+	StoreContent : [AnyContent, Sha256(Str)]
+
+	## Asset-set identity and versions requested at store open.
+	StoreManifest : { asset_set : Str, schema : U32, content_version : U32, content : StoreContent }
+
+	## Manifest policy for opening a confined asset store.
+	StoreOpen : [IgnoreManifest, RequireManifest(StoreManifest)]
 
 	## Failures while opening and validating an asset store.
-	StoreOpenError : [PermissionDenied, PathInvalid, AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, InvalidExpectedContentHash, ManifestMalformed, ManifestMissing, ManifestUnreadable, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch]
+	StoreOpenError : [PermissionDenied, PathInvalid, AssetSetMismatch, ContentHashMismatch, ContentVersionMismatch, ManifestMalformed, ManifestMissing, ManifestUnreadable, ResourceLimit, RootNotDirectory, RootNotFound, RootUnreadable, SchemaMismatch]
 
 	## Open a confined asset store.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	store_open! : Resource.Authority, StoreOpen => Try(Resource.Store, StoreOpenError)
+	store_open! : Resource.Dir, StoreOpen => Try(Resource.Store, StoreOpenError)
 
 	## Mouse interface
-	## Apply the flattened cursor visibility and capture mode.
+	## Cursor visibility and capture modes shared with the app.
+	MouseCursorMode : [Visible, Hidden, Locked]
+
+	## Apply cursor visibility and capture mode.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	mouse_set_cursor_mode! : U8 => {}
+	mouse_set_cursor_mode! : MouseCursorMode => Try({}, [NotSupported])
 
 	## Set the flattened native cursor shape.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	mouse_set_cursor! : U8 => {}
+	mouse_set_cursor! : U8 => Try({}, [NotSupported])
 
 	## Trace interface
 	## Record one instantaneous annotation.
@@ -345,13 +356,22 @@ Host := [].{
 	## Legal in `init!`, `update!`, `render!`, and tasks.
 	trace_end! : U64 => {}
 
-	## Record one signed integer sample with its private unit code.
-	## Legal in `init!`, `update!`, `render!`, and tasks.
-	trace_sample_i64! : Str, I64, U8 => {}
+	## Units attached to Observatory samples.
+	TraceUnit : [Bytes, Count, Nanoseconds, Microseconds, Milliseconds, Ratio]
 
-	## Record one floating-point sample with its private unit code.
+	## Integer sample and its unit.
+	TraceIntegerSampleArgs : { value : I64, unit : TraceUnit }
+
+	## Floating-point sample and its unit.
+	TraceFloatSampleArgs : { value : F64, unit : TraceUnit }
+
+	## Record one signed integer sample.
 	## Legal in `init!`, `update!`, `render!`, and tasks.
-	trace_sample_f64! : Str, F64, U8 => {}
+	trace_sample_i64! : Str, TraceIntegerSampleArgs => {}
+
+	## Record one floating-point sample.
+	## Legal in `init!`, `update!`, `render!`, and tasks.
+	trace_sample_f64! : Str, TraceFloatSampleArgs => {}
 
 	## Time interface
 	## Normalized Unix timestamp. `seconds` uses floor division and `nanosecond`
@@ -393,6 +413,12 @@ Host := [].{
 
 	## Audio interface
 
+	## Open the application PCM stream. Legal only in `init!`.
+	audio_open_pcm_stream! : {} => Try(Resource.PcmStream, [DeviceUnavailable, ResourceLimit, StreamOpenFailed])
+
+	## Queue one complete PCM block. Legal in `init!`, `update!`, and tasks.
+	audio_submit_pcm! : Resource.PcmStream, List(I16) => Try({}, [InvalidSampleCount(U64), PermissionDenied, QueueFull])
+
 	## Failures while generating a sound.
 	AudioGenerateSoundError : [ResourceLimit, SoundGenerationFailed]
 
@@ -402,9 +428,12 @@ Host := [].{
 	## Failures while loading a music stream.
 	AudioLoadMusicError : [MusicLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit]
 
+	AudioWaveform : [Sine, Square, Triangle, Saw, Noise]
+	AudioPlaybackState : [Playing, Stopped, Unavailable]
+
 	## Parameters for a generated sound envelope.
 	AudioGenSound : {
-		waveform : U8,
+		waveform : AudioWaveform,
 		freq_start : F32,
 		freq_end : F32,
 		ms : I32,
@@ -414,10 +443,6 @@ Host := [].{
 		release_ms : I32,
 		volume : F32,
 	}
-
-	## Generate a tone.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_gen_tone! : { freq : F32, ms : I32 } => Try(Resource.Sound, AudioGenerateSoundError)
 
 	## Generate a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -433,7 +458,7 @@ Host := [].{
 
 	## Play a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_play_sound! : Resource.Sound => {}
+	audio_play_sound! : { sound : Resource.Sound, volume : F32, pitch : F32, pan : F32 } => {}
 
 	## Stop a sound.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -449,19 +474,7 @@ Host := [].{
 
 	## Report whether a sound is playing.
 	## Legal in any callback, `render!` included.
-	audio_is_sound_playing! : Resource.Sound => Bool
-
-	## Set sound volume; `1` is full volume.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_volume! : Resource.Sound, F32 => {}
-
-	## Set sound pitch; `1` is the original pitch.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_pitch! : Resource.Sound, F32 => {}
-
-	## Set sound pan; `0.5` is centered.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_sound_pan! : Resource.Sound, F32 => {}
+	audio_is_sound_playing! : Resource.Sound => AudioPlaybackState
 
 	## Start a music stream.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -487,17 +500,17 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_music_pitch! : Resource.Music, F32 => {}
 
-	## Set music pan; `0.5` is centered.
+	## Set music pan. Zero is centered and values saturate to -1 through 1.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	audio_set_music_pan! : Resource.Music, F32 => {}
 
 	## Enable or disable music looping.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	audio_set_music_looping! : Resource.Music, Bool => {}
+	audio_set_music_repeat! : Resource.Music, [Looping, Once] => {}
 
 	## Report whether a music stream is playing.
 	## Legal in any callback, `render!` included.
-	audio_is_music_playing! : Resource.Music => Bool
+	audio_is_music_playing! : Resource.Music => AudioPlaybackState
 
 	## Seek to a position in seconds.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -526,10 +539,40 @@ Host := [].{
 	## with a `..` component.
 	FilesOpenError : [AccessRefused, NotADirectory, NotFound, OpenFailed, PathInvalid, PermissionDenied, Unavailable]
 
+	## Root and access mode for opening a directory handle.
+	FilesOpenRootArgs : { root : FilesRoot, mode : DirectoryMode }
+
+	## Confined location beneath a directory handle.
+	FilesPathArgs : { root : Str, path : Str }
+
+	## One target relative to the handle's root.
+	FilesTarget : [ThisDirectory, At(Str)]
+
+	## Confined directory/file selection and its root.
+	FilesTargetArgs : { root : Str, target : FilesTarget }
+
+	## Confined location and byte limit for a whole-file read.
+	FilesReadBytesArgs : { root : Str, path : Str, max_bytes : U64 }
+
+	## Confined location and text to write.
+	FilesWriteTextArgs : { root : Str, path : Str, contents : Str }
+
+	## Confined location and bytes to write.
+	FilesWriteBytesArgs : { root : Str, path : Str, contents : List(U8) }
+
+	## File kind reported by a directory listing or stat.
+	FilesEntryKind : [File, Dir, Other]
+
+	## One name and its kind from a directory listing.
+	FilesEntry : { kind : FilesEntryKind, name : Str }
+
+	## A nonempty directory batch or stable end of enumeration.
+	FilesCursorBatch : [Batch(List(FilesEntry)), End]
+
 	## Resolve a root to the canonical absolute path a handle carries, creating
 	## it when it is writable and the app's own, or declared writable.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_open_root! : Resource.Authority, FilesRoot, Bool => Try(Str, FilesOpenError)
+	files_open_root! : Resource.Authority, FilesOpenRootArgs => Try(Str, FilesOpenError)
 
 	## A path the user designated: dropped on the window this cycle, or named
 	## as an application argument.
@@ -548,14 +591,14 @@ Host := [].{
 	FilesReadTextError : [PermissionDenied, PathInvalid, Busy, NotFound, NotUtf8, ReadFailed, TooLarge, Unavailable]
 
 	## Failures while reading a file as bytes.
-	FilesReadBytesError : [PermissionDenied, PathInvalid, Busy, NotFound, ReadFailed, TooLarge, Unavailable, LimitExceedsMax]
+	FilesReadBytesError : [PermissionDenied, PathInvalid, Busy, NotFound, ReadFailed, TooLarge, Unavailable, LimitExceedsMax({ requested : U64, max : U64 })]
 
 	## Failures while listing one directory.
-	FilesListError : [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, TooLarge, Unavailable]
+	FilesListError : [PermissionDenied, PathInvalid, Busy, InvalidName, NotADirectory, NotFound, ReadFailed, TooLarge, Unavailable]
 
 	## One `stat`. Modification time uses the normalized `Time.Timestamp` parts.
 	FilesMetadata : {
-		kind : U8,
+		kind : FilesEntryKind,
 		size_bytes : U64,
 		modified_seconds : I64,
 		modified_nanosecond : U32,
@@ -566,27 +609,27 @@ Host := [].{
 
 	## Read bounded, validated UTF-8.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_read_text! : Resource.Authority, Str, Str => Try(Str, FilesReadTextError)
+	files_read_text! : Resource.Authority, FilesPathArgs => Try(Str, FilesReadTextError)
 
 	## Stat one path beneath a root, without following a link.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_metadata! : Resource.Authority, Str, Str => Try(FilesMetadata, FilesMetadataError)
+	files_stat! : Resource.Authority, FilesTargetArgs => Try(FilesMetadata, FilesMetadataError)
 
 	## Read bounded bytes without copying the payload.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_read_bytes! : Resource.Authority, Str, Str, U64 => Try(List(U8), FilesReadBytesError)
+	files_read_bytes! : Resource.Authority, FilesReadBytesArgs => Try(List(U8), FilesReadBytesError)
 
-	## List one directory into the encoded form `Files` decodes.
+	## List one directory.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_list! : Resource.Authority, Str, Str => Try(List(U8), FilesListError)
+	files_list! : Resource.Authority, FilesTargetArgs => Try(List(FilesEntry), FilesListError)
 
 	## Open a non-recursive directory enumeration beneath an existing grant.
 	## Legal in `init!` and tasks.
-	files_open_cursor! : Resource.Authority, Str, Str => Try(Resource.DirectoryCursor, [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, Unavailable])
+	files_open_cursor! : Resource.Authority, FilesTargetArgs => Try(Resource.DirectoryCursor, [PermissionDenied, PathInvalid, Busy, NotADirectory, NotFound, ReadFailed, Unavailable])
 
-	## Read one encoded batch. An empty batch marks the end.
+	## Read one typed batch or report the end.
 	## Legal in `init!` and tasks.
-	files_cursor_next! : Resource.DirectoryCursor => Try(List(U8), [PermissionDenied, Busy, InvalidName, ReadFailed, Unavailable])
+	files_cursor_next! : Resource.DirectoryCursor => Try(FilesCursorBatch, [PermissionDenied, Busy, InvalidName, ReadFailed, Unavailable])
 
 	## Failures while replacing a whole file.
 	##
@@ -596,37 +639,34 @@ Host := [].{
 
 	## Replace a file with UTF-8.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_write_text! : Resource.Authority, Str, Str, Str => Try({}, FilesWriteError)
+	files_write_text! : Resource.Authority, FilesWriteTextArgs => Try({}, FilesWriteError)
 
 	## Replace a file with bytes; the same failures as a text write.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	files_write_bytes! : Resource.Authority, Str, Str, List(U8) => Try({}, FilesWriteError)
+	files_write_bytes! : Resource.Authority, FilesWriteBytesArgs => Try({}, FilesWriteError)
 
 	## Http interface
 	## One ordered HTTP header.
-	HttpHeaderPair : {
-		name : Str,
-		value : Str,
-	}
+	HttpHeaderPair : { name : Str, value : Str }
 
-	## A validated request flattened for the host.
-	##
-	## `method_ext` remains for basic-cli layout compatibility but is always
-	## empty because `Http` rejects extended methods first.
-	##
-	## `timeout_ms == 0` means no deadline. `max_response_bytes` caps the
-	## decompressed body, including a zero-byte limit for an empty response.
+	## The methods std.http can send.
+	HttpMethod : [CONNECT, DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, TRACE]
+
+	## Deadline for the entire exchange.
+	HttpTimeout : [Milliseconds(U64), NoDeadline]
+
+	## The canonical URI and byte limit for one request. A zero-byte limit
+	## accepts an empty response body.
 	HttpRequestToHost : {
-		method : U8,
-		method_ext : Str,
+		method : HttpMethod,
 		headers : List(HttpHeaderPair),
 		uri : Str,
 		body : List(U8),
-		timeout_ms : U64,
+		timeout : HttpTimeout,
 		max_response_bytes : U64,
 	}
 
-	## A complete response. A non-2xx `status` is a reply, not a failure.
+	## A complete response. Any HTTP status can accompany a complete reply.
 	HttpResponseFromHost : {
 		status : U16,
 		headers : List(HttpHeaderPair),
@@ -634,10 +674,22 @@ Host := [].{
 	}
 
 	## Failures while running one HTTP exchange.
-	##
-	## `Other` carries the host's own description, so a host that learns to
-	## distinguish a new failure still reports something an app can print.
-	HttpSendError : [Busy, MalformedResponse, NetworkError, Other(Str), PermissionDenied, ResponseLimitUnsupported, ResponseTooLarge, Timeout, Unavailable]
+	HttpSendError : [
+		BodyNotAllowed,
+		Busy,
+		InvalidHeader,
+		LimitExceedsMax({ requested : U64, max : U64 }),
+		MalformedResponse,
+		NetworkError,
+		Other(Str),
+		OutOfMemory,
+		PermissionDenied,
+		ResponseTooLarge,
+		Timeout,
+		TlsFailure,
+		Unavailable,
+		UnsupportedUri,
+	]
 
 	## Send one request and wait for the whole response.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
@@ -645,49 +697,47 @@ Host := [].{
 
 	## Cmd interface
 	## One child-process environment variable.
-	CmdEnvPair : {
-		name : Str,
-		value : Str,
-	}
+	CmdEnvPair : { name : Str, value : Str }
 
-	## A validated command with explicit bounds.
-	##
-	## `program` is `argv[0]` and uses `PATH` only without a separator. Arguments
-	## bypass the shell.
-	##
-	## The host clamps the timeout and output limits to its ceilings.
+	## Whether the child starts with a copy of the app environment.
+	CmdEnvironment : [Inherit, Clear]
+
+	## The child's working directory.
+	CmdWorkingDir : [Inherit, Set(Str)]
+
+	## A program, its inputs, and the requested run limits.
 	CmdRunArgs : {
 		program : Str,
 		args : List(Str),
 		envs : List(CmdEnvPair),
-		clear_envs : Bool,
-		working_dir : Str,
+		environment : CmdEnvironment,
+		working_dir : CmdWorkingDir,
 		timeout_ms : U64,
 		stdout_limit_bytes : U64,
 		stderr_limit_bytes : U64,
 	}
 
-	## A finished child. A nonzero `exit_code` is a finished child, not a
-	## failure to run one.
-	CmdOutput : {
-		exit_code : I64,
-		stdout : List(U8),
-		stderr : List(U8),
-	}
+	## How a completed child stopped.
+	CmdStatus : [Exited(I64), Signaled(I64)]
+
+	## Byte streams captured before a deadline.
+	CmdCaptured : { stdout : List(U8), stderr : List(U8) }
+
+	## A completed child and both of its captured streams.
+	CmdOutput : { status : CmdStatus, stdout : List(U8), stderr : List(U8) }
 
 	## Failures while starting or waiting on a child process.
-	##
-	## `Timeout` carries the output captured before the deadline expired, which
-	## is why it is the one variant with a payload.
 	CmdRunError : [
 		AccessRefused,
 		Busy,
 		CommandNotFound,
+		InvalidEnvName(Str),
+		LimitExceedsMax({ requested : U64, max : U64 }),
 		PermissionDenied,
 		SpawnFailed,
 		StderrLimitExceeded,
 		StdoutLimitExceeded,
-		Timeout(CmdOutput),
+		Timeout(CmdCaptured),
 		Unavailable,
 	]
 
@@ -702,24 +752,33 @@ Host := [].{
 	## `BufferFull` is one that does not fit right now.
 	StdioWriteError : [PermissionDenied, BufferFull, TooLarge, Unavailable]
 
+	## Destination queue for a write or line.
+	StdioStream : [Stdout, Stderr]
+
+	## Text write and destination.
+	StdioTextArgs : { stream : StdioStream, text : Str }
+
+	## Byte write and destination.
+	StdioBytesArgs : { stream : StdioStream, bytes : List(U8) }
+
 	## Queue UTF-8 atomically.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_text! : Resource.Authority, U8, Str => Try({}, StdioWriteError)
+	stdio_write_text! : Resource.Authority, StdioTextArgs => Try({}, StdioWriteError)
 
 	## Queue UTF-8 and a newline as one reservation.
 	##
 	## Host-side appending avoids a copy and prevents interleaved writes.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_line! : Resource.Authority, U8, Str => Try({}, StdioWriteError)
+	stdio_write_line! : Resource.Authority, StdioTextArgs => Try({}, StdioWriteError)
 
 	## Queue bytes atomically; the same failures as a text write.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	stdio_write_bytes! : Resource.Authority, U8, List(U8) => Try({}, StdioWriteError)
+	stdio_write_bytes! : Resource.Authority, StdioBytesArgs => Try({}, StdioWriteError)
 
 	## Udp interface
-	## Bind a dotted-quad IPv4 literal; port `0` requests an assigned port.
+	## Bind a host-order IPv4 word; port `0` requests an assigned port.
 	UdpBindArgs : {
-		ip : Str,
+		ip : U32,
 		port : U16,
 	}
 
@@ -731,20 +790,20 @@ Host := [].{
 	}
 
 	## Failures while opening and binding a socket.
-	UdpBindError : [AccessRefused, AddressInUse, AddressUnavailable, InvalidAddress, PermissionDenied, ResourceLimit, Unavailable]
+	UdpBindError : [AccessRefused, AddressInUse, AddressUnavailable, PermissionDenied, ResourceLimit, Unavailable]
 
-	## One outgoing datagram. `ip` is a dotted-quad IPv4 literal.
+	## One outgoing datagram. `ip` is a host-order IPv4 word.
 	UdpSendArgs : {
 		socket : Resource.Socket,
-		ip : Str,
+		ip : U32,
 		port : U16,
 		bytes : List(U8),
 	}
 
-	## Receive request; zero timeout means none, and the host caps the batch.
+	## Receive request with a typed deadline and an explicit batch limit.
 	UdpReceiveArgs : {
 		socket : Resource.Socket,
-		timeout_ms : U64,
+		timeout : [Milliseconds(U64), WaitForever],
 		max_datagrams : U32,
 	}
 
@@ -763,7 +822,15 @@ Host := [].{
 	}
 
 	## Failures while waiting for datagrams.
-	UdpReceiveError : [AlreadyReceiving, ReceiveFailed, Timeout, Unavailable]
+	UdpReceiveError : [
+		AlreadyReceiving,
+		InvalidMaxDatagrams(U32),
+		LimitExceedsMax({ requested : U32, max : U32 }),
+		PermissionDenied,
+		ReceiveFailed,
+		Timeout,
+		Unavailable,
+	]
 
 	## Open and bind one IPv4 UDP socket.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -773,7 +840,7 @@ Host := [].{
 	## `NoRoute` is what `Udp` exposes as `Unreachable`; it is spelled
 	## differently here because `roc glue` lowers a tag to a Zig enum member
 	## and `unreachable` is a Zig keyword.
-	UdpSendError : [AccessRefused, InvalidAddress, NoRoute, PermissionDenied, SendFailed, TooLarge, Unavailable, WouldBlock]
+	UdpSendError : [AccessRefused, NoRoute, PermissionDenied, SendFailed, TooLarge, Unavailable, WouldBlock]
 
 	## Send one datagram.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -787,9 +854,10 @@ Host := [].{
 	## Private application-lifetime authority supplied by the host.
 	AppIo : Resource.Authority
 
-	## Stop after `init!` returns.
-	## Legal only in `init!`.
-	app_exit! : I32 => {}
+	## Request shutdown at the end of the current host cycle. In `init!`,
+	## the app still runs one host cycle first.
+	## Legal in `init!`, `update!`, and tasks. Refused in `render!`.
+	app_exit! : I64 => {}
 
 	## Launcher arguments without reserved `--host-*` switches.
 	## Legal only in `init!`.
@@ -800,10 +868,10 @@ Host := [].{
 	app_read_env! : Resource.Authority, Str => Try(Str, [PermissionDenied, NotFound])
 
 	## Report the error a callback returned, other than `Exit`, before the host
-	## stops: the callback's name and the error as `Str.inspect` renders it.
+	## stops. The adapter supplies the full diagnostic line.
 	## Platform plumbing for the adapters in `main.roc`, not an app effect, so
 	## legal in every phase.
-	app_report_error! : Str, Str => {}
+	app_report_error! : Str => {}
 
 	## Random interface
 	## Draw from operating-system entropy.
@@ -814,12 +882,15 @@ Host := [].{
 
 	## Draw inclusively from `[min, max]` using the backend generator.
 	## Legal only in `init!`.
-	random_i32! : I32, I32 => I32
+	random_i32! : { min : I32, max : I32 } => I32
 
 	## Keys interface
-	## Set the exit-key code; `0` disables it.
+	## Validated native exit-key setting.
+	ExitKeySetting : [NoExitKey, ExitKey(I32)]
+
+	## Set or disable the exit key.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	keys_set_exit_key! : I32 => {}
+	keys_set_exit_key! : ExitKeySetting => {}
 
 	## Window interface
 	## Failures while reading the system clipboard as text.
@@ -837,13 +908,18 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	window_suggest_size! : { width : I32, height : I32 } => Try({}, [NotSupported])
 
-	## Set the CPU-side frame cap; nonpositive means uncapped.
-	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_set_target_fps! : I32 => {}
+	WindowFrameCap : [Capped(I32), Uncapped]
 
-	## Suggest a minimum size; zero leaves an axis unconstrained.
+	## Set the CPU-side frame cap where presentation is available.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_suggest_min_size! : { width : I32, height : I32 } => {}
+	window_set_target_fps! : WindowFrameCap => Try({}, [NotSupported])
+
+	WindowMinimumDimension : [Unconstrained, AtLeast(I32)]
+	WindowMinimumSize : { width : WindowMinimumDimension, height : WindowMinimumDimension }
+
+	## Suggest a minimum size where a window manager is available.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	window_suggest_min_size! : WindowMinimumSize => Try({}, [NotSupported])
 
 	## Framebuffer-to-logical scale; invalid factors become `1`.
 	## Legal in any callback, `render!` included.
@@ -868,19 +944,14 @@ Host := [].{
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	window_suggest_position! : { x : I32, y : I32 } => {}
 
-	## Suggest a monitor; ignore a stale or invalid index.
+	## Suggest a monitor that is still in the backend enumeration.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	window_suggest_monitor! : I32 => {}
+	window_suggest_monitor! : I32 => Try({}, [MonitorUnavailable, NotSupported])
 
 	## Tilemap interface
-	TilemapProperty : {
-		name : Str,
-		kind : U8,
-		text : Str,
-		number : F32,
-		integer : I64,
-		bool_value : Bool,
-	}
+	TilemapPropertyValue : [Text(Str), Integer(I64), Number(F32), Flag(Bool)]
+
+	TilemapProperty : { name : Str, value : TilemapPropertyValue }
 
 	TilemapTileset : {
 		first_gid : U64,
@@ -921,7 +992,7 @@ Host := [].{
 		width : F32,
 		height : F32,
 		rotation : F32,
-		kind : U8,
+		shape : [Rectangle, Point, Ellipse, Polygon],
 		point_start : U64,
 		point_count : U64,
 		property_start : U64,
@@ -944,6 +1015,16 @@ Host := [].{
 		properties : List(TilemapProperty),
 	}
 
+	TilemapLayerRole : [Drawn, Solid, Hidden]
+
+	TilemapDrawRole : [Drawn, Solid]
+
+	TilemapLayerSelection : [All, WithRole(TilemapDrawRole), Only(U64)]
+
+	TilemapRenderCells : { min_col : U64, min_row : U64, max_col : U64, max_row : U64 }
+
+	TilemapDrawRange : [EntireMap, Cells(TilemapRenderCells)]
+
 	## Layer metadata borrowed by one batched draw.
 	TilemapRenderLayer : {
 		width : U64,
@@ -951,7 +1032,7 @@ Host := [].{
 		gid_start : U64,
 		gid_count : U64,
 		visible : Bool,
-		role : U8,
+		role : TilemapLayerRole,
 	}
 
 	## Resolved tileset whose list retains the texture during drawing.
@@ -972,13 +1053,8 @@ Host := [].{
 		origin_y : F32,
 		map_tile_width : F32,
 		map_tile_height : F32,
-		selector_kind : U8,
-		selector_value : U64,
-		culled : Bool,
-		min_col : U64,
-		min_row : U64,
-		max_col : U64,
-		max_row : U64,
+		layers_selected : TilemapLayerSelection,
+		within : TilemapDrawRange,
 	}
 
 	## Load a TMX map, and the tilesets it references, from an asset store.
@@ -990,66 +1066,67 @@ Host := [].{
 
 	## Sqlite interface
 
-	## One row-major query cell.
-	##
-	## `kind` uses SQLite's type codes `1` through `5`. Numbers use scalar fields;
-	## text and blobs use a range in the shared payload. Unused fields are zero.
-	SqliteCell : {
-		kind : U8,
-		integer : I64,
-		real : F64,
-		start : U64,
-		len : U64,
-	}
+	## One SQLite value. The host validates text before constructing a string.
+	SqliteValue : [Null, Integer(I64), Real(F64), String(Str), Bytes(List(U8))]
 
-	## One flattened binding using `SqliteCell.kind` codes.
-	SqliteBindingWire : {
-		name : Str,
-		kind : U8,
-		integer : I64,
-		real : F64,
-		text : Str,
-		blob : List(U8),
-	}
+	## One named parameter binding.
+	SqliteBinding : { name : Str, value : SqliteValue }
 
-	## One failure SQLite itself reported: its own result code and message.
-	##
-	## The code stays numeric on the wire because it is SQLite's, not this
-	## host's; `Sqlite` names it in the app's vocabulary.
+	## One failure SQLite itself reported.
 	SqliteFailure : { code : I64, message : Str }
 
+	## A connection limit request above the platform ceiling.
+	SqliteLimit : { requested : U64, max : U64 }
+
 	## Failures while opening a connection.
-	SqliteOpenError : [PermissionDenied, PathInvalid, SqliteErr(SqliteFailure), TooManyConnections]
+	SqliteOpenError : [LimitExceedsMax(SqliteLimit), PathInvalid, PermissionDenied, SqliteError(SqliteFailure), TooManyConnections, WorkerPoolFull]
 
 	## Failures with nothing to report but the failure itself.
-	SqliteStatusError : [SqliteErr(SqliteFailure)]
+	SqliteStatusError : [PermissionDenied, SqliteError(SqliteFailure), WorkerPoolFull]
 
 	## Failures while compiling one statement.
-	SqlitePrepareError : [MultipleStatements, SqliteErr(SqliteFailure), TooManyStatements]
+	SqlitePrepareError : [MultipleStatements, PermissionDenied, SqliteError(SqliteFailure), TooManyStatements, WorkerPoolFull]
 
 	## Failures while running one statement to completion.
-	SqliteQueryError : [MultipleStatements, ResultTooLarge, SqliteErr(SqliteFailure)]
+	SqliteQueryError : [
+		ColumnNameNotUtf8(U64),
+		MultipleStatements,
+		PermissionDenied,
+		ResultTooLarge,
+		SqliteError(SqliteFailure),
+		TextNotUtf8({ row : U64, column : U64 }),
+		UnknownParameter(Str),
+		WorkerPoolFull,
+	]
 
-	## One completed query.
-	##
-	## `names` holds NUL-terminated column names; `cells` is row-major; `payload`
-	## is their shared byte buffer.
-	##
-	## `changes` and `last_insert_rowid` describe this statement.
+	## A completed query with row-major cells and the column names in order.
 	SqliteRows : {
-		names : List(U8),
-		ncols : U64,
+		names : List(Str),
 		row_count : U64,
-		cells : List(SqliteCell),
-		payload : List(U8),
+		cells : List(SqliteValue),
 		changes : I64,
 		last_insert_rowid : I64,
 	}
 
-	## Open or create a database. `mode` is `0` read/write/create, `1`
-	## read/write, `2` read-only.
+	## The directory and its confined relative database path, or a private
+	## in-memory database.
+	SqliteOpenTarget : [InMemory, OnDisk({ dir : Resource.Dir, path : Str })]
+
+	## Open mode from the selected service method and optional configuration.
+	SqliteMode : [ReadWriteCreate, ReadWrite, ReadOnly]
+
+	## Parameters for opening or creating a database.
+	SqliteOpenArgs : {
+		authority : Resource.Authority,
+		target : SqliteOpenTarget,
+		mode : SqliteMode,
+		busy_timeout_ms : U64,
+		max_result_bytes : U64,
+	}
+
+	## Open or create a database.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_open! : Resource.Authority, Str, Str, U8, U64, U64 => Try(Resource.Db, SqliteOpenError)
+	sqlite_open! : SqliteOpenArgs => Try(Resource.Db, SqliteOpenError)
 
 	## Close early; final handle release remains the fallback.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
@@ -1061,11 +1138,11 @@ Host := [].{
 
 	## Bind and run a prepared statement to completion, then reset it.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_run_stmt! : Resource.Stmt, List(SqliteBindingWire) => Try(SqliteRows, SqliteQueryError)
+	sqlite_run_stmt! : Resource.Stmt, List(SqliteBinding) => Try(SqliteRows, SqliteQueryError)
 
 	## Prepare, bind, run, and finalize without retaining a statement.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
-	sqlite_run_once! : Resource.Db, Str, List(SqliteBindingWire) => Try(SqliteRows, SqliteQueryError)
+	sqlite_run_once! : Resource.Db, Str, List(SqliteBinding) => Try(SqliteRows, SqliteQueryError)
 
 	## Run a script without bindings or returned rows.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
@@ -1151,16 +1228,16 @@ Host := [].{
 	DrawRingLines : { center : Math.Vec2, inner_radius : F32, outer_radius : F32, start_angle : F32, end_angle : F32, segments : I32, color : Color.Rgba, thickness : F32 }
 
 	## FPS-counter parameters.
-	DrawFps : { pos : Math.Vec2, size : F32, color : Color.Rgba }
+	DrawFps : { position : Math.Vec2, size : F32, color : Color.Rgba }
 
 	## Text-drawing parameters.
-	DrawText : { pos : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : Font.FontHandle }
+	DrawText : { position : Math.Vec2, text : Str, size : F32, spacing : F32, color : Color.Rgba, font : [BuiltIn, Loaded(Font.FontHandle)] }
 
 	## Prepared-text drawing parameters.
-	DrawPreparedTextDraw : { prepared : Resource.Prepared, pos : Math.Vec2, color : Color.Rgba }
+	DrawPreparedTextDraw : { prepared : Resource.Prepared, position : Math.Vec2, color : Color.Rgba }
 
 	## Current frame dimensions.
-	DrawFrameSize : { width : F32, height : F32 }
+	DrawFrameSize : Math.Size
 
 	## Textured-rectangle parameters.
 	DrawTextureDraw : { texture : Texture, source : Math.Rect, dest : Math.Rect, origin : Math.Vec2, rotation : F32, tint : Color.Rgba }
@@ -1195,7 +1272,7 @@ Host := [].{
 
 	## Draw an immediate indexed textured-triangle batch.
 	## Legal in `render!` only.
-	draw_draw_textured_triangles_3d! : DrawTexturedTriangles3D => {}
+	draw_textured_triangles_3d! : DrawTexturedTriangles3D => {}
 
 	## Begin 2D drawing with a camera.
 	## Legal in `render!` only.
@@ -1205,9 +1282,12 @@ Host := [].{
 	## Legal in `render!` only.
 	draw_end_camera! : () => {}
 
-	## Begin the flattened blend mode.
+	## Blend modes supported by the native backend.
+	DrawBlendMode : [Alpha, Additive, Multiplied, AddColors, SubtractColors, AlphaPremultiply]
+
+	## Begin a scoped blend mode.
 	## Legal in `render!` only.
-	draw_begin_blend! : U8 => Try({}, DrawScopeError)
+	draw_begin_blend! : DrawBlendMode => Try({}, DrawScopeError)
 
 	## Restore alpha blending.
 	## Legal in `render!` only.
@@ -1263,7 +1343,7 @@ Host := [].{
 
 	## Draw prepared text.
 	## Legal in `render!` only.
-	draw_draw_prepared_text! : DrawPreparedTextDraw => {}
+	draw_prepared_text! : DrawPreparedTextDraw => {}
 
 	## Get the current frame dimensions.
 	## Legal in `render!` only.
@@ -1347,15 +1427,15 @@ Host := [].{
 
 	## Draw part of a texture into a rectangle.
 	## Legal in `render!` only.
-	draw_draw_texture! : DrawTextureDraw => {}
+	draw_texture! : DrawTextureDraw => {}
 
 	## Draw a batch of texture instances.
 	## Legal in `render!` only.
-	draw_draw_texture_instances! : DrawTextureInstances => {}
+	draw_texture_instances! : DrawTextureInstances => {}
 
 	## Draw part of a texture as an arbitrary quad.
 	## Legal in `render!` only.
-	draw_draw_texture_quad! : DrawTextureQuad => {}
+	draw_texture_quad! : DrawTextureQuad => {}
 
 	## Draw a filled counter-clockwise triangle.
 	## Legal in `render!` only.
@@ -1366,18 +1446,18 @@ Host := [].{
 	draw_triangle_lines! : DrawTriangleLines => {}
 
 	## Capture interface
-	## Flattened recording request.
+	## Validated recording request.
 	CaptureStartRecording : {
 		path : Str,
-		format : U8,
+		format : [Png, Gif, WebM],
 		fps : I32,
-		max_frames : U64,
+		limit : [Frames(U64), UntilStopped],
 		scale_numerator : U32,
 		scale_denominator : U32,
 		every_nth : U32,
-		timing : U8,
-		cursor : U8,
-		quality : U8,
+		timing : [RealTime, FixedStep],
+		cursor : [NoCursor, DrawCursor],
+		quality : [Fast, Balanced, Best],
 	}
 
 	## A finalized recording: the frames it holds and the file's size.
@@ -1387,18 +1467,10 @@ Host := [].{
 	}
 
 	## Failures while finalizing a running recording.
-	CaptureStopError : [PermissionDenied, BudgetExceeded, Busy, NotRecording, ReadbackFailed, TargetUnavailable, Unavailable]
+	CaptureStopError : [PermissionDenied, NotRecording, AlreadyRecording, BudgetExceeded, PathInvalid, PathEscapesOutputDir, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed]
 
 	## Scripted pointer state; inactive returns control to hardware.
-	CaptureVirtualMouse : {
-		active : Bool,
-		x : F32,
-		y : F32,
-		left : Bool,
-		middle : Bool,
-		right : Bool,
-		wheel : F32,
-	}
+	CaptureVirtualMouse : [Hardware, Virtual({ x : F32, y : F32, held : List(U64), wheel : F32 })]
 
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	capture_set_virtual_mouse! : CaptureVirtualMouse => {}
@@ -1406,20 +1478,17 @@ Host := [].{
 	## Scripted held keys; inactive returns control to hardware.
 	##
 	## The host derives edges between consecutive states.
-	CaptureVirtualKeys : {
-		active : Bool,
-		keys : List(U64),
-	}
+	CaptureVirtualKeys : [Hardware, Virtual({ keys : List(U64) })]
 
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
 	capture_set_virtual_keys! : CaptureVirtualKeys => {}
 
-	## Queue codepoints for one delivery on the next frame.
+	## Queue UTF-8 text for one delivery on the next frame.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	capture_set_virtual_text! : List(U32) => {}
+	capture_set_virtual_text! : Str => {}
 
 	## Failures while arming a recording.
-	CaptureStartError : [PermissionDenied, AlreadyRecording, Busy, PathEscapesOutputDir, PathInvalid, Unavailable, UnsupportedFormat, WriteFailed]
+	CaptureStartError : [PermissionDenied, AlreadyRecording, BudgetExceeded, PathEscapesOutputDir, PathInvalid, UnsupportedFormat, OutOfMemory, WriteFailed, EncodeFailed]
 
 	## Arm recording and latch its result for the next `Input`.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
@@ -1449,13 +1518,8 @@ Host := [].{
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
 	capture_screenshot_texture! : Resource.Authority, CaptureTextureShot => Try({}, CaptureTextureShotError)
 
-	## Flattened screen-or-target source.
-	##
-	## `screen` selects the last frame; otherwise `target` is used.
-	CapturePixelSource : {
-		target : TextureRenderTarget,
-		screen : Bool,
-	}
+	## The last presented frame or a render target.
+	CapturePixelSource : [Screen, Target(TextureRenderTarget)]
 
 	## One RGBA pixel.
 	CapturePixel : {
@@ -1477,7 +1541,7 @@ Host := [].{
 
 	## Read one pixel synchronously.
 	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
-	capture_pixel_at! : CapturePixelProbe => Try(CapturePixel, CapturePixelError)
+	capture_read_pixel! : CapturePixelProbe => Try(CapturePixel, CapturePixelError)
 
 	## A source-relative pixel rectangle.
 	CaptureRegionProbe : {

@@ -9,8 +9,10 @@ import rr.Assets
 import rr.Audio
 import rr.Camera
 import rr.Capture
+import rr.Files
 import rr.Color
 import rr.Draw
+import rr.Math
 import rr.Shader
 import rr.Keys
 import rr.Mouse
@@ -29,7 +31,7 @@ import E1M1Renderer
 import "sprite_cutout.fs" as sprite_fragment_shader : Str
 
 RenderGeometry : {
-	vertices : List({ position : { x : F32, y : F32, z : F32 }, uv : { x : F32, y : F32 }, tint : Color.Rgba }),
+	vertices : List(Draw.TexturedVertex3D),
 	indices : List(U32),
 }
 
@@ -66,6 +68,16 @@ program = { init!, update!, render! }
 assets_dir : Str
 assets_dir = "assets"
 
+evidence_recording : Bool -> Capture.Recording
+evidence_recording = |long_evidence|
+	Capture.recording({
+		path: if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm",
+		format: WebM,
+		fps: 35,
+		limit: UntilStopped,
+		scale: Full,
+	}) ?? crash "roc-doom-e1m1: invalid fixed recording properties"
+
 init! : App.Init(Model, _)
 init! = App.init_for_args(
 	|args| {
@@ -73,50 +85,37 @@ init! = App.init_for_args(
 		long_evidence = List.contains(args, "--long-evidence")
 		cursor_mode : Mouse.CursorMode
 		cursor_mode = if (evidence) Visible else Locked
-		config = App.default
-			.with_title("RocRay: Freedoom E1M1")
-			.with_size(if (evidence) { width: 320, height: 200 } else { width: 1280, height: 720 })
-			.with_frame_pacing(if (evidence) Uncapped else VSync)
-			.with_visible(!(evidence))
-			.with_output_dir("examples/roc-doom-e1m1/evidence")
-			.with_cursor_mode(cursor_mode)
-			.with_permission(Directory(assets_dir, ReadOnly))
+		config : App.Config
+		config = {
+			title: "RocRay: Freedoom E1M1",
+			size: if (evidence) { width: 320, height: 200 } else { width: 1280, height: 720 },
+			frame_pacing: if (evidence) Uncapped else VSync,
+			visibility: if (!(evidence)) Visible else Hidden,
+			output_dir: "evidence",
+			cursor_mode: cursor_mode,
+			permissions: [Directory({ path: assets_dir, mode: ReadOnly })],
+		}
 		if evidence {
-			config.with_recording(
-				Capture.default
-					.with_path(if (long_evidence) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
-					.with_format(WebM)
-					.with_fps(35)
-					.with_max_frames(0)
-					.with_scale(Full)
-					.with_timing(FixedStep)
-					.with_cursor(NoCursor),
-			)
+			{
+				..config,
+				recording: Record(evidence_recording(long_evidence)),
+			}
 		} else {
 			config
 		}
 	},
 	|startup| {
-		args = startup.args!()
+		args = startup.read_args!()
 		evidence_active = List.contains(args, "--capture-evidence")
 		if evidence_active {
-			startup.capture().start!(
-				Capture.default
-					.with_path(if (List.contains(args, "--long-evidence")) "doom-scripted-long.webm" else "doom-scripted-fast.webm")
-					.with_format(WebM)
-					.with_fps(35)
-					.with_max_frames(0)
-					.with_scale(Full)
-					.with_timing(FixedStep)
-					.with_cursor(NoCursor),
-			)?
+			startup.capture().start!(evidence_recording(List.contains(args, "--long-evidence")))?
 		}
 		store = Assets.open!(startup.files().open_dir_read!(assets_dir)?, IgnoreManifest)?
 		world_atlas = Assets.load_texture!(store, "freedoom/generated/e1m1/world_atlas.png")?
 		sprite_atlas = Assets.load_texture!(store, "freedoom/generated/e1m1/sprite_atlas.png")?
 		Assets.set_texture_filter!(world_atlas, Point)
 		Assets.set_texture_filter!(sprite_atlas, Point)
-		sprite_shader = Shader.from_source!({ vertex_source: "", fragment_source: sprite_fragment_shader }, {})?
+		sprite_shader = Shader.compile!(Fragment(sprite_fragment_shader), {})?
 		logical_target = Draw.RenderTexture.load!({ width: 320.I32, height: 200.I32 })?
 		sounds = load_sounds!(store)?
 
@@ -151,9 +150,9 @@ update! = |model, input, io| {
 	model0 = { ..model, evidence: { ..model.evidence, saved } }
 	if model0.evidence.active {
 		update_evidence!(model0, input, io.capture(), io.stdout())
-	} else if input.devices.key_pressed(KeyEscape) {
+	} else if input.devices.is_key_pressed(KeyEscape) {
 		Err(Exit(0))
-	} else if input.devices.key_pressed(KeyR) {
+	} else if input.devices.is_key_pressed(KeyR) {
 		start = RocDoomMap.e1m1.player_start() ?? crash "validated E1M1 player start missing"
 		position = { x: I64.to_f32(start.position.x), y: I64.to_f32(start.position.y) }
 		angle = RocDoomSim.Angle.from_turns(I64.to_f32(start.angle) / 360)
@@ -168,22 +167,22 @@ update! = |model, input, io| {
 		Ok({ ..model, world, decorations, level, blockers, dynamic_batches, masked_dynamic_batches, sprites, flashes: RocDoomView.initial })
 	} else {
 		forward = signed_command(
-			input.devices.key_down(KeyW) or input.devices.key_down(KeyUp),
-			input.devices.key_down(KeyS) or input.devices.key_down(KeyDown),
+			input.devices.is_key_down(KeyW) or input.devices.is_key_down(KeyUp),
+			input.devices.is_key_down(KeyS) or input.devices.is_key_down(KeyDown),
 			50,
 		)
 		side = RocDoomControls.side(
-			input.devices.key_down(KeyA) or input.devices.key_down(KeyLeft),
-			input.devices.key_down(KeyD) or input.devices.key_down(KeyRight),
+			input.devices.is_key_down(KeyA) or input.devices.is_key_down(KeyLeft),
+			input.devices.is_key_down(KeyD) or input.devices.is_key_down(KeyRight),
 		)
 		turn = RocDoomControls.turn(input.devices.mouse.delta().x)
-		fire = input.devices.mouse.button_down(Left) or input.devices.key_down(KeySpace)
-		weapon_slot = if (input.devices.key_pressed(Key2)) SelectSlot(2) else if (input.devices.key_pressed(Key3)) SelectSlot(3) else if (input.devices.key_pressed(Key4)) SelectSlot(4) else if (input.devices.key_pressed(Key5)) SelectSlot(5) else if (input.devices.key_pressed(Key6)) SelectSlot(6) else if (input.devices.key_pressed(Key8)) SelectSlot(8) else KeepWeapon
+		fire = input.devices.mouse.is_button_down(Left) or input.devices.is_key_down(KeySpace)
+		weapon_slot = if (input.devices.is_key_pressed(Key2)) SelectSlot(2) else if (input.devices.is_key_pressed(Key3)) SelectSlot(3) else if (input.devices.is_key_pressed(Key4)) SelectSlot(4) else if (input.devices.is_key_pressed(Key5)) SelectSlot(5) else if (input.devices.is_key_pressed(Key6)) SelectSlot(6) else if (input.devices.is_key_pressed(Key8)) SelectSlot(8) else KeepWeapon
 		previous_pos = model.world.doom.player.sim.state.pos
 		extra_blockers = decoration_segments(model.decorations)
 		advanced = RocDoomRuntime.advance_in_map(model.world, input.time.elapsed_seconds, { forward, side, turn, fire, weapon_slot }, extra_blockers, RocDoomMap.e1m1, model.level)
 		crossed = RocDoomRuntime.cross_specials(RocDoomMap.e1m1, advanced.level, previous_pos, advanced.world.doom.player.sim.state.pos)
-		use_result = if input.devices.key_pressed(KeyE) {
+		use_result = if input.devices.is_key_pressed(KeyE) {
 			RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys)
 		} else NotUsable
 		level0 = match use_result {
@@ -202,7 +201,7 @@ update! = |model, input, io| {
 		sprites = if (advanced.tics > 0) sprite_geometry(world, model.decorations, level, world.doom.player.sim.state.pos) else model.sprites
 		blockers = List.concat(RocDoomRuntime.blockers_for_player(RocDoomMap.e1m1, level, world.doom.player.sim.state.pos), extra_blockers)
 		flashes = RocDoomView.advance(model.flashes, advanced.tics, { damaged: world.doom.player.health < model.world.doom.player.health, picked_up: taken_count(world.doom.pickups) > taken_count(model.world.doom.pickups) })
-		for cue in transition_cues(model.world, world, use_result, advanced.fired, input.devices.key_pressed(KeyE)) {
+		for cue in transition_cues(model.world, world, use_result, advanced.fired, input.devices.is_key_pressed(KeyE)) {
 			play_cue!(model.sounds, cue)
 		}
 		Ok({ ..model, world, level, blockers, dynamic_batches, masked_dynamic_batches, sprites, flashes })
@@ -230,7 +229,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.saved >= required {
 		# Finalize explicitly and wait for the following sampled status. This
 		# makes a successful exit proof that the shareable WebM was closed.
-		capture.stop!()?
+		capture.stop!() ? |_| Exit(4)
 		Ok({ ..model, evidence: { ..model.evidence, stage: 26 } })
 	} else if input.time.cycle_count > 1400 {
 		Err(Exit(2))
@@ -245,7 +244,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.stage == 2 {
 		next = advance_from_input(model, input)
 		delta = RocDoomSim.sub(next.world.doom.player.sim.state.pos, model.evidence.start_pos)
-		if (!(input.devices.key_pressed(KeyA) and input.devices.key_down(KeyA) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) < 0)) return Err(Exit(3))
+		if (!(input.devices.is_key_pressed(KeyA) and input.devices.is_key_down(KeyA) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) < 0)) return Err(Exit(3))
 		captured = capture_state!(capture, stdout, next, input, "strafe-left")
 		Ok({ ..captured, evidence: { ..captured.evidence, stage: 3 } })
 	} else if model.evidence.stage == 3 {
@@ -255,7 +254,7 @@ update_evidence! = |model, input, capture, stdout| {
 	} else if model.evidence.stage == 4 {
 		next = advance_from_input(model, input)
 		delta = RocDoomSim.sub(next.world.doom.player.sim.state.pos, model.evidence.start_pos)
-		if (!(input.devices.key_released(KeyA) and input.devices.key_pressed(KeyD) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) > 0)) return Err(Exit(3))
+		if (!(input.devices.is_key_released(KeyA) and input.devices.is_key_pressed(KeyD) and RocDoomSim.dot(delta, RocDoomControls.visual_right(model.evidence.start_angle)) > 0)) return Err(Exit(3))
 		captured = capture_state!(capture, stdout, next, input, "strafe-right")
 		Ok({ ..captured, evidence: { ..captured.evidence, stage: 5 } })
 	} else if model.evidence.stage == 5 {
@@ -375,14 +374,14 @@ update_evidence! = |model, input, capture, stdout| {
 }
 
 advance_from_input = |model, input| {
-	forward = signed_command(Keys.key_down(input.devices, KeyW) or Keys.key_down(input.devices, KeyUp), Keys.key_down(input.devices, KeyS) or Keys.key_down(input.devices, KeyDown), 50)
-	side = RocDoomControls.side(Keys.key_down(input.devices, KeyA) or Keys.key_down(input.devices, KeyLeft), Keys.key_down(input.devices, KeyD) or Keys.key_down(input.devices, KeyRight))
-	command = { ..RocDoomSim.neutral, forward, side, turn: RocDoomControls.turn(input.devices.mouse.delta().x), fire: input.devices.mouse.button_down(Left) or Keys.key_down(input.devices, KeySpace), weapon_slot: evidence_weapon_slot(input.devices) }
+	forward = signed_command(input.devices.is_key_down(KeyW) or input.devices.is_key_down(KeyUp), input.devices.is_key_down(KeyS) or input.devices.is_key_down(KeyDown), 50)
+	side = RocDoomControls.side(input.devices.is_key_down(KeyA) or input.devices.is_key_down(KeyLeft), input.devices.is_key_down(KeyD) or input.devices.is_key_down(KeyRight))
+	command = { ..RocDoomSim.neutral, forward, side, turn: RocDoomControls.turn(input.devices.mouse.delta().x), fire: input.devices.mouse.is_button_down(Left) or input.devices.is_key_down(KeySpace), weapon_slot: evidence_weapon_slot(input.devices) }
 	previous_pos = model.world.doom.player.sim.state.pos
 	extra_blockers = decoration_segments(model.decorations)
 	advanced = RocDoomRuntime.advance_in_map(model.world, RocDoomSim.tic_seconds * 1.0001, command, extra_blockers, RocDoomMap.e1m1, model.level)
 	crossed = RocDoomRuntime.cross_specials(RocDoomMap.e1m1, advanced.level, previous_pos, advanced.world.doom.player.sim.state.pos)
-	use_result = if (Keys.key_pressed(input.devices, KeyE)) RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys) else NotUsable
+	use_result = if (input.devices.is_key_pressed(KeyE)) RocDoomRuntime.use_forward(RocDoomMap.e1m1, crossed.level, advanced.world.doom.player.sim.state.pos, advanced.world.doom.player.sim.state.angle, advanced.world.doom.player.keys) else NotUsable
 	level0 = match use_result {
 		Activated(value) => value
 		_ => crossed.level
@@ -398,7 +397,7 @@ advance_from_input = |model, input| {
 }
 
 evidence_weapon_slot = |devices|
-	if (Keys.key_pressed(devices, Key2)) SelectSlot(2) else if (Keys.key_pressed(devices, Key3)) SelectSlot(3) else if (Keys.key_pressed(devices, Key4)) SelectSlot(4) else if (Keys.key_pressed(devices, Key5)) SelectSlot(5) else if (Keys.key_pressed(devices, Key6)) SelectSlot(6) else if (Keys.key_pressed(devices, Key8)) SelectSlot(8) else KeepWeapon
+	if (devices.is_key_pressed(Key2)) SelectSlot(2) else if (devices.is_key_pressed(Key3)) SelectSlot(3) else if (devices.is_key_pressed(Key4)) SelectSlot(4) else if (devices.is_key_pressed(Key5)) SelectSlot(5) else if (devices.is_key_pressed(Key6)) SelectSlot(6) else if (devices.is_key_pressed(Key8)) SelectSlot(8) else KeepWeapon
 
 reset_world = |_model| {
 	start = RocDoomMap.e1m1.player_start() ?? crash "validated E1M1 player start missing"
@@ -440,7 +439,8 @@ capture_state! = |capture, stdout, model, input, checkpoint| {
 	Task.spawn!(
 		input,
 		|| {
-			_ = capture.screenshot!("${checkpoint}.png")
+			path = Files.RelativePath.from_str("${checkpoint}.png") ?? crash "invalid evidence checkpoint path"
+			_ = capture.screenshot!(path)
 			EvidenceSaved
 		},
 	)
@@ -463,15 +463,15 @@ nearest_blocking_line = |model, sector| {
 	$line
 }
 
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit, ScopeUnavailable])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), FovOutOfRange, NonFiniteCamera, ScopeLimit, ScopeUnavailable])
 render! = |model, frame| {
 	frame.clear!(Color.from_hex_rgb(0x101010))
 	frame.with_render_texture!(model.logical_target, |logical| draw_logical!(model, logical))?
-	size = frame.size!()
+	size = frame.read_size!()
 	scale = F32.min(size.width / logical_width, size.height / logical_height)
 	width = logical_width * scale
 	height = logical_height * scale
-	frame.texture!({ texture: model.logical_target.texture(), source: model.logical_target.source(), dest: { x: (size.width - width) * 0.5, y: (size.height - height) * 0.5, width, height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: model.logical_target.texture(), source: Region(model.logical_target.source()), placement: Into({ x: (size.width - width) * 0.5, y: (size.height - height) * 0.5, width, height }) })
 	Ok({})
 }
 
@@ -489,7 +489,7 @@ draw_logical! = |model, frame| {
 		target: { x: world_x + facing.x, y: eye_y, z: world_z + facing.y },
 		up: { x: 0, y: 1, z: 0 },
 		fovy: 74,
-	})
+	})?
 	frame.with_camera_3d!(
 		camera,
 		|scene| {
@@ -565,14 +565,16 @@ place_above_floor = |geometry, level, pos, above| {
 		Err(OutsideMap) => 0
 	}
 	offset = I64.to_f32(floor + above) * E1M1Renderer.doom_scale
-	{ ..geometry, vertices: List.map(geometry.vertices, |vertex| { ..vertex, position: { ..vertex.position, y: vertex.position.y + offset } }) }
+	{ ..geometry, vertices: List.map(geometry.vertices, |vertex| { ..vertex, position: Math.vec3(vertex.position.x, vertex.position.y + offset, vertex.position.z) }) }
 }
 
+render_sprite_geometry : RocDoomSprites.Geometry -> RenderGeometry
 render_sprite_geometry = |batch| {
 	vertices = List.map(
 		batch.vertices,
 		|vertex| {
-			..vertex,
+			position: Math.vec3(vertex.position.x, vertex.position.y, vertex.position.z),
+			uv: Math.vec2(vertex.uv.x, vertex.uv.y),
 			tint: Color.rgba(vertex.tint.r, vertex.tint.g, vertex.tint.b, vertex.tint.a),
 		},
 	)
@@ -593,11 +595,11 @@ draw_weapon! = |frame, atlas, world| {
 	if playing {
 		match RocDoomPresentation.weapon(world.doom.player.weapon, world.weapon.phase) {
 			Ok(view) => {
-				size = frame.size!()
+				size = frame.read_size!()
 				width = U64.to_f32(view.rect.width)
 				height = U64.to_f32(view.rect.height)
 				bob = world.doom.player.sim.state.view
-				frame.texture!({ texture: atlas, source: atlas_rect(view.rect), dest: { x: size.width * 0.5 - width * 0.5 + bob.weapon_x, y: size.height - height - hud_height + bob.weapon_y + bob.weapon_kick, width, height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+				frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(view.rect)), placement: Into({ x: size.width * 0.5 - width * 0.5 + bob.weapon_x, y: size.height - height - hud_height + bob.weapon_y + bob.weapon_kick, width, height }) })
 			}
 			Err(_) => {}
 		}
@@ -606,7 +608,7 @@ draw_weapon! = |frame, atlas, world| {
 
 draw_hud! = |frame, atlas, world, flashes| {
 	player = world.doom.player
-	size = frame.size!()
+	size = frame.read_size!()
 	ammo = match player.weapon {
 		Pistol => player.ammo.bullets
 		Shotgun => player.ammo.shells
@@ -616,11 +618,11 @@ draw_hud! = |frame, atlas, world, flashes| {
 		Chainsaw => 0
 	}
 	bar = RocDoomPresentation.hud(StatusBar) ?? crash "generated status bar sprite missing"
-	frame.texture!({ texture: atlas, source: atlas_rect(bar), dest: { x: 0, y: size.height - hud_height, width: 320, height: hud_height }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(bar)), placement: Into({ x: 0, y: size.height - hud_height, width: 320, height: hud_height }) })
 	draw_number!(frame, atlas, I64.max(0, ammo), 43, size.height - 29)
 	draw_number!(frame, atlas, I64.max(0, player.health), 90, size.height - 29)
 	draw_weapons!(frame, atlas, player, size)
-	frame.text_at!({ pos: { x: 184, y: size.height - 12 }, text: "S:${U64.to_str(world.secrets_found)}", size: 8, color: Color.ray_white })
+	frame.text_at!({ position: { x: 184, y: size.height - 12 }, text: "S:${U64.to_str(world.secrets_found)}", size: 8, color: Color.ray_white })
 	dead = match world.phase {
 		Dead => Bool.True
 		_ => Bool.False
@@ -640,7 +642,7 @@ draw_hud! = |frame, atlas, world, flashes| {
 	} else {
 		RocDoomPresentation.hud(Face("ST00")) ?? crash "healthy face missing"
 	}
-	frame.texture!({ texture: atlas, source: atlas_rect(face), dest: { x: 143, y: size.height - 30, width: 36, height: 30 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(face)), placement: Into({ x: 143, y: size.height - 30, width: 36, height: 30 }) })
 	draw_keys!(frame, atlas, player.keys, size)
 	frame.line!({ start: { x: size.width * 0.5 - 6, y: size.height * 0.5 }, end: { x: size.width * 0.5 + 6, y: size.height * 0.5 }, stroke: Draw.stroke(Color.white, 1) })
 	frame.line!({ start: { x: size.width * 0.5, y: size.height * 0.5 - 6 }, end: { x: size.width * 0.5, y: size.height * 0.5 + 6 }, stroke: Draw.stroke(Color.white, 1) })
@@ -653,12 +655,12 @@ draw_hud! = |frame, atlas, world, flashes| {
 
 draw_weapons! = |frame, atlas, player, size| {
 	arms = RocDoomPresentation.hud(Arms) ?? crash "status arms sprite missing"
-	frame.texture!({ texture: atlas, source: atlas_rect(arms), dest: { x: 104, y: size.height - 32, width: 32, height: 10 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+	frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(arms)), placement: Into({ x: 104, y: size.height - 32, width: 32, height: 10 }) })
 	slots = [{ slot: 2.U8, owned: player.weapons.pistol }, { slot: 3.U8, owned: player.weapons.shotgun }, { slot: 4.U8, owned: player.weapons.chaingun }, { slot: 5.U8, owned: player.weapons.rocket_launcher }, { slot: 6.U8, owned: player.weapons.plasma_rifle }, { slot: 8.U8, owned: player.weapons.chainsaw }]
 	for item in List.map_with_index(slots, |value, index| { value, index }) {
 		element = if (item.value.owned) SmallDigit(item.value.slot) else GrayDigit(item.value.slot)
 		match RocDoomPresentation.hud(element) {
-			Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: 106 + U64.to_f32(item.index % 3) * 10, y: size.height - 20 + U64.to_f32(item.index / 3) * 9, width: 8, height: 7 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+			Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: 106 + U64.to_f32(item.index % 3) * 10, y: size.height - 20 + U64.to_f32(item.index / 3) * 9, width: 8, height: 7 }) })
 			Err(_) => {}
 		}
 	}
@@ -669,7 +671,7 @@ draw_number! = |frame, atlas, value, x, y| {
 	digits = [I64.to_u8_wrap(n / 100), I64.to_u8_wrap((n / 10) % 10), I64.to_u8_wrap(n % 10)]
 	for entry in List.map_with_index(digits, |digit, index| { digit, index }) {
 		match RocDoomPresentation.hud(LargeDigit(entry.digit)) {
-			Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: x + U64.to_f32(entry.index) * 14, y, width: 14, height: 18 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+			Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: x + U64.to_f32(entry.index) * 14, y, width: 14, height: 18 }) })
 			Err(_) => {}
 		}
 	}
@@ -680,7 +682,7 @@ draw_keys! = |frame, atlas, keys, size| {
 	for item in List.map_with_index(flags, |entry, slot| { entry, slot }) {
 		if item.entry.present {
 			match RocDoomPresentation.hud(Key(item.entry.index)) {
-				Ok(rect) => frame.texture!({ texture: atlas, source: atlas_rect(rect), dest: { x: 239 + U64.to_f32(item.slot) * 14, y: size.height - 23, width: 12, height: 10 }, origin: { x: 0, y: 0 }, rotation: 0, tint: Color.white })
+				Ok(rect) => frame.texture!(Draw.TextureDraw.{ texture: atlas, source: Region(atlas_rect(rect)), placement: Into({ x: 239 + U64.to_f32(item.slot) * 14, y: size.height - 23, width: 12, height: 10 }) })
 				Err(_) => {}
 			}
 		}
@@ -691,8 +693,8 @@ atlas_rect = |rect| { x: U64.to_f32(rect.x), y: U64.to_f32(rect.y), width: U64.t
 
 overlay! = |frame, size, title, subtitle| {
 	frame.rectangle!({ x: 0, y: 0, width: size.width, height: size.height, style: Draw.filled(Color.with_alpha(Color.black, 165)) })
-	frame.text_at!({ pos: { x: size.width * 0.5 - 150, y: size.height * 0.42 }, text: title, size: 36, color: Color.from_hex_rgb(0xd7433f) })
-	frame.text_at!({ pos: { x: size.width * 0.5 - 100, y: size.height * 0.42 + 48 }, text: subtitle, size: 18, color: Color.ray_white })
+	frame.text_at!({ position: { x: size.width * 0.5 - 150, y: size.height * 0.42 }, text: title, size: 36, color: Color.from_hex_rgb(0xd7433f) })
+	frame.text_at!({ position: { x: size.width * 0.5 - 100, y: size.height * 0.42 + 48 }, text: subtitle, size: 18, color: Color.ray_white })
 }
 
 initial_runtime = |map, position, angle| {
@@ -727,7 +729,8 @@ render_geometry = |batch| {
 	vertices = List.map(
 		batch.vertices,
 		|vertex| {
-			..vertex,
+			position: Math.vec3(vertex.position.x, vertex.position.y, vertex.position.z),
+			uv: Math.vec2(vertex.uv.x, vertex.uv.y),
 			tint: Color.rgba(vertex.tint.r, vertex.tint.g, vertex.tint.b, vertex.tint.a),
 		},
 	)
@@ -747,7 +750,7 @@ logical_height = 200
 hud_height = 32
 
 draw_flashes! = |frame, flashes| {
-	size = frame.size!()
+	size = frame.read_size!()
 	if flashes.pickup > 0 {
 		alpha = U64.to_u8_wrap(U64.min(80, flashes.pickup * 8))
 		frame.rectangle!({ x: 0, y: 0, width: size.width, height: size.height, style: Draw.filled(Color.with_alpha(Color.from_hex_rgb(0xd6b64c), alpha)) })
@@ -843,23 +846,22 @@ play_cue! = |sounds, cue|
 	}
 
 load_sounds! = |store| {
-	base = "freedoom/generated/e1m1/sounds"
-	fire = Audio.load_sound!(store, "${base}/weapon_pistol.wav")?
-	pickup = Audio.load_sound!(store, "${base}/pickup_item.wav")?
-	pain = Audio.load_sound!(store, "${base}/monster_former_human_pain.wav")?
-	death = Audio.load_sound!(store, "${base}/monster_former_human_death_1.wav")?
-	alert = Audio.load_sound!(store, "${base}/monster_former_human_sight_1.wav")?
-	door = Audio.load_sound!(store, "${base}/world_door_open.wav")?
-	switch_on = Audio.load_sound!(store, "${base}/world_switch_on.wav")?
-	switch_off = Audio.load_sound!(store, "${base}/world_switch_off.wav")?
-	monster_attack = Audio.load_sound!(store, "${base}/monster_imp_ranged_attack.wav")?
-	projectile = Audio.load_sound!(store, "${base}/effect_imp_projectile.wav")?
-	explosion = Audio.load_sound!(store, "${base}/effect_imp_explosion.wav")?
-	oof = Audio.load_sound!(store, "${base}/player_oof.wav")?
-	no_way = Audio.load_sound!(store, "${base}/player_no_way.wav")?
-	platform_move = Audio.load_sound!(store, "${base}/world_platform_move.wav")?
+	fire = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/weapon_pistol.wav")?
+	pickup = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/pickup_item.wav")?
+	pain = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_pain.wav")?
+	death = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_death_1.wav")?
+	alert = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_former_human_sight_1.wav")?
+	door = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_door_open.wav")?
+	switch_on = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_switch_on.wav")?
+	switch_off = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_switch_off.wav")?
+	monster_attack = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/monster_imp_ranged_attack.wav")?
+	projectile = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/effect_imp_projectile.wav")?
+	explosion = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/effect_imp_explosion.wav")?
+	oof = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/player_oof.wav")?
+	no_way = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/player_no_way.wav")?
+	platform_move = Audio.load_sound!(store, "freedoom/generated/e1m1/sounds/world_platform_move.wav")?
 	music = Audio.load_music!(store, "freedoom/generated/e1m1/music/e1m1.wav")?
-	music.set_looping!(Bool.True)
+	music.set_repeat!(Looping)
 	music.set_volume!(0.45)
 	music.play!()
 	Ok({ fire, pickup, pain, death, alert, door, switch_on, switch_off, monster_attack, projectile, explosion, oof, no_way, platform_move, music })

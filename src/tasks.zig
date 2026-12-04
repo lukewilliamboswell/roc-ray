@@ -92,10 +92,18 @@ pub fn Tasks(comptime Hooks: type) type {
     return struct {
         const Self = @This();
 
-        const Live = struct {
+        const Work = struct {
             id: u64,
-            started_cycle: u64,
-            handle: zio.JoinHandle(void),
+            run: abi.RocErasedCallable,
+            queued_cycles: u64,
+        };
+
+        /// Each slot owns a coroutine reserved before application startup.
+        /// While idle it waits on a host-local event.
+        const Slot = struct {
+            ready: zio.Event = .init,
+            handle: zio.JoinHandle(void) = undefined,
+            state: union(enum) { idle, ready, active: u64 } = .idle,
         };
 
         pub const Finished = struct { id: u64, result: TaskResult };
@@ -105,7 +113,13 @@ pub fn Tasks(comptime Hooks: type) type {
 
         allocator: std.mem.Allocator,
         rt: ?*zio.Runtime = null,
-        live: std.ArrayListUnmanaged(Live) = .empty,
+        slots: []Slot = &.{},
+        live: usize = 0,
+        /// Work assigned a slot, consumed in dispatch order regardless of
+        /// which idle coroutine the executor wakes first.
+        ready: [max_live_tasks]Work = undefined,
+        ready_head: usize = 0,
+        ready_count: usize = 0,
         /// Closures waiting for a live slot, oldest first.
         queued: std.ArrayListUnmanaged(Queued) = .empty,
         finished: std.ArrayListUnmanaged(Finished) = .empty,
@@ -118,6 +132,9 @@ pub fn Tasks(comptime Hooks: type) type {
         trace: bool = false,
         /// Count of tasks abandoned (cancelled and dropped) at shutdown.
         abandoned: u64 = 0,
+        shutting_down: bool = false,
+        /// The join in `cancel` still runs this task's cancelled path.
+        cancelling_task_id: ?u64 = null,
         /// Nanoseconds the last pump took, for the per-frame overhead number.
         last_pump_ns: u64 = 0,
         /// Totals over the run, reported at shutdown when tracing.
@@ -143,7 +160,22 @@ pub fn Tasks(comptime Hooks: type) type {
                 .executors = .exact(1),
                 .enable_main_executor = true,
             });
-            return Self{ .allocator = allocator, .rt = rt, .trace = trace };
+            errdefer rt.deinit();
+            const slots = try reserveSlots(allocator, rt);
+            return Self{ .allocator = allocator, .rt = rt, .slots = slots, .trace = trace };
+        }
+
+        fn reserveSlots(allocator: std.mem.Allocator, rt: *zio.Runtime) ![]Slot {
+            const slots = try allocator.alloc(Slot, max_live_tasks);
+            errdefer allocator.free(slots);
+            var reserved: usize = 0;
+            errdefer for (slots[0..reserved]) |*slot| slot.handle.cancel();
+            for (slots) |*slot| {
+                slot.* = .{};
+                slot.handle = try rt.spawn(runSlot, .{slot});
+                reserved += 1;
+            }
+            return slots;
         }
 
         pub fn activate(self: *Self) void {
@@ -156,7 +188,7 @@ pub fn Tasks(comptime Hooks: type) type {
 
         fn counters(self: *const Self) ObserverCounters {
             return .{
-                .live = self.live.items.len,
+                .live = self.live,
                 .queued = self.queued.items.len,
                 .finished = self.finished.items.len,
                 .delivered = self.delivered.items.len,
@@ -188,6 +220,11 @@ pub fn Tasks(comptime Hooks: type) type {
             });
         }
 
+        fn observeCancellation(self: *Self, task_id: u64, stage: CancellationStage) void {
+            self.abandoned += 1;
+            self.observe(task_id, .{ .cancelled = stage });
+        }
+
         /// The runtime a waiting effect performs its IO through, or null when
         /// no app is running (unit tests, or a runtime that would not start).
         pub fn currentRuntime() ?*zio.Runtime {
@@ -196,7 +233,7 @@ pub fn Tasks(comptime Hooks: type) type {
         }
 
         pub fn liveCount(self: *const Self) usize {
-            return self.live.items.len;
+            return self.live;
         }
 
         /// Spawns waiting for a slot. Non-zero means the cap is binding.
@@ -219,43 +256,65 @@ pub fn Tasks(comptime Hooks: type) type {
                 abi.decrefErasedCallable(run, roc_host);
                 return;
             }
+            const must_queue = self.live == max_live_tasks or self.queued.items.len != 0;
+            if (!self.shutting_down) {
+                self.reserveAdmission(must_queue) catch @panic("roc-ray: out of memory admitting a task");
+            }
             const id = self.next_id;
             self.next_id += 1;
             self.observe(id, .spawned);
             if (self.trace) std.log.info("[TASK {d}] spawned on cycle {d}", .{ id, self.cycle });
+            if (self.shutting_down) {
+                self.observeCancellation(id, .queued);
+                abi.decrefErasedCallable(run, roc_host);
+                return;
+            }
 
             // Past the cap the closure waits its turn rather than being
             // refused. `drainQueued` starts it as soon as a slot frees.
-            if (self.live.items.len >= max_live_tasks) {
+            if (must_queue) {
                 const queued_at_ns = if (self.observer) |observer| observer.now_ns(observer.context) else 0;
-                self.queued.append(self.allocator, .{ .id = id, .spawned_cycle = self.cycle, .queued_at_ns = queued_at_ns, .run = run }) catch {
-                    std.log.err("roc-ray: out of memory queueing task {d}; dropping it", .{id});
-                    abi.decrefErasedCallable(run, roc_host);
-                    return;
-                };
+                self.queued.appendAssumeCapacity(.{ .id = id, .spawned_cycle = self.cycle, .queued_at_ns = queued_at_ns, .run = run });
                 self.queued_high_water = @max(self.queued_high_water, self.queued.items.len);
                 if (self.queued.items.len == 1) self.queued_oldest_at_ns = queued_at_ns;
                 self.observeQueue(.reserve, 1, queued_at_ns);
                 self.observe(id, .{ .queued = .{ .tasks_ahead = self.queued.items.len - 1 } });
-                if (self.trace) std.log.info("[TASK {d}] queued behind {d} live task(s)", .{ id, self.live.items.len });
+                if (self.trace) std.log.info("[TASK {d}] queued behind {d} live task(s)", .{ id, self.live });
                 return;
             }
-            self.start(roc_host, id, run, 0);
+            self.start(.{ .id = id, .run = run, .queued_cycles = 0 });
         }
 
-        /// Put one closure on its own coroutine, with a slot known to be free.
-        fn start(self: *Self, roc_host: *abi.RocHost, id: u64, run: abi.RocErasedCallable, queued_cycles: u64) void {
-            const rt = self.rt orelse {
-                abi.decrefErasedCallable(run, roc_host);
-                return;
-            };
-            self.live.ensureUnusedCapacity(self.allocator, 1) catch @panic("roc-ray: out of memory spawning a task");
-            const handle = rt.spawn(body, .{ id, run, queued_cycles }) catch |err| {
-                std.log.err("roc-ray: could not spawn task {d}: {s}", .{ id, @errorName(err) });
-                abi.decrefErasedCallable(run, roc_host);
-                return;
-            };
-            self.live.appendAssumeCapacity(.{ .id = id, .started_cycle = self.cycle, .handle = handle });
+        /// Both result buffers can hold every outstanding result after a
+        /// swap, and the active buffer can also keep its completed results.
+        fn reserveAdmission(self: *Self, must_queue: bool) !void {
+            if (must_queue) try self.queued.ensureUnusedCapacity(self.allocator, 1);
+            const outstanding = self.live + self.queued.items.len + 1;
+            try self.finished.ensureUnusedCapacity(self.allocator, outstanding);
+            try self.delivered.ensureTotalCapacity(self.allocator, outstanding);
+        }
+
+        fn start(self: *Self, work: Work) void {
+            for (self.slots) |*slot| {
+                if (slot.state == .idle) {
+                    std.debug.assert(self.ready_count < self.ready.len);
+                    self.ready[(self.ready_head + self.ready_count) % self.ready.len] = work;
+                    self.ready_count += 1;
+                    slot.state = .ready;
+                    self.live += 1;
+                    slot.ready.set();
+                    return;
+                }
+            }
+            unreachable;
+        }
+
+        fn takeReady(self: *Self) Work {
+            std.debug.assert(self.ready_count != 0);
+            const work = self.ready[self.ready_head];
+            self.ready_head = (self.ready_head + 1) % self.ready.len;
+            self.ready_count -= 1;
+            return work;
         }
 
         /// Start as many queued closures as there are free slots, oldest first.
@@ -263,12 +322,12 @@ pub fn Tasks(comptime Hooks: type) type {
         /// FIFO, and that is a guarantee: a queued task runs after every task
         /// queued before it, so the order tasks are spawned in is the order
         /// they are started in.
-        fn drainQueued(self: *Self, roc_host: *abi.RocHost) void {
+        fn drainQueued(self: *Self) void {
             var started: usize = 0;
-            while (started < self.queued.items.len and self.live.items.len < max_live_tasks) : (started += 1) {
+            while (started < self.queued.items.len and self.live < max_live_tasks) : (started += 1) {
                 const item = self.queued.items[started];
                 if (self.trace) std.log.info("[TASK {d}] dequeued on cycle {d}", .{ item.id, self.cycle });
-                self.start(roc_host, item.id, item.run, self.cycle -| item.spawned_cycle);
+                self.start(.{ .id = item.id, .run = item.run, .queued_cycles = self.cycle -| item.spawned_cycle });
             }
             if (started != 0) {
                 std.mem.copyForwards(Queued, self.queued.items[0 .. self.queued.items.len - started], self.queued.items[started..]);
@@ -279,9 +338,24 @@ pub fn Tasks(comptime Hooks: type) type {
             }
         }
 
+        fn runSlot(slot: *Slot) void {
+            while (true) {
+                slot.ready.wait() catch return;
+                slot.ready.reset();
+                const self = current orelse unreachable;
+                if (self.shutting_down) return;
+                std.debug.assert(slot.state == .ready);
+                const work = self.takeReady();
+                slot.state = .{ .active = work.id };
+                self.body(work.id, work.run, work.queued_cycles);
+                slot.state = .idle;
+                self.live -= 1;
+                if (self.shutting_down) return;
+            }
+        }
+
         /// The coroutine body: run the Roc closure to completion on this stack.
-        fn body(id: u64, run: abi.RocErasedCallable, queued_cycles: u64) void {
-            const self = current orelse unreachable;
+        fn body(self: *Self, id: u64, run: abi.RocErasedCallable, queued_cycles: u64) void {
             self.executing_task_id = id;
             self.progress += 1;
             self.observe(id, .{ .started = .{ .queued_cycles = queued_cycles } });
@@ -291,12 +365,12 @@ pub fn Tasks(comptime Hooks: type) type {
             Hooks.leaveTaskPhase(id);
             self.executing_task_id = 0;
             self.progress += 1;
-            if (self.trace) std.log.info("[TASK {d}] finished on cycle {d}", .{ id, self.cycle });
-            self.finished.append(self.allocator, .{ .id = id, .result = result }) catch {
-                std.log.err("roc-ray: out of memory storing task {d}'s result; dropping it", .{id});
+            if (self.cancelling_task_id == id) {
                 Hooks.dropResult(result);
                 return;
-            };
+            }
+            if (self.trace) std.log.info("[TASK {d}] finished on cycle {d}", .{ id, self.cycle });
+            self.finished.appendAssumeCapacity(.{ .id = id, .result = result });
             self.observe(id, .finished);
         }
 
@@ -357,17 +431,15 @@ pub fn Tasks(comptime Hooks: type) type {
             self.last_pump_ns = @intCast(stopwatch.read().toNanoseconds());
             self.pump_count += 1;
             self.pump_total_ns += self.last_pump_ns;
-            if (self.live.items.len == 0 and mode == .yield) {
+            if (self.live == 0 and mode == .yield) {
                 self.idle_pump_count += 1;
                 self.idle_pump_total_ns += self.last_pump_ns;
             }
-            self.reap();
             if (self.queued.items.len != 0) {
-                self.drainQueued(Hooks.host());
+                self.drainQueued();
                 // The tasks just started have not run at all yet. Give them
                 // their turn now rather than a frame from now.
                 zio.yield() catch {};
-                self.reap();
             }
         }
 
@@ -420,19 +492,6 @@ pub fn Tasks(comptime Hooks: type) type {
         /// bound is what keeps a pathological task from holding the frame.
         const max_turns: usize = 12;
 
-        /// Release the join handles of tasks that have finished.
-        fn reap(self: *Self) void {
-            var index: usize = 0;
-            while (index < self.live.items.len) {
-                if (self.live.items[index].handle.hasResult()) {
-                    var removed = self.live.swapRemove(index);
-                    removed.handle.join();
-                } else {
-                    index += 1;
-                }
-            }
-        }
-
         /// The finished tasks' results in completion order, for the host to
         /// stage as responses. The results are the caller's to move; the
         /// slice itself is on loan until `releaseTaken`, and tasks that
@@ -461,10 +520,11 @@ pub fn Tasks(comptime Hooks: type) type {
         /// Cancel every live task, run each to completion on the cancelled
         /// path, drop any undelivered results, then tear the runtime down.
         pub fn deinit(self: *Self) void {
+            self.shutting_down = true;
             // Queued closures never started, so nothing owns them but this
             // list. Drop them before the runtime goes away.
             for (self.queued.items) |item| {
-                self.observe(item.id, .{ .cancelled = .queued });
+                self.observeCancellation(item.id, .queued);
                 Hooks.dropResult(item.run);
             }
             const cancelled_queued = self.queued.items.len;
@@ -475,19 +535,29 @@ pub fn Tasks(comptime Hooks: type) type {
                 self.observeQueue(.release, cancelled_queued, released_at);
             }
             if (self.rt) |rt| {
-                for (self.live.items) |*item| {
-                    if (self.trace) std.log.info("[TASK {d}] cancelling at shutdown", .{item.id});
-                    // Announce cancellation while the coroutine's host-side
-                    // identity and diagnostic zones are still intact. The
-                    // observer synchronously records any aborted zones before
-                    // the stack is torn down.
-                    self.observe(item.id, .{ .cancelled = .live });
-                    item.handle.cancel();
-                    self.abandoned += 1;
+                while (self.ready_count != 0) {
+                    const work = self.takeReady();
+                    self.observeCancellation(work.id, .queued);
+                    Hooks.dropResult(work.run);
+                    self.live -= 1;
                 }
-                self.live.clearRetainingCapacity();
+                for (self.slots) |*slot| {
+                    switch (slot.state) {
+                        .active => |id| {
+                            // Observe cancellation while task diagnostics
+                            // still have their owner, then let it unwind.
+                            self.observeCancellation(id, .live);
+                            self.cancelling_task_id = id;
+                            if (self.trace) std.log.info("[TASK {d}] cancelling at shutdown", .{id});
+                        },
+                        .idle, .ready => {},
+                    }
+                    slot.handle.cancel();
+                    self.cancelling_task_id = null;
+                }
+                std.debug.assert(self.live == 0);
                 for (self.finished.items) |item| {
-                    self.observe(item.id, .{ .cancelled = .finished });
+                    self.observeCancellation(item.id, .finished);
                     Hooks.dropResult(item.result);
                 }
                 self.finished.clearRetainingCapacity();
@@ -503,7 +573,7 @@ pub fn Tasks(comptime Hooks: type) type {
                 rt.deinit();
                 self.rt = null;
             }
-            self.live.deinit(self.allocator);
+            self.allocator.free(self.slots);
             self.queued.deinit(self.allocator);
             self.finished.deinit(self.allocator);
             // Empty by now: whoever took the results gave the buffer back
@@ -517,7 +587,7 @@ pub fn Tasks(comptime Hooks: type) type {
 const ObserverTestCapture = struct {
     now: u64 = 100,
     len: usize = 0,
-    events: [16]ObserverEvent = undefined,
+    events: [8 * max_live_tasks + 16]ObserverEvent = undefined,
     queue_len: usize = 0,
     queue_events: [8]QueueObservation = undefined,
 
@@ -544,8 +614,183 @@ const ObserverTestCapture = struct {
     }
 };
 
+// Check the observable projection of models/task_lifecycle.qnt on a real
+// registry trace. Promotion into a ready slot is not an observer event, and
+// workers and allocation reservations remain behind this interface.
+fn expectLifecycleTrace(events: []const ObserverEvent) !void {
+    const Phase = enum { unseen, ready, queued, executing, parked, staged, delivered, cancelled };
+    const ObservedTask = struct { phase: Phase = .unseen, waiting_effect: ?[]const u8 = null };
+
+    var tasks: [8 * max_live_tasks + 16]ObservedTask = @splat(.{});
+    var finished: [tasks.len]u64 = undefined;
+    var finished_count: usize = 0;
+    var consumed_count: usize = 0;
+    var next_spawn: u64 = 1;
+    var next_start: u64 = 1;
+    var active_count: usize = 0;
+    var cancelling = false;
+
+    for (events) |event| {
+        errdefer std.debug.print("task trace violation at task {d}, cycle {d}, event {s}\n", .{
+            event.task_id,
+            event.cycle,
+            @tagName(event.kind),
+        });
+        try std.testing.expect(event.task_id > 0 and event.task_id < tasks.len);
+        const task = &tasks[@intCast(event.task_id)];
+        switch (event.kind) {
+            .spawned => {
+                try std.testing.expectEqual(next_spawn, event.task_id);
+                try std.testing.expectEqual(.unseen, task.phase);
+                next_spawn += 1;
+                task.phase = .ready;
+            },
+            .queued => {
+                try std.testing.expectEqual(.ready, task.phase);
+                try std.testing.expect(!cancelling);
+                task.phase = .queued;
+            },
+            .started => {
+                try std.testing.expect(task.phase == .ready or task.phase == .queued);
+                try std.testing.expect(!cancelling);
+                try std.testing.expectEqual(next_start, event.task_id);
+                next_start += 1;
+                active_count += 1;
+                task.phase = .executing;
+            },
+            .parked => |park| {
+                try std.testing.expectEqual(.executing, task.phase);
+                try std.testing.expectEqual(null, task.waiting_effect);
+                task.phase = .parked;
+                task.waiting_effect = park.effect;
+            },
+            .resumed => |resumed| {
+                try std.testing.expect(task.phase == .parked or task.phase == .cancelled);
+                try std.testing.expectEqualStrings(task.waiting_effect orelse return error.MissingPark, resumed.effect);
+                task.waiting_effect = null;
+                // A cancelled stack still resumes to run its unwind path.
+                if (task.phase == .parked) task.phase = .executing;
+            },
+            .finished => {
+                try std.testing.expectEqual(.executing, task.phase);
+                task.phase = .staged;
+                active_count -= 1;
+                finished[finished_count] = event.task_id;
+                finished_count += 1;
+            },
+            .delivered => {
+                try std.testing.expect(!cancelling);
+                try std.testing.expectEqual(.staged, task.phase);
+                try std.testing.expect(consumed_count < finished_count);
+                try std.testing.expectEqual(finished[consumed_count], event.task_id);
+                consumed_count += 1;
+                task.phase = .delivered;
+            },
+            .cancelled => |stage| {
+                cancelling = true;
+                switch (stage) {
+                    .queued => try std.testing.expect(task.phase == .queued or task.phase == .ready),
+                    .live => {
+                        try std.testing.expect(task.phase == .executing or task.phase == .parked);
+                        active_count -= 1;
+                    },
+                    .finished => {
+                        try std.testing.expectEqual(.staged, task.phase);
+                        try std.testing.expect(consumed_count < finished_count);
+                        try std.testing.expectEqual(finished[consumed_count], event.task_id);
+                        consumed_count += 1;
+                    },
+                }
+                task.phase = .cancelled;
+            },
+        }
+        try std.testing.expect(active_count <= max_live_tasks);
+        try std.testing.expect(event.counters.live <= max_live_tasks);
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), active_count);
+    try std.testing.expectEqual(finished_count, consumed_count);
+    for (tasks[1..@intCast(next_spawn)]) |task| {
+        try std.testing.expect(task.phase == .delivered or task.phase == .cancelled);
+        try std.testing.expectEqual(null, task.waiting_effect);
+    }
+}
+
 const ObserverTestHooks = struct {
     fn dropResult(_: anytype) void {}
+};
+
+const ShutdownTestRegistry = Tasks(ShutdownTestHooks);
+
+const ShutdownTestClosure = struct {
+    park: bool = false,
+    gate: ?*zio.Event = null,
+    spawn_on_cancel: ?*@This() = null,
+    started: bool = false,
+    cancelled_sleep: bool = false,
+    closure_drops: usize = 0,
+    result_drops: usize = 0,
+
+    fn fromCapture(capture: ?[*]u8) *@This() {
+        const slot: **@This() = @ptrCast(@alignCast(capture.?));
+        return slot.*;
+    }
+
+    fn allocate(self: *@This(), host: *abi.RocHost, on_drop: abi.RocErasedCallableOnDrop) abi.RocErasedCallable {
+        const boxed = abi.rocErasedCallableAllocate(host, &unusedCallable, on_drop, @sizeOf(*@This()));
+        const slot: **@This() = @ptrCast(@alignCast(abi.rocErasedCallableCapturePtr(boxed).?));
+        slot.* = self;
+        return boxed;
+    }
+
+    fn unusedCallable(_: *abi.RocHost, _: ?[*]u8, _: ?[*]const u8, _: ?[*]u8, _: ?[*]u8, _: *?*const anyopaque) callconv(.c) void {
+        unreachable;
+    }
+
+    fn dropClosure(capture: ?[*]u8, _: *abi.RocHost) callconv(.c) void {
+        fromCapture(capture).closure_drops += 1;
+    }
+
+    fn dropResult(capture: ?[*]u8, _: *abi.RocHost) callconv(.c) void {
+        fromCapture(capture).result_drops += 1;
+    }
+};
+
+const ShutdownTestHooks = struct {
+    var test_host: ?*abi.RocHost = null;
+
+    fn enterTaskPhase(_: u64) void {}
+    fn leaveTaskPhase(_: u64) void {}
+
+    fn runTask(run: abi.RocErasedCallable) TaskResult {
+        const task = ShutdownTestClosure.fromCapture(abi.rocErasedCallableCapturePtr(run));
+        abi.decrefErasedCallable(run, host());
+        task.started = true;
+        if (task.gate) |gate| {
+            const park = ShutdownTestRegistry.observePark("test-gate", 0);
+            gate.wait() catch unreachable;
+            ShutdownTestRegistry.observeResume(park, "test-gate");
+        }
+        if (task.park) {
+            const park = ShutdownTestRegistry.observePark("sleep", 60_000);
+            zio.sleep(.fromMilliseconds(60_000)) catch |err| switch (err) {
+                error.Canceled => task.cancelled_sleep = true,
+            };
+            ShutdownTestRegistry.observeResume(park, "sleep");
+            if (task.cancelled_sleep) if (task.spawn_on_cancel) |child| {
+                ShutdownTestRegistry.spawnCurrent(host(), child.allocate(host(), &ShutdownTestClosure.dropClosure));
+            };
+        }
+        return task.allocate(host(), &ShutdownTestClosure.dropResult);
+    }
+
+    fn dropResult(result: TaskResult) void {
+        abi.decrefErasedCallable(result, host());
+    }
+
+    fn host() *abi.RocHost {
+        return test_host.?;
+    }
 };
 
 test "task observer preserves lifecycle ordering cardinality timestamps and scalar counters" {
@@ -585,20 +830,72 @@ test "task observer preserves lifecycle ordering cardinality timestamps and scal
 }
 
 test "task observer distinguishes every cancellation stage exactly once" {
-    const Registry = Tasks(ObserverTestHooks);
-    var registry = Registry{ .allocator = std.testing.allocator };
-    defer registry.deinit();
-
     var capture = ObserverTestCapture{};
-    registry.setObserver(capture.observer());
-    registry.observe(1, .{ .cancelled = .queued });
-    registry.observe(2, .{ .cancelled = .live });
-    registry.observe(3, .{ .cancelled = .finished });
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
 
-    try std.testing.expectEqual(@as(usize, 3), capture.len);
-    try std.testing.expectEqual(CancellationStage.queued, capture.events[0].kind.cancelled);
-    try std.testing.expectEqual(CancellationStage.live, capture.events[1].kind.cancelled);
-    try std.testing.expectEqual(CancellationStage.finished, capture.events[2].kind.cancelled);
+    var registry = try ShutdownTestRegistry.init(std.testing.allocator, false);
+    registry.setObserver(capture.observer());
+    registry.activate();
+
+    var staged = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, staged.allocate(&host, &ShutdownTestClosure.dropClosure));
+    registry.pump(1, .yield);
+
+    var late = ShutdownTestClosure{};
+    var live: [max_live_tasks]ShutdownTestClosure = @splat(.{ .park = true });
+    live[0].spawn_on_cancel = &late;
+    for (&live) |*task| {
+        ShutdownTestRegistry.spawnCurrent(&host, task.allocate(&host, &ShutdownTestClosure.dropClosure));
+    }
+    var queued = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, queued.allocate(&host, &ShutdownTestClosure.dropClosure));
+    registry.pump(2, .yield);
+    const live_count = registry.liveCount();
+    const queued_count = registry.queuedCount();
+    const staged_count = registry.finished.items.len;
+    var parked_count: usize = 0;
+    for (capture.events[0..capture.len]) |event| {
+        if (event.kind == .parked) parked_count += 1;
+    }
+    registry.deinit();
+
+    try std.testing.expectEqual(max_live_tasks, live_count);
+    try std.testing.expectEqual(max_live_tasks, parked_count);
+    try std.testing.expectEqual(1, queued_count);
+    try std.testing.expectEqual(1, staged_count);
+
+    var cancellations: [max_live_tasks + 3]?CancellationStage = @splat(null);
+    for (capture.events[0..capture.len]) |event| {
+        const index: usize = @intCast(event.task_id - 1);
+        switch (event.kind) {
+            .cancelled => |stage| {
+                try std.testing.expectEqual(null, cancellations[index]);
+                cancellations[index] = stage;
+            },
+            .finished => try std.testing.expectEqual(0, index),
+            .delivered => return error.UnexpectedTaskDelivery,
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(.finished, cancellations[0]);
+    try std.testing.expectEqual(1, staged.closure_drops);
+    try std.testing.expectEqual(1, staged.result_drops);
+    for (live, cancellations[1 .. 1 + max_live_tasks]) |task, stage| {
+        try std.testing.expectEqual(.live, stage);
+        try std.testing.expect(task.started and task.cancelled_sleep);
+        try std.testing.expectEqual(1, task.closure_drops);
+        try std.testing.expectEqual(1, task.result_drops);
+    }
+    for ([_]ShutdownTestClosure{ queued, late }, cancellations[max_live_tasks + 1 ..]) |task, stage| {
+        try std.testing.expectEqual(.queued, stage);
+        try std.testing.expect(!task.started);
+        try std.testing.expectEqual(1, task.closure_drops);
+        try std.testing.expectEqual(0, task.result_drops);
+    }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
 }
 
 test "disabled task observation does not call a clock or retain observer state" {
@@ -608,6 +905,131 @@ test "disabled task observation does not call a clock or retain observer state" 
 
     registry.observe(1, .spawned);
     try std.testing.expect(registry.observer == null);
+}
+
+test "queue allocation failure occurs before admitting a closure" {
+    const Registry = Tasks(ObserverTestHooks);
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var registry = Registry{ .allocator = failing.allocator() };
+    defer registry.deinit();
+
+    try std.testing.expectError(error.OutOfMemory, registry.reserveAdmission(true));
+    try std.testing.expect(failing.has_induced_failure);
+    try std.testing.expectEqual(0, registry.queuedCount());
+    try std.testing.expectEqual(0, registry.finished.capacity);
+    try std.testing.expectEqual(1, registry.next_id);
+}
+
+test "coroutine allocation failure unwinds before task admission begins" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const allocator = failing.allocator();
+    const rt = try zio.Runtime.init(allocator, .{
+        .executors = .exact(1),
+        .enable_main_executor = true,
+    });
+    defer rt.deinit();
+
+    // The slot records allocate first. Fail the next allocation in zio's
+    // coroutine creation and verify the error still belongs to startup.
+    failing.fail_index = failing.alloc_index + 1;
+    try std.testing.expectError(error.OutOfMemory, ShutdownTestRegistry.reserveSlots(allocator, rt));
+    try std.testing.expect(failing.has_induced_failure);
+}
+
+test "result allocation failures occur in both buffers before admitting a task" {
+    const Registry = Tasks(ObserverTestHooks);
+    for (0..2) |fail_index| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_index });
+        var registry = Registry{ .allocator = failing.allocator() };
+        defer registry.deinit();
+
+        try std.testing.expectError(error.OutOfMemory, registry.reserveAdmission(false));
+        try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expectEqual(0, registry.finished.items.len);
+        try std.testing.expectEqual(0, registry.delivered.items.len);
+        try std.testing.expectEqual(0, registry.liveCount());
+        try std.testing.expectEqual(1, registry.next_id);
+    }
+}
+
+test "admitted tasks start and stage after an allocator stops allocating" {
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
+
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var registry = try ShutdownTestRegistry.init(failing.allocator(), false);
+    defer registry.deinit();
+    var capture = ObserverTestCapture{};
+    registry.setObserver(capture.observer());
+    registry.activate();
+
+    var tasks: [max_live_tasks + 3]ShutdownTestClosure = @splat(.{});
+    for (&tasks) |*task| {
+        ShutdownTestRegistry.spawnCurrent(&host, task.allocate(&host, &ShutdownTestClosure.dropClosure));
+    }
+    try std.testing.expectEqual(3, registry.queuedCount());
+    // Both buffers must already have enough space. Swap before any task
+    // finishes to test the reserve in the other buffer too.
+    registry.releaseTaken(registry.takeFinished());
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+
+    var delivered: usize = 0;
+    var in_order = true;
+    for (0..4) |cycle| {
+        registry.pump(cycle, .yield);
+        const results = registry.takeFinished();
+        for (results) |item| {
+            delivered += 1;
+            in_order = in_order and delivered == item.id;
+            ShutdownTestHooks.dropResult(item.result);
+        }
+        registry.releaseTaken(results);
+    }
+    try std.testing.expectEqual(tasks.len, delivered);
+    try std.testing.expect(in_order);
+    try std.testing.expect(!failing.has_induced_failure);
+    for (tasks) |task| {
+        try std.testing.expectEqual(1, task.closure_drops);
+        try std.testing.expectEqual(1, task.result_drops);
+    }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
+}
+
+test "task lifecycle delivers by completion order when a later task overtakes a parked task" {
+    var capture = ObserverTestCapture{};
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
+
+    var registry = try ShutdownTestRegistry.init(std.testing.allocator, false);
+    defer registry.deinit();
+    registry.setObserver(capture.observer());
+    registry.activate();
+
+    var gate: zio.Event = .init;
+    var first = ShutdownTestClosure{ .gate = &gate };
+    var second = ShutdownTestClosure{};
+    ShutdownTestRegistry.spawnCurrent(&host, first.allocate(&host, &ShutdownTestClosure.dropClosure));
+    ShutdownTestRegistry.spawnCurrent(&host, second.allocate(&host, &ShutdownTestClosure.dropClosure));
+
+    registry.pump(1, .yield);
+    gate.set();
+    registry.pump(2, .yield);
+    {
+        const results = registry.takeFinished();
+        defer {
+            for (results) |item| ShutdownTestHooks.dropResult(item.result);
+            registry.releaseTaken(results);
+        }
+        try std.testing.expectEqual(@as(usize, 2), results.len);
+        try std.testing.expectEqual(@as(u64, 2), results[0].id);
+        try std.testing.expectEqual(@as(u64, 1), results[1].id);
+    }
+    try expectLifecycleTrace(capture.events[0..capture.len]);
 }
 
 test "pending task queue observation is scalar and has no invented capacity" {

@@ -1,0 +1,223 @@
+= RocRay 0.14.0
+
+Apps can request four-sample anti-aliasing to smooth the edges of shapes and
+lines drawn directly to the window when the graphics driver supports it.
+Apps can also stream generated stereo PCM through a bounded, nonblocking
+audio queue.
+
+== Use this release
+
+Update the platform URL in your app header using the matching bundle
+declaration below. For a first run, extract the examples archive and run
+this command from its top-level folder.
+
+[source,sh]
+----
+roc examples/hello_world/main.roc
+----
+
+The example opens a window with a circle that follows the pointer. Press
+Escape to quit.
+
+== Migrate an existing app
+
+[cols="1,1,2",options="header"]
+|===
+|Old spelling |New spelling |Why
+| `App.default` | `{}` as the configuration argument | Defaults are filled from the `App.Config` record.
+| `with_title(title)` | `title: title` | Set the title in the configuration record.
+| `with_size({ width, height })` | `size: { width, height }` | Invalid dimensions produce a startup error.
+| `with_min_size({ width, height })` | `min_size: AtLeast({ width, height })` | Use `Unconstrained` for no minimum.
+| `with_frame_pacing(pacing)` | `frame_pacing: pacing` | A positive cap, `VSync`, or `Uncapped` crosses as the same choice.
+| `with_exit_key(exit_key)` | `exit_key: exit_key` | Use `NoExitKey` to disable the exit key.
+| `with_close_request(Deliver)` | `close_request: Deliver` | The host delivers window close requests to the app.
+| `with_cursor_mode(mode)` | `cursor_mode: mode` | Startup uses the selected cursor mode.
+| `with_resizable(Bool.True)` | `resizing: Resizable` | The other choice is `Fixed`.
+| `with_fullscreen(Bool.True)` | `display: Fullscreen` | The other choice is `Windowed`.
+| `with_msaa(Bool.True)` | `antialiasing: PreferMsaa4x` | Request four-sample anti-aliasing at window creation.
+| `with_visible(Bool.False)` | `visibility: Hidden` | The other choice is `Visible`.
+| `with_output_dir(path)` | `output_dir: path` | Use `.` for the working directory.
+| `with_recording(recording)`, `without_recording()` | `recording: Record(recording)` or `NoRecording` | Recording starts with an explicit effect.
+| `with_default_font({ path, size })` | `default_font: FontFile({ path, size })` | The other choice is `BuiltIn`.
+| `with_app_id(id)` | `app_id: AppId(id)` | Literals validate at compile time. For runtime text, use `App.Id.from_str`.
+| `with_permission(permission)`, `with_permissions(list)` | `permissions: [permission]` or `permissions: list` | Enter all declarations in one list.
+| Config getters such as `config.size()` | Direct field access such as `config.size` | The fields expose each configuration choice.
+| `io.suggest_window_size!(size)`, `Window.suggest_size!(size)` returning unit | `Window.suggest_size!(size)` | The window effect returns invalid dimensions and unsupported requests as typed errors.
+| `io.suggest_window_min_size!(size)` | `Window.suggest_min_size!({ width: AtLeast(w), height: AtLeast(h) })` | Each axis can also be `Unconstrained`, and the effect reports refusal.
+| `Window.suggest_min_size!({ width, height })` | Use `AtLeast` or `Unconstrained` for each axis. | A negative minimum is refused.
+| `io.set_target_fps!(fps)`, `Window.set_target_fps!(fps)` | `Window.set_target_fps!(Capped(fps))` or `Window.set_target_fps!(Uncapped)` | The effect reports invalid caps and unsupported pacing.
+| `io.set_exit_key!(key)`, `Keys.set_exit_key!(key)` returning unit | `Keys.set_exit_key!(key)` | Invalid raw key codes return a typed error.
+| `io.set_cursor_mode!(mode)`, `Mouse.set_cursor_mode!(mode)` returning unit | `Mouse.set_cursor_mode!(mode)` returning `Try` | The effect reports when the host has no native cursor.
+| `io.set_cursor!(shape)`, `Mouse.set_cursor!(shape)` returning unit | `Mouse.set_cursor!(shape)` returning `Try` | The effect reports when the host has no native cursor.
+| `io.default_font!()` | `io.load_default_font!()` | Load the configured startup font or return the built-in default.
+| `Draw.default_font!()` | `Draw.read_builtin_font!()` | Read the backend's built-in font independently of startup configuration.
+| `io.args!()` | `io.read_args!()` | Read the application arguments during startup.
+| `io.entropy!()` | `io.read_entropy!()` | Read an operating-system seed during startup.
+| `io.random_i32!(min, max)` | `io.draw_random_i32!({ min, max })` | Named bounds and a typed error for invalid ranges.
+| `io.env()` | `io.environment()` | Select declared environment access.
+| `io.exit!(code)` | `io.exit!(code)` with `I64` and a `Try` result | Use the same width as `Exit(code)` and report an out-of-range process status.
+| `dir.for_host().authority` | Pass the service from `io`, such as `io.http()`. | A directory grants access only beneath its own root.
+|`Draw.GlyphMetrics` |`Font.GlyphMetrics` |Glyph metrics live with the font APIs that use them.
+|`Time.delta_seconds(previous, current)` |`Time.to_seconds(current - previous)` |Convert the elapsed nanoseconds directly.
+|`Url.ParseErr` |`Url.ParseError` |Use the full error type name.
+|`None` or `Some(port)` from `url.port()` |`SchemeDefault` or `Port(port)` |Name when the scheme supplies the port.
+|`None` or `Some(query)` from `url.query()` |`NoQuery` or `Query(query)` |Distinguish absence from an empty query.
+|`None` or `Some(fragment)` from `url.fragment()` |`NoFragment` or `Fragment(fragment)` |Distinguish absence from an empty fragment.
+|`url.with_query(Some(text))` or `url.with_query(None)` |`url.with_query(text)` or `url.without_query()` |Use a separate operation to remove the query.
+|`url.with_fragment(Some(text))` or `url.with_fragment(None)` |`url.with_fragment(text)` or `url.without_fragment()` |Use a separate operation to remove the fragment.
+|`url.append_query_param(name, value)` |`url.append_query_param({ name, value })` |Name the two strings at the call site.
+|`url.query_pairs()` returning a list of tuples |`url.query_pairs()` returning `Try` with name and value records |Handle `QueryNotUtf8` when decoded bytes are invalid UTF-8.
+|Construct an HTTP origin from URL components |`url.origin()` |Use the canonical scheme, bracketed IPv6 host, and any non-default port.
+|`Http.TransportErr` and `HttpErr(error)` |`Http.TransportError` and `HttpError(error)` |Use the full transport error names.
+|Spell out the raw send error union |`Http.SendError` |Name the failures shared by `send!` and `send_with!`.
+|`Other(bytes)` |`Other(message)` with a `Str` |Read host diagnostics as text.
+|`Other` for known request and exchange failures |`UnsupportedMethod(name)`, `UnsupportedUri`, `BodyNotAllowed`, `InvalidHeader`, `TlsFailure`, or `OutOfMemory` |Match the failure the host can identify.
+|`ResponseLimitUnsupported` |`LimitExceedsMax({ requested, max })` |Read the requested response limit and the host maximum.
+|`BadBody(message)` |`BodyNotUtf8` |Report invalid UTF-8 in the response body.
+|`JsonErr(error)` |`JsonError(error)` |Use the full name for JSON encoding and decoding failures.
+|`timeout_ms: n` |`timeout: Milliseconds(n)` |State the deadline unit in the value.
+|`timeout_ms: 0` to disable the timer |`timeout: NoDeadline` |Zero milliseconds expires before connecting.
+|`get!` and `get_with!` |`get_json!` and `get_json_with!` |Name the body decoding operation.
+|`InvalidUrl` from the text and JSON getters |Handle `Url.parse` when constructing a dynamic `Url` |The getters send validated URLs directly.
+|`Udp.Address.ip` as a `Str` |Use an IPv4 literal or parse runtime text with `Udp.Ip.from_str(text)`. |Invalid addresses fail at construction instead of at bind or send.
+|`InvalidAddress` from UDP bind or send |Handle `InvalidAddress` from `Udp.Ip.from_str(text)`. |Bind and send take validated endpoints.
+|Direct construction of a `Udp.Socket` |Use `io.udp().bind!(address)` or `Udp.Socket.stub`. |Only the platform constructs a live socket.
+|`UdpPeer(address, port)` |`UdpPeer({ address, port })` |Name the peer's address and port.
+|`timeout_ms: n` in UDP receive options |`timeout: Milliseconds(n)` |The value names the deadline unit. Use `{}` for the one-second default.
+|`timeout_ms: 0` to wait indefinitely for a UDP datagram |`timeout: WaitForever` |`Milliseconds(0)` polls already buffered datagrams.
+|UDP receive counts clamped to 1–64 |Handle `InvalidMaxDatagrams(0)` or `LimitExceedsMax({ requested, max })`. |Invalid counts are reported before waiting.
+|`Unavailable` from UDP sends or receives on a stub |`PermissionDenied` |A stub has no authority to send or receive.
+|`key_down`, `key_pressed`, `key_released`, and their `Keys` statics |`input.devices.is_key_down(key)`, `is_key_pressed(key)`, and `is_key_released(key)` |Read keyboard state from the device snapshot.
+|`button_down`, `button_pressed`, and `button_released` |`is_button_down(button)`, `is_button_pressed(button)`, and `is_button_released(button)` |Read button state from the mouse snapshot or a connected gamepad view.
+|`key_up` and `button_up` |`!input.devices.is_key_down(key)` and `!mouse.is_button_down(button)` |Gamepad views also support negating `is_button_down(button)`.
+|`Mouse.position(mouse)`, `Mouse.delta(mouse)`, and `Mouse.wheel_delta(mouse)` |`mouse.position()`, `mouse.delta()`, and `mouse.wheel_delta()` |Use the methods on the mouse snapshot.
+|`Gamepad.lookup(snapshot, id)` and static button, axis, and stick queries |`input.devices.gamepad(id)` and methods on the returned `Connected(pad)` view |Handle `Disconnected` before using the sampled gamepad state.
+|`Sqlite.Db` and `Sqlite.Stmt` |`Sqlite.Database` and `Sqlite.Statement` |Use the full handle names.
+|`db.exec_script!(sql)` |`db.execute_script!(sql)` |Use the full effect name.
+|`Sqlite.ErrCode` and `SqliteErr(code, message)` |`Sqlite.ErrorCode` and `SqliteError(code, message)` |These describe an error from SQLite itself.
+|SQLite type names ending in `Err` |Use `OpenError`, `PrepareError`, `QueryError`, `ExecuteError`, `ExactlyOneError`, or `DecodeError`. |Use the full error type names.
+|`open!(dir, path)`, `open_with!`, `open_configured!`, and `Sqlite.Config` or `Sqlite.default_config` |Pass `{ path, ... }` to `io.sqlite().open!(dir, options)`. |The options record fills each omitted setting with its default.
+|`open_read!(dir, path)` and `open_read_with!` |Pass `{ path, ... }` to `io.sqlite().open_read!(dir, options)`. |The service selects read-only mode for this directory handle.
+|`open_memory!()` and `open_memory_with!` |Use `io.sqlite().open_memory!(options)` with `{}` for the defaults. |All in-memory options go through one method.
+|`Sqlite.Row.for_tests(names, values)` or direct `Row` construction |`Sqlite.Row.from_columns([{ name, value }])` |Keep the name and value together for every column.
+|`row.integer(name)` |`row.i64(name)` |Use the accessor for the integer width.
+|`NotNull(value)` from a nullable SQLite accessor |Match `String`, `Bytes`, `Real`, or `Integer` as appropriate. |Nullable accessors use the same value tags as a row.
+|Platform saturation reported as `SqliteErr(Busy, _)` |Handle `WorkerPoolFull`. |SQLite `Busy` still describes a database lock.
+|`SqliteErr(OutOfRange, _)` for an invalid option or parameter name |Handle `LimitExceedsMax({ requested, max })` or `UnknownParameter(name)`. |The error identifies the rejected input.
+|`SqliteErr(Misuse, _)` from a stub handle |Handle `PermissionDenied`. |Stub handles grant no authority.
+|Lossy UTF-8 in SQLite query results |Handle `TextNotUtf8({ row, column })` or `ColumnNameNotUtf8(column)`. |Malformed text or names fail the query with the offending position.
+|`Time.now!()` returning a timestamp |`Time.now!()` returning `Try` |Handle an invalid nanosecond reading from the host.
+|`Timestamp.difference_nanos(from, to)` |`Timestamp.difference_nanos({ from, to })` |Name both ends of the signed difference.
+|`Err(InvalidNanosecond)` from `Timestamp.from_parts` |`Err(InvalidNanosecond(value))` |Read the invalid fractional second in nanoseconds.
+|Order timestamps using their epoch counts |`timestamp.compare(other)` |Use the `Before`, `Same`, or `After` result.
+|`Raw(code)` |`Keys.from_code(code)` |Use the named variant for a known code or `Unnamed` with a validated opaque key code.
+|`Devices.empty` |`Devices.none` |The neutral snapshot supports all test builders.
+|`events_overflow`, `text_input_overflow`, and `dropped_overflow` Bools |`events_status`, `text_input_status`, and `dropped_status` |Match `Complete` or `Overflowed` per channel.
+|`with_events_overflow`, `with_text_input_overflow`, and `with_dropped_overflow` |`with_events_status`, `with_text_input_status`, and `with_dropped_status` |State status with the same tags.
+|`Mouse.Source.Virtual` with `left`, `middle`, and `right` |`Virtual({ x, y, held: [Left], wheel })` |List any mouse buttons the scripted source should hold.
+|`mouse.left`, `mouse.middle`, `mouse.right`, and `mouse.wheel` |`mouse.is_button_down(button)` and `mouse.wheel_delta().y` |Query the sampled button states and vertical wheel movement.
+|`text_input` and `with_text_input` with codepoint lists, and `Text(U32)` |UTF-8 `Str` for each |Coalesced text keeps up to 32 Unicode scalars and each ordered `Text` event carries one.
+|`Keys.set_text!(Keys.typing(text))` |`Keys.set_text!(text)` |Script UTF-8 text directly.
+|`Devices.none.with_events` with any event count |The same builder bounded to 256 events |Matches the host capacity and reports `Overflowed` when it discards the tail.
+|`Gamepad.Button.Unknown` |A named gamepad button |The placeholder had no native button.
+| `Draw.circle!(frame, config)` and other free frame effects | `frame.circle!(config)` and the corresponding frame methods | Each effect lives on the render-scoped frame.
+| `frame.size!()` | `frame.read_size!()` | Read the active drawing surface size.
+| `Draw.font_from_bytes!(config)` | `Draw.decode_font!(config)` | Decode the font bytes the app already holds.
+| `Draw.texture_at(texture, position)`, `Draw.texture_draw(texture)`, and `TextureDrawBuilder` | `frame.texture!({ texture, placement: At(position) })` | Specify source, placement, scale, origin, rotation, and tint in one record.
+| `Sprite.from_texture(texture)` and sprite transform methods | Pass the texture and its transform to `frame.texture!` | Keep `Sprite.sheet_frame` and `Sprite.Animation` for choosing source regions.
+| `frame.texture_instances!(texture, instances)` | `frame.texture_instances!({ texture, instances })` | Name the shared texture and the list it draws.
+| `Draw.filled_and_outlined(fill, outline, thickness)` | `Draw.filled_and_outlined({ fill, outline, thickness })` | Name each color by its role.
+| `frame.debug_text!(config)` and `Draw.DebugText` | `frame.text_at!(config)` and `Draw.SimpleText` | Use the single built-in-font text draw.
+| `pos` in text and FPS drawing records | `position` | Use the same field name for draw positions.
+| `Draw.Vector2` | `Math.Vec2` | Use the shared vector type.
+| `Draw.FrameSize`, `Draw.TextSize`, `Text.Size`, and `Font.Size` | `Math.Size` | Use the same width and height type for surfaces and text.
+| `Draw.center_in_rect(rect, size)` | Compute the center in layout code or use text alignment. | Choose the appropriate position where the layout is computed.
+| `Draw.ScopeError` | Match `ScopeLimit` and `ScopeUnavailable` where the effect exposes them. | Use each scope's own error row.
+|`Trace.sample_i64!(label, value, unit)` and `Trace.sample_f64!(label, value, unit)` |`Trace.sample_i64!(label, { value, unit })` and `Trace.sample_f64!(label, { value, unit })` |Name the sample fields and pass the unit as a tag.
+| `Capture.default.with_*(...)` and recording getters | `Capture.recording({ path, ... })?` | Build a validated recording in one call. Use `limit: Frames(n)` or `UntilStopped` and `keep: EveryFrame` or `EveryNth(n)`.
+| `Capture.pixel_at!(source, point)` | `Capture.read_pixel!(source, point)` | Read one pixel beside `read_region!`.
+| `start!` returning only `PermissionDenied` | Handle `Capture.StartError` | A second start returns `AlreadyRecording` and leaves the active recording running.
+| An ignored recording stop result | Handle `Capture.StopError` from `io.capture().stop!()` | The effect reports an absent recording or a failure while completing it.
+| A recording demo's status-to-exit match | `input.capture.exit_when_finished()?` | End with exit code 0 on success or 1 on failure.
+|`Capture.FailureReason.Unknown` |A concrete `Capture.FailureReason` |Recording status carries the host's typed failure.
+|`Keys.exit_key_code(setting)` |`Keys.validate_exit_key(setting)` |Validate the key and preserve the disabled setting as a tag.
+|`Keys.is_valid_exit_key_code(code)` |Use `Keys.from_code(code)` and `Keys.validate_exit_key(ExitKey(key))` |Report the invalid code when construction or exit-key validation fails.
+|`Mouse.cursor_mode_code(mode)` |Pass the mode directly to `Mouse.set_cursor_mode!` |The hosted effect takes the same mode tags.
+| `Text.from(content, font).size(size).spacing(spacing)` | `Text.Run.{ content, font, size, spacing }` | Describe the text and style in one record. Size and spacing have defaults.
+| `align: (Top, Center)` | `align: { vertical: Top, horizontal: Center }` | Name each alignment axis.
+| `Text.draw_prepared!(frame, { text, position, color, align })` | `text.draw!(frame, { position, color, align })` | Draw prepared text through its existing method.
+| A bare `Font` or `Font.stub` in `frame.text!` | `font: Loaded(font)` or `font: BuiltIn` | Select a live font or the built-in font explicitly.
+| `prepare!()` on a run containing `Font.stub` | Handle `Err(FontUnavailable)` | Font stubs support pure measurement and cannot prepare text.
+|`Window.scale!()` and `Window.monitors!()` |`Window.read_scale!()` and `Window.list_monitors!()` |Name the kind of read each query performs.
+|`Window.suggest_monitor!(monitor.index)` |`Window.suggest_monitor!(monitor)` |Use a monitor from the current list and handle refusal.
+|`window.focused` and `window.minimized` Bools |`window.focus` and `window.minimization` |Use the sampled focus and minimization tags.
+|Boolean `window.close_requested` |Match `Requested` or `NoRequest`. |The interval event keeps its existing delivery semantics.
+| Relative file paths as `Str` | Use a quoted `Files.RelativePath` or `Files.RelativePath.from_str(text)`. | Validate dynamic paths before submitting file effects.
+| `dir.subdir(path)?` | `dir.subdir(path)` | A validated relative path can narrow a directory without filesystem work.
+| `dir.list!("")`, `dir.open_cursor!("")`, or `dir.metadata!("")` | Pass `ThisDirectory`. Pass `At(path)` for a relative target. | Name the directory represented by the handle.
+| `metadata!` | `stat!` | Describe the selected file or directory.
+| `app_data!`, `app_config!`, `app_cache!`, `beside_executable!`, `working_directory!`, and `working_directory_read!` | Use the corresponding `open_*` effect. | Name the act of opening a directory handle.
+| `from_arg!` | `accept_arg!` | Accept the file or directory designated by a launch argument.
+| `dir.write_text!(path, text)` and `dir.write_bytes!(path, bytes)` | Pass `{ path, contents }`. | Name both request fields.
+| `Directory(path, mode)` | `Directory({ path, mode })` | State the path and its access mode together.
+| `LimitExceedsMax` on file reads | `LimitExceedsMax({ requested, max })` | Read both limits from the refusal.
+| Replacement characters in directory entry names | Handle `InvalidName` from `list!`. | A listing refuses non-UTF-8 names.
+|`Cmd.new(program)` and the argument setters |Pass `{ program, args }` to `io.commands().run!` or `run_utf8!`. |The command record fills omitted fields from their defaults.
+|`with_env`, `with_envs`, and `with_clear_envs` |Set `envs` and choose `environment: Inherit` or `Clear`. |Choose inheritance explicitly when overriding the default.
+|`with_working_dir(path)` |Use `working_dir: Set(path)`. |Omit the field or use `Inherit` to keep the app's directory.
+|`with_timeout_ms(ms)`, `with_stdout_limit(bytes)`, and `with_stderr_limit(bytes)` |Set `timeout_ms`, `stdout_limit_bytes`, or `stderr_limit_bytes`. |Zero milliseconds expires before launch. Oversized capture requests return `LimitExceedsMax({ requested, max })`.
+|`output.exit_code`, with negative values for signals |Match `output.status` as `Exited(code)` or `Signaled(signal)`. |Exit codes and signal numbers are distinct.
+|`Timeout` carrying an output with `exit_code: -1` |Read `Timeout({ stdout, stderr })`. |The deadline carries captured bytes.
+|`Cmd.CmdErr` |`Cmd.RunError` |Use the full error type name.
+|`SpawnFailed` for an invalid environment name |Handle `InvalidEnvName(name)`. |The error identifies the name before launching the child.
+|Lossy text from `run_utf8!` |Handle `OutputNotUtf8`, or use `run!` for bytes. |Invalid UTF-8 is reported when reading text.
+|`Audio.gen_tone!` or `Audio.gen_sound!` |`Audio.generate_sound!(props)` |Use `frequency_hz`, `duration_ms`, and optional waveform, glide, and envelope properties.
+|Out-of-range generated duration stops the app |Handle `DurationOutOfRange`. |The error carries the requested duration and the maximum in milliseconds.
+|`sound.playback().with_volume(v).play!()` |`sound.play_with!({ volume: v })` |Pass playback settings directly. Omitted settings use their defaults.
+|`music.set_looping!(flag)` |`music.set_repeat!(Looping)` or `music.set_repeat!(Once)` |Name the repeat mode.
+|`sound.is_playing!()` or `music.is_playing!()` |`read_playback_state!()` |Match `Playing`, `Stopped`, or `Unavailable`.
+|`music.length!()` and `music.time_played!()` |`music.read_length!()` and `music.read_position!()` |Name the two time queries.
+|String variables passed to the audio store loaders |Pass a `Files.RelativePath`. |Validate dynamic path text before loading audio.
+|`Math.clamp(value, low, high)` |`Math.clamp(value, { min: low, max: high })` |Name the inclusive bounds.
+|`Math.lerp(a, b, amount)` |`Math.lerp({ from: a, to: b, amount })` |Name the two endpoints and the fraction.
+|`Math.add(a, b)`, `Math.left(rect)`, and other free value queries |Use receiver methods such as `a.add(b)` and `rect.left()`. |Each method lives on the value it uses.
+|`Math.circle_contains`, `Math.circle_overlaps`, `Math.circle_rect` |Use `circle.contains_point`, `circle.overlaps_circle`, or `circle.overlaps_rect`. |Choose the method for the other shape.
+|`vec.lerp_vec2`, `Math.lerp_vec2`, and `Physics.clamp_y` |Use the scalar operation on the intended components. |Specify the components the operation affects.
+|A raw `Physics` coefficient record or a `*_coeffs` accessor |Use constructors and operations on opaque geometry. |The constructors preserve each value's geometric representation.
+|`Physics.plane(normal, offset)` returning a plane |Handle `Err(ZeroNormal)` or use the plane from `Ok`. |A zero normal cannot define a plane.
+|`Physics.plane_from_point_normal(point, normal)` |`point.plane_with_normal(normal)` |Construct a plane through the point and handle a zero normal.
+|`Physics.add_vec`, `Physics.sub_vec`, and other free vector operations |Use methods such as `vector.add(other)` and `vector.sub(other)`. |Use the same method names on the value.
+|`vector.vector_xy_components()` and `Physics.vector_xy_components(vector)` |`vector.xy()` |Read the drawing components.
+|`plane.project_point_plane(point)` |`plane.project(point)` |Project onto the receiver plane.
+|`Physics.line_from_points(a, b)` or `a.line_from_points(b)` |`a.line(b)` |Construct the line through the two points.
+|`Physics.translation(vector)`, `motor.apply_motor_point(point)`, `motor.translation_vector()` |`vector.translation()`, `motor.apply(point)`, `motor.offset()` |Use the operation on its receiver.
+|`body.integrate_body(dt)` and free body operations |Use `body.integrate(dt)` and `body.apply_acceleration(acceleration, dt)`. |Integrate from the body's current state.
+|`center.circle(radius)` |`Math.circle(center, radius)` |Construct a circle directly.
+| `Tilemap.from_raw(source)` and its builder methods | `Tilemap.build(source, { tilesets, origin, layer_roles, object_roles })` | Bind textures and assign roles in one record. The build rejects duplicate layer names and zero-column tilesets.
+| `Tilemap.Builder`, `Tilemap.Builder.BuildError` | `Tilemap.BuildProps`, `Tilemap.BuildError` | Use the properties and errors of `Tilemap.build`.
+| `Tilemap.empty_raw_map` | `Tilemap.empty` | Use the resource-free drawable map directly in tests.
+| `Tilemap.RawMap`, `Tilemap.RawObject`, and `tilemap.raw_map()` | `Tilemap.Source`, `Tilemap.Object`, and specific queries | Use `source.tilesets()`, `tilemap.world_bounds()`, and the property queries.
+| `draw_all!`, `draw_layers!`, `draw_layer!`, and their culled or camera forms | `tilemap.draw!(frame, { layers, within })` | Choose `All`, `WithRole(role)`, or `Only(layer)`, and use `View(bounds)` for culling. Resolve a layer name through `tilemap.layer(name)` first.
+| `Tilemap.viewport_for_camera(camera, size)` | `camera.viewport(size)` | Derive the culling rectangle with the camera.
+| `tilemap.gid_at(name, cell)` | `tilemap.gid_at(layer, cell)` returning `PackedGid` | Resolve the name once. Use `Tilemap.clean_gid(gid)` for the `TileId` or `Tilemap.flip_for_gid(gid)` for transforms.
+| `property_str`, `property_f32`, `property_i64`, and `property_bool` | `tilemap.object_property(object, name)` | Match a typed property value or handle `NotFound`.
+| `layer_role_for(raw_layer)` and `layer_property(raw, raw_layer, name)` | `tilemap.layer_role_for(layer)` and `tilemap.layer_property(layer, name)` | Query a resolved layer and handle an absent layer or property.
+| `object.kind` | `object.shape` | Match `Rectangle`, `Point`, `Ellipse`, or `Polygon`.
+| `solid_cell`, `circle_touches_solid`, and `solid_at_world` | `is_solid_cell`, `is_circle_touching_solid`, and `tile_at_world` | A world point produces `Solid`, `Open`, or `OutOfBounds`.
+| `object_role_for` returning `Unknown` | `object_role_for` returning `Err(NoRoleAssigned)` | Distinguish an absent semantic role from an assigned one.
+| `Assets.texture_from_bytes!` | `Assets.decode_texture!` | Decode bytes using the stated image format.
+| `PixelCountMismatch` for a non-mutable texture | `NotMutable` | Distinguish an unsupported write from a wrong pixel count.
+| Unvalidated text in `Sha256(hash)` | Use a quoted `Assets.Sha256` or `Assets.Sha256.from_hex(text)`. | Validate the digest before opening a store.
+| `InvalidExpectedContentHash` from `Assets.open!` | Handle `InvalidSha256Hex(text)` from `Assets.Sha256.from_hex`. | Report invalid dynamic digests at construction.
+| Bare strings for asset loader and capture output paths | Use quoted `Files.RelativePath` values or validate dynamic strings with `from_str`. | Form validated paths before calling an effect.
+| `Shader.from_source!(sources, uniforms)` | `Shader.compile!(stages, uniforms)` | Pass `Fragment(source)`, `Vertex(source)`, or `Both({ vertex, fragment })`.
+| `Shader.from_store!(store, paths, uniforms)` | `Shader.load!(store, stages, uniforms)` | Use the same stage tags with `Files.RelativePath` payloads.
+| Empty shader-stage strings | Omit a stage by selecting only the other. | At least one stage is required. Empty authored source returns `ShaderLoadFailed`.
+| `ShaderUniformType` | `Shader.UniformType` | Names the reflected and expected uniform types.
+|`Camera.new(settings)` returning a camera |Handle the `Try` from `Camera.new(settings)`. |Non-finite settings and zero zoom return typed errors.
+|`Camera.centered(target, screen)` |`Camera.centered(target, { screen })` returning a `Try` |The named screen and target must be finite.
+|`Camera.follow(target, options)` returning a camera |Handle `NonFiniteCamera` or `ZeroZoom` from `Camera.follow`. |Following cameras validate their target, screen, and zoom.
+|`with_target`, `with_offset`, and `with_rotation` returning a camera |Handle `NonFiniteCamera` from each setter. |The original camera is immutable and the new value has finite fields.
+|`with_zoom`, `clamp_zoom`, and `Camera.fallback_zoom` |Handle `NonFiniteCamera` or `ZeroZoom`, and `InvalidZoomLimits` when clamping. |Zoom remains nonzero and reversed clamp bounds are refused.
+|`Camera.perspective(settings)` returning a camera |Handle `NonFiniteCamera` or `FovOutOfRange` from `Camera.perspective`. |Invalid settings no longer select replacement vectors or a 60-degree field of view.
+|===

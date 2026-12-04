@@ -1,12 +1,12 @@
 name: Nightly compatibility
 
-# Does the latest RocRay release still work with the latest Roc nightly? The
-# shared roc-automation workflow resolves that pair once, downloads the
-# release's roc-ray-examples-<version>.zip, and on every runner checks, builds
-# and runs each archived example headlessly against the published bundle,
-# comparing its output with the archive's spec.json. One tracking issue
-# records a failure and the next pass closes it. It changes nothing in this
-# repository: a failure means the released platform needs a patch release.
+# Does the latest RocRay release still work with the latest Roc nightly?
+# The shared roc-automation workflow uses the Roc compatibility runner to
+# select the release and compiler once, then check, build and run the archived
+# examples headlessly against the published bundle on every runner. It compares
+# the results with the archive's spec.json and collects diagnostic artifacts.
+# Confirmed failures for the latest pair open a tracking issue. The next
+# compatible result for the latest pair closes it.
 #
 # Every released target is exercised by a native runner.
 on:
@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: lukewilliamboswell/roc-automation/.github/workflows/nightly-compatibility.yml@acc5efdcd929b38e665cd3ae6e694d1c4887f9c7
+    uses: lukewilliamboswell/roc-automation/.github/workflows/nightly-compatibility.yml@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
     with:
       nightly-tag: ${{ inputs.nightly-tag || '' }}
       release-tag: ${{ inputs.release-tag || '' }}

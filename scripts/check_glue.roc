@@ -3,171 +3,168 @@ app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 }
 
-import cli.Cmd
 import cli.OsStr
-import cli.Stderr
-import cli.Stdout
 import src/Glue
+import src/Run
 
 ## Regenerate the host's Zig ABI with the compiler under test and compare it
 ## with the committed `src/roc_platform_abi.zig`. Run from the repository root.
 ##
-## The compiler under test is `roc` on `PATH`, the latest nightly. Its glue
-## specification comes from the source archive its nightly release attaches,
-## checked against the release's SHA-256 digest; `--roc-repo DIR` reads it
-## from a Roc checkout instead, for a compiler built from source.
+## The compiler under test is `roc` on `PATH`. Its glue specification comes
+## from the nightly's digest-checked source archive or from a named checkout.
 ##
-##   scripts/check_glue.roc                    fail when the ABI differs
-##   scripts/check_glue.roc -- --update           rewrite the committed ABI
-##   scripts/check_glue.roc -- --roc-repo ../roc  take the glue spec from a checkout
-##
-## A difference with no change to `platform/` means the compiler changed the
-## ABI: review it, regenerate, and release.
+##   scripts/check_glue.roc                         check the committed ABI
+##   scripts/check_glue.roc -- --update             rewrite the committed ABI
+##   scripts/check_glue.roc -- --roc-repo ../roc     use a checkout
+##   scripts/check_glue.roc -- --update --dry-run   preview without writing
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	options = match parse(args.map(OsStr.display), { update: Bool.False, roc_repo: "" }) {
+	invocation = match Glue.parse(args.map(OsStr.display)) {
 		Ok(parsed) => parsed
-		Err(BadArguments) => {
-			_ = Stderr.line!("usage: scripts/check_glue.roc [--update] [--roc-repo DIR]")
-			return Err(Exit(2))
+		Err(BadArguments) =>
+			return Run.fail!({ message: "usage: scripts/check_glue.roc [--update] [--roc-repo DIR] [--dry-run]", code: 2 })
+	}
+	match run!(invocation) {
+		Ok({}) => Ok({})
+		Err(error) => Run.fail!({ message: "error: ${describe(error)}", code: 1 })
+	}
+}
+
+ScriptError : [
+	ProcessError(Run.Error),
+	NightlySourceRequired(Str),
+	InvalidNightlyVersion(Str),
+	MissingTempDirectory,
+	MissingReleaseDigest({ tag : Str, asset : Str }),
+	InvalidArchiveChecksum(Str),
+	DigestMismatch({ asset : Str, actual : Str, expected : Str }),
+	MissingCheckoutCommit({ repo : Str, revision : Str }),
+	AbiDiffers(Str),
+]
+
+describe : ScriptError -> Str
+describe = |error|
+	match error {
+		ProcessError(cause) => Run.describe(cause)
+		NightlySourceRequired(version) => "${version} does not name a nightly release. Use --roc-repo DIR to select its source."
+		InvalidNightlyVersion(version) => "could not read the source commit from ${version}"
+		MissingTempDirectory => "mktemp reported no directory for the generated glue"
+		MissingReleaseDigest({ tag, asset }) => "release ${tag} records no SHA-256 digest for ${asset}"
+		InvalidArchiveChecksum(asset) => "sha256sum did not report a SHA-256 digest for ${asset}"
+		DigestMismatch({ asset, actual, expected }) => "${asset} has SHA-256 ${actual}, but the release records ${expected}"
+		MissingCheckoutCommit({ repo, revision }) => "git did not report a commit for ${revision} in ${repo}"
+		AbiDiffers(version) =>
+			"${Glue.committed} differs from what ${version} generates. Review the diff and update it with scripts/check_glue.roc -- --update."
+	}
+
+run! : Glue.Invocation => Try({}, ScriptError)
+run! = |{ options, mode }| {
+	version = (Run.capture!({ program: "roc", args: ["version"] }) ? ProcessError).trim()
+	planned = Glue.plan(options, version)?
+	match mode {
+		DryRun => {
+			for step in planned {
+				Run.say!(Glue.describe_step(step)) ? ProcessError
+			}
+			Ok({})
 		}
+		Execute => with_work_directory!(planned)
 	}
-	work = match capture!("mktemp", ["-d", "-t", "rocray_glue_XXXXXX"]) {
-		Ok(output) => output.trim()
-		Err(_) => return Err(Exit(1))
-	}
-	result = run!(options, work)
-	_ = exit_code!("rm", ["-rf", work])
+}
+
+with_work_directory! : List(Glue.Step) => Try({}, ScriptError)
+with_work_directory! = |steps| {
+	# The glue command expects the specification outside the archive's own
+	# hyphenated directory name.
+	work = (Run.capture!({ program: "mktemp", args: ["-d", "-t", "rocray_glue_XXXXXX"] }) ? ProcessError).trim()
+	if (work.is_empty()) return Err(MissingTempDirectory)
+	result = perform!(steps, work)
+	removed = Run.succeed!({ program: "rm", args: ["-rf", "--", work] })
 	match result {
-		Ok({}) => Ok({})
-		Err(_) => Err(Exit(1))
+		Err(error) => Err(error)
+		Ok({}) => match removed {
+			Ok({}) => Ok({})
+			Err(cause) => Err(ProcessError(cause))
+		}
 	}
 }
 
-Options : { update : Bool, roc_repo : Str }
-
-parse : List(Str), Options -> Try(Options, [BadArguments])
-parse = |args, options|
-	match args {
-		[] => Ok(options)
-		["--", .. as rest] => parse(rest, options)
-		["--update", .. as rest] => parse(rest, { ..options, update: Bool.True })
-		["--roc-repo", repo, .. as rest] => parse(rest, { ..options, roc_repo: repo })
-		_ => Err(BadArguments)
-	}
-
-committed = "src/roc_platform_abi.zig"
-
-run! : Options, Str => Try({}, [ScriptFailed])
-run! = |options, work| {
-	roc = "roc"
-	version = capture!(roc, ["version"])?.trim()
-	say!("Compiler under test: ${version} (${roc})")?
-
-	# Roc's glue command misreports a spec under a path component containing
-	# `-` as missing, so the spec is unpacked without the archive's own
-	# directory name.
-	if options.roc_repo.is_empty() {
-		tag = match Glue.nightly_tag(version) {
-			Ok(found) => found
-			Err(NotANightly) => return fail!("this compiler is not a nightly release; name its source with --roc-repo DIR")
-		}
-		fetch_source!(tag, work)?
-	} else {
-		# A nightly names its commit; a compiler built from source is taken
-		# to be built from the checkout's HEAD.
-		revision = match Glue.nightly_tag(version) {
-			Ok(tag) => tag.split_on("-").last() ?? "HEAD"
-			Err(NotANightly) => "HEAD"
-		}
-		commit = capture!("git", ["-C", options.roc_repo, "rev-parse", "--verify", "${revision}^{commit}"])?.trim()
-		say!("Glue source: ${options.roc_repo} @ ${commit}")?
-		succeed!("git", ["-C", options.roc_repo, "archive", "--format=tar", "--output=${work}/glue.tar", commit, "src/glue"])?
-		succeed!("tar", ["-xf", "${work}/glue.tar", "-C", work])?
-	}
-
-	generated = "${work}/generated/roc_platform_abi.zig"
-	succeed!("mkdir", ["${work}/generated"])?
-	succeed!(roc, ["glue", "${work}/src/glue/src/ZigGlue.roc", "${work}/generated", "platform/main.roc"])?
-	succeed!("zig", ["fmt", generated])?
-
-	if options.update {
-		succeed!("cp", [generated, committed])?
-		say!("Updated ${committed}")
-	} else {
-		match exit_code!("git", ["diff", "--no-index", "--stat", "--exit-code", committed, generated]) {
-			Ok(0) => say!("PASS ${committed} matches what ${version} generates")
-			Ok(_) => {
-				_ = exit_code!("git", ["--no-pager", "diff", "--no-index", committed, generated])
-				fail!("${committed} differs from what ${version} generates. If this change did not touch platform/, the compiler changed the ABI: review the diff, run scripts/check_glue.roc -- --update, and release.")
+## The only runner for either check or update.
+perform! : List(Glue.Step), Str => Try({}, ScriptError)
+perform! = |steps, work| {
+	generated = Glue.generated_path(work)
+	for step in steps {
+		match step {
+			Announce(message) => Run.say!(message) ? ProcessError
+			FetchNightly({ tag, asset }) => fetch_source!({ tag, asset, work })?
+			ArchiveCheckout({ repo, revision }) => archive_checkout!({ repo, revision, work })?
+			Generate => {
+				output = "${work}/generated"
+				Run.succeed!({ program: "mkdir", args: [output] }) ? ProcessError
+				Run.succeed!({ program: "roc", args: ["glue", "${work}/src/glue/src/ZigGlue.roc", output, "platform/main.roc"] }) ? ProcessError
 			}
-			Err(_) => fail!("could not run git diff")
+			Format => Run.succeed!({ program: "zig", args: ["fmt", generated] }) ? ProcessError
+			Compare(version) => compare_abi!({ generated, version })?
+			Replace => {
+				Run.succeed!({ program: "cp", args: [generated, Glue.committed] }) ? ProcessError
+				Run.say!("Updated ${Glue.committed}") ? ProcessError
+			}
 		}
+	}
+	Ok({})
+}
+
+compare_abi! : { generated : Str, version : Str } => Try({}, ScriptError)
+compare_abi! = |{ generated, version }| {
+	command = { program: "git", args: ["diff", "--no-index", "--stat", "--exit-code", Glue.committed, generated] }
+	code = Run.exit_code!(command) ? ProcessError
+	match code {
+		0 => match Run.say!("PASS ${Glue.committed} matches what ${version} generates") {
+			Ok({}) => Ok({})
+			Err(cause) => Err(ProcessError(cause))
+		}
+		1 => {
+			diff = { program: "git", args: ["--no-pager", "diff", "--no-index", Glue.committed, generated] }
+			diff_code = Run.exit_code!(diff) ? ProcessError
+			match diff_code {
+				0 | 1 => Err(AbiDiffers(version))
+				_ => Err(ProcessError(CommandFailed({ command: diff, code: diff_code, stderr: [] })))
+			}
+		}
+		_ => Err(ProcessError(CommandFailed({ command, code, stderr: [] })))
 	}
 }
 
-## Download a nightly's source archive, check it against the digest in the
-## release metadata, and unpack `src/glue` into `work`.
-fetch_source! : Str, Str => Try({}, [ScriptFailed])
-fetch_source! = |tag, work| {
-	asset = Glue.source_asset(tag)
+archive_checkout! : { repo : Str, revision : Glue.Revision, work : Str } => Try({}, ScriptError)
+archive_checkout! = |{ repo, revision, work }| {
+	refname = Glue.revision_ref(revision)
+	commit = (Run.capture!({ program: "git", args: ["-C", repo, "rev-parse", "--verify", "${refname}^{commit}"] }) ? ProcessError).trim()
+	if (commit.is_empty()) return Err(MissingCheckoutCommit({ repo, revision: refname }))
+	Run.say!("Glue source: ${repo} @ ${commit}") ? ProcessError
+	archive = "${work}/glue.tar"
+	Run.succeed!({ program: "git", args: ["-C", repo, "archive", "--format=tar", "--output=${archive}", commit, "src/glue"] }) ? ProcessError
+	match Run.succeed!({ program: "tar", args: ["-xf", archive, "-C", work] }) {
+		Ok({}) => Ok({})
+		Err(cause) => Err(ProcessError(cause))
+	}
+}
+
+## Extract only the glue specification after verifying the source archive.
+fetch_source! : { tag : Str, asset : Str, work : Str } => Try({}, ScriptError)
+fetch_source! = |{ tag, asset, work }| {
 	archive = "${work}/${asset}"
-	say!("Glue source: roc-lang/nightlies ${tag} ${asset}")?
-	digest = capture!("gh", ["api", "repos/roc-lang/nightlies/releases/tags/${tag}", "--jq", ".assets[] | select(.name == \"${asset}\") | .digest"])?
-	expected = match Glue.sha256_of_digest(digest) {
-		Ok(hex) => hex
-		Err(NotSha256) => return fail!("release ${tag} records no SHA-256 digest for ${asset}")
-	}
-	succeed!("gh", ["release", "download", tag, "--repo", "roc-lang/nightlies", "--pattern", asset, "--dir", work])?
-	actual = Glue.sha256_of_sum(capture!("sha256sum", [archive])?)
-	if actual != expected {
-		return fail!("${asset} has SHA-256 ${actual}, but the release records ${expected}")
-	}
-	succeed!("tar", ["-xzf", archive, "-C", work, "--strip-components=1", "${asset.drop_suffix(".tar.gz")}/src/glue"])
-}
-
-say! : Str => Try({}, [ScriptFailed])
-say! = |message|
-	match Stdout.line!(message) {
+	Run.say!("Glue source: roc-lang/nightlies ${tag} ${asset}") ? ProcessError
+	digest = Run.capture!({
+		program: "gh",
+		args: ["api", "repos/roc-lang/nightlies/releases/tags/${tag}", "--jq", ".assets[] | select(.name == \"${asset}\") | .digest"],
+	}) ? ProcessError
+	expected = Glue.sha256_of_digest(digest) ? |_| MissingReleaseDigest({ tag, asset })
+	Run.succeed!({ program: "gh", args: ["release", "download", tag, "--repo", "roc-lang/nightlies", "--pattern", asset, "--dir", work] }) ? ProcessError
+	checksum = Run.capture!({ program: "sha256sum", args: [archive] }) ? ProcessError
+	actual = Glue.sha256_of_sum(checksum) ? |_| InvalidArchiveChecksum(asset)
+	if (actual != expected) return Err(DigestMismatch({ asset, actual, expected }))
+	match Run.succeed!({ program: "tar", args: ["-xzf", archive, "-C", work, "--strip-components=1", "${asset.drop_suffix(".tar.gz")}/src/glue"] }) {
 		Ok({}) => Ok({})
-		Err(_) => Err(ScriptFailed)
-	}
-
-fail! : Str => Try(_, [ScriptFailed])
-fail! = |message| {
-	_ = Stderr.line!("error: ${message}")
-	Err(ScriptFailed)
-}
-
-## Run a program with inherited output; a non-zero exit is an error.
-succeed! : Str, List(Str) => Try({}, [ScriptFailed])
-succeed! = |program, args|
-	match exit_code!(program, args) {
-		Ok(0) => Ok({})
-		Ok(code) => fail!("${program} ${Str.join_with(args, " ")} exited with code ${code.to_str()}")
-		Err(_) => fail!("could not run ${program}")
-	}
-
-## The standard output of a program that must exit 0.
-capture! : Str, List(Str) => Try(Str, [ScriptFailed])
-capture! = |program, args|
-	match Cmd.run!(OsStr.from_str(program), args.map(OsStr.from_str)) {
-		Ok(output) =>
-			match output.status {
-				Exited(0) => Ok(Str.from_utf8_lossy(output.stdout_bytes))
-				_ => fail!("${program} ${Str.join_with(args, " ")} failed: ${Str.from_utf8_lossy(output.stderr_bytes)}")
-			}
-		Err(_) => fail!("could not run ${program}")
-	}
-
-# Keep child output on the terminal and preserve its exit status for git diff.
-exit_code! : Str, List(Str) => Try(I32, [ScriptFailed])
-exit_code! = |program, args| {
-	match Cmd.new(OsStr.from_str(program)).args(args.map(OsStr.from_str)).stdout(Inherit).stderr(Inherit).run!() {
-		Ok(output) => match output.status {
-			Exited(code) => Ok(code)
-			Signaled(signal) => fail!("${program} terminated by signal ${signal.to_str()}")
-		}
-		Err(_) => fail!("could not run ${program}")
+		Err(cause) => Err(ProcessError(cause))
 	}
 }

@@ -11,20 +11,21 @@ Declare the origin the app sends requests to, then send from a task:
 
 [source,roc]
 ----
-config = App.default.with_permission(HttpOrigin("https://api.example.com"))
+config : App.Config
+config = { permissions: [HttpOrigin("https://api.example.com")] }
 ----
 
 [source,roc]
 ----
 update! = |model, input, io| {
-    if input.devices.key_pressed(KeyR) {
+    if input.devices.is_key_pressed(KeyR) {
         http = io.http()
         Task.spawn!(
             input,
             || match http.get_utf8!("https://api.example.com/data.json") {
                 Ok(body) => Loaded(body)
                 Err(PermissionDenied) => Failed("that origin is not declared")
-                Err(HttpErr(Timeout)) => Failed("the request timed out")
+                Err(HttpError(Timeout)) => Failed("the request timed out")
                 Err(_) => Failed("the request failed")
             },
         )
@@ -36,18 +37,18 @@ update! = |model, input, io| {
 The client, `io.http()`, offers:
 
 * `get_utf8!(url)`: fetch a URL and return its body as text;
-* `get!(url)`: fetch a URL and decode its JSON body, with the type inferred
+* `get_json!(url)`: fetch a URL and decode its JSON body, with the type inferred
   from where the result is used;
 * `send!(request)`: send a full request and return the response;
 * `send_json!(request, value)`: send a value encoded as JSON.
 
 Each operation also takes per-send props through `get_utf8_with!`,
-`get_with!`, `send_with!`, or `send_json_with!`. Set only the fields you
+`get_json_with!`, `send_with!`, or `send_json_with!`. Set only the fields you
 want to override. For example, `get_utf8_with!({ max_response_bytes: 64 * 1024 }, url)`
 accepts a 64 KiB response and uses the default deadline. For a JSON request,
 pass the request and its value together as `send_json_with!(config, { request, value })`.
 
-`get!` and `get_utf8!` need no package other than the platform. An app that builds
+`get_json!` and `get_utf8!` need no package other than the platform. An app that builds
 `Request` values or reads `Response` values itself uses the
 https://github.com/roc-lang/http[`roc-lang/http`] package's types, and declares
 that package in its own header beside the platform.
@@ -55,22 +56,28 @@ that package in its own header beside the platform.
 === What to expect
 
 * **Response size.** The default is 8 MiB of decompressed response data.
-  `HttpErr(ResponseTooLarge)` says the response exceeded the request's
+  `HttpError(ResponseTooLarge)` says the response exceeded the request's
   `max_response_bytes`, and no partial response is delivered. Zero accepts
   only an empty body. A requested limit above 64 MiB returns
-  `HttpErr(ResponseLimitUnsupported)` before the exchange starts.
+  `HttpError(LimitExceedsMax({ requested, max }))` before the exchange starts.
 * **Capacity.** Before an exchange starts, the host reserves twice the
   requested size from a shared 256 MiB response working budget. This covers
   the decoded buffer and temporary copies while it grows or is delivered.
-  `HttpErr(Busy)` says the request made no network connection. The app can
+  `HttpError(Busy)` says the request made no network connection. The app can
   try again after an in-flight exchange finishes. The result's lifetime is
   ordinary Roc ownership once delivered.
 * **Deadline.** The default is 30 seconds for the whole exchange. A
-  request's own `TimeoutMilliseconds` overrides `Config.timeout_ms`.
-  Zero disables the deadline.
+  request's own `TimeoutMilliseconds` overrides `Config.timeout`.
+  Use `NoDeadline` to leave the exchange without a timer. `Milliseconds(0)`
+  expires before the client makes a connection.
 * **A status code is not an error.** A 404 or a 503 arrives as `Ok(response)`
   with that status. Only a request that gets no complete response is
-  `HttpErr`.
+  `HttpError`.
+* **Body decoding.** The text and JSON getters return `BodyNotUtf8` for
+  an invalid UTF-8 body. The JSON getter returns `JsonError` when the text
+  cannot be decoded into the requested type.
+* **Methods.** A request using `QUERY` or an extension method returns
+  `HttpError(UnsupportedMethod(name))` before a connection is made.
 * **Redirects** are followed up to three times, and each step is checked
   against the declared origins.
 * **HTTPS** verifies servers with the operating system's certificate store.
@@ -99,13 +106,13 @@ update! = |model, input, _io| {
     if !model.listening {
         Task.spawn!(
             input,
-            || match Udp.Socket.receive!(socket, Udp.default_receive) {
+            || match socket.receive!({}) {
                 Ok(datagrams) => Arrived(datagrams)
                 Err(err) => ReceiveFailed(err)
             },
         )
     }
-    dropped = match Udp.Socket.send!(socket, model.peer, position_bytes(input)) {
+    dropped = match socket.send!(model.peer, position_bytes(input)) {
         Ok({}) => model.dropped
         Err(_) => model.dropped + 1
     }
@@ -120,20 +127,29 @@ Here `position_bytes` is the app's own encoder.
   `init!`, `update!`, and tasks.
 * `send!` queues one datagram and returns at once, reporting a full queue as an
   error rather than waiting.
-* `receive!` waits until at least one datagram arrives, then returns every
-  datagram that had arrived, in order, up to a fixed maximum per call. Start the next
-  receive after its message arrives.
+* `socket.receive!({})` waits up to one second for the first datagram, then
+  returns an arrival-ordered batch of up to 64 datagrams. Start the next
+  receive after its message arrives. Use `timeout: Milliseconds(n)` to set a
+  deadline, `Milliseconds(0)` to poll already buffered traffic, or
+  `WaitForever` to wait until traffic arrives or shutdown cancels the task.
+  An empty poll returns `Timeout`. Set `max_datagrams` from 1 to 64 to limit
+  the batch size. Zero returns `InvalidMaxDatagrams(0)`, and a request above
+  64 returns `LimitExceedsMax({ requested, max })`.
 
-Addresses are IPv4 literals, such as `"127.0.0.1"`; there is no name lookup,
-because resolving a name waits and `bind!` and `send!` never do. UDP itself
-guarantees neither delivery, order, nor uniqueness, and the operating system
-may drop datagrams when its buffer is full. The app must design its own
-framing, retransmission, and session state.
+An endpoint pairs a `Udp.Ip` with a port, as in
+`{ ip: "127.0.0.1", port: 8000 }`. The compiler checks address literals.
+Use `Udp.Ip.from_str(text)` for a runtime value and handle `InvalidAddress`
+if the string is malformed. Use `ip.to_str()` to display the dotted quad.
+UDP itself guarantees neither delivery, order, nor uniqueness, and the
+operating system may drop datagrams when its buffer is full. The app must
+design its own framing, retransmission, and session state.
 
-Declare `UdpBind(port)` for each port the app binds, `UdpPeer(address, port)`
-for each peer it sends to, or `UdpLoopback` for traffic that stays on this
-machine. A port below 1024 usually needs operating-system privileges; without
-them, binding reports `AccessRefused`. Broadcast and multicast are not enabled.
+Declare `UdpBind(port)` for each port the app binds,
+`UdpPeer({ address, port })` for each peer it sends to, or `UdpLoopback` for
+traffic that stays on this machine. A port below 1024 usually needs
+operating-system privileges. Without them, binding reports `AccessRefused`.
+A stub socket refuses sends and receives with `PermissionDenied`. Broadcast
+and multicast are disabled.
 
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/udp_cursor/main.roc[UDP Cursor] runs two instances that show
 each other's pointer.

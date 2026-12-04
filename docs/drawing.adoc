@@ -30,18 +30,17 @@ Later calls draw on top of earlier ones. Pass the frame to your own drawing
 helpers as an argument. Do not keep it in the model: it is only valid while
 `render!` runs.
 
-Each shape is a method on the frame, such as `frame.circle!(cfg)`, and also a
-plain function, `Draw.circle!(frame, cfg)`. The shapes include `rectangle!`,
-`rounded_rectangle!`, `circle!`, `line!`, `triangle!`, `convex_polygon!`, and
-the gradient fills `rectangle_gradient_v!`, `rectangle_gradient_h!`, and
-`circle_gradient!`. A shape's `style` is `Draw.filled(color)`,
-`Draw.outlined(color, thickness)`, or `Draw.filled_and_outlined(fill, outline,
-thickness)`.
+Draw shapes through the frame, such as `frame.circle!(config)`. The shapes
+include `rectangle!`, `rounded_rectangle!`, `circle!`, `line!`, `triangle!`,
+and `convex_polygon!`, with gradient fills `rectangle_gradient_v!`,
+`rectangle_gradient_h!`, and `circle_gradient!`. A shape's `style` is
+`Draw.filled(color)`, `Draw.outlined(color, thickness)`, or
+`Draw.filled_and_outlined({ fill, outline, thickness })`.
 
 Coordinates are in logical window units: x grows to the right, y grows
 downward, `{ x: 0, y: 0 }` is the top-left corner, and they match mouse
 positions. On a high-DPI display one logical unit may cover several physical
-pixels; RocRay scales for you (see xref:input.adoc#input-window[The window]). `frame.size!()` returns
+pixels; RocRay scales for you (see xref:input.adoc#input-window[The window]). `frame.read_size!()` returns
 the size of the surface being drawn to.
 
 === Tessellated geometry and charts
@@ -115,9 +114,7 @@ program = { init!, update!, render! }
 
 init! : App.Init(Model, _)
 init! = App.init(
-    App.default
-        .with_title("My Game")
-        .with_permission(Directory("assets", ReadOnly)),
+    { title: "My Game", permissions: [Directory({ path: "assets", mode: ReadOnly })] },
     |io| {
         dir = io.files().open_dir_read!("assets")?
         store = Assets.open!(dir, IgnoreManifest)?
@@ -132,14 +129,14 @@ update! = |model, _input, _io| Ok(model)
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
 render! = |model, frame| {
     frame.clear!(Color.from_hex_rgb(0x1d2b53))
-    frame.texture!(Draw.texture_at(model.player, { x: 368, y: 268 }))
+    frame.texture!({ texture: model.player, placement: At({ x: 368, y: 268 }) })
     Ok({})
 }
 ----
 
 Step by step:
 
-. `with_permission(Directory("assets", ReadOnly))` declares that the app may
+. `permissions: [Directory({ path: "assets", mode: ReadOnly })]` declares that the app may
   read the `assets` directory. A RocRay app cannot access files it has not
   declared; xref:permissions.adoc#permissions[Permissions: what your app can access] explains why.
 . `io.files().open_dir_read!("assets")` opens that directory. The path is
@@ -148,8 +145,8 @@ Step by step:
 . `Assets.open!` turns the directory into an asset store, and
   `Assets.load_texture!` loads one image from it. Both read the disk, so they
   belong in `init!` (or a task).
-. `Draw.texture_at(texture, position)` describes drawing the whole texture
-  with its top-left corner at that position, and `frame.texture!` draws it.
+. `frame.texture!` draws the whole texture by default. Use `At(position)`
+  to place its top-left corner at a logical position on the surface.
 
 `App.Init(Model, _)` lets the compiler work out the list of errors `init!` can
 return, which is long here: every way that opening a directory, opening a
@@ -168,7 +165,7 @@ A built app finds `assets` the same way when you run it from `my-game`.
 
 This is the setup to use while you develop. When you give the game to other
 people, its assets are placed next to the executable instead, and the game opens
-them with `io.files().beside_executable!()`, which needs no declaration.
+them with `io.files().open_beside_executable!()`, which needs no declaration.
 xref:shipping.adoc#shipping[Ship your game] shows one `init!` that does both.
 
 `load_texture!` reads PNG (recommended), JPEG, BMP, GIF (the first frame),
@@ -176,17 +173,16 @@ and QOI images, and chooses the decoder by the file's extension.
 
 == Textures and sprites
 
-Once a texture is in the model, draw it as often as you like. `Draw.texture_at`
-covers the simple case. `Draw.texture_draw(texture)` gives a full
-configuration record whose fields choose the part of the texture to draw
-(`source`), where and how big to draw it (`dest`), the point it rotates about
-(`origin`), a `rotation` in degrees, and a colour `tint`.
+Pass a `Draw.TextureDraw` record to `frame.texture!`. Only `texture` is
+required. Set `source: Region(rect)` to sample part of it. `At(position)`
+places the origin at a point and sizes the destination from the source and
+the two axes of `scale`. Use `Into(rect)` to supply the destination rectangle
+directly. `origin` defaults to `TopLeft`. Use `Center` or `Offset(point)` to
+change the point the texture rotates about. Give `rotation` in clockwise
+degrees and `tint` as a color that multiplies the sampled pixels.
 
-The `Sprite` module offers an easier way to build that record, and adds
-helpers for
-_sprite sheets_: one image holding many frames of animation in a grid.
-`Sprite.sheet_frame` picks one cell of the grid, and `Sprite.Animation` tracks
-which cell to show:
+`Sprite.sheet_frame` picks a cell from a regular grid of spritesheet frames.
+`Sprite.Animation` tracks which cell to show:
 
 [source,roc]
 ----
@@ -195,7 +191,12 @@ walk = Sprite.step(model.walk, input.time.elapsed_seconds)
 
 # In render!: draw the current frame of row 0, four times its size.
 source = Sprite.animation_source(model.walk, { frame_size: { x: 16, y: 16 }, row: 0 })
-Sprite.from_texture(model.sheet).source(source).pos({ x: 40, y: 40 }).scale(4).draw!(frame)
+frame.texture!({
+    texture: model.sheet,
+    source: Region(source),
+    placement: At({ x: 40, y: 40 }),
+    scale: { x: 4, y: 4 },
+})
 ----
 
 Here `model.walk` starts as `Sprite.animation({ frame_count: 4, fps: 8 })`.
@@ -203,7 +204,7 @@ Here `model.walk` starts as `Sprite.animation({ frame_count: 4, fps: 8 })`.
 Textures are released automatically when the last reference to them goes
 away; there is no `unload` to call. Creating or changing a texture from
 pixels the app holds is legal in `init!`, `update!`, and tasks. The effects
-that do this are `Assets.texture_from_bytes!`,
+that do this are `Assets.decode_texture!`,
 `Assets.generate_color_texture!`, and `Assets.update_texture!`.
 
 === Use sprite sheets and atlases
@@ -223,16 +224,17 @@ tracks, 32 fonts, 32 render textures, 32 shaders, and 256 prepared texts.
 Each `texture!` call is a separate call from Roc into the host. The cost of
 these calls, not the drawing itself, limits how many sprites a frame can draw
 in time.
-`frame.texture_instances!(texture, instances)` draws a whole list of instances
+`frame.texture_instances!({ texture, instances })` draws a whole list of instances
 of one texture in a single call:
 
 [source,roc]
 ----
-frame.texture_instances!(model.spark, model.particles)
+frame.texture_instances!({ texture: model.spark, instances: model.particles })
 ----
 
 Each `Draw.TextureInstance` is a record with `source`, `dest`, `origin`,
-`rotation`, and `tint`, the same fields as a single draw. See
+`rotation`, and `tint`. Resolve the source and destination rectangles as you
+build the list. See
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/particles/main.roc[Particles] for thousands of sprites a frame.
 
 == Text
@@ -241,7 +243,7 @@ For a quick label, `frame.text_at!` draws with the built-in font:
 
 [source,roc]
 ----
-frame.text_at!({ pos: { x: 10, y: 10 }, text: "Hi", size: 20, color: Color.white })
+frame.text_at!({ position: { x: 10, y: 10 }, text: "Hi", size: 20, color: Color.white })
 ----
 
 For text you draw every frame, _prepare_ it once and keep the result in the
@@ -250,23 +252,29 @@ model. A prepared text is laid out once and drawn without allocating:
 [source,roc]
 ----
 # In init!: prepare and keep it.
-title = Text.from("Hello", font).size(38).prepare!()?
+title = Text.Run.{ content: "Hello", font, size: 38 }.prepare!()?
 
 # In render!: draw it, aligned on a point.
-model.title.draw!(frame, { pos: { x: 400, y: 60 }, color: Color.white, align: (Top, Center) })
+model.title.draw!(frame, { position: { x: 400, y: 60 }, color: Color.white, align: { vertical: Top, horizontal: Center } })
 ----
 
-Preparing text is legal in `init!`, `update!`, and tasks, not in `render!`.
-`+Text.from(str, font).size(n).draw!(frame, ...)+` draws unprepared text with
-alignment when it changes every frame.
+Prepare text in `init!`, `update!`, or a task. Preparation returns
+`FontUnavailable` if the supplied font has no live resource.
+`Text.Run.draw!` measures and draws text with alignment during `render!`.
+It suits labels whose content changes each frame. A run defaults to size
+`20` and spacing `1`.
+
+Use `frame.text!` when you already know the top-left position. Pass
+`font: BuiltIn` for the backend font or `font: Loaded(font)` for a live
+font you already hold. `frame.text_at!` uses the built-in font and default
+spacing.
 
 === Fonts
 
-`Draw.default_font!()` returns the backend's built-in font.
-`App.default.with_default_font({ path, size })` loads one font file for the
-whole app at startup, returned by `io.default_font!()` in `init!`; the path
-must be covered by a file declaration, such as `Directory("assets",
-ReadOnly)`. `Draw.font_from_bytes!` builds a font from bytes the app already
+`Draw.read_builtin_font!()` returns the backend's built-in font.
+`default_font: FontFile({ path, size })` loads one font file for the
+whole app at startup, returned by `io.load_default_font!()` in `init!`; the path
+must be covered by a file declaration, such as `Directory({ path: "assets", mode: ReadOnly })`. `Draw.decode_font!` builds a font from bytes the app already
 holds, and `Draw.load_store_font!` loads a TTF or OTF file from an asset
 store.
 
@@ -311,10 +319,10 @@ errors:
 
 [source,roc]
 ----
-render! : Model, Draw.Frame => Try({}, [Exit(I64), ScopeLimit])
+render! : Model, Draw.Frame => Try({}, [Exit(I64), NonFiniteCamera, ScopeLimit])
 render! = |model, frame| {
     frame.clear!(Color.black)
-    camera = Camera.centered(model.player, Math.vec2(800, 600))
+    camera = Camera.centered(model.player, { screen: Math.vec2(800, 600) })?
     frame.with_camera!(
         camera,
         |world| {
@@ -326,24 +334,40 @@ render! = |model, frame| {
 }
 ----
 
-`Camera.centered(target, screen_size)` makes a camera that keeps `target` in
-the middle of a screen of that size. If a scope ever does fail, `render!`
-returns the error and the app stops with a message naming it. A shader or a
-render-texture scope can also fail with `ScopeUnavailable`, for a resource
-that is no longer usable; list it too when you use those.
+`Camera.centered(target, { screen })` keeps the target at the center of
+the screen. It returns `NonFiniteCamera` for a non-finite coordinate or
+dimension. `Camera.new` and `Camera.follow` also reject zero zoom. A
+perspective camera requires finite settings and a vertical field of view
+strictly between 0 and 180 degrees.
+
+When `render!` returns an error, the app stops with a message naming it.
+A shader or render-texture scope can return `ScopeUnavailable` when the
+resource is unavailable.
 
 Cameras are pure values. `camera.world_to_screen(p)` and
 `camera.screen_to_world(p)` convert points, so `update!` can use the same
 camera to find what the mouse is over.
 
+[#drawing-offscreen-targets]
 === Offscreen targets and shaders
 
-A _render texture_ is a texture you draw into instead of the window: draw a
-scene into it once, then draw the result, scaled or through a shader, as part
-of the frame. `Draw.RenderTexture.load!({ width, height })` creates one, and
-`Shader.from_source!` compiles a shader from GLSL source text; both are
-legal in `init!`, `update!`, and tasks. `Shader.from_store!` loads a
+A _render texture_ is a texture you use as a drawing target. Draw a scene
+into it once, then draw the result, scaled or through a shader, as part of
+the frame.
+
+A render texture has one sample per pixel. Setting
+`antialiasing: PreferMsaa4x` asks the driver to smooth geometry drawn
+directly to the window. A scene drawn offscreen keeps its rendered edges
+when presented on the window.
+
+`Draw.RenderTexture.load!({ width, height })` creates a render texture and
+`Shader.compile!` compiles a shader from GLSL source text. Both are
+legal in `init!`, `update!`, and tasks. `Shader.load!` loads a
 shader from an asset store and waits, so it belongs in `init!` or a task.
+Use `Fragment(fragment)`, `Vertex(vertex)`, or `Both({ vertex, fragment })` to
+select the authored GLSL stages. A single-stage selection uses the backend’s
+built-in shader for the other stage. An empty authored stage returns
+`ShaderLoadFailed`.
 A shader _uniform_ is a value the app passes to the shader, such as a time or
 a colour. Pass the initial complete record when constructing the shader. Every
 record field must exactly name an active application uniform and have its
@@ -351,10 +375,6 @@ matching type; platform-managed uniforms need not be listed. Construction
 validates those names and types once. A graphical target reports
 `UniformReflectionUnavailable` rather than accepting an unvalidated schema if
 its OpenGL uniform-reflection functions are unavailable.
-
-A render texture has one sample per pixel. `App.default.with_msaa(Bool.True)`
-smooths edges drawn to the window but not edges drawn into a render texture,
-so a scene drawn offscreen keeps hard edges when it is drawn to the window.
 
 `shader.with_uniforms(record)` is pure and accepts only the shader's original
 closed record shape and field types. `frame.with_shader!` uploads that complete
@@ -379,14 +399,26 @@ built map in the model:
 
 [source,roc]
 ----
-tilemap = Tilemap.from_raw(raw)
-    .with_origin({ x: 0, y: 0 })
-    .with_tileset_texture(1, tiles)
-    .build()?
+source = Tilemap.load_tmx!(store, "level.tmx")?
+tilemap = Tilemap.build(source, {
+    origin: { x: 0, y: 0 },
+    tilesets: [{ first_gid: 1, texture: tiles }],
+    layer_roles: [{ name: "Walls", role: Solid }],
+})?
 ----
 
-`tilemap.draw_all!(frame)` draws it. Grid queries and coordinate conversions
-are pure, so `update!` can use them for collision and picking. See
+`tilemap.draw!(frame, {})` draws visible layers with `Drawn` and `Solid`
+roles. Set `within: View(bounds)` to cull to a world-space rectangle.
+To draw one layer, resolve it with `tilemap.layer(name)` during startup
+and pass the result as `layers: Only(layer)`. A named layer can be
+selected even if its role is `Hidden`. Tiled's visibility setting
+still applies.
+
+Read properties with `tilemap.object_property(object, name)` and match
+the returned `Text`, `Integer`, `Number`, or `Flag` value. Grid queries
+are pure. `tilemap.tile_at_world(position)` distinguishes a solid cell,
+an open cell, and a position outside the map.
+See
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/top_down/main.roc[Spark Run] and
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/cave_climb/main.roc[Cave Climb].
 

@@ -23,22 +23,56 @@ on:
         required: false
   pull_request:
     paths:
-      - link_inputs.zig
-      - vendor/raylib/**
-      - vendor/msf_gif/**
-      - vendor/libvpx/**
-      - vendor/sqlite/**
-      - platform/targets/x64v1glibc/**
-      - platform/targets/windows-def/**
-      - platform/main.roc
-      - platform/main-wayland.roc
-      - scripts/link_input_release.py
-      - scripts/link_inputs.py
-      - scripts/test_link_inputs.py
+      - .gitattributes
+      - .github/actions/resolve-toolchain/action.yml
+      - .github/actions/setup-blueprint/action.yml
+      - .github/actions/setup-toolchain/action.yml
+      - .github/actions/setup-windows-sqlite/action.yml
       - .github/workflows/link-inputs.yml
+      - Blueprint.lock
+      - Blueprint.roc
+      - dependencies/link-inputs/fingerprint-v2
+      - dependencies/link-inputs/producer-sources-v2.txt
+      - link_inputs.zig
+      - platform/main-wayland.roc
+      - platform/main.roc
+      - platform/targets/windows-def/**
+      - platform/targets/x64v1glibc/Scrt1.o
+      - platform/targets/x64v1glibc/crti.o
+      - platform/targets/x64v1glibc/crtn.o
+      - platform/targets/x64v1glibc/libc_stub.s
+      - platform/targets/x64v1glibc/libm_stub.s
+      - scripts/build_raylib_wayland.roc
+      - scripts/check_wayland_bundle.py
+      - scripts/check_wayland_bundle.roc
+      - scripts/src/WaylandBundle.roc
+      - scripts/install_link_inputs.roc
+      - scripts/link_input_fingerprint.py
+      - scripts/link_input_release.py
+      - scripts/link_input_release.roc
+      - scripts/setup_roc_blueprint.py
+      - scripts/setup_roc_release.py
+      - scripts/src/ArchivePath.roc
+      - scripts/src/DependencyCache.roc
+      - scripts/src/DependencyManifest.roc
+      - scripts/src/DependencyTar.roc
+      - scripts/src/LinkInputArchive.roc
+      - scripts/src/LinkInputAttestation.roc
+      - scripts/src/LinkInputFetch.roc
+      - scripts/src/LinkInputInstall.roc
+      - scripts/src/LinkInputManifest.roc
+      - scripts/src/LinkInputSource.roc
+      - scripts/src/Run.roc
+      - scripts/test_link_input_fetch.roc
+      - scripts/test_link_input_producer.py
+      - scripts/test_link_inputs.py
+      - scripts/verify_link_inputs.roc
+      - vendor/libvpx/**
+      - vendor/msf_gif/**
+      - vendor/raylib/**
+      - vendor/sqlite/**
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: link-inputs-${{ github.ref }}
@@ -66,23 +100,38 @@ jobs:
     name: Build every profile twice
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-blueprint
+        with:
+          cache-binary: "true"
+          cache: "true"
+          cache-workload: link-inputs
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
           use-cache: false
+      - name: Install Wayland raylib build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config \
+            libegl1-mesa-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - name: Test the producer and consumer contracts
-        run: python3 -m unittest scripts/test_link_inputs.py
+        run: |
+          python3 -m unittest scripts/test_link_inputs.py
+          blueprint run test-link-input-composer
+          blueprint run test-wayland-raylib-builder
       - name: Build and compose the candidate twice from clean state
         run: |
-          zig build link-inputs
-          python3 scripts/link_input_release.py --output "$RUNNER_TEMP/candidate"
+          blueprint run build-link-inputs
+          blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/candidate"
           rm -rf .zig-cache zig-out
-          zig build link-inputs
-          python3 scripts/link_input_release.py --output "$RUNNER_TEMP/rebuild"
+          blueprint run build-link-inputs
+          blueprint run compose-link-input-release -- --output "$RUNNER_TEMP/rebuild"
           diff -r "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/rebuild"
           ls -l "$RUNNER_TEMP/candidate"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -103,6 +152,8 @@ jobs:
         os: [macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,6 +175,8 @@ jobs:
         os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: read
     env:
       ROC_BUILD_OPT: dev
     defaults:
@@ -150,29 +203,36 @@ jobs:
         run: zig build hosts -Doptimize=ReleaseFast
       - name: Install the exact candidate
         run: |
-          python3 scripts/link_inputs.py install --candidate "$RUNNER_TEMP/candidate" --destination platform --targets-only
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            roc-stable scripts/install_link_inputs.roc -- install-candidate . "$RUNNER_TEMP/candidate" platform --targets-only
+          else
+            blueprint run install-link-input-candidate -- . "$RUNNER_TEMP/candidate" platform --targets-only
+          fi
           printf 'ROC_RAY_LINK_INPUT_CANDIDATE=%s\n' "$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
-      - name: Build and run the examples headlessly
-        timeout-minutes: 30
-        run: scripts/all_tests.py --skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed
-      - name: Build against the Wayland candidate
+      - name: Install SQLite for the Roc runtime verifier
         if: runner.os == 'Linux'
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          import scripts.all_tests as tests
-
-          root = Path(".").resolve()
-          failures = tests.run_wayland_bundle_test(root, root / "examples/hello_world/main.roc", False)
-          if failures:
-              for failure in failures:
-                  print(f"FAILED: {failure}")
-              raise SystemExit(1)
-          PY
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
+      - name: Install SQLite CLI for Windows
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        uses: ./.github/actions/setup-windows-sqlite
+      - name: Build and run the examples headlessly
+        timeout-minutes: 30
+        run: |
+          args=(--skip-platform-build --runtime-only --skip-bundle-test --platform-mode=bundle --skip-windowed)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python3 scripts/all_tests.py --roc-driver "${args[@]}"
+          else
+            blueprint run test-driver-roc -- "${args[@]}"
+          fi
+      - name: Build against the Wayland candidate
+        if: runner.os == 'Linux'
+        run: blueprint run check-wayland-bundle
 
   release-candidate:
     name: Attest and expose the candidate
+    if: github.event_name == 'workflow_dispatch' && inputs.release_candidate
     needs: [produce, libvpx-parity, validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -182,7 +242,6 @@ jobs:
       attestations: write
     steps:
       - name: Admit only the publisher's exact requested commit
-        if: inputs.release_candidate
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$GITHUB_SHA"
@@ -191,11 +250,9 @@ jobs:
           name: link-input-candidate
           path: ${{ runner.temp }}/release
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        if: inputs.release_candidate
         with:
           subject-path: ${{ runner.temp }}/release/*
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: inputs.release_candidate
         with:
           name: link-input-release
           path: ${{ runner.temp }}/release/*

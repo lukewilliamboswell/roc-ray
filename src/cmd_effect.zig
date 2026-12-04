@@ -18,9 +18,8 @@
 //!
 //! Three, all mandatory. `timeout_ms` bounds how long the host will read the
 //! child's output before killing it. `stdout_limit_bytes` and
-//! `stderr_limit_bytes` bound each captured stream on its own, clamped to
-//! `max_output_bytes`, and exceeding one is a refusal rather than a
-//! truncation. `max_live_children` bounds how many children exist at once;
+//! `stderr_limit_bytes` bound each captured stream on its own. The host refuses a request
+//! above `max_output_bytes` and refuses a stream above the requested bound. `max_live_children` bounds how many children exist at once;
 //! that reservation is taken on the frame thread before anything is started,
 //! so a `Busy` means precisely that no process was created.
 //!
@@ -36,37 +35,15 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// The child ran to its own end. `exit_code` is whatever it exited with,
-/// including non-zero: an exit status is data, not a failure.
-pub const ERR_OK: u8 = 0;
-
-/// No such executable on `PATH`, or at the path given.
-pub const ERR_COMMAND_NOT_FOUND: u8 = 1;
-
-/// The child could not be started, or could not be run to its end, for a
-/// reason with no better name. Shares the generic-failure code `Files` uses.
-pub const ERR_SPAWN_FAILED: u8 = 2;
-
-/// `max_live_children` children are already running. Nothing was started.
-/// Numbered as `Files` numbers its own `Busy`.
-pub const ERR_BUSY: u8 = 3;
-
-/// The app is shutting down. Numbered as `Files` numbers its own.
-pub const ERR_UNAVAILABLE: u8 = 4;
-
-/// The deadline expired and the host killed the child. The captured bytes
-/// still cross; `exit_code` is `-1`.
-pub const ERR_TIMED_OUT: u8 = 5;
-
-/// The child wrote more to standard output than the command allowed.
-pub const ERR_STDOUT_LIMIT: u8 = 6;
-
-/// The child wrote more to standard error than the command allowed.
-pub const ERR_STDERR_LIMIT: u8 = 7;
-
-/// The executable is there and this process may not start it. Shares the
-/// permission code `Files` uses for a write.
-pub const ERR_ACCESS_REFUSED: u8 = 8;
+/// A native process failure with no captured output.
+pub const Failure = enum {
+    access_refused,
+    command_not_found,
+    spawn_failed,
+    stderr_limit_exceeded,
+    stdout_limit_exceeded,
+    unavailable,
+};
 
 /// How many children may exist at once.
 ///
@@ -103,31 +80,41 @@ pub const Spec = struct {
     program: []const u8,
     args: []const []const u8,
     envs: []const EnvPair,
-    clear_envs: bool,
-    /// Empty means the child inherits this process's working directory.
-    working_dir: []const u8,
+    environment: enum { inherit, clear },
+    working_dir: union(enum) { inherit, set: []const u8 },
     timeout_ms: u64,
     stdout_limit_bytes: u64,
     stderr_limit_bytes: u64,
 };
 
-/// What a finished (or refused) run produced. The two slices are owned by the
-/// caller and freed with `deinit`.
-pub const Outcome = struct {
-    err: u8,
-    exit_code: i64,
+/// A terminating process can have an exit code or a signal number.
+pub const Status = union(enum) { exited: i64, signaled: i64 };
+
+/// Native-owned captures, freed by the frame thread after copying them.
+pub const Streams = struct {
     stdout: []u8,
     stderr: []u8,
 
-    pub fn deinit(self: Outcome, gpa: std.mem.Allocator) void {
+    fn deinit(self: Streams, gpa: std.mem.Allocator) void {
         gpa.free(self.stdout);
         gpa.free(self.stderr);
     }
 };
 
-fn failure(code: u8) Outcome {
-    return .{ .err = code, .exit_code = 0, .stdout = &.{}, .stderr = &.{} };
-}
+/// The process status exists only when the child completed before the deadline.
+pub const Outcome = union(enum) {
+    completed: struct { status: Status, streams: Streams },
+    timed_out: Streams,
+    failed: Failure,
+
+    pub fn deinit(self: Outcome, gpa: std.mem.Allocator) void {
+        switch (self) {
+            .completed => |completion| completion.streams.deinit(gpa),
+            .timed_out => |streams| streams.deinit(gpa),
+            .failed => {},
+        }
+    }
+};
 
 /// Children that exist right now, so shutdown can end them.
 ///
@@ -344,31 +331,30 @@ pub fn run(gpa: std.mem.Allocator, environ: std.process.Environ, spec: Spec) Out
 /// `run` against an explicit `Io`. `run` differs only in standing up the
 /// threaded implementation the child is spawned and read through.
 fn runIn(gpa: std.mem.Allocator, io: std.Io, environ: std.process.Environ, spec: Spec) Outcome {
-    const argv = gpa.alloc([]const u8, spec.args.len + 1) catch return failure(ERR_SPAWN_FAILED);
+    const argv = gpa.alloc([]const u8, spec.args.len + 1) catch return .{ .failed = .spawn_failed };
     defer gpa.free(argv);
     argv[0] = spec.program;
     for (spec.args, argv[1..]) |arg, *slot| slot.* = arg;
 
-    var env_code: u8 = ERR_OK;
-    var env_map = buildEnvMap(gpa, environ, spec, &env_code);
+    var env_map = buildEnvMap(gpa, environ, spec) catch return .{ .failed = .spawn_failed };
     defer if (env_map) |*map| map.deinit();
-    if (env_code != ERR_OK) return failure(env_code);
 
-    // A working directory that is not there would otherwise come back from the
-    // spawn as `FileNotFound`, which is the code for a missing *program*.
-    // Checking it first keeps one code from meaning two things.
-    if (spec.working_dir.len != 0) {
-        const stat = std.Io.Dir.cwd().statFile(io, spec.working_dir, .{ .follow_symlinks = true }) catch
-            return failure(ERR_SPAWN_FAILED);
-        if (stat.kind != .directory) return failure(ERR_SPAWN_FAILED);
+    // A missing working directory would otherwise look like a missing
+    // executable at spawn time.
+    if (spec.working_dir == .set) {
+        const path = spec.working_dir.set;
+        if (path.len == 0) return .{ .failed = .spawn_failed };
+        const stat = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true }) catch
+            return .{ .failed = .spawn_failed };
+        if (stat.kind != .directory) return .{ .failed = .spawn_failed };
     }
 
     var child = std.process.spawn(io, .{
         .argv = argv,
-        .cwd = if (spec.working_dir.len == 0)
-            .inherit
-        else
-            .{ .path = spec.working_dir },
+        .cwd = switch (spec.working_dir) {
+            .inherit => .inherit,
+            .set => |path| .{ .path = path },
+        },
         .environ_map = if (env_map) |*map| map else null,
         // Ignored rather than inherited: a child that read the app's standard
         // input would be competing with the app for the terminal, and a
@@ -381,13 +367,13 @@ fn runIn(gpa: std.mem.Allocator, io: std.Io, environ: std.process.Environ, spec:
         // interrupt aimed at the application from reaching a child that the
         // application, not the user, asked for.
         .pgid = if (builtin.os.tag == .windows) null else 0,
-    }) catch |err| return failure(spawnErrorCode(err));
+    }) catch |err| return .{ .failed = spawnFailure(err) };
 
     const registration = live_children.register(child.id.?) orelse {
         // Shutdown began between the reservation and the spawn. End the child
         // now rather than leaving one behind that nothing will ever kill.
         child.kill(io);
-        return failure(ERR_UNAVAILABLE);
+        return .{ .failed = .unavailable };
     };
 
     const id = child.id.?;
@@ -418,123 +404,82 @@ fn collect(
     id: std.process.Child.Id,
     spec: Spec,
 ) Outcome {
-    const stdout_limit = @min(spec.stdout_limit_bytes, max_output_bytes);
-    const stderr_limit = @min(spec.stderr_limit_bytes, max_output_bytes);
-
-    // An absolute instant, computed once. A duration handed to every refill
-    // would restart the deadline on each one, so a child that dribbled a byte
-    // out forever would never reach it.
-    const deadline = millisFromNow(io, @intCast(@min(spec.timeout_ms, std.math.maxInt(i64))));
-
-    var stopped: u8 = ERR_OK;
-    while (reader.fill(refill_bytes, deadline)) |_| {
-        if (reader.reader(0).buffered().len > stdout_limit) {
-            stopped = ERR_STDOUT_LIMIT;
-            break;
+    // Each refill uses the same absolute deadline.
+    const deadline = millisFromNow(io, spec.timeout_ms);
+    while (true) {
+        const filled = reader.fill(refill_bytes, deadline);
+        if (reader.reader(0).buffered().len > spec.stdout_limit_bytes) {
+            terminate(id);
+            return .{ .failed = .stdout_limit_exceeded };
         }
-        if (reader.reader(1).buffered().len > stderr_limit) {
-            stopped = ERR_STDERR_LIMIT;
-            break;
+        if (reader.reader(1).buffered().len > spec.stderr_limit_bytes) {
+            terminate(id);
+            return .{ .failed = .stderr_limit_exceeded };
         }
-    } else |err| switch (err) {
-        error.EndOfStream => {},
-        error.Timeout => stopped = ERR_TIMED_OUT,
-        error.Canceled => stopped = ERR_UNAVAILABLE,
-        else => stopped = ERR_SPAWN_FAILED,
-    }
-
-    // Every path that did not read both streams to their end kills the child
-    // and leaves the reaping to `runIn`, which cancels the outstanding reads
-    // first. Nothing below closes a pipe the reader still names.
-    if (stopped == ERR_TIMED_OUT) {
-        terminate(id);
-        // Copied rather than taken. A read may still be outstanding on the
-        // tail of each buffer -- the pipes reach end of stream only once
-        // everything holding their write ends has gone -- and only the part
-        // already filled is the host's to keep.
-        const out = gpa.dupe(u8, reader.reader(0).buffered()) catch return failure(ERR_TIMED_OUT);
-        const errors = gpa.dupe(u8, reader.reader(1).buffered()) catch {
-            gpa.free(out);
-            return failure(ERR_TIMED_OUT);
-        };
-        return .{ .err = ERR_TIMED_OUT, .exit_code = -1, .stdout = out, .stderr = errors };
-    }
-
-    // Over a limit, nothing is handed back: half a stream decodes into wrong
-    // data rather than into an error, so the run is refused outright.
-    if (stopped != ERR_OK) {
-        terminate(id);
-        return failure(stopped);
+        if (filled) |_| continue else |err| switch (err) {
+            error.EndOfStream => break,
+            error.Timeout => {
+                terminate(id);
+                // Reads may still borrow the tail of each buffer. Copy only the
+                // filled bytes and let runIn cancel the reads before reaping.
+                const stdout = gpa.dupe(u8, reader.reader(0).buffered()) catch return .{ .failed = .spawn_failed };
+                const stderr = gpa.dupe(u8, reader.reader(1).buffered()) catch {
+                    gpa.free(stdout);
+                    return .{ .failed = .spawn_failed };
+                };
+                return .{ .timed_out = .{ .stdout = stdout, .stderr = stderr } };
+            },
+            else => {
+                terminate(id);
+                return .{ .failed = waitFailure(err) };
+            },
+        }
     }
 
     reader.checkAnyError() catch |err| {
         terminate(id);
-        return failure(switch (err) {
-            error.Canceled => ERR_UNAVAILABLE,
-            else => ERR_SPAWN_FAILED,
-        });
+        return .{ .failed = waitFailure(err) };
     };
 
-    // Both streams ended, so no read is outstanding and reaping here -- which
-    // closes the child's pipes -- cannot strand one.
-    const term = child.wait(io) catch |err| return failure(switch (err) {
-        error.Canceled => ERR_UNAVAILABLE,
-        else => ERR_SPAWN_FAILED,
-    });
+    // Both streams ended. No read is outstanding when wait closes the pipes.
+    const term = child.wait(io) catch |err|
+        return .{ .failed = waitFailure(err) };
 
-    var taken = takeStreams(gpa, reader) orelse return failure(ERR_SPAWN_FAILED);
-    taken.err = ERR_OK;
-    taken.exit_code = exitCode(term);
-    return taken;
+    const status = processStatus(term) orelse return .{ .failed = .spawn_failed };
+    const streams = takeStreams(gpa, reader) orelse return .{ .failed = .spawn_failed };
+    return .{ .completed = .{ .status = status, .streams = streams } };
 }
 
-/// An absolute deadline this many milliseconds from now, on the monotonic
-/// clock, so a system clock the user or NTP moves cannot lengthen or shorten a
-/// command's timeout.
-fn millisFromNow(io: std.Io, millis: i64) std.Io.Timeout {
-    return .{ .deadline = .fromNow(io, .{ .raw = .fromMilliseconds(millis), .clock = .awake }) };
+/// An absolute time on the monotonic clock.
+fn millisFromNow(io: std.Io, millis: u64) std.Io.Timeout {
+    const duration: std.Io.Duration = .fromNanoseconds(@as(i96, millis) * std.time.ns_per_ms);
+    return .{ .deadline = .fromNow(io, .{ .raw = duration, .clock = .awake }) };
 }
 
-/// Move both buffered streams out of the reader as owned allocations.
-fn takeStreams(gpa: std.mem.Allocator, reader: *std.Io.File.MultiReader) ?Outcome {
-    const out = reader.toOwnedSlice(0) catch return null;
-    const err_stream = reader.toOwnedSlice(1) catch {
-        gpa.free(out);
+fn takeStreams(gpa: std.mem.Allocator, reader: *std.Io.File.MultiReader) ?Streams {
+    const stdout = reader.toOwnedSlice(0) catch return null;
+    const stderr = reader.toOwnedSlice(1) catch {
+        gpa.free(stdout);
         return null;
     };
-    return .{ .err = ERR_OK, .exit_code = 0, .stdout = out, .stderr = err_stream };
+    return .{ .stdout = stdout, .stderr = stderr };
 }
 
-/// The environment the child gets, or null when it inherits this process's.
-fn buildEnvMap(
-    gpa: std.mem.Allocator,
-    environ: std.process.Environ,
-    spec: Spec,
-    out_err: *u8,
-) ?std.process.Environ.Map {
-    if (!spec.clear_envs and spec.envs.len == 0) return null;
+/// The environment the child gets, or null when it inherits without changes.
+fn buildEnvMap(gpa: std.mem.Allocator, environ: std.process.Environ, spec: Spec) !?std.process.Environ.Map {
+    if (spec.environment == .inherit and spec.envs.len == 0) return null;
 
-    var map = if (spec.clear_envs)
-        std.process.Environ.Map.init(gpa)
-    else
-        environ.createMap(gpa) catch {
-            out_err.* = ERR_SPAWN_FAILED;
-            return null;
-        };
+    var map = switch (spec.environment) {
+        .clear => std.process.Environ.Map.init(gpa),
+        .inherit => try environ.createMap(gpa),
+    };
+    errdefer map.deinit();
 
     for (spec.envs) |pair| {
-        // `Map.put` asserts a representable name, and the name came from the
-        // app. Refuse the run instead of tripping the assertion.
-        if (!validEnvName(pair.name) or std.mem.indexOfScalar(u8, pair.value, 0) != null) {
-            map.deinit();
-            out_err.* = ERR_SPAWN_FAILED;
-            return null;
-        }
-        map.put(pair.name, pair.value) catch {
-            map.deinit();
-            out_err.* = ERR_SPAWN_FAILED;
-            return null;
-        };
+        // The frame thread validates names before admitting a worker.
+        std.debug.assert(validEnvName(pair.name));
+        if (std.mem.indexOfScalar(u8, pair.value, 0) != null) return error.InvalidEnvironmentValue;
+        try map.put(pair.name, pair.value);
     }
     return map;
 }
@@ -554,27 +499,27 @@ pub fn validEnvName(name: []const u8) bool {
     return true;
 }
 
-/// Name a failed spawn in the app's vocabulary.
-pub fn spawnErrorCode(err: anyerror) u8 {
+fn spawnFailure(err: anyerror) Failure {
     return switch (err) {
-        error.FileNotFound, error.BadPathName, error.NameTooLong, error.InvalidName => ERR_COMMAND_NOT_FOUND,
-        error.AccessDenied, error.PermissionDenied => ERR_ACCESS_REFUSED,
-        error.Canceled => ERR_UNAVAILABLE,
-        else => ERR_SPAWN_FAILED,
+        error.FileNotFound, error.BadPathName, error.NameTooLong, error.InvalidName => .command_not_found,
+        error.AccessDenied, error.PermissionDenied => .access_refused,
+        error.Canceled => .unavailable,
+        else => .spawn_failed,
     };
 }
 
-/// Flatten a terminated child's status into one number.
-///
-/// A signalled child reports the negated signal number, so a segmentation
-/// fault is `-11` and cannot be read as the exit code `11` a program chose.
-/// The deadline's own kill never reaches here; it reports `-1`.
-pub fn exitCode(term: std.process.Child.Term) i64 {
+fn waitFailure(err: anyerror) Failure {
+    return switch (err) {
+        error.Canceled => .unavailable,
+        else => .spawn_failed,
+    };
+}
+
+fn processStatus(term: std.process.Child.Term) ?Status {
     return switch (term) {
-        .exited => |code| @intCast(code),
-        .signal => |sig| -@as(i64, @intCast(@backingInt(sig))),
-        .stopped => |sig| -@as(i64, @intCast(@backingInt(sig))),
-        .unknown => |status| @intCast(status),
+        .exited => |code| .{ .exited = code },
+        .signal => |signal| .{ .signaled = @intCast(@backingInt(signal)) },
+        .stopped, .unknown => null,
     };
 }
 
@@ -586,17 +531,18 @@ test "an environment name has to be representable" {
 }
 
 test "a spawn failure is named in the app's vocabulary" {
-    try std.testing.expectEqual(ERR_COMMAND_NOT_FOUND, spawnErrorCode(error.FileNotFound));
-    try std.testing.expectEqual(ERR_ACCESS_REFUSED, spawnErrorCode(error.AccessDenied));
-    try std.testing.expectEqual(ERR_ACCESS_REFUSED, spawnErrorCode(error.PermissionDenied));
-    try std.testing.expectEqual(ERR_UNAVAILABLE, spawnErrorCode(error.Canceled));
-    try std.testing.expectEqual(ERR_SPAWN_FAILED, spawnErrorCode(error.InvalidExe));
+    try std.testing.expectEqual(Failure.command_not_found, spawnFailure(error.FileNotFound));
+    try std.testing.expectEqual(Failure.access_refused, spawnFailure(error.AccessDenied));
+    try std.testing.expectEqual(Failure.access_refused, spawnFailure(error.PermissionDenied));
+    try std.testing.expectEqual(Failure.unavailable, spawnFailure(error.Canceled));
+    try std.testing.expectEqual(Failure.spawn_failed, spawnFailure(error.InvalidExe));
 }
 
-test "a signalled child is not confused with one that chose an exit code" {
-    try std.testing.expectEqual(@as(i64, 0), exitCode(.{ .exited = 0 }));
-    try std.testing.expectEqual(@as(i64, 7), exitCode(.{ .exited = 7 }));
-    try std.testing.expect(exitCode(.{ .signal = @fromBackingInt(@intCast(9)) }) < 0);
+test "a signalled child has its own terminal status" {
+    try std.testing.expectEqual(@as(?Status, .{ .exited = 7 }), processStatus(.{ .exited = 7 }));
+    try std.testing.expectEqual(@as(?Status, .{ .signaled = 9 }), processStatus(.{ .signal = @fromBackingInt(@intCast(9)) }));
+    try std.testing.expectEqual(@as(?Status, null), processStatus(.{ .stopped = @fromBackingInt(@intCast(9)) }));
+    try std.testing.expectEqual(@as(?Status, null), processStatus(.{ .unknown = 18 }));
 }
 
 test "the child bound admits exactly its own number of runs" {
@@ -684,14 +630,14 @@ fn testEnviron() std.process.Environ {
 ///
 /// POSIX only. `zig build test` runs on the native target, and CI runs it on
 /// Linux and macOS; the Windows job builds the host and exercises the whole
-/// path through `test/cmd` instead, where an app picks `cmd.exe` for itself.
+/// path through `tests/cmd` instead, where an app picks `cmd.exe` for itself.
 fn shellSpec(script: []const []const u8) Spec {
     return .{
         .program = "/bin/sh",
         .args = script,
         .envs = &.{},
-        .clear_envs = false,
-        .working_dir = "",
+        .environment = .inherit,
+        .working_dir = .inherit,
         .timeout_ms = 10_000,
         .stdout_limit_bytes = max_output_bytes,
         .stderr_limit_bytes = max_output_bytes,
@@ -704,7 +650,7 @@ test "a program that is not there is named rather than reported as a failure" {
     spec.program = "roc-ray-definitely-not-a-program";
     const outcome = run(std.testing.allocator, testEnviron(), spec);
     defer outcome.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_COMMAND_NOT_FOUND, outcome.err);
+    try std.testing.expectEqual(Failure.command_not_found, outcome.failed);
 }
 
 test "both streams come back separately, and a non-zero exit is not an error" {
@@ -716,58 +662,49 @@ test "both streams come back separately, and a non-zero exit is not an error" {
     );
     defer outcome.deinit(std.testing.allocator);
 
-    try std.testing.expectEqual(ERR_OK, outcome.err);
-    try std.testing.expectEqual(@as(i64, 3), outcome.exit_code);
-    try std.testing.expectEqualStrings("out", outcome.stdout);
-    try std.testing.expectEqualStrings("err", outcome.stderr);
+    try std.testing.expect(outcome == .completed);
+    try std.testing.expectEqual(Status{ .exited = 3 }, outcome.completed.status);
+    try std.testing.expectEqualStrings("out", outcome.completed.streams.stdout);
+    try std.testing.expectEqualStrings("err", outcome.completed.streams.stderr);
 }
 
 test "a directory that is not there is not reported as a missing program" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var spec = shellSpec(&.{ "-c", "exit 0" });
-    spec.working_dir = "roc-ray-definitely-not-a-directory";
+    spec.working_dir = .{ .set = "roc-ray-definitely-not-a-directory" };
     const outcome = run(std.testing.allocator, testEnviron(), spec);
     defer outcome.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_SPAWN_FAILED, outcome.err);
+    try std.testing.expectEqual(Failure.spawn_failed, outcome.failed);
 }
 
 test "the working directory moves the child and not this process" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var spec = shellSpec(&.{ "-c", "pwd" });
-    spec.working_dir = "/";
+    spec.working_dir = .{ .set = "/" };
     const moved = run(std.testing.allocator, testEnviron(), spec);
     defer moved.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_OK, moved.err);
-    try std.testing.expectEqualStrings("/\n", moved.stdout);
+    try std.testing.expect(moved == .completed);
+    try std.testing.expectEqualStrings("/\n", moved.completed.streams.stdout);
 
     // The next command asks for nothing, so it reports this process's own
     // directory. The suite runs from the repository root, so a first command
     // that had changed the directory process-wide would show up here.
     const inherited = run(std.testing.allocator, testEnviron(), shellSpec(&.{ "-c", "pwd" }));
     defer inherited.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_OK, inherited.err);
-    try std.testing.expect(!std.mem.eql(u8, moved.stdout, inherited.stdout));
+    try std.testing.expect(inherited == .completed);
+    try std.testing.expect(!std.mem.eql(u8, moved.completed.streams.stdout, inherited.completed.streams.stdout));
 }
 
 test "a cleared environment gives the child only what the command named" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var spec = shellSpec(&.{ "-c", "printf %s \"$ROC_RAY_PROBE\"" });
-    spec.clear_envs = true;
+    spec.environment = .clear;
     spec.envs = &.{.{ .name = "ROC_RAY_PROBE", .value = "set" }};
     const outcome = run(std.testing.allocator, testEnviron(), spec);
     defer outcome.deinit(std.testing.allocator);
 
-    try std.testing.expectEqual(ERR_OK, outcome.err);
-    try std.testing.expectEqualStrings("set", outcome.stdout);
-}
-
-test "an environment name no operating system can hold refuses the run" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    var spec = shellSpec(&.{ "-c", "exit 0" });
-    spec.envs = &.{.{ .name = "BAD=NAME", .value = "x" }};
-    const outcome = run(std.testing.allocator, testEnviron(), spec);
-    defer outcome.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_SPAWN_FAILED, outcome.err);
+    try std.testing.expect(outcome == .completed);
+    try std.testing.expectEqualStrings("set", outcome.completed.streams.stdout);
 }
 
 test "more output than the command allowed is refused rather than truncated" {
@@ -776,14 +713,13 @@ test "more output than the command allowed is refused rather than truncated" {
     spec.stdout_limit_bytes = 4;
     const over = run(std.testing.allocator, testEnviron(), spec);
     defer over.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_STDOUT_LIMIT, over.err);
-    try std.testing.expectEqual(@as(usize, 0), over.stdout.len);
+    try std.testing.expectEqual(Failure.stdout_limit_exceeded, over.failed);
 
     spec.stdout_limit_bytes = 10;
     const fits = run(std.testing.allocator, testEnviron(), spec);
     defer fits.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_OK, fits.err);
-    try std.testing.expectEqualStrings("0123456789", fits.stdout);
+    try std.testing.expect(fits == .completed);
+    try std.testing.expectEqualStrings("0123456789", fits.completed.streams.stdout);
 }
 
 test "each stream is bounded on its own" {
@@ -792,7 +728,7 @@ test "each stream is bounded on its own" {
     spec.stderr_limit_bytes = 4;
     const outcome = run(std.testing.allocator, testEnviron(), spec);
     defer outcome.deinit(std.testing.allocator);
-    try std.testing.expectEqual(ERR_STDERR_LIMIT, outcome.err);
+    try std.testing.expectEqual(Failure.stderr_limit_exceeded, outcome.failed);
 }
 
 // The deadline has to end the child rather than merely stop reading it: a
@@ -808,9 +744,8 @@ test "the deadline kills the child and keeps what it had already written" {
     defer outcome.deinit(std.testing.allocator);
     const elapsed_ms = started.untilNow(std.testing.io, .awake).toMilliseconds();
 
-    try std.testing.expectEqual(ERR_TIMED_OUT, outcome.err);
-    try std.testing.expectEqual(@as(i64, -1), outcome.exit_code);
-    try std.testing.expectEqualStrings("started", outcome.stdout);
+    try std.testing.expect(outcome == .timed_out);
+    try std.testing.expectEqualStrings("started", outcome.timed_out.stdout);
     // The child was told to sleep for thirty seconds. Returning in anything
     // like the deadline is the evidence that it was killed, not waited for.
     try std.testing.expect(elapsed_ms < 10_000);
@@ -826,7 +761,7 @@ test "a finished run leaves no registration behind" {
     for (0..max_live_children + 2) |_| {
         const outcome = run(std.testing.allocator, testEnviron(), shellSpec(&.{ "-c", "exit 0" }));
         defer outcome.deinit(std.testing.allocator);
-        try std.testing.expectEqual(ERR_OK, outcome.err);
+        try std.testing.expect(outcome == .completed);
         try std.testing.expectEqual(@as(usize, 0), live_children.liveCount());
     }
 }

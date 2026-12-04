@@ -163,9 +163,15 @@ test "the pixels survive the deflate stream" {
     const encoded = try encodeRgba(std.testing.allocator, &pixels, width, height);
     defer std.testing.allocator.free(encoded);
 
+    try expectPngPixels(encoded, &pixels, width, height);
+}
+
+fn expectPngPixels(encoded: []const u8, pixels: []const u8, width: u32, height: u32) !void {
     // Find IDAT and inflate it, then strip the per-row filter byte back off.
-    const idat_at = std.mem.indexOf(u8, encoded, "IDAT").?;
+    const idat_at = std.mem.indexOf(u8, encoded, "IDAT") orelse return error.MissingImageData;
     const idat_len = std.mem.readInt(u32, encoded[idat_at - 4 ..][0..4], .big);
+    try std.testing.expect(idat_at + 4 <= encoded.len);
+    try std.testing.expect(idat_len <= encoded.len - (idat_at + 4));
     const idat = encoded[idat_at + 4 ..][0..idat_len];
 
     var reader: std.Io.Reader = .fixed(idat);
@@ -189,4 +195,39 @@ test "dimensions that do not describe the buffer are refused" {
     var pixels: [16]u8 = @splat(0);
     try std.testing.expectError(Error.PixelCountMismatch, encodeRgba(std.testing.allocator, &pixels, 3, 1));
     try std.testing.expectError(Error.InvalidDimensions, encodeRgba(std.testing.allocator, &pixels, 0, 1));
+}
+
+test "fuzz parser input: PNG dimensions agree with the supplied pixels" {
+    try std.testing.fuzz({}, fuzzPngDimensions, .{});
+}
+
+fn fuzzPngDimensions(_: void, smith: *std.testing.Smith) !void {
+    var pixels: [8 * 8 * bytes_per_pixel]u8 = undefined;
+    const width = smith.valueRangeAtMost(u32, 1, 8);
+    const height = smith.valueRangeAtMost(u32, 1, 8);
+    const expected = width * height * bytes_per_pixel;
+    smith.bytes(pixels[0..expected]);
+
+    const encoded = try encodeRgba(std.testing.allocator, pixels[0..expected], width, height);
+    defer std.testing.allocator.free(encoded);
+    try std.testing.expect(encoded.len >= 33);
+    try std.testing.expectEqualSlices(u8, &signature, encoded[0..8]);
+    try std.testing.expectEqualStrings("IHDR", encoded[12..16]);
+    try std.testing.expectEqual(width, std.mem.readInt(u32, encoded[16..20], .big));
+    try std.testing.expectEqual(height, std.mem.readInt(u32, encoded[20..24], .big));
+    try expectPngPixels(encoded, pixels[0..expected], width, height);
+    try std.testing.expectError(Error.PixelCountMismatch, encodeRgba(std.testing.allocator, pixels[0 .. expected - 1], width, height));
+
+    const other_width = smith.value(u32);
+    const other_height = smith.value(u32);
+    const actual = encodeRgba(std.testing.allocator, pixels[0..expected], other_width, other_height);
+    if (other_width == 0 or other_height == 0 or other_width > std.math.maxInt(i32) or other_height > std.math.maxInt(i32) or
+        @as(u128, other_width) * other_height * bytes_per_pixel > std.math.maxInt(usize))
+    {
+        try std.testing.expectError(Error.InvalidDimensions, actual);
+    } else if (@as(u128, other_width) * other_height * bytes_per_pixel != expected) {
+        try std.testing.expectError(Error.PixelCountMismatch, actual);
+    } else {
+        std.testing.allocator.free(try actual);
+    }
 }

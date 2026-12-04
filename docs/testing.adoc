@@ -15,7 +15,7 @@ should quit the game:
 [source,roc]
 ----
 decide : Model, App.Input(Msg) -> [Quit, Continue]
-decide = |_model, input| if input.devices.key_pressed(KeyQ) Quit else Continue
+decide = |_model, input| if input.devices.is_key_pressed(KeyQ) Quit else Continue
 
 expect {
     model = { blip: Audio.Sound.stub, quitting: Bool.False }
@@ -34,11 +34,11 @@ nothing recording. Its `with_*` methods change one thing each:
 
 * `with_devices(snapshot)`: start from `Devices.none` and add keys and mouse
   state with `with_key_down`, `with_key_pressed`, `with_key_released`, and the
-  `with_mouse_*` methods, typed text with `with_text_input([72, 105])`, and
+  `with_mouse_*` methods, typed text with `with_text_input("Hi")`, and
   the ordered event record with `with_events`;
 * `with_time(cycle)`, `with_window(snapshot)`, `with_capture(status)`;
 * `with_messages(list)` and `with_message(msg)`, to deliver task results;
-* `with_dropped(list)` and `with_dropped_overflow(bool)`.
+* `with_dropped(list)` and `with_dropped_status(Overflowed)`.
 
 A model usually holds host resources, such as textures, fonts, sounds, and
 prepared text. Every resource type has a `stub` that holds nothing, such as
@@ -104,7 +104,7 @@ A scripted press of the exit key ends the app, as a real one does, so
 `+--host-close=CYCLE+` acts as if the user clicked the window's close button on
 that cycle, and `+--host-close=30,90+` on each cycle listed. It works in
 headless and hidden runs, so a test can check that an app using
-`with_close_request(Deliver)` saves and exits as it should (see
+`close_request: Deliver` saves and exits as it should (see
 xref:app-model.adoc#app-model-closing[Closing the window]):
 
 [source,sh]

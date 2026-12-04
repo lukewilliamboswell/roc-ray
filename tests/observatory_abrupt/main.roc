@@ -1,0 +1,24 @@
+app [Model, program] { rr: platform "../../platform/main.roc" }
+
+import rr.App
+import rr.Trace
+
+## Long-running headless fixture terminated by the host test to verify that a
+## real process kill leaves a committed, explicitly unclean SQLite prefix.
+Model : U64
+
+Msg : [Unused]
+
+program = { init!, update!, render! }
+
+init! : App.Init(Model, Msg)
+init! = App.init({ title: "Observatory abrupt probe" }, |_io| Ok(0))
+
+update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
+update! = |model, _input, _io| {
+	Trace.sample_i64!("abrupt cycles", { value: 1, unit: Count })
+	Ok(model + 1)
+}
+
+render! : Model, _ => Try({}, [Exit(I64)])
+render! = |_model, _frame| Ok({})

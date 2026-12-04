@@ -1,0 +1,23 @@
+= RocRay <version>
+
+// Copy to <version>.adoc and remove the prompts before review.
+// Say in one or two sentences what app authors can do or need to change.
+// For a fix, describe the symptom an app author would recognize.
+
+== Use this release
+
+// Point to the published bundle declaration or examples archive and give a
+// command to run an example. Say what the reader should see. Add any compiler
+// or system prerequisites that affect how to use this release. The publisher
+// appends the exact compiler used for the build and tests, both bundle
+// declarations, and the examples and documentation links.
+
+== Migrate an existing app
+
+// Keep this section when an upgrade requires source changes. Add one row
+// per change, with a short reason. Put longer examples below the table.
+
+[cols="1,1,2",options="header"]
+|===
+|Old spelling |New spelling |Why
+|===

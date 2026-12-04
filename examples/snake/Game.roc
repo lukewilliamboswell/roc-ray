@@ -28,11 +28,13 @@ Game := [].{
 		{ snake: Snake.initial, food: spawned.cell, score: 0, accumulator: 0, state: Playing, rng: spawned.state }
 	}
 
+	Outcome : { world : World, events : List(Event) }
+
 	## Advances the current Snake state and returns its ordered gameplay events.
-	update : World, Controls, F32 -> (World, List(Event))
-	update = |world, controls, dt|
+	update : World, { controls : Controls, dt : F32 } -> Outcome
+	update = |world, { controls, dt }|
 		match world.state {
-			Playing => update_playing(world, controls, dt)
+			Playing => update_playing(world, { controls, dt })
 			GameOver => update_game_over(world, controls)
 		}
 }
@@ -46,75 +48,102 @@ apply_controls = |world, controls|
 	}
 
 ## Moves the snake once and reports eating or crashing as gameplay events.
-step_snake : Game.World -> (Game.World, List(Game.Event))
+step_snake : Game.World -> Game.Outcome
 step_snake = |world| {
 	next = world.snake.next_head()
 	ate = next == world.food
-	crashed = !Board.contains(next) or world.snake.hits_self(next, ate)
+	crashed = !Board.is_inside(next) or world.snake.is_hitting_self({ next, growing: ate })
 	if crashed {
-		({ ..world, accumulator: 0, state: GameOver }, [SnakeCrashed])
+		{ world: { ..world, accumulator: 0, state: GameOver }, events: [SnakeCrashed] }
 	} else {
-		snake = world.snake.advance(next, ate)
+		snake = world.snake.advance({ next, growing: ate })
 		if ate {
 			spawned = Board.spawn_food(world.rng, snake.cells)
-			({ ..world, snake, food: spawned.cell, score: world.score + 1, rng: spawned.state }, [FoodEaten])
+			{ world: { ..world, snake, food: spawned.cell, score: world.score + 1, rng: spawned.state }, events: [FoodEaten] }
 		} else {
-			({ ..world, snake }, [])
+			{ world: { ..world, snake }, events: [] }
 		}
 	}
 }
 
 ## Runs every fixed simulation step currently paid for by the accumulator.
-advance_fixed_steps : Game.World, List(Game.Event) -> (Game.World, List(Game.Event))
-advance_fixed_steps = |world, events| {
+advance_fixed_steps : Game.Outcome -> Game.Outcome
+advance_fixed_steps = |{ world, events }| {
 	if world.accumulator < step_time {
-		(world, events)
+		{ world, events }
 	} else {
-		(next_world, step_events) = step_snake({ ..world, accumulator: world.accumulator - step_time })
-		all_events = List.concat(events, step_events)
-		match next_world.state {
-			Playing => advance_fixed_steps(next_world, all_events)
-			GameOver => (next_world, all_events)
+		outcome = step_snake({ ..world, accumulator: world.accumulator - step_time })
+		next = { ..outcome, events: events.concat(outcome.events) }
+		match next.world.state {
+			Playing => advance_fixed_steps(next)
+			GameOver => next
 		}
 	}
 }
 
 ## Advances playing rules by bounded elapsed time at a fixed movement rate.
-update_playing : Game.World, Game.Controls, F32 -> (Game.World, List(Game.Event))
-update_playing = |world, controls, dt| {
+update_playing : Game.World, { controls : Game.Controls, dt : F32 } -> Game.Outcome
+update_playing = |world, { controls, dt }| {
 	controlled = apply_controls(world, controls)
-	advance_fixed_steps({ ..controlled, accumulator: controlled.accumulator + dt }, [])
+	advance_fixed_steps({ world: { ..controlled, accumulator: controlled.accumulator + dt }, events: [] })
 }
 
 ## Holds a crashed world or starts a fresh run when restart is pressed.
-update_game_over : Game.World, Game.Controls -> (Game.World, List(Game.Event))
-update_game_over = |world, controls| if (controls.restart_pressed) (Game.new_world(world.rng), [GameStarted]) else (world, [])
+update_game_over : Game.World, Game.Controls -> Game.Outcome
+update_game_over = |world, controls|
+	if (controls.restart_pressed) { world: Game.new_world(world.rng), events: [GameStarted] } else { world, events: [] }
 
 no_controls : Game.Controls
 no_controls = { requested_direction: KeepDirection, restart_pressed: Bool.False }
 
+## An ordinary step moves the head and preserves length without an event.
 expect {
 	world = Game.new_world(Random.seed(1))
-	(next, events) = step_snake(world)
-	next.snake.head() == { x: 13, y: 9 } and List.len(next.snake.cells) == 3 and List.is_empty(events)
+	{ world: next, events } = step_snake(world)
+	actual =
+		\\head advances: ${Str.inspect(next.snake.head() == { x: 13, y: 9 })}
+		\\length remains three: ${Str.inspect(next.snake.cells.len() == 3)}
+		\\no event: ${Str.inspect(events == [])}
+	expected =
+		\\head advances: True
+		\\length remains three: True
+		\\no event: True
+	actual == expected
 }
 
+## Eating grows the snake, scores a point, and reports food eaten.
 expect {
 	world = { ..Game.new_world(Random.seed(1)), food: { x: 13, y: 9 } }
-	(next, events) = step_snake(world)
-	List.len(next.snake.cells) == 4 and next.score == 1 and events == [FoodEaten]
+	{ world: next, events } = step_snake(world)
+	actual =
+		\\body grows: ${Str.inspect(next.snake.cells.len() == 4)}
+		\\point scored: ${Str.inspect(next.score == 1)}
+		\\food event: ${Str.inspect(events == [FoodEaten])}
+	expected =
+		\\body grows: True
+		\\point scored: True
+		\\food event: True
+	actual == expected
 }
 
+## Entering the border ends the run and reports a crash.
 expect {
 	world = Game.new_world(Random.seed(1))
 	snake : Snake
 	snake = Snake.{ cells: [{ x: 24, y: 9 }], direction: world.snake.direction, pending_direction: world.snake.pending_direction }
-	(next, events) = step_snake({ ..world, snake })
-	next.state == GameOver and events == [SnakeCrashed]
+	{ world: next, events } = step_snake({ ..world, snake })
+	actual =
+		\\game over: ${Str.inspect(next.state == GameOver)}
+		\\crash event: ${Str.inspect(events == [SnakeCrashed])}
+	expected =
+		\\game over: True
+		\\crash event: True
+	actual == expected
 }
 
+## One update can advance two fixed steps.
 expect {
 	world = Game.new_world(Random.seed(1))
-	(next, _events) = Game.update(world, no_controls, step_time * 2)
+	{ world: next, .. } = Game.update(world, { controls: no_controls, dt: step_time * 2 })
 	next.snake.head() == { x: 14, y: 9 }
 }

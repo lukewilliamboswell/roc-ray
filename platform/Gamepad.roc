@@ -1,3 +1,5 @@
+import DeviceState
+
 ## Gamepad state for one sampled input snapshot.
 ##
 ## The host samples up to four gamepads once per host cycle. Queries are pure
@@ -19,7 +21,14 @@ GamepadSnapshot := {
 	## Resolve a slot into a snapshot-scoped connected view. Callers handle
 	## disconnect once, after which button and axis queries stay allocation-free.
 	lookup : GamepadSnapshot, Gamepad.Id -> [Connected(Gamepad.View), Disconnected]
-	lookup = Gamepad.lookup
+	lookup = |snapshot, gamepad|
+		if is_connected(snapshot, gamepad) {
+			pad : Gamepad.View
+			pad = { snapshot, gamepad }
+			Connected(pad)
+		} else {
+			Disconnected
+		}
 }
 
 GamepadView :: { snapshot : Gamepad.Snapshot, gamepad : Gamepad.Id }.{
@@ -29,24 +38,21 @@ GamepadView :: { snapshot : Gamepad.Snapshot, gamepad : Gamepad.Id }.{
 	id = |pad| pad.gamepad
 
 	## Whether a button is currently held.
-	button_down : GamepadView, Gamepad.Button -> Bool
-	button_down = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 1)
-
-	## Whether a button is currently up.
-	button_up : GamepadView, Gamepad.Button -> Bool
-	button_up = |pad, button| !(pad.button_down(button))
+	is_button_down : GamepadView, Gamepad.Button -> Bool
+	is_button_down = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.held)
 
 	## Whether a button went from up to down between the previous sample and
 	## this one. Sampled, so a press and release inside one cycle is lost.
-	button_pressed : GamepadView, Gamepad.Button -> Bool
-	button_pressed = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 2)
+	is_button_pressed : GamepadView, Gamepad.Button -> Bool
+	is_button_pressed = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.pressed)
 
 	## Whether a button went from down to up between the previous sample and
-	## this one, with the same caveat as `button_pressed`.
-	button_released : GamepadView, Gamepad.Button -> Bool
-	button_released = |pad, button| button_state(pad.snapshot, pad.gamepad, button, 4)
+	## this one, with the same caveat as `is_button_pressed`.
+	is_button_released : GamepadView, Gamepad.Button -> Bool
+	is_button_released = |pad, button| button_state(pad.snapshot, pad.gamepad, button, DeviceState.released)
 
-	## Read an axis from this input's latest sample. Stick axes are normally in [-1, 1].
+	## Read an axis from this input's latest sample. Stick axes are normally in
+	## [-1, 1]. The native host reports trigger axes in [-1, 1], where -1 is released.
 	axis : GamepadView, Gamepad.Axis -> F32
 	axis = |pad, axis_name| axis_value(pad.snapshot, pad.gamepad, axis_name)
 
@@ -69,6 +75,9 @@ Gamepad := [].{
 
 		## Compare two of these values.
 		is_eq : _
+
+		## Hash the slot for use in a set or as a dictionary key.
+		to_hash : _
 	}
 
 	## Validate and wrap a zero-based gamepad index.
@@ -85,7 +94,6 @@ Gamepad := [].{
 	## Standard gamepad buttons. Face directions are layout-neutral rather than
 	## assuming Xbox, PlayStation, or Nintendo labels.
 	Button := [
-		Unknown,
 		DpadUp,
 		DpadRight,
 		DpadDown,
@@ -103,7 +111,14 @@ Gamepad := [].{
 		Start,
 		LeftStick,
 		RightStick,
-	]
+	].{
+
+		## Compare two gamepad buttons.
+		is_eq : _
+
+		## Hash the button for use in a set or as a dictionary key.
+		to_hash : _
+	}
 
 	## Analog stick and trigger axes.
 	Axis := [LeftX, LeftY, RightX, RightY, LeftTriggerAxis, RightTriggerAxis]
@@ -114,77 +129,79 @@ Gamepad := [].{
 	## next cycle's `Devices.Snapshot` instead of retaining it in the model.
 	View : GamepadView
 
-	## Resolve a slot into a snapshot-scoped connected view. Callers handle
-	## disconnect once, after which button and axis queries stay allocation-free.
-	lookup : Snapshot, Id -> [Connected(View), Disconnected]
-	lookup = |snapshot, gamepad|
-		if is_connected(snapshot, gamepad) {
-			pad : View
-			pad = { snapshot, gamepad }
-			Connected(pad)
-		} else {
-			Disconnected
-		}
-
-	## Whether a button is currently held.
-	button_down : { buttons : List(U8), ..state }, Id, Button -> Bool
-	button_down = |snapshot, gamepad, button| button_state(snapshot, gamepad, button, 1)
-
-	## Whether a button is currently up.
-	button_up : { buttons : List(U8), ..state }, Id, Button -> Bool
-	button_up = |snapshot, gamepad, button| !(button_down(snapshot, gamepad, button))
-
-	## Whether a button went from up to down between the previous sample and
-	## this one. Sampled, so a press and release inside one cycle is lost.
-	button_pressed : { buttons : List(U8), ..state }, Id, Button -> Bool
-	button_pressed = |snapshot, gamepad, button| button_state(snapshot, gamepad, button, 2)
-
-	## Whether a button went from down to up between the previous sample and
-	## this one, with the same caveat as `button_pressed`.
-	button_released : { buttons : List(U8), ..state }, Id, Button -> Bool
-	button_released = |snapshot, gamepad, button| button_state(snapshot, gamepad, button, 4)
-
-	## Read an axis from this input's latest sample. Stick axes are normally in [-1, 1].
-	## raylib reports trigger axes in [-1, 1], where -1 is released.
-	axis : { axes : List(F32), ..state }, Id, Axis -> F32
-	axis = |snapshot, gamepad, axis_name| axis_value(snapshot, gamepad, axis_name)
-
-	## Left stick as a two-dimensional vector.
-	left_stick : { axes : List(F32), ..state }, Id -> { x : F32, y : F32 }
-	left_stick = |snapshot, gamepad| {
-		x: axis(snapshot, gamepad, LeftX),
-		y: axis(snapshot, gamepad, LeftY),
+	## A gamepad slot can be used as a dictionary key.
+	expect {
+		slot : Id
+		slot = Two
+		Dict.single(slot, "player two").get(slot) == Ok("player two")
 	}
 
-	## Right stick as a two-dimensional vector.
-	right_stick : { axes : List(F32), ..state }, Id -> { x : F32, y : F32 }
-	right_stick = |snapshot, gamepad| {
-		x: axis(snapshot, gamepad, RightX),
-		y: axis(snapshot, gamepad, RightY),
+	## A gamepad button can be used as a dictionary key.
+	expect {
+		button : Button
+		button = FaceDown
+		Dict.single(button, "jump").get(button) == Ok("jump")
 	}
 
+	## The first gamepad occupies slot zero.
 	expect index(One) == 0
+
+	## The fourth gamepad occupies slot three.
 	expect index(Four) == 3
+
+	## Indices past the sampled slots are rejected.
 	expect from_index(4) == Err(InvalidGamepadIndex)
-	expect is_connected({ connected: [1, 0, 0, 0], buttons: [], axes: [] }, One)
-	expect button_pressed({ connected: [], buttons: [0, 0, 7], axes: [] }, One, DpadRight)
-	expect axis({ connected: [], buttons: [], axes: [0.25, -0.5] }, One, LeftY) == -0.5
+
+	## A connected view reads every button bit and both analog sticks.
 	expect {
 		snapshot : Snapshot
-		snapshot = { connected: [1, 0, 0, 0], buttons: [0, 0, 7], axes: [0.25, -0.5, 0.75, 1] }
+		snapshot = {
+			connected: [1, 0, 0, 0],
+			buttons: [0, 0, 7],
+			axes: [0.25, -0.5, 0.75, 1, -1, 0.5],
+		}
 		match snapshot.lookup(One) {
-			Connected(pad) =>
-				pad.id() == One
-					and pad.button_down(DpadRight)
-					and !(pad.button_up(DpadRight))
-					and pad.button_pressed(DpadRight)
-					and pad.button_released(DpadRight)
-					and pad.axis(LeftY) == -0.5
-					and pad.left_stick() == { x: 0.25, y: -0.5 }
-					and pad.right_stick() == { x: 0.75, y: 1 }
+			Connected(pad) => {
+				actual =
+					\\slot: ${Str.inspect(pad.id())}
+					\\held: ${Str.inspect(pad.is_button_down(DpadRight))}
+					\\pressed: ${Str.inspect(pad.is_button_pressed(DpadRight))}
+					\\released: ${Str.inspect(pad.is_button_released(DpadRight))}
+					\\left stick: ${Str.inspect(pad.left_stick())}
+					\\right stick: ${Str.inspect(pad.right_stick())}
+
+				expected =
+					\\slot: One
+					\\held: True
+					\\pressed: True
+					\\released: True
+					\\left stick: { x: 0.25, y: -0.5 }
+					\\right stick: { x: 0.75, y: 1 }
+
+				actual == expected
+			}
 			Disconnected => False
 		}
 	}
+
+	## The two analog triggers read distinct axes in the connected slot.
+	expect {
+		snapshot : Snapshot
+		snapshot = {
+			connected: [0, 1, 0, 0],
+			buttons: [],
+			axes: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0.5],
+		}
+		match snapshot.lookup(Two) {
+			Connected(pad) => {
+				actual = { left: pad.axis(LeftTriggerAxis), right: pad.axis(RightTriggerAxis) }
+				actual == { left: -1, right: 0.5 }
+			}
+			Disconnected => False
+		}
+	}
+
+	## A disconnected slot yields no view.
 	expect {
 		snapshot : Snapshot
 		snapshot = { connected: [1, 0, 0, 0], buttons: [], axes: [] }
@@ -195,15 +212,6 @@ Gamepad := [].{
 	}
 
 }
-
-gamepad_count : U64
-gamepad_count = 4
-
-button_count : U64
-button_count = 18
-
-axis_count : U64
-axis_count = 6
 
 index : Gamepad.Id -> U64
 index = |gamepad|
@@ -217,7 +225,6 @@ index = |gamepad|
 button_code : Gamepad.Button -> U64
 button_code = |button|
 	match button {
-		Unknown => 0
 		DpadUp => 1
 		DpadRight => 2
 		DpadDown => 3
@@ -248,25 +255,25 @@ axis_code = |axis|
 		RightTriggerAxis => 5
 	}
 
-button_state : { buttons : List(U8), ..state }, Gamepad.Id, Gamepad.Button, U8 -> Bool
+button_state : Gamepad.Snapshot, Gamepad.Id, Gamepad.Button, U8 -> Bool
 button_state = |snapshot, gamepad, button, mask| {
-	flat_index = index(gamepad) * button_count + button_code(button)
+	flat_index = index(gamepad) * DeviceState.gamepad_button_count + button_code(button)
 	match List.get(snapshot.buttons, flat_index) {
 		Ok(value) => U8.bitwise_and(value, mask) != 0
 		Err(_) => False
 	}
 }
 
-axis_value : { axes : List(F32), ..state }, Gamepad.Id, Gamepad.Axis -> F32
+axis_value : Gamepad.Snapshot, Gamepad.Id, Gamepad.Axis -> F32
 axis_value = |snapshot, gamepad, axis_name| {
-	flat_index = index(gamepad) * axis_count + axis_code(axis_name)
+	flat_index = index(gamepad) * DeviceState.gamepad_axis_count + axis_code(axis_name)
 	match List.get(snapshot.axes, flat_index) {
 		Ok(value) => value
 		Err(_) => 0
 	}
 }
 
-is_connected : { connected : List(U8), ..state }, Id -> Bool
+is_connected : Gamepad.Snapshot, Gamepad.Id -> Bool
 is_connected = |snapshot, gamepad|
 	match List.get(snapshot.connected, index(gamepad)) {
 		Ok(value) => value != 0

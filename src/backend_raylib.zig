@@ -18,6 +18,7 @@ pub const rl = @import("raylib_c");
 
 /// Native sound value retained in the host resource heap.
 pub const Sound = rl.Sound;
+pub const AudioStream = rl.AudioStream;
 
 /// Native music stream retained in the host resource heap.
 pub const Music = rl.Music;
@@ -205,27 +206,17 @@ fn observeInputQueue(event: InputQueueObservation) u64 {
     return if (input_queue_observer) |observer| observer(event) else 0;
 }
 
-/// What one recorded event was. The numbering is the wire contract with
-/// `AppTransport.events_from_raw` in the platform input adapter.
-pub const InputEventKind = enum(u8) {
-    key_pressed = 0,
-    key_released = 1,
-    button_pressed = 2,
-    button_released = 3,
-    wheel = 4,
-    text = 5,
-};
+/// The backend's native event values. Host glue carries a closed union;
+/// queued characters stay as scalars until their UTF-8 Roc string is built.
+pub const InputEvent = union(enum) {
+    key_pressed: u64,
+    key_released: u64,
+    button_pressed: Click,
+    button_released: Click,
+    wheel: Vec2,
+    text: u32,
 
-/// One recorded event in the flat shape that crosses to Roc.
-///
-/// `code` is the key code, mouse button code or codepoint the kind implies;
-/// `x` and `y` are the pointer position for a click and the offsets for a
-/// wheel notch, and zero otherwise.
-pub const InputEventRecord = extern struct {
-    kind: u8,
-    code: u32,
-    x: f32,
-    y: f32,
+    const Click = struct { button: usize, position: Vec2 };
 };
 
 /// Which device an event came from, so a scripted source can shut out the
@@ -235,7 +226,7 @@ const InputClass = enum { keyboard, mouse, text };
 const LoggedEvent = struct {
     seq: u64,
     class: InputClass,
-    record: InputEventRecord,
+    record: InputEvent,
 };
 
 /// Global delivery order across both logs, so the hardware mouse and a
@@ -251,7 +242,7 @@ const EventLog = struct {
     high_water: usize = 0,
     oldest_at: u64 = 0,
 
-    fn append(self: *@This(), class: InputClass, record: InputEventRecord) void {
+    fn append(self: *@This(), class: InputClass, record: InputEvent) void {
         if (self.len == self.entries.len) {
             self.overflowed = true;
             _ = observeInputQueue(.{ .operation = .overflow, .buffer = self.buffer, .amount = 1, .current = self.len, .high_water = self.high_water, .capacity = self.entries.len, .oldest_at = self.oldest_at });
@@ -288,37 +279,33 @@ pub const EventSources = struct {
 
 /// One interval's events, and whether any were dropped past the capacity.
 pub const InputEvents = struct {
-    events: []const InputEventRecord,
+    events: []const InputEvent,
     overflowed: bool,
 };
 
 /// Stable scratch the taken events are returned in.
-var taken_events: [INPUT_EVENT_CAPACITY]InputEventRecord = undefined;
+var taken_events: [INPUT_EVENT_CAPACITY]InputEvent = undefined;
 
-fn keyRecord(code: usize, edge: InputEdge) InputEventRecord {
-    return .{
-        .kind = @backingInt(@as(InputEventKind, if (edge == .press) .key_pressed else .key_released)),
-        .code = @intCast(code),
-        .x = 0,
-        .y = 0,
+fn keyRecord(code: usize, edge: InputEdge) InputEvent {
+    return switch (edge) {
+        .press => .{ .key_pressed = code },
+        .release => .{ .key_released = code },
     };
 }
 
-fn buttonRecord(button: usize, edge: InputEdge, position: Vec2) InputEventRecord {
-    return .{
-        .kind = @backingInt(@as(InputEventKind, if (edge == .press) .button_pressed else .button_released)),
-        .code = @intCast(button),
-        .x = position.x,
-        .y = position.y,
+fn buttonRecord(button: usize, edge: InputEdge, position: Vec2) InputEvent {
+    return switch (edge) {
+        .press => .{ .button_pressed = .{ .button = button, .position = position } },
+        .release => .{ .button_released = .{ .button = button, .position = position } },
     };
 }
 
-fn wheelRecord(x_offset: f32, y_offset: f32) InputEventRecord {
-    return .{ .kind = @backingInt(InputEventKind.wheel), .code = 0, .x = x_offset, .y = y_offset };
+fn wheelRecord(x_offset: f32, y_offset: f32) InputEvent {
+    return .{ .wheel = .{ .x = x_offset, .y = y_offset } };
 }
 
-fn textRecord(codepoint: u32) InputEventRecord {
-    return .{ .kind = @backingInt(InputEventKind.text), .code = codepoint, .x = 0, .y = 0 };
+fn textRecord(codepoint: u32) InputEvent {
+    return .{ .text = codepoint };
 }
 
 fn sourceFeeds(sources: EventSources, source: InputSource) bool {
@@ -428,11 +415,8 @@ test "input queue observer reports item reserve release overflow and oldest age"
 const all_hardware = EventSources{ .keyboard = .hardware, .mouse = .hardware, .text = .hardware };
 const all_virtual = EventSources{ .keyboard = .virtual, .mouse = .virtual, .text = .virtual };
 
-fn expectEvent(record: InputEventRecord, kind: InputEventKind, code: u32, x: f32, y: f32) !void {
-    try std.testing.expectEqual(@backingInt(kind), record.kind);
-    try std.testing.expectEqual(code, record.code);
-    try std.testing.expectEqual(x, record.x);
-    try std.testing.expectEqual(y, record.y);
+fn expectEvent(actual: InputEvent, expected: InputEvent) !void {
+    return std.testing.expectEqualDeep(expected, actual);
 }
 
 test "events keep window-system delivery order across every source" {
@@ -449,12 +433,12 @@ test "events keep window-system delivery order across every source" {
     const taken = takeInputEvents(all_hardware);
     try std.testing.expect(!taken.overflowed);
     try std.testing.expectEqual(@as(usize, 6), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 65, 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 0, 12, 34);
-    try expectEvent(taken.events[2], .text, 'a', 0, 0);
-    try expectEvent(taken.events[3], .wheel, 0, 0, 1);
-    try expectEvent(taken.events[4], .button_released, 0, 15, 30);
-    try expectEvent(taken.events[5], .key_released, 65, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = 65 });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 12, .y = 34 } } });
+    try expectEvent(taken.events[2], .{ .text = 'a' });
+    try expectEvent(taken.events[3], .{ .wheel = .{ .x = 0, .y = 1 } });
+    try expectEvent(taken.events[4], .{ .button_released = .{ .button = 0, .position = .{ .x = 15, .y = 30 } } });
+    try expectEvent(taken.events[5], .{ .key_released = 65 });
 
     // Taken with the interval: the next one starts empty.
     try std.testing.expectEqual(@as(usize, 0), takeInputEvents(all_hardware).events.len);
@@ -475,10 +459,10 @@ test "the log keeps every tap where the bits keep one" {
 
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, key_e, 0, 0);
-    try expectEvent(taken.events[1], .key_released, key_e, 0, 0);
-    try expectEvent(taken.events[2], .key_pressed, key_e, 0, 0);
-    try expectEvent(taken.events[3], .key_released, key_e, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = key_e });
+    try expectEvent(taken.events[1], .{ .key_released = key_e });
+    try expectEvent(taken.events[2], .{ .key_pressed = key_e });
+    try expectEvent(taken.events[3], .{ .key_released = key_e });
 }
 
 test "past the capacity the list reports overflow while the coalesced view keeps recording" {
@@ -504,7 +488,7 @@ test "past the capacity the list reports overflow while the coalesced view keeps
     const taken = takeInputEvents(all_hardware);
     try std.testing.expect(taken.overflowed);
     try std.testing.expectEqual(INPUT_EVENT_CAPACITY, taken.events.len);
-    try expectEvent(taken.events[INPUT_EVENT_CAPACITY - 1], .key_pressed, 65, 0, 0);
+    try expectEvent(taken.events[INPUT_EVENT_CAPACITY - 1], .{ .key_pressed = 65 });
 
     // The flag travels with the interval that overflowed.
     try std.testing.expect(!takeInputEvents(all_hardware).overflowed);
@@ -533,10 +517,10 @@ test "each device takes events from its own source and the rest are discarded" {
     const taken = takeInputEvents(.{ .keyboard = .virtual, .mouse = .hardware, .text = .virtual });
     try std.testing.expect(!taken.overflowed);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 66, 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 1, 1, 2);
-    try expectEvent(taken.events[2], .text, 'v', 0, 0);
-    try expectEvent(taken.events[3], .key_released, 66, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = 66 });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 1, .position = .{ .x = 1, .y = 2 } } });
+    try expectEvent(taken.events[2], .{ .text = 'v' });
+    try expectEvent(taken.events[3], .{ .key_released = 66 });
 
     // The discarded events do not resurface when the source changes back.
     try std.testing.expectEqual(@as(usize, 0), takeInputEvents(all_hardware).events.len);
@@ -1059,9 +1043,9 @@ test "GLFW key actions become edges, except repeats and unknown keys" {
     // repeats, no unknown keys.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 3), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, key_a, 0, 0);
-    try expectEvent(taken.events[1], .key_released, key_a, 0, 0);
-    try expectEvent(taken.events[2], .button_pressed, 1, 0, 0);
+    try expectEvent(taken.events[0], .{ .key_pressed = key_a });
+    try expectEvent(taken.events[1], .{ .key_released = key_a });
+    try expectEvent(taken.events[2], .{ .button_pressed = .{ .button = 1, .position = .{ .x = 0, .y = 0 } } });
 }
 
 test "a click carries the pointer position read at the moment it fired" {
@@ -1081,8 +1065,8 @@ test "a click carries the pointer position read at the moment it fired" {
 
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 2), taken.events.len);
-    try expectEvent(taken.events[0], .button_pressed, 0, 100, 40);
-    try expectEvent(taken.events[1], .button_released, 0, 180, 90);
+    try expectEvent(taken.events[0], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 100, .y = 40 } } });
+    try expectEvent(taken.events[1], .{ .button_released = .{ .button = 0, .position = .{ .x = 180, .y = 90 } } });
 }
 
 test "every event is forwarded to raylib's callback unchanged" {
@@ -1344,10 +1328,10 @@ test "a level transition with no recorded edge is logged so the list stays compl
 
     const taken = takeInputEvents(all_virtual);
     try std.testing.expectEqual(@as(usize, 4), taken.events.len);
-    try expectEvent(taken.events[0], .key_pressed, 'S', 0, 0);
-    try expectEvent(taken.events[1], .button_pressed, 0, 7, 8);
-    try expectEvent(taken.events[2], .key_released, 'S', 0, 0);
-    try expectEvent(taken.events[3], .button_released, 0, 9, 10);
+    try expectEvent(taken.events[0], .{ .key_pressed = 'S' });
+    try expectEvent(taken.events[1], .{ .button_pressed = .{ .button = 0, .position = .{ .x = 7, .y = 8 } } });
+    try expectEvent(taken.events[2], .{ .key_released = 'S' });
+    try expectEvent(taken.events[3], .{ .button_released = .{ .button = 0, .position = .{ .x = 9, .y = 10 } } });
 
     // A recorded edge and the level agreeing is one event, not two.
     recordHardwareKeyEdge('S', .press);
@@ -1355,7 +1339,7 @@ test "a level transition with no recorded edge is logged so the list stays compl
     deriveKeyboardState(.hardware, &down);
     const once = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 1), once.events.len);
-    try expectEvent(once.events[0], .key_pressed, 'S', 0, 0);
+    try expectEvent(once.events[0], .{ .key_pressed = 'S' });
 }
 
 /// Sample all supported gamepads once for this frame.
@@ -1479,7 +1463,7 @@ test "wheel notches inside one interval are summed, then consumed" {
     // Each notch is its own event in the log.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(@as(usize, 3), taken.events.len);
-    try expectEvent(taken.events[2], .wheel, 0, -0.5, -0.25);
+    try expectEvent(taken.events[2], .{ .wheel = .{ .x = -0.5, .y = -0.25 } });
 }
 
 /// One interval's typed text, and whether any of it was discarded.
@@ -1567,8 +1551,8 @@ test "typed text past the interval's capacity is reported, not silently cut" {
     // The log kept every character, including the one past the text cap.
     const taken = takeInputEvents(all_hardware);
     try std.testing.expectEqual(2 + TEXT_INPUT_CAPACITY + TEXT_INPUT_CAPACITY + 1, taken.events.len);
-    try expectEvent(taken.events[0], .text, 'h', 0, 0);
-    try expectEvent(taken.events[taken.events.len - 1], .text, 'x', 0, 0);
+    try expectEvent(taken.events[0], .{ .text = 'h' });
+    try expectEvent(taken.events[taken.events.len - 1], .{ .text = 'x' });
 }
 
 /// Return raylib's built-in font, which is not owned by a resource heap.
@@ -1683,30 +1667,34 @@ pub fn updateTextureRegion(texture: Texture, area: struct { x: i32, y: i32, widt
     }, converted.ptr);
 }
 
-/// Set a texture's scaling filter from the Roc enum code.
-pub fn setTextureFilter(texture: Texture, code: u8) void {
-    const filter: c_int = switch (code) {
-        0 => rl.TEXTURE_FILTER_POINT,
-        1 => rl.TEXTURE_FILTER_BILINEAR,
-        2 => rl.TEXTURE_FILTER_TRILINEAR,
-        3 => rl.TEXTURE_FILTER_ANISOTROPIC_4X,
-        4 => rl.TEXTURE_FILTER_ANISOTROPIC_8X,
-        5 => rl.TEXTURE_FILTER_ANISOTROPIC_16X,
-        else => return,
+/// Texture filtering tag shared with the platform's hosted declaration.
+pub const TextureFilter = @FieldType(abi.HostTexture_set_filterArgs, "arg1");
+
+/// Set a texture's scaling filter.
+pub fn setTextureFilter(texture: Texture, filter: TextureFilter) void {
+    const native: c_int = switch (filter) {
+        .point => rl.TEXTURE_FILTER_POINT,
+        .bilinear => rl.TEXTURE_FILTER_BILINEAR,
+        .trilinear => rl.TEXTURE_FILTER_TRILINEAR,
+        .anisotropic4x => rl.TEXTURE_FILTER_ANISOTROPIC_4X,
+        .anisotropic8x => rl.TEXTURE_FILTER_ANISOTROPIC_8X,
+        .anisotropic16x => rl.TEXTURE_FILTER_ANISOTROPIC_16X,
     };
-    rl.SetTextureFilter(texture, filter);
+    rl.SetTextureFilter(texture, native);
 }
 
-/// Set a texture's coordinate wrapping mode from the Roc enum code.
-pub fn setTextureWrap(texture: Texture, code: u8) void {
-    const wrap: c_int = switch (code) {
-        0 => rl.TEXTURE_WRAP_REPEAT,
-        1 => rl.TEXTURE_WRAP_CLAMP,
-        2 => rl.TEXTURE_WRAP_MIRROR_REPEAT,
-        3 => rl.TEXTURE_WRAP_MIRROR_CLAMP,
-        else => return,
+/// Texture wrapping tag shared with the platform's hosted declaration.
+pub const TextureWrap = @FieldType(abi.HostTexture_set_wrapArgs, "arg1");
+
+/// Set a texture's coordinate wrapping mode.
+pub fn setTextureWrap(texture: Texture, wrap: TextureWrap) void {
+    const native: c_int = switch (wrap) {
+        .repeat => rl.TEXTURE_WRAP_REPEAT,
+        .clamp => rl.TEXTURE_WRAP_CLAMP,
+        .mirror_repeat => rl.TEXTURE_WRAP_MIRROR_REPEAT,
+        .mirror_clamp => rl.TEXTURE_WRAP_MIRROR_CLAMP,
     };
-    rl.SetTextureWrap(texture, wrap);
+    rl.SetTextureWrap(texture, native);
 }
 
 /// Create a framebuffer-backed texture for offscreen 2D rendering.
@@ -1729,7 +1717,8 @@ pub fn renderTextureColor(target: RenderTexture) Texture {
 /// Load shader source code, using raylib's default stage when a pointer is null.
 pub fn loadShaderFromMemory(vertex_source: ?[*:0]const u8, fragment_source: ?[*:0]const u8) ?Shader {
     const shader = rl.LoadShaderFromMemory(vertex_source, fragment_source);
-    if (!rl.IsShaderValid(shader)) return null;
+    // Raylib returns its default program when the authored program fails.
+    if (shader.id == rl.rlGetShaderIdDefault() or !rl.IsShaderValid(shader)) return null;
     return shader;
 }
 
@@ -2446,7 +2435,7 @@ pub fn drawCircleGradient(args: anytype) void {
 pub fn drawFps(args: anytype) void {
     var buf: [32:0]u8 = undefined;
     const text = std.mem.printSentinel(&buf, "FPS: {d}", .{rl.GetFPS()}, 0) catch return;
-    rl.DrawTextEx(defaultFont(), text.ptr, toVector2(args.pos), args.size, 1, colorToRl(args.color));
+    rl.DrawTextEx(defaultFont(), text.ptr, toVector2(args.position), args.size, 1, colorToRl(args.color));
 }
 
 /// Begin drawing frame.
@@ -2534,9 +2523,20 @@ pub fn endShaderMode() void {
     rl.EndShaderMode();
 }
 
+/// Blend-mode tag shared with the platform's hosted declaration.
+pub const BlendMode = @FieldType(abi.HostDraw_begin_blendArgs, "arg0");
+
 /// Apply one of raylib's built-in blend equations.
-pub fn beginBlendMode(mode: c_int) void {
-    rl.BeginBlendMode(mode);
+pub fn beginBlendMode(mode: BlendMode) void {
+    const native: c_int = switch (mode) {
+        .alpha => rl.BLEND_ALPHA,
+        .additive => rl.BLEND_ADDITIVE,
+        .multiplied => rl.BLEND_MULTIPLIED,
+        .add_colors => rl.BLEND_ADD_COLORS,
+        .subtract_colors => rl.BLEND_SUBTRACT_COLORS,
+        .alpha_premultiply => rl.BLEND_ALPHA_PREMULTIPLY,
+    };
+    rl.BeginBlendMode(native);
 }
 
 /// Restore normal alpha blending.
@@ -2564,27 +2564,51 @@ pub fn setConfigFlags(flags: c_uint) void {
     rl.SetConfigFlags(flags);
 }
 
-/// Build raylib window config flags from Roc app config booleans.
-pub fn windowConfigFlags(resizable: bool, fullscreen: bool, msaa: bool, vsync: bool, visible: bool) c_uint {
+/// Window settings to apply before the graphics context is created.
+pub const WindowConfig = struct {
+    resizable: bool = false,
+    fullscreen: bool = false,
+    prefer_msaa_4x: bool = false,
+    vsync: bool = false,
+    visible: bool = true,
+};
+
+/// Sample count requested by raylib's FLAG_MSAA_4X_HINT.
+pub const msaa_hint_samples: u32 = 4;
+
+/// Build raylib window flags from the host's startup settings.
+pub fn windowConfigFlags(config: WindowConfig) c_uint {
     var flags: c_uint = @as(c_uint, @intCast(rl.FLAG_WINDOW_HIGHDPI));
-    if (resizable) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_RESIZABLE));
-    if (fullscreen) flags |= @as(c_uint, @intCast(rl.FLAG_FULLSCREEN_MODE));
+    if (config.resizable) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_RESIZABLE));
+    if (config.fullscreen) flags |= @as(c_uint, @intCast(rl.FLAG_FULLSCREEN_MODE));
     // Multisamples the default framebuffer only; a render texture stays
     // single-sampled, since LoadRenderTexture attaches a plain texture.
-    if (msaa) flags |= @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
-    if (vsync) flags |= @as(c_uint, @intCast(rl.FLAG_VSYNC_HINT));
+    if (config.prefer_msaa_4x) flags |= @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
+    if (config.vsync) flags |= @as(c_uint, @intCast(rl.FLAG_VSYNC_HINT));
     // A hidden window still renders on the GPU, so captures work normally.
     // This is not the same as the `--host-headless` stub backend, which draws
     // nothing at all, and it still needs a display server (use xvfb-run on a
     // machine without one).
-    if (!visible) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_HIDDEN));
+    if (!config.visible) flags |= @as(c_uint, @intCast(rl.FLAG_WINDOW_HIDDEN));
     return flags;
 }
 
 test "window config flags request MSAA only when asked" {
     const msaa_flag = @as(c_uint, @intCast(rl.FLAG_MSAA_4X_HINT));
-    try std.testing.expectEqual(@as(c_uint, 0), windowConfigFlags(false, false, false, false, true) & msaa_flag);
-    try std.testing.expectEqual(msaa_flag, windowConfigFlags(false, false, true, false, true) & msaa_flag);
+    try std.testing.expectEqual(@as(c_uint, 0), windowConfigFlags(.{}) & msaa_flag);
+    try std.testing.expectEqual(msaa_flag, windowConfigFlags(.{ .prefer_msaa_4x = true }) & msaa_flag);
+}
+
+/// Read the default framebuffer's sample count just after InitWindow, while
+/// the default framebuffer is still bound. Zero is a valid driver response.
+pub fn defaultFramebufferSamples() ?u32 {
+    if (!rl.IsWindowReady()) return null;
+    const address = rl.rlGetProcAddress("glGetIntegerv") orelse return null;
+    const get_integer: *const fn (c_uint, *c_int) callconv(.c) void = @ptrCast(@alignCast(address));
+    const gl_samples = 0x80A9;
+    var samples: c_int = -1;
+    get_integer(gl_samples, &samples);
+    return if (samples < 0) null else @intCast(samples);
 }
 
 /// Close the window. The input callbacks chained on it go with it.
@@ -2790,6 +2814,32 @@ pub fn closeAudioDevice() void {
     rl.CloseAudioDevice();
 }
 
+/// Whether the native audio device initialized successfully.
+pub fn isAudioDeviceReady() bool {
+    return rl.IsAudioDeviceReady();
+}
+
+/// Start a signed 16-bit stream that pulls samples from a native callback.
+pub fn openPcmStream(sample_rate: u32, channels: u32, callback: rl.AudioCallback) ?AudioStream {
+    const stream = rl.LoadAudioStream(sample_rate, 16, channels);
+    if (!rl.IsAudioStreamValid(stream)) return null;
+    rl.SetAudioStreamCallback(stream, callback);
+    rl.PlayAudioStream(stream);
+    return stream;
+}
+
+/// Remove the audio callback before the host reclaims its queue.
+pub fn closePcmStream(stream: AudioStream) void {
+    // Unload untracks the buffer under raylib's mixer mutex. After it returns,
+    // the mixer cannot call this stream's callback again.
+    rl.UnloadAudioStream(stream);
+}
+
+/// Allow the mixer to make progress between shutdown drain checks.
+pub fn waitForAudioDrain() void {
+    rl.WaitTime(0.01);
+}
+
 /// Unload a native sound when its host resource slot is released.
 pub fn unloadSound(sound: Sound) void {
     rl.UnloadSound(sound);
@@ -2835,18 +2885,29 @@ fn envelopeAt(frame: usize, frames: usize, attack: usize, decay: usize, sustain_
     return sustain;
 }
 
-fn waveformSample(waveform: u8, phase: f32, random_state: *u32) f32 {
+fn waveformSample(waveform: abi.NoiseOrSawOrSineOrSquareOrTriangle, phase: f32, random_state: *u32) f32 {
     return switch (waveform) {
-        1 => if (phase < 0.5) 1.0 else -1.0,
-        2 => 1.0 - 4.0 * absF32(phase - 0.5),
-        3 => phase * 2.0 - 1.0,
-        4 => blk: {
+        .square => if (phase < 0.5) 1.0 else -1.0,
+        .triangle => 1.0 - 4.0 * absF32(phase - 0.5),
+        .saw => phase * 2.0 - 1.0,
+        .noise => blk: {
             random_state.* = random_state.* *% 1664525 +% 1013904223;
             const raw: f32 = @floatFromInt(random_state.* >> 8);
             break :blk raw / 16777215.0 * 2.0 - 1.0;
         },
-        else => std.math.sin(2.0 * std.math.pi * phase),
+        .sine => std.math.sin(2.0 * std.math.pi * phase),
     };
+}
+
+test "procedural waveforms produce their own samples" {
+    var seed: u32 = 0;
+    try std.testing.expectApproxEqAbs(@as(f32, 1), waveformSample(.sine, 0.25, &seed), 0.0001);
+    try std.testing.expectEqual(@as(f32, -1), waveformSample(.square, 0.75, &seed));
+    try std.testing.expectEqual(@as(f32, 0), waveformSample(.triangle, 0.25, &seed));
+    try std.testing.expectEqual(@as(f32, -0.5), waveformSample(.saw, 0.25, &seed));
+    const noise = waveformSample(.noise, 0.25, &seed);
+    try std.testing.expect(seed != 0);
+    try std.testing.expect(noise >= -1 and noise <= 1);
 }
 
 /// Load a sound effect from encoded file bytes the host already read.
@@ -2883,7 +2944,7 @@ test "a procedural sound past the cap is refused, not shortened" {
 }
 
 /// Generate a short procedural sound.
-pub fn genSound(args: anytype) ?Sound {
+pub fn genSound(args: abi.HostAudio_gen_soundArgs) ?Sound {
     const frames = genSoundFrames(args.ms) orelse return null;
 
     const attack = msToFrames(args.attack_ms);
@@ -2919,21 +2980,6 @@ pub fn genSound(args: anytype) ?Sound {
     const sound = rl.LoadSoundFromWave(wave);
     if (!rl.IsSoundValid(sound)) return null;
     return sound;
-}
-
-/// Generate a short sine tone.
-pub fn genTone(freq: f32, ms: i32) ?Sound {
-    return genSound(.{
-        .waveform = @as(u8, 0),
-        .freq_start = freq,
-        .freq_end = freq,
-        .ms = ms,
-        .attack_ms = 5,
-        .decay_ms = 12,
-        .sustain = 0.8,
-        .release_ms = 8,
-        .volume = 0.55,
-    });
 }
 
 /// Play a native sound.
@@ -3241,26 +3287,63 @@ pub const CaptureDownscaler = struct {
             .count = 0,
         };
 
+        const previous_framebuffer = rl.rlGetActiveFramebuffer();
+        defer rl.rlEnableFramebuffer(previous_framebuffer);
+
         while (self.count < plan.count) {
             const extent = plan.levels[self.count];
-            const target = rl.LoadRenderTexture(
-                @intCast(extent.width),
-                @intCast(extent.height),
-            );
-            if (!rl.IsRenderTextureValid(target)) {
-                rl.UnloadRenderTexture(target);
+            const target = loadColorTarget(@intCast(extent.width), @intCast(extent.height)) orelse {
                 self.deinit();
                 return null;
-            }
-            // Bilinear is what makes a halving step a 2x2 average instead of a
-            // point sample, and clamping keeps the edge taps from wrapping
-            // around to the opposite side of the frame.
-            rl.SetTextureFilter(target.texture, rl.TEXTURE_FILTER_BILINEAR);
-            rl.SetTextureWrap(target.texture, rl.TEXTURE_WRAP_CLAMP);
+            };
             self.targets[self.count] = target;
             self.count += 1;
         }
         return self;
+    }
+
+    /// Capture only copies colour. Allocate the RGBA8 storage explicitly:
+    /// the shipped Wayland raylib can attempt a compressed upload when
+    /// given a null data pointer, leaving the generated texture incomplete.
+    fn loadColorTarget(width: c_int, height: c_int) ?RenderTexture {
+        const generate_address = rl.rlGetProcAddress("glGenTextures") orelse return null;
+        const allocate_address = rl.rlGetProcAddress("glTexImage2D") orelse return null;
+        const generate: *const fn (c_int, *c_uint) callconv(.c) void = @ptrCast(@alignCast(generate_address));
+        const allocate: *const fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void = @ptrCast(@alignCast(allocate_address));
+
+        const id = rl.rlLoadFramebuffer();
+        if (id == 0) return null;
+        var color: c_uint = 0;
+        generate(1, &color);
+        if (color == 0) {
+            rl.rlUnloadFramebuffer(id);
+            return null;
+        }
+
+        const gl_texture_2d = 0x0DE1;
+        const gl_rgba8 = 0x8058;
+        const gl_rgba = 0x1908;
+        const gl_unsigned_byte = 0x1401;
+        rl.rlEnableTexture(color);
+        allocate(gl_texture_2d, 0, gl_rgba8, width, height, 0, gl_rgba, gl_unsigned_byte, null);
+        rl.rlDisableTexture();
+
+        const format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+        const target = RenderTexture{
+            .id = id,
+            .texture = .{ .id = color, .width = width, .height = height, .mipmaps = 1, .format = format },
+            .depth = std.mem.zeroes(Texture),
+        };
+        // Bilinear averages each 2x2 set of pixels. Clamping keeps samples
+        // at the edge from wrapping to the other side of the frame.
+        rl.SetTextureFilter(target.texture, rl.TEXTURE_FILTER_BILINEAR);
+        rl.SetTextureWrap(target.texture, rl.TEXTURE_WRAP_CLAMP);
+        rl.rlFramebufferAttach(id, color, rl.RL_ATTACHMENT_COLOR_CHANNEL0, rl.RL_ATTACHMENT_TEXTURE2D, 0);
+        if (!rl.rlFramebufferComplete(id)) {
+            rl.UnloadRenderTexture(target);
+            return null;
+        }
+        return target;
     }
 
     /// Does this chain already produce exactly what `plan` asks for?
@@ -3298,7 +3381,10 @@ pub const CaptureDownscaler = struct {
         const source = self.targets[0];
 
         // Read from framebuffer 0 explicitly: the presented frame is the one
-        // being recorded, whatever else may be bound.
+        // being recorded, whatever else may be bound. The 1:1 blit resolves a
+        // multisampled default framebuffer into a single-sampled texture.
+        // OpenGL requires equal rectangle sizes for this resolve. The passes
+        // below then scale the resolved texture.
         rl.rlBindFramebuffer(rl.RL_READ_FRAMEBUFFER, 0);
         rl.rlBindFramebuffer(rl.RL_DRAW_FRAMEBUFFER, source.id);
         rl.rlBlitFramebuffer(
@@ -3392,7 +3478,8 @@ pub fn flushRenderBatch() void {
 /// already upright, and alpha is forced opaque by the readback itself.
 ///
 /// Must be called before `endDrawing` swaps the buffers -- afterwards the back
-/// buffer's contents are undefined. Flushes the pending batch first.
+/// buffer's contents are undefined. Flushes the pending batch first. OpenGL
+/// permits direct readback from the default framebuffer with multisampling.
 pub fn captureFramebuffer() ?CaptureImage {
     flushRenderBatch();
     const image = rl.LoadImageFromScreen();

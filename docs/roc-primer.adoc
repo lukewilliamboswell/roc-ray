@@ -116,9 +116,10 @@ include::tutorial/primer.roc[tag=nominal,indent=0]
 Inside the module that declares it, `Lives.(count)` builds a `Lives` from a
 number, or takes one apart. You rarely need to declare a nominal type in a
 small app, but you use the platform's all the time. `Draw.Frame`,
-`Audio.Sound`, `App.Config` and `App.Input` are nominal types. You cannot
-build one from its contents; the platform gives you one, such as
-`App.default`, and you change it with its methods.
+`Audio.Sound`, `App.Config` and `App.Input` are nominal types.
+The platform supplies opaque values such as `Draw.Frame` and `Audio.Sound`.
+`App.Config` is a transparent nominal record. A record literal supplies its
+fields, and the compiler fills in declared defaults.
 See https://github.com/roc-lang/roc/blob/main/docs/langref/types.md#type-aliases[Type aliases] and
 https://github.com/roc-lang/roc/blob/main/docs/langref/types.md#nominal-types[Nominal types].
 
@@ -201,8 +202,8 @@ See https://github.com/roc-lang/roc/blob/main/docs/langref/functions.md#effectfu
 
 A function that can fail returns a `Try`: either `Ok(value)` or `Err(error)`.
 Its type lists both, and the error is a tag union naming every way it can
-fail. `Audio.gen_tone!` returns
-`Try(Audio.Sound, [SoundGenerationFailed, ResourceLimit])`.
+fail. `Audio.generate_sound!` returns
+`Try(Audio.Sound, Audio.GenerateSoundError)`.
 
 Writing `?` after a call unwraps an `Ok`, or returns the `Err` from the
 enclosing function at once:
@@ -216,7 +217,7 @@ Because `?` can return early, the enclosing function's error list must
 include every error its `?` calls can produce. When you add a `?` on a call
 that fails in a new way, the compiler tells you to add that error to the list.
 That is how `init! : App.Init(Model, [])` grows into
-`init! : App.Init(Model, [SoundGenerationFailed, ResourceLimit])` once
+`init! : App.Init(Model, Audio.GenerateSoundError)` once
 `init!` generates a sound.
 
 RocRay treats one error specially. A callback that returns `Err(Exit(code))`
@@ -226,14 +227,17 @@ See https://github.com/roc-lang/roc/blob/main/docs/langref/operators.md#-unwrap-
 
 == Tuples
 
-A _tuple_ holds a fixed number of values in order, in parentheses. It is a
-handy way to return two things from a function. Take it apart by writing the
-same shape on the left of `=`:
+A _tuple_ holds a fixed number of values in order, in parentheses. The
+two digits of a score are a positional pair, with tens first and ones
+second. Take it apart by writing the same shape on the left of `=`:
 
 [source,roc]
 ----
 include::tutorial/primer.roc[tag=tuples,indent=0]
 ----
+
+Use a record with named fields for results such as the model and its events in
+xref:first-game.adoc#first-game-step4[the paddle game].
 
 See https://github.com/roc-lang/roc/blob/main/docs/langref/tuples.md[Tuples].
 
@@ -249,10 +253,9 @@ calls _static dispatch_:
 include::tutorial/primer.roc[tag=methods,indent=0]
 ----
 
-`App.default` is an `App.Config`, so `.with_title("Paddle")` calls the
-`with_title` method of `App.Config`, which returns a new config; the next
-`+.with_size(...)+` is called on that one. `(42.U64).to_str()` and
-`U64.to_str(42)` are the same call.
+The `App.Config` annotation gives the record a type, so the fields
+left out of the literal take their defaults. `(42.U64).to_str()` and
+`U64.to_str(42)` are the same method call.
 
 The same holds for the platform's effects: `+frame.circle!(...)+` calls the
 `circle!` method of `Draw.Frame` with `frame` as its first argument.

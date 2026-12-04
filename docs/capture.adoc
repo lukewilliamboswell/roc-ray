@@ -20,7 +20,8 @@ working directory unless the config says otherwise:
 
 [source,roc]
 ----
-config = App.default.with_output_dir("captures")
+config : App.Config
+config = { output_dir: "captures" }
 ----
 
 Captures are the app's own output, so writing them needs no declaration. In
@@ -31,7 +32,8 @@ rather than rewritten. The directory is created on first use.
 
 == Screenshots
 
-`io.capture().screenshot!(path)` writes one PNG of the next presented frame.
+`io.capture().screenshot!(path)` writes one PNG of the next presented frame. Its path is a
+`Files.RelativePath` under the app's configured output directory.
 It waits for that frame to be drawn, read back, and written, so it is legal
 only in a task. It is not legal even in `init!`, which runs before any frame
 exists. To capture the first frame, spawn the task on the first cycle:
@@ -58,47 +60,55 @@ Studio] exports at twice the window size.
 
 == Recordings
 
-A recording is a description built from `Capture.default`: a 25 frames per
-second, half-scale GIF of at most 300 frames, with `FixedStep` timing. Change
-it with its `with_*` methods:
+Pass the output path and your settings to `Capture.recording`. The defaults
+are a 25 frames per second, half-scale GIF of at most 300 frames, with
+`FixedStep` timing.
 
 [source,roc]
 ----
-recording = Capture.default
-    .with_path("demo.webm")
-    .with_format(WebM)
-    .with_fps(30)
-    .with_timing(FixedStep)
+recording = Capture.recording({
+    path: "demo.webm",
+    format: WebM,
+    fps: 30,
+    limit: Frames(180),
+})?
 ----
 
 [cols="1,3",options="header"]
 |===
 |Setting |Choices
-|`with_format` |`Png` (numbered stills), `Gif`, or `WebM` (VP8). GIF and WebM are encoded one frame at a time, so they need memory for only one frame.
-|`with_scale` |`Full`, `Half`, `Quarter`, or `+Ratio(...)+`, applied after rendering; it shrinks the file without changing the window
-|`with_timing` |`FixedStep` (the default), which reports exactly one recorded frame's worth of time as each cycle's elapsed time, or `RealTime`, which reports the time that actually passed
-|`with_max_frames`, `with_every_nth` |How long to record, and how many frames to skip
-|`with_cursor` |`NoCursor` or `DrawCursor`; the operating system's pointer is not part of the framebuffer
-|`with_quality` |GIF palette effort: `Best`, `Balanced`, or `Fast`
+|`format` |`Png` (numbered stills), `Gif`, or `WebM` (VP8). GIF and WebM are encoded one frame at a time, so they need memory for only one frame.
+|`scale` |`Full`, `Half`, `Quarter`, or `+Ratio({ numerator, denominator })+`. A ratio must be positive and no greater than one.
+|`timing` |`FixedStep` (the default) advances simulation time at the capture cadence. `RealTime` reports the time that actually passed.
+|`limit` |`Frames(n)` counts kept frames. `UntilStopped` records until an explicit stop or app exit. `Frames(0)` completes immediately with zero frames and zero bytes without creating a file.
+|`keep` |`EveryFrame` (the default) or `EveryNth(n)` with a positive stride.
+|`cursor` |`NoCursor` or `DrawCursor`. The operating system's pointer is absent from the framebuffer.
+|`quality` |GIF palette effort. Choose `Best`, `Balanced`, or `Fast`.
 |===
+
+Handle `InvalidFps`, `InvalidStride`, or `InvalidScale` when settings come
+from runtime input.
 
 Start and stop it with the capture service, from `init!`, `update!`, or a
 task:
 
 [source,roc]
 ----
-_ = io.capture().start!(recording)
+io.capture().start!(recording)?
 # ...later
-_ = io.capture().stop!()
+io.capture().stop!()?
 ----
 
-`App.default.with_recording(recording)` stores a recording in the config, but
-only as a description: starting it is always an explicit `start!`.
+The `recording: Record(recording)` field describes a recording. Start it explicitly with `start!`.
 
 The outcome arrives in `input.capture` on the following cycles: `Active` with
 the frames recorded so far, then `Finished` with the frame count and file size,
-or `Failed` with a reason. When nothing is recording it is `Idle`. A recording
-also finishes when it reaches its frame limit or the app exits.
+or `Failed` with a reason. `start!` returns `AlreadyRecording` directly if
+a recording is active and lets it continue. `stop!` returns `NotRecording`
+when there is no recording to finish, or the typed reason if finalization fails.
+A recording also finishes when it reaches its frame limit or the app exits.
+For an app running a recording demo, `input.capture.exit_when_finished()?`
+ends the run with exit code 0 after success or 1 after failure.
 
 [#capture-repeatable]
 === Timing and repeatable recordings
@@ -121,7 +131,7 @@ depends on them can differ between runs. xref:input.adoc#input-time[Time] explai
 
 == Hidden windows
 
-`App.default.with_visible(Bool.False)` opens the window hidden. It still
+`visibility: Hidden` opens the window hidden. It still
 renders on the GPU, so capture works exactly as with a visible window, and an
 app can render a chart or a clip to a file without a window appearing. A
 hidden window still needs a display server; on a machine without one, wrap the
@@ -137,7 +147,7 @@ same path as real input, so a recorded demo runs the app's ordinary code:
 [source,roc]
 ----
 Keys.set_source!(Keys.holding([KeyRight]))
-Keys.set_text!(Keys.typing("hello"))
+Keys.set_text!("hello")
 ----
 
 While a script drives a device, real input from that device is ignored.
@@ -148,7 +158,7 @@ xref:testing.adoc#testing[Testing your app].
 
 == Reading pixels
 
-`Capture.pixel_at!(source, { x, y })` returns one pixel, and
+`Capture.read_pixel!(source, { x, y })` returns one pixel, and
 `Capture.read_region!(source, region)` a rectangle of them as RGBA bytes,
 without writing a file. The `source` is `Screen`, the last frame shown, or
 `Target(render_texture)`. Both are legal in `init!`, `update!`, and tasks, not

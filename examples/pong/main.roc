@@ -32,7 +32,7 @@ Assets : {
 	score_sound : Audio.Sound,
 	hint : Text.Prepared,
 	digits : List(Text.Prepared),
-	win_lines : List(Text.Prepared),
+	win_lines : { you : Text.Prepared, cpu : Text.Prepared },
 	restart_line : Text.Prepared,
 }
 
@@ -73,32 +73,35 @@ Model : {
 }
 
 ## Gameplay sees intentions, not the keys currently bound to them. There is no
-## quit control: `App.default` already closes the window on Escape.
+## quit control: the default exit key already closes the window on Escape.
 Controls : {
 	move : F32,
 	new_match_pressed : Bool,
 }
 
 # --- Constants (screen is 800x600 logical units; speeds in units/second) ---
-screen_w = 800.F32
+screen_size : { width : I32, height : I32 }
+screen_size = { width: 800, height: 600 }
 
-screen_h = 600.F32
+screen_width = screen_size.width.to_f32()
 
-paddle_w = 15.F32
+screen_height = screen_size.height.to_f32()
 
-paddle_h = 100.F32
+paddle_width = 15.F32
+
+paddle_height = 100.F32
 
 paddle_margin = 30.F32
 
-ball_r = 10.F32
+ball_radius = 10.F32
 
 paddle_speed = 360.F32
 
-ai_speed = 270.F32
+cpu_paddle_speed = 270.F32
 
-init_vx = 260.F32
+initial_horizontal_speed = 260.F32
 
-# vy gained per unit of offset between ball and paddle centre on a hit
+# vertical_speed gained per unit of offset between ball and paddle centre on a hit
 bounce_factor = 6.F32
 
 # First player to this many points wins.
@@ -130,51 +133,51 @@ hint_color = Color.from_hex_rgb(0x6d7aa8)
 
 read_controls : Devices.Snapshot -> Controls
 read_controls = |devices| {
-	move: if (devices.key_down(KeyW)) -1 else if (devices.key_down(KeyS)) 1 else 0,
-	new_match_pressed: devices.key_pressed(KeySpace),
+	move: if (devices.is_key_down(KeyW)) -1 else if (devices.is_key_down(KeyS)) 1 else 0,
+	new_match_pressed: devices.is_key_pressed(KeySpace),
 }
 
 # --- App wiring ---
 
 program = { init!, update!, render! }
 
-init! : App.Init(Model, [ResourceLimit, SoundGenerationFailed])
+init! : App.Init(Model, [DurationOutOfRange(Audio.DurationError), FontUnavailable, ResourceLimit, SoundGenerationFailed])
 init! = App.init(
-	App.default.with_title("RocRay Pong").with_size({ width: 800, height: 600 }),
+	{ title: "RocRay Pong", size: screen_size },
 	|io| {
 		# Generate and prepare every host resource before the first cycle.
-		font = Draw.default_font!()
+		font = Draw.read_builtin_font!()
 		# Only scores 0 to win_score can ever be shown, so the whole scoreboard
 		# is prepared here and a frame just picks the glyph it needs.
 		# `0..=win_score` is a range: every number from 0 up to and including
 		# win_score.
 		var $digits = []
 		for score in 0..=win_score {
-			$digits = List.append($digits, Text.from(U64.to_str(score), font).size(64).prepare!()?)
+			$digits = ($digits).append(Text.Run.{ content: U64.to_str(score), font, size: 64 }.prepare!()?)
 		}
 		assets = {
-			hit_sound: Audio.gen_tone!({ freq: 440, ms: 60 })?,
-			wall_sound: Audio.gen_tone!({ freq: 220, ms: 50 })?,
-			score_sound: Audio.gen_tone!({ freq: 160, ms: 200 })?,
-			hint: Text.from("W / S  move    SPACE  new match    ESCAPE  quit", font).size(18).prepare!()?,
+			hit_sound: Audio.generate_sound!({ frequency_hz: 440, duration_ms: 60 })?,
+			wall_sound: Audio.generate_sound!({ frequency_hz: 220, duration_ms: 50 })?,
+			score_sound: Audio.generate_sound!({ frequency_hz: 160, duration_ms: 200 })?,
+			hint: Text.Run.{ content: "W / S  move    SPACE  new match    ESCAPE  quit", font, size: 18 }.prepare!()?,
 			digits: $digits,
-			win_lines: [
-				Text.from("YOU WIN", font).size(44).prepare!()?,
-				Text.from("CPU WINS", font).size(44).prepare!()?,
-			],
-			restart_line: Text.from("PRESS SPACE FOR A NEW MATCH", font).size(20).prepare!()?,
+			win_lines: {
+				you: Text.Run.{ content: "YOU WIN", font, size: 44 }.prepare!()?,
+				cpu: Text.Run.{ content: "CPU WINS", font, size: 44 }.prepare!()?,
+			},
+			restart_line: Text.Run.{ content: "PRESS SPACE FOR A NEW MATCH", font, size: 20 }.prepare!()?,
 		}
 		world_seed = {
 			ball: { pos: { x: 0, y: 0 }, velocity: { x: 0, y: 0 } },
-			left: { paddle_y: 250, score: 0 },
-			right: { paddle_y: 250, score: 0 },
+			left: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
+			right: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
 			trail: [],
 			flash: { intensity: 0, color: ball_neon },
 			# Entropy is asked for once, here. From this point randomness is
 			# model state that `update!` advances without an effect, so this
 			# whole run reproduces from the one number below. Replace it with
 			# a constant to get the same game every time.
-			rng: Random.seed(U64.to_u32_wrap(io.entropy!())),
+			rng: Random.seed(U64.to_u32_wrap(io.read_entropy!())),
 		}
 
 		Ok({ assets, world: new_match(world_seed) })
@@ -182,14 +185,18 @@ init! = App.init(
 )
 
 ## Significant gameplay occurrences interpreted by the application boundary.
-GameEvent := [PaddleHit, WallHit, PointScored]
+GameEvent := [PaddleHit, WallHit, PointScored].{
+	is_eq : _
+}
+
+Outcome : { world : World, events : List(GameEvent) }
 
 play_event! : Assets, GameEvent => {}
 play_event! = |assets, event|
 	match event {
-		PaddleHit => assets.hit_sound.playback().play!()
-		WallHit => assets.wall_sound.playback().play!()
-		PointScored => assets.score_sound.playback().play!()
+		PaddleHit => assets.hit_sound.play!()
+		WallHit => assets.wall_sound.play!()
+		PointScored => assets.score_sound.play!()
 	}
 
 Msg : []
@@ -201,13 +208,9 @@ update! = |model, input, _io| {
 	# Seconds since the previous cycle: the basis for all motion. It is clamped
 	# because a stall (dragging the window, a breakpoint) can report a whole
 	# second or more, and one giant step would carry the ball through a paddle.
-	dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 
-	(world, events) = if is_over(model.world) {
-		step_game_over(model.world, controls, dt)
-	} else {
-		step_playing(model.world, controls, dt)
-	}
+	{ world, events } = advance_game(model.world, { controls, dt })
 
 	# The step reports gameplay events; the application boundary interprets
 	# those events as effects without putting sound handles in the world.
@@ -225,9 +228,9 @@ render! = |model, frame| {
 	frame.clear!(field_bottom)
 	# The field is a vertical gradient rather than flat black, so the paddles
 	# and the glow below have something to sit on.
-	frame.rectangle_gradient_v!({ x: 0, y: 0, width: screen_w, height: screen_h, color_top: field_top, color_bottom: field_bottom })
+	frame.rectangle_gradient_v!({ x: 0, y: 0, width: screen_width, height: screen_height, color_top: field_top, color_bottom: field_bottom })
 	draw_center_line!(frame)
-	draw_scores!(frame, assets, world)
+	draw_scores!(frame, { assets, world })
 
 	# One additive scope covers everything that glows, so overlapping light
 	# reads as brighter rather than as stacked grey.
@@ -238,7 +241,7 @@ render! = |model, frame| {
 			draw_glow!(glow_frame, world)
 			# Alpha zero when the flash has decayed, so no branch is needed here.
 			wash = Color.with_alpha(world.flash.color, F32.to_u8_wrap(world.flash.intensity * 70))
-			glow_frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(wash) })
+			glow_frame.rectangle!({ x: 0, y: 0, width: screen_width, height: screen_height, style: Draw.filled(wash) })
 			Ok({})
 		},
 	)?
@@ -247,17 +250,13 @@ render! = |model, frame| {
 
 	if is_over(world) {
 		# Dim the frozen field so the banner reads, then name the winner.
-		frame.rectangle!({ x: 0, y: 0, width: screen_w, height: screen_h, style: Draw.filled(Color.with_alpha(field_bottom, 190)) })
-		winner_index = if (world.left.score >= win_score) 0 else 1
-		winner_color = if (winner_index == 0) left_neon else right_neon
-		match List.get(assets.win_lines, winner_index) {
-			Ok(line) => line.draw!(frame, { pos: { x: screen_w * 0.5, y: 268 }, color: winner_color, align: (Middle, Center) })
-			Err(_) => {}
-		}
-		assets.restart_line.draw!(frame, { pos: { x: screen_w * 0.5, y: 326 }, color: hint_color, align: (Middle, Center) })
+		frame.rectangle!({ x: 0, y: 0, width: screen_width, height: screen_height, style: Draw.filled(Color.with_alpha(field_bottom, 190)) })
+		winner = if (world.left.score >= win_score) { line: assets.win_lines.you, color: left_neon } else { line: assets.win_lines.cpu, color: right_neon }
+		winner.line.draw!(frame, { position: { x: screen_width * 0.5, y: 268 }, color: winner.color, align: { vertical: Middle, horizontal: Center } })
+		assets.restart_line.draw!(frame, { position: { x: screen_width * 0.5, y: 326 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 	} else {}
 
-	assets.hint.draw!(frame, { pos: { x: screen_w * 0.5, y: screen_h - 26 }, color: hint_color, align: (Middle, Center) })
+	assets.hint.draw!(frame, { position: { x: screen_width * 0.5, y: screen_height - 26 }, color: hint_color, align: { vertical: Middle, horizontal: Center } })
 
 	Ok({})
 }
@@ -270,7 +269,7 @@ draw_center_line! : Draw.Frame => {}
 draw_center_line! = |frame| {
 	# `0..<15` is the numbers 0 to 14: one dash every 40 units down the court.
 	for index in 0.U64..<15 {
-		frame.rounded_rectangle!({ x: screen_w * 0.5 - 2, y: 12 + U64.to_f32(index) * 40, width: 4, height: 22, radius: 1, segments: 4, style: Draw.filled(Color.from_hex_rgb(0x2a3566)) })
+		frame.rounded_rectangle!({ x: screen_width * 0.5 - 2, y: 12 + U64.to_f32(index) * 40, width: 4, height: 22, radius: 1, segments: 4, style: Draw.filled(Color.from_hex_rgb(0x2a3566)) })
 	}
 }
 
@@ -282,7 +281,7 @@ draw_trail! = |frame, world| {
 		fade = 1 - U64.to_f32(index) / U64.to_f32(trail_length)
 		frame.circle!({
 			center: pos,
-			radius: ball_r * (0.35 + 0.55 * fade),
+			radius: ball_radius * (0.35 + 0.55 * fade),
 			style: Draw.filled(Color.with_alpha(ball_neon, F32.to_u8_wrap(fade * fade * 130))),
 		})
 	}
@@ -292,16 +291,17 @@ draw_trail! = |frame, world| {
 # cheapest convincing bloom available without a shader.
 draw_glow! : Draw.Frame, World => {}
 draw_glow! = |frame, world| {
-	halo! = |center, color, radius| frame.circle_gradient!({
+	halo! : { center : Math.Vec2, color : Color.Rgba, radius : F32 } => {}
+	halo! = |{ center, color, radius }| frame.circle_gradient!({
 		center: center,
 		radius: radius,
 		color_inner: Color.with_alpha(color, 100),
 		color_outer: Color.with_alpha(color, 0),
 	})
 
-	halo!(Math.center(left_paddle(world.left.paddle_y)), left_neon, 68)
-	halo!(Math.center(right_paddle(world.right.paddle_y)), right_neon, 68)
-	halo!(world.ball.pos, ball_neon, 46)
+	halo!({ center: left_paddle(world.left.paddle_y).center(), color: left_neon, radius: 68 })
+	halo!({ center: right_paddle(world.right.paddle_y).center(), color: right_neon, radius: 68 })
+	halo!({ center: world.ball.pos, color: ball_neon, radius: 46 })
 }
 
 # The solid bodies, drawn over their own glow so the edges stay crisp.
@@ -312,21 +312,22 @@ draw_bodies! = |frame, world| {
 
 	frame.rounded_rectangle!({ x: left_rect.x, y: left_rect.y, width: left_rect.width, height: left_rect.height, radius: 0.5, segments: 8, style: Draw.filled(left_neon) })
 	frame.rounded_rectangle!({ x: right_rect.x, y: right_rect.y, width: right_rect.width, height: right_rect.height, radius: 0.5, segments: 8, style: Draw.filled(right_neon) })
-	frame.circle!({ center: world.ball.pos, radius: ball_r, style: Draw.filled(ball_neon) })
-	frame.circle!({ center: { x: world.ball.pos.x - 2, y: world.ball.pos.y - 3 }, radius: ball_r * 0.42, style: Draw.filled(Color.white) })
+	frame.circle!({ center: world.ball.pos, radius: ball_radius, style: Draw.filled(ball_neon) })
+	frame.circle!({ center: { x: world.ball.pos.x - 2, y: world.ball.pos.y - 3 }, radius: ball_radius * 0.42, style: Draw.filled(Color.white) })
 }
 
 # Scores are prepared glyphs picked by value, so a frame lays out no text.
-draw_scores! : Draw.Frame, Assets, World => {}
-draw_scores! = |frame, assets, world| {
-	draw_score! = |score, x, color|
-		match List.get(assets.digits, score) {
-			Ok(glyph) => glyph.draw!(frame, { pos: { x: x, y: 30 }, color: color, align: (Top, Center) })
-			Err(_) => {}
+draw_scores! : Draw.Frame, { assets : Assets, world : World } => {}
+draw_scores! = |frame, { assets, world }| {
+	draw_score! : { score : U64, x : F32, color : Color.Rgba } => {}
+	draw_score! = |{ score, x, color }|
+		match assets.digits.get(score) {
+			Ok(glyph) => glyph.draw!(frame, { position: { x: x, y: 30 }, color: color, align: { vertical: Top, horizontal: Center } })
+			Err(_) => crash "Pong scores must have prepared text"
 		}
 
-	draw_score!(world.left.score, screen_w * 0.32, Color.with_alpha(left_neon, 220))
-	draw_score!(world.right.score, screen_w * 0.68, Color.with_alpha(right_neon, 220))
+	draw_score!({ score: world.left.score, x: screen_width * 0.32, color: Color.with_alpha(left_neon, 220) })
+	draw_score!({ score: world.right.score, x: screen_width * 0.68, color: Color.with_alpha(right_neon, 220) })
 }
 
 # --- Gameplay: pure rules with no effects ---
@@ -339,20 +340,20 @@ is_over = |world| world.left.score >= win_score or world.right.score >= win_scor
 # different angle instead of the same predictable line.
 # Drawing from the model's own generator rather than an effect keeps the serve
 # immediate: the ball leaves on the cycle that scored, not the one after.
-random_serve_vy : Random.State -> Random.Generation(F32)
-random_serve_vy = |state| {
+random_serve_vertical_speed : Random.State -> Random.Generation(F32)
+random_serve_vertical_speed = |state| {
 	drawn = Random.step(state, Random.bounded_i32(-160, 160))
 	{ value: I32.to_f32(drawn.value), state: drawn.state }
 }
 
 left_paddle : F32 -> Math.Rect
-left_paddle = |y| Math.rect(paddle_margin, y, paddle_w, paddle_h)
+left_paddle = |y| Math.rect(paddle_margin, y, paddle_width, paddle_height)
 
 right_paddle : F32 -> Math.Rect
-right_paddle = |y| Math.rect(screen_w - paddle_margin - paddle_w, y, paddle_w, paddle_h)
+right_paddle = |y| Math.rect(screen_width - paddle_margin - paddle_width, y, paddle_width, paddle_height)
 
-ball_circle : F32, F32 -> Math.Circle
-ball_circle = |x, y| Math.circle({ x, y }, ball_r)
+ball_circle : Math.Vec2 -> Math.Circle
+ball_circle = |position| Math.circle(position, ball_radius)
 
 # A fresh match: ball centred, scores zeroed, served in a random direction.
 new_match : World -> World
@@ -360,19 +361,19 @@ new_match = |world| {
 	# Direction then speed, drawn in that order from one generator, so the
 	# sequence is the same every time a given seed replays.
 	direction = Random.step(world.rng, Random.bounded_i32(0, 1))
-	serve = random_serve_vy(direction.state)
+	serve = random_serve_vertical_speed(direction.state)
 	{
 		..world,
 		ball: {
-			pos: { x: screen_w * 0.5, y: screen_h * 0.5 },
+			pos: { x: screen_width * 0.5, y: screen_height * 0.5 },
 			velocity: {
-				x: if (direction.value == 0) (init_vx * -1) else init_vx,
+				x: if (direction.value == 0) (initial_horizontal_speed * -1) else initial_horizontal_speed,
 				y: serve.value,
 			},
 		},
 		rng: serve.state,
-		left: { paddle_y: 250, score: 0 },
-		right: { paddle_y: 250, score: 0 },
+		left: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
+		right: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
 		trail: [],
 		flash: { intensity: 0, color: ball_neon },
 	}
@@ -384,16 +385,16 @@ new_match = |world| {
 # gives the same comet at any frame rate.
 push_trail : List(Math.Vec2), Math.Vec2 -> List(Math.Vec2)
 push_trail = |trail, pos|
-	match List.first(trail) {
-		Ok(head) if Math.distance_squared(head, pos) < trail_spacing * trail_spacing => trail
-		_ => List.take_first(List.prepend(trail, pos), trail_length)
+	match trail.first() {
+		Ok(head) if head.distance_squared(pos) < trail_spacing * trail_spacing => trail
+		_ => trail.prepend(pos).take_first(trail_length)
 	}
 
 # --- Win screen: freeze the field and wait for SPACE to start a new game ---
-step_game_over : World, Controls, F32 -> (World, List(GameEvent))
-step_game_over = |world, controls, dt| {
+step_game_over : World, { controls : Controls, dt : F32 } -> Outcome
+step_game_over = |world, { controls, dt }| {
 	next_world = if (controls.new_match_pressed) new_match(world) else { ..world, flash: decay_flash(world.flash, dt) }
-	(next_world, [])
+	{ world: next_world, events: [] }
 }
 
 ## The flash fades by `flash_fade_per_second` of full brightness each second,
@@ -405,57 +406,57 @@ decay_flash = |flash, dt| { ..flash, intensity: F32.max(flash.intensity - dt * f
 ## Play is a function of the sampled input and how much time to advance by, so
 ## the caller passes both rather than a whole input the stepper would only take
 ## one field from.
-step_playing : World, Controls, F32 -> (World, List(GameEvent))
-step_playing = |world, controls, dt| {
+step_playing : World, { controls : Controls, dt : F32 } -> Outcome
+step_playing = |world, { controls, dt }| {
 	# --- Left paddle: semantic player movement ---
-	left_y = Math.clamp(world.left.paddle_y + controls.move * paddle_speed * dt, 0, screen_h - paddle_h)
+	left_y = Math.clamp(world.left.paddle_y + controls.move * paddle_speed * dt, { min: 0, max: screen_height - paddle_height })
 
 	# --- Right paddle: simple AI tracks the ball's vertical position ---
-	right_center = world.right.paddle_y + paddle_h * 0.5
-	right_dir = if (world.ball.pos.y < right_center - 4) (ai_speed * -1) else if (world.ball.pos.y > right_center + 4) ai_speed else 0
-	right_y = Math.clamp(world.right.paddle_y + right_dir * dt, 0, screen_h - paddle_h)
+	right_center = world.right.paddle_y + paddle_height * 0.5
+	right_direction = if (world.ball.pos.y < right_center - 4) (cpu_paddle_speed * -1) else if (world.ball.pos.y > right_center + 4) cpu_paddle_speed else 0
+	right_y = Math.clamp(world.right.paddle_y + right_direction * dt, { min: 0, max: screen_height - paddle_height })
 
 	# --- Move ball ---
-	nx0 = world.ball.pos.x + world.ball.velocity.x * dt
-	ny0 = world.ball.pos.y + world.ball.velocity.y * dt
+	candidate_x = world.ball.pos.x + world.ball.velocity.x * dt
+	candidate_y = world.ball.pos.y + world.ball.velocity.y * dt
 
 	# Bounce off top / bottom walls
-	hit_top = ny0 - ball_r < 0
-	hit_bottom = ny0 + ball_r > screen_h
-	ny = if (hit_top) ball_r else if (hit_bottom) (screen_h - ball_r) else ny0
+	hit_top = candidate_y - ball_radius < 0
+	hit_bottom = candidate_y + ball_radius > screen_height
+	bounced_y = if (hit_top) ball_radius else if (hit_bottom) (screen_height - ball_radius) else candidate_y
 	vy_wall = if (hit_top) (world.ball.velocity.y * -1) else if (hit_bottom) (world.ball.velocity.y * -1) else world.ball.velocity.y
 
 	# Paddle geometry
 	left_rect = left_paddle(left_y)
 	right_rect = right_paddle(right_y)
-	ball_shape = ball_circle(nx0, ny)
+	ball_shape = ball_circle({ x: candidate_x, y: bounced_y })
 
-	# Paddle collisions (reflect horizontally; set vy from where the ball struck)
-	hit_left = world.ball.velocity.x < 0 and nx0 >= Math.left(left_rect) and Math.circle_rect(ball_shape, left_rect)
-	hit_right = world.ball.velocity.x > 0 and nx0 <= Math.right(right_rect) and Math.circle_rect(ball_shape, right_rect)
+	# Paddle collisions (reflect horizontally; set vertical_speed from where the ball struck)
+	hit_left = world.ball.velocity.x < 0 and candidate_x >= left_rect.left() and ball_shape.overlaps_rect(left_rect)
+	hit_right = world.ball.velocity.x > 0 and candidate_x <= right_rect.right() and ball_shape.overlaps_rect(right_rect)
 
-	left_paddle_center = Math.center(left_rect).y
-	right_paddle_center = Math.center(right_rect).y
+	left_paddle_center = left_rect.center().y
+	right_paddle_center = right_rect.center().y
 
-	nx = if (hit_left) (Math.right(left_rect) + ball_r) else if (hit_right) (Math.left(right_rect) - ball_r) else nx0
-	vx = if (hit_left) (world.ball.velocity.x * -1) else if (hit_right) (world.ball.velocity.x * -1) else world.ball.velocity.x
-	vy = if (hit_left) ((ny - left_paddle_center) * bounce_factor) else if (hit_right) ((ny - right_paddle_center) * bounce_factor) else vy_wall
+	bounced_x = if (hit_left) (left_rect.right() + ball_radius) else if (hit_right) (right_rect.left() - ball_radius) else candidate_x
+	horizontal_speed = if (hit_left) (world.ball.velocity.x * -1) else if (hit_right) (world.ball.velocity.x * -1) else world.ball.velocity.x
+	vertical_speed = if (hit_left) ((bounced_y - left_paddle_center) * bounce_factor) else if (hit_right) ((bounced_y - right_paddle_center) * bounce_factor) else vy_wall
 
 	# --- Scoring: ball left the field on the left or right edge ---
-	out_left = nx - ball_r < 0
-	out_right = nx + ball_r > screen_w
+	out_left = bounced_x - ball_radius < 0
+	out_right = bounced_x + ball_radius > screen_width
 	# The generator only advances when a new serve is needed, so an idle rally
 	# does not consume draws.
-	serve = if (out_left or out_right) random_serve_vy(world.rng) else { value: vy, state: world.rng }
+	serve = if (out_left or out_right) random_serve_vertical_speed(world.rng) else { value: vertical_speed, state: world.rng }
 
 	final_ball = {
 		pos: {
-			x: if (out_left or out_right) (screen_w * 0.5) else nx,
-			y: if (out_left or out_right) (screen_h * 0.5) else ny,
+			x: if (out_left or out_right) (screen_width * 0.5) else bounced_x,
+			y: if (out_left or out_right) (screen_height * 0.5) else bounced_y,
 		},
 		velocity: {
-			x: if (out_left) (init_vx * -1) else if (out_right) init_vx else vx,
-			y: if (out_left or out_right) serve.value else vy,
+			x: if (out_left) (initial_horizontal_speed * -1) else if (out_right) initial_horizontal_speed else horizontal_speed,
+			y: if (out_left or out_right) serve.value else vertical_speed,
 		},
 	}
 
@@ -463,14 +464,14 @@ step_playing = |world, controls, dt| {
 	right = { paddle_y: right_y, score: if (out_left) world.right.score + 1 else world.right.score }
 
 	scored = out_left or out_right
-	paddled = hit_left or hit_right
+	hit_paddle = hit_left or hit_right
 
 	# Presentation, derived from the events this cycle already computed: a point
 	# flashes hard in the scorer's colour, a hit gently, and otherwise the
 	# previous flash decays.
 	flash_intensity =
 		if (scored) 1.0
-		else if (paddled) 0.45
+		else if (hit_paddle) 0.45
 		else if (hit_top or hit_bottom) 0.22
 		else decay_flash(world.flash, dt).intensity
 	flash_color =
@@ -495,17 +496,15 @@ step_playing = |world, controls, dt| {
 	}
 
 	# Gameplay events for this cycle, in the order the boundary handles them.
-	(
-		next,
-		List.concat(
-			if (hit_left or hit_right) [PaddleHit] else [],
-			List.concat(
-				if (hit_top or hit_bottom) [WallHit] else [],
-				if (out_left or out_right) [PointScored] else [],
-			),
-		),
-	)
+	paddle_events = if (hit_paddle) [PaddleHit] else []
+	wall_events = if (hit_top or hit_bottom) [WallHit] else []
+	score_events = if (scored) [PointScored] else []
+	{ world: next, events: paddle_events.concat(wall_events).concat(score_events) }
 }
+
+## Freezes a finished match or advances play using the sampled controls.
+advance_game : World, { controls : Controls, dt : F32 } -> Outcome
+advance_game = |world, step| if (is_over(world)) step_game_over(world, step) else step_playing(world, step)
 
 # --- Tests ---
 
@@ -514,11 +513,11 @@ step_playing = |world, controls, dt| {
 test_world : World
 test_world = {
 	ball: {
-		pos: { x: screen_w * 0.5, y: screen_h * 0.5 },
-		velocity: { x: init_vx, y: 0 },
+		pos: { x: screen_width * 0.5, y: screen_height * 0.5 },
+		velocity: { x: initial_horizontal_speed, y: 0 },
 	},
-	left: { paddle_y: 250, score: 0 },
-	right: { paddle_y: 250, score: 0 },
+	left: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
+	right: { paddle_y: (screen_height - paddle_height) * 0.5, score: 0 },
 	trail: [],
 	flash: { intensity: 0, color: ball_neon },
 	rng: Random.seed(1),
@@ -527,30 +526,51 @@ test_world = {
 no_controls : Controls
 no_controls = { move: 0, new_match_pressed: Bool.False }
 
+## A new match is still in play.
 expect !is_over(test_world)
+
+## Either player can win by reaching the winning score.
 expect is_over({ ..test_world, right: { ..test_world.right, score: win_score } })
 
 ## Raw key bindings are translated once at the edge of the application.
 expect read_controls(Devices.none.with_key_down(KeyW)).move == -1
+
+## Space requests a new match.
 expect read_controls(Devices.none.with_key_pressed(KeySpace)).new_match_pressed
 
 ## The top wall reflects the ball and reports one event.
 expect {
 	ball = {
 		..test_world.ball,
-		pos: { ..test_world.ball.pos, y: ball_r },
+		pos: { ..test_world.ball.pos, y: ball_radius },
 		velocity: { ..test_world.ball.velocity, y: -100 },
 	}
-	(world, events) = step_playing({ ..test_world, ball }, no_controls, 0.1)
-	world.ball.velocity.y > 0 and List.len(events) == 1
+	outcome = advance_game({ ..test_world, ball }, { controls: no_controls, dt: 0.1 })
+	report = { moving_down: outcome.world.ball.velocity.y > 0, hit_wall: outcome.events == [WallHit] }
+	actual =
+		\\moving down: ${Str.inspect(report.moving_down)}
+		\\hit wall: ${Str.inspect(report.hit_wall)}
+	expected =
+		\\moving down: True
+		\\hit wall: True
+	actual == expected
 }
 
 ## A ball past the right edge scores for the left player and re-serves from the
 ## centre.
 expect {
-	ball = { ..test_world.ball, pos: { ..test_world.ball.pos, x: screen_w - 5 } }
-	(world, _) = step_playing({ ..test_world, ball }, no_controls, 0.1)
-	world.left.score == 1 and world.ball.pos.x == screen_w * 0.5
+	ball = { ..test_world.ball, pos: { ..test_world.ball.pos, x: screen_width - 5 } }
+	outcome = advance_game({ ..test_world, ball }, { controls: no_controls, dt: 0.1 })
+	report = { left_score: outcome.world.left.score, served_from_center: outcome.world.ball.pos.x == screen_width * 0.5, scored: outcome.events == [PointScored] }
+	actual =
+		\\left score: ${Str.inspect(report.left_score)}
+		\\served from center: ${Str.inspect(report.served_from_center)}
+		\\scored: ${Str.inspect(report.scored)}
+	expected =
+		\\left score: 1
+		\\served from center: True
+		\\scored: True
+	actual == expected
 }
 
 ## The win screen holds until SPACE, and SPACE starts a whole new match rather
@@ -558,9 +578,18 @@ expect {
 expect {
 	finished = { ..test_world, left: { ..test_world.left, score: win_score } }
 	new_match_controls = { ..no_controls, new_match_pressed: Bool.True }
-	(waiting_world, _) = step_game_over(finished, no_controls, 0.1)
-	(restarted_world, _) = step_game_over(finished, new_match_controls, 0.1)
-	waiting_world.left.score == win_score and restarted_world.left.score == 0
+	waiting = advance_game(finished, { controls: no_controls, dt: 0.1 })
+	restarted = advance_game(finished, { controls: new_match_controls, dt: 0.1 })
+	report = { waiting_score: waiting.world.left.score, restarted_score: restarted.world.left.score, no_gameplay_events: waiting.events.is_empty() and restarted.events.is_empty() }
+	actual =
+		\\waiting score: ${Str.inspect(report.waiting_score)}
+		\\restarted score: ${Str.inspect(report.restarted_score)}
+		\\no gameplay events: ${Str.inspect(report.no_gameplay_events)}
+	expected =
+		\\waiting score: ${Str.inspect(win_score)}
+		\\restarted score: 0
+		\\no gameplay events: True
+	actual == expected
 }
 
 ## The flash fades by time, not by cycle: two short steps fade it exactly as

@@ -29,7 +29,9 @@ Ball : { pos : Math.Vec2, velocity : Math.Vec2 }
 
 Model : { paddle_x : F32, ball : Ball, score : U64 }
 
-Event : [PaddleHit, BallLost, Nothing]
+Event := [PaddleHit, BallLost].{
+	is_eq : _
+}
 
 Msg : []
 
@@ -39,21 +41,21 @@ serve : Ball
 serve = { pos: { x: screen_width / 2, y: 120 }, velocity: { x: 220, y: 260 } }
 
 init! : App.Init(Model, [])
-init! = App.init(App.default.with_title("Paddle"), |_io| Ok({ paddle_x: 340, ball: serve, score: 0 }))
+init! = App.init({ title: "Paddle" }, |_io| Ok({ paddle_x: 340, ball: serve, score: 0 }))
 
 update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])
 update! = |model, input, _io| {
-	dt = Math.clamp(input.time.elapsed_seconds, 0, max_dt)
+	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: max_dt })
 	direction =
-		if input.devices.key_down(KeyLeft) {
+		if input.devices.is_key_down(KeyLeft) {
 			-1
-		} else if input.devices.key_down(KeyRight) {
+		} else if input.devices.is_key_down(KeyRight) {
 			1
 		} else {
 			0
 		}
-	(next, _event) = advance(model, direction, dt)
-	Ok(next)
+	result = advance(model, { direction, dt })
+	Ok(result.model)
 }
 
 render! : Model, Draw.Frame => Try({}, [Exit(I64)])
@@ -61,28 +63,32 @@ render! = |model, frame| {
 	frame.clear!(Color.black)
 	frame.rectangle!({ x: model.paddle_x, y: paddle_y, width: paddle_width, height: paddle_height, style: Draw.filled(Color.white) })
 	frame.circle!({ center: model.ball.pos, radius: ball_radius, style: Draw.filled(Color.yellow) })
-	frame.text_at!({ pos: { x: 20, y: 20 }, text: "Score: ${model.score.to_str()}", size: 24, color: Color.white })
+	frame.text_at!({ position: { x: 20, y: 20 }, text: "Score: ${model.score.to_str()}", size: 24, color: Color.white })
 	Ok({})
 }
 
-advance : Model, F32, F32 -> (Model, Event)
-advance = |model, direction, dt| {
-	paddle_x = move_paddle(model.paddle_x, direction, dt)
-	(ball, event) = move_ball(model.ball, paddle_x, dt)
+advance : Model, { direction : F32, dt : F32 } -> { model : Model, events : List(Event) }
+advance = |model, { direction, dt }| {
+	paddle_x = move_paddle(model.paddle_x, { direction, dt })
+	{ ball, events } = move_ball(model.ball, { paddle_x, dt })
 	next = { ..model, paddle_x, ball }
-	match event {
-		PaddleHit => ({ ..next, score: next.score + 1 }, event)
-		BallLost => ({ ..next, score: 0 }, event)
-		Nothing => (next, event)
-	}
+	scored = List.fold(
+		events,
+		next,
+		|current, event| match event {
+			PaddleHit => { ..current, score: current.score + 1 }
+			BallLost => { ..current, score: 0 }
+		},
+	)
+	{ model: scored, events }
 }
 
-move_paddle : F32, F32, F32 -> F32
-move_paddle = |x, direction, dt|
-	Math.clamp(x + direction * paddle_speed * dt, 0, screen_width - paddle_width)
+move_paddle : F32, { direction : F32, dt : F32 } -> F32
+move_paddle = |x, { direction, dt }|
+	Math.clamp(x + direction * paddle_speed * dt, { min: 0, max: screen_width - paddle_width })
 
-move_ball : Ball, F32, F32 -> (Ball, Event)
-move_ball = |ball, paddle_x, dt| {
+move_ball : Ball, { paddle_x : F32, dt : F32 } -> { ball : Ball, events : List(Event) }
+move_ball = |ball, { paddle_x, dt }| {
 	x = ball.pos.x + ball.velocity.x * dt
 	y = ball.pos.y + ball.velocity.y * dt
 	off_left = x < ball_radius and ball.velocity.x < 0
@@ -90,13 +96,13 @@ move_ball = |ball, paddle_x, dt| {
 	vx = if (off_left or off_right) -ball.velocity.x else ball.velocity.x
 	vy = if (y < ball_radius and ball.velocity.y < 0) -ball.velocity.y else ball.velocity.y
 	paddle = Math.rect(paddle_x, paddle_y, paddle_width, paddle_height)
-	touching = Math.circle_rect(Math.circle({ x, y }, ball_radius), paddle)
+	touching = Math.circle({ x, y }, ball_radius).overlaps_rect(paddle)
 	if vy > 0 and touching {
-		({ pos: { x, y }, velocity: { x: vx * speed_up, y: -vy * speed_up } }, PaddleHit)
+		{ ball: { pos: { x, y }, velocity: { x: vx * speed_up, y: -vy * speed_up } }, events: [PaddleHit] }
 	} else if y > screen_height + ball_radius {
-		(serve, BallLost)
+		{ ball: serve, events: [BallLost] }
 	} else {
-		({ pos: { x, y }, velocity: { x: vx, y: vy } }, Nothing)
+		{ ball: { pos: { x, y }, velocity: { x: vx, y: vy } }, events: [] }
 	}
 }
 # end::body[]

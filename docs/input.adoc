@@ -28,15 +28,15 @@ Read keys through the devices snapshot:
 [source,roc]
 ----
 devices = input.devices
-jump = devices.key_pressed(KeySpace)     # went down this cycle
-running = devices.key_down(KeyLeftShift) # held right now
-released = devices.key_released(KeyW)    # came up this cycle
+jump = devices.is_key_pressed(KeySpace)     # went down this cycle
+running = devices.is_key_down(KeyLeftShift) # held right now
+released = devices.is_key_released(KeyW)    # came up this cycle
 ----
 
 Keys are tags such as `KeySpace`, `KeyW`, `KeyLeft`, and `KeyEnter`; the
 `Keys` page of the https://lukewilliamboswell.github.io/roc-ray/api/[API reference] lists them all.
 
-`key_pressed` and `key_released` mean "at least once since the previous
+`is_key_pressed` and `is_key_released` mean "at least once since the previous
 input". Several presses of the same key in one interval count as one. When the
 count or the order matters, read `devices.events` instead (see
 xref:input.adoc#input-events[The ordered event record]). A double tap is one example. Text editing is another,
@@ -45,16 +45,16 @@ where a key press can come between two typed characters.
 By default, Escape is the _exit key_: it ends the app before `update!` sees
 the press, so you do not check for it yourself. An app that wants Escape for
 something else, such as a pause menu, turns that off with
-`App.default.with_exit_key(NoExitKey)`. The window's close button still ends
+`exit_key: NoExitKey`. The window's close button still ends
 the app; xref:app-model.adoc#app-model-closing[Closing the window] shows how to handle it yourself.
 
 === Typed text
 
-`devices.text_input` holds the Unicode codepoints typed since the previous
+`devices.text_input` holds the UTF-8 text typed since the previous
 input, in the order typed and according to the user's keyboard layout. Use it
 for a name entry box or a chat line, rather than working out characters from
-key presses. Up to 32 codepoints are delivered per input; if more were typed,
-the rest are discarded and `devices.text_input_overflow` is set.
+key presses. Up to 32 Unicode scalars are delivered per input; if more were typed,
+the rest are discarded and `devices.text_input_status` reports `Overflowed`.
 
 == The mouse
 
@@ -62,8 +62,8 @@ the rest are discarded and `devices.text_input_overflow` is set.
 ----
 mouse = input.devices.mouse
 pointer = mouse.position()           # { x, y } in window coordinates
-held = mouse.button_down(Left)
-clicked = mouse.button_pressed(Left)
+held = mouse.is_button_down(Left)
+clicked = mouse.is_button_pressed(Left)
 scroll = mouse.wheel_delta()         # every notch this interval, summed
 ----
 
@@ -73,7 +73,8 @@ and y grows downward, starting from the window's top-left corner.
 
 Change the cursor's shape with `Mouse.set_cursor!` and its mode with
 `Mouse.set_cursor_mode!(Hidden)` or `Mouse.set_cursor_mode!(Locked)`. Both are
-legal in `init!`, `update!`, and tasks.
+legal in `init!`, `update!`, and tasks. A headless run returns
+`NotSupported` for either cursor effect.
 
 == Gamepads
 
@@ -92,12 +93,12 @@ stick = match input.devices.gamepad(One) {
 ----
 
 Buttons use layout-neutral names: `FaceDown` is the bottom face button,
-whatever its label says. So `pad.button_pressed(FaceDown)` is "jump" on any
+whatever its label says. So `pad.is_button_pressed(FaceDown)` is "jump" on any
 controller.
 
 Gamepad buttons are state samples only. The host compares this cycle's
-sample with the previous one to compute `button_pressed` and
-`button_released`, so a press _and_ release that both happen between two
+sample with the previous one to compute `is_button_pressed` and
+`is_button_released`, so a press _and_ release that both happen between two
 samples is not seen. At 60 cycles a second, that is a tap shorter than about
 17 milliseconds. This is rare for a deliberate press, but it can happen when a
 player presses a button very rapidly, or when the frame rate drops. For
@@ -121,13 +122,13 @@ Event : [
     ButtonPressed(Mouse.Button, { x : F32, y : F32 }),
     ButtonReleased(Mouse.Button, { x : F32, y : F32 }),
     Wheel({ x : F32, y : F32 }),
-    Text(U32),
+    Text(Str),
 ]
 ----
 
 Each click includes the pointer position where it happened. The list holds up
 to 256 events per input; if more arrive, the rest are discarded and
-`devices.events_overflow` is set. The combined values (`key_pressed`, the
+`devices.events_status` reports `Overflowed`. The combined values (`is_key_pressed`, the
 wheel sum, `text_input`) are still updated when the list is full.
 
 [#input-time]
@@ -161,9 +162,11 @@ The `Math` module has the same arithmetic ready-made. Make a vector with
 position = model.position.add(model.velocity.scale(dt))
 ----
 
-`Time.now!()` reads the wall clock as a UTC `Time.Timestamp`, for things like
-naming a save file. It does not wait, and it is legal in `init!`, `update!`,
-and tasks. Use `input.time`, not the wall clock, for animation and movement.
+`Time.now!()` reads the wall clock for things like naming a save file. It
+returns `Ok(timestamp)` with a UTC `Time.Timestamp`, or
+`Err(InvalidNanosecond(value))` if the host reports an invalid fractional
+second. It is a current-cycle effect legal in `init!`, `update!`, and tasks.
+Use `input.time` for animation and movement.
 
 [#input-frame-timing]
 === Uneven cycle times
@@ -182,7 +185,7 @@ xref:first-game.adoc#first-game[Your first game] uses a twentieth of a second, a
 
 [source,roc]
 ----
-dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 ----
 
 Physics and collision work best with a _fixed step_: the game always advances
@@ -213,7 +216,7 @@ run_steps = |world, banked| {
 }
 
 # In update!:
-dt = Math.clamp(input.time.elapsed_seconds, 0, 0.25)
+dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
 (world, accumulator) = run_steps(model.world, model.accumulator + dt)
 Ok({ ..model, world: world, accumulator: accumulator })
 ----
@@ -236,13 +239,13 @@ too.
 
 Keep a `Random.State` in the model and take random values from it with pure
 generators, so a run can be reproduced from its seed. Seed it once in `init!`, from
-`io.entropy!()` for a run that should vary, or from a constant for one that
+`io.read_entropy!()` for a run that should vary, or from a constant for one that
 must reproduce:
 
 [source,roc]
 ----
 # In init!:
-rng = Random.seed(U64.to_u32_wrap(io.entropy!()))
+rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
 ----
 
 Each call to `Random.step` returns a value and the next state. Keep the
@@ -264,18 +267,18 @@ before mixing it with positions, for example `I32.to_f32(column.value) * 60`.
 `input.window` reports:
 
 * `size`, the window's `{ width, height }`;
-* `focused`, whether it has keyboard focus;
-* `minimized`, whether it is minimized. A minimized window still runs cycles,
-  so an app that should pause while minimized checks this.
-* `close_requested`, whether the user asked to close it this cycle. It is only
-  ever set when the app asked for close requests with
-  `with_close_request(Deliver)`; see xref:app-model.adoc#app-model-closing[Closing the window], which shows how to
+* `focus`, either `Focused` or `Unfocused`;
+* `minimization`, either `Minimized` or `NotMinimized`. A minimized window
+  still runs cycles, so an app that should pause while minimized checks this.
+* `close_requested`, either `Requested` or `NoRequest`. The app receives
+  requests only with
+  `close_request: Deliver`; see xref:app-model.adoc#app-model-closing[Closing the window], which shows how to
   save before the app ends.
 
 The size is in _logical units_: the same units as mouse coordinates and
 drawing. On a high-DPI display, such as a Retina screen, the window has more
 physical pixels than logical units, so that things are not drawn tiny.
-`Window.scale!()` returns the factor between the two on each axis, for example
+`Window.read_scale!()` returns the factor between the two on each axis, for example
 `{ x: 2, y: 2 }`. Most apps never need it.
 
 Window effects are legal in `init!`, `update!`, and tasks:
@@ -284,27 +287,31 @@ Window effects are legal in `init!`, `update!`, and tasks:
   `Window.suggest_position!`, and `Window.suggest_monitor!` ask the window
   manager for new geometry. They are named `suggest` because the window
   manager may change or ignore the request; the next input's `window` field
-  shows the actual result.
+  shows the actual result. Size requests return a `Try` that reports invalid
+  dimensions or a host that cannot take the request. A minimum can set each
+  axis independently with `AtLeast(size)` or `Unconstrained`.
 * `Window.set_target_fps!` changes the frame-rate cap; see below.
-* `Window.monitors!()` lists the connected monitors.
+* `Window.list_monitors!()` lists the connected monitors. Pass one to
+  `Window.suggest_monitor!`. It reports `MonitorUnavailable` if its index is
+  no longer present and `NotSupported` when the host has no window manager.
 
 [#input-frame-pacing]
 === Frame pacing
 
 _Frame pacing_ decides how often cycles run. Choose it at startup with
-`with_frame_pacing`:
+the `frame_pacing` field:
 
-* `Capped(fps)` runs at most `fps` cycles a second. `App.default` uses
-  `Capped(240)`. A value of zero or less means `Uncapped`.
+* `Capped(fps)` runs at most `fps` cycles a second. The default is
+  `Capped(240)`, and a cap must be positive.
 * `VSync` waits for the display's refresh, usually 60 times a second, which
   avoids tearing.
 * `Uncapped` runs as fast as the machine allows.
 
-`Window.set_target_fps!(fps)` changes the cap while the app runs, for example
-to slow down while minimized. It sets the same cap as `Capped`, and a value of
-zero or less removes it. It does not turn VSync on or off: if the app started
-with `VSync`, the display still limits the rate, and the app runs at whichever
-of the two is slower.
+Call `Window.set_target_fps!(Capped(fps))` to set a positive cap while running,
+or pass `Uncapped` to remove it. An invalid cap returns `InvalidFrameRate`.
+A headless host returns `NotSupported` because it has no presentation rate.
+If the app started with `VSync`, the display still limits the rate and the app
+runs at the slower of the two rates.
 
 Whatever the pacing, read `elapsed_seconds` rather than assuming a rate.
 
@@ -312,7 +319,7 @@ Whatever the pacing, read `elapsed_seconds` rather than assuming a rate.
 
 When the user drops files on the window, `input.dropped` lists them for that
 cycle, each with its path and the pointer position where it landed, and
-`input.dropped_overflow` is set if more arrived than the host keeps.
+`input.dropped_status` reports `Overflowed` if more arrived than the host keeps.
 
 A dropped path is only information; it does not give the app access to the
 file. To read the file, turn the path

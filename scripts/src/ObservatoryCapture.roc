@@ -5,6 +5,7 @@ package
 	}
 
 import cli.Path
+import cli.System
 import ApiDocsRepr
 import ObservatoryMath
 import Run
@@ -141,6 +142,10 @@ read_database! : Str, Str, Parser(row) => Try(List(row), ObservatoryCapture.Erro
 read_database! = |database, sql, parse| {
 	# Pass the database as a separate argument and keep captures read-only.
 	# Skip user init scripts and disable untrusted schema capabilities.
+	init = match System.target!().os() {
+		Windows(_) => "NUL"
+		_ => "/dev/null"
+	}
 	arguments = [
 		"-batch",
 		"-bail",
@@ -148,7 +153,7 @@ read_database! = |database, sql, parse| {
 		"-readonly",
 		"-json",
 		"-init",
-		"/dev/null",
+		init,
 		database,
 		"PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; ${sql}",
 	]

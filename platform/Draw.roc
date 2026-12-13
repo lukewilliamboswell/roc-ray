@@ -722,10 +722,12 @@ Draw := [].{
 		color : Color.Rgba,
 	}
 
-	## Font path and base pixel size.
-	LoadFont : {
+	## Font path, base pixel size, and the characters to bake beside printable
+	## ASCII, as for `FontBytes`.
+	LoadFont := {
 		path : Files.RelativePath,
 		size : I32,
+		glyphs : Str ?? "",
 	}
 
 	## How to sample and place a texture. `At` places the origin at the given
@@ -919,7 +921,23 @@ Draw := [].{
 	## size to rasterize its glyph atlas at. `size` is baked into the atlas, so
 	## drawing at a much larger size scales that atlas up rather than
 	## re-rasterizing; load the font again at the size you need instead.
-	FontBytes : { format : FontFormat, bytes : List(U8), size : I32 }
+	##
+	## The atlas holds printable ASCII and each distinct character of `glyphs`,
+	## such as `"°·é"`. Any other character, and one the font file lacks, draws
+	## and measures as the fallback glyph. ASCII characters in `glyphs` add
+	## nothing. Each code point is baked and drawn on its own, without shaping,
+	## so write an accented letter in its precomposed form.
+	FontBytes := { format : FontFormat, bytes : List(U8), size : I32, glyphs : Str ?? "" }
+
+	## A rejected `glyphs` count, in distinct characters beyond ASCII, and the
+	## maximum.
+	GlyphCountError : { requested : U64, max : U64 }
+
+	## The most distinct characters beyond ASCII that `glyphs` may hold. Each
+	## baked glyph grows the atlas, which is rasterized synchronously, so this
+	## bounds the memory and time one font load can take.
+	max_font_glyphs : U64
+	max_font_glyphs = 1024
 
 	## Built-in blend equations with scoped application through `with_blend_mode!`.
 	BlendMode : Host.DrawBlendMode
@@ -979,10 +997,16 @@ Draw := [].{
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks
 	## the task; refused in `update!` and `render!`. The file is read off the
 	## frame thread and rasterized when the bytes are back. To load a font from
-	## `update!`, use `decode_font!` with bytes the app already holds.
-	load_store_font! : Assets.Store, LoadFont => Try(Font, [PathInvalid, NotFound, ReadFailed, FontLoadFailed, ResourceLimit])
-	load_store_font! = |store, config|
-		match Host.text_load_store_font!({ store: store.for_host(), path: config.path.to_str(), size: config.size }) {
+	## `update!`, use `decode_font!` with bytes the app already holds. More
+	## than `max_font_glyphs` characters beyond ASCII in `glyphs` returns
+	## `GlyphsOutOfRange` before the file is read.
+	load_store_font! : Assets.Store, LoadFont => Try(Font, [GlyphsOutOfRange(GlyphCountError), PathInvalid, NotFound, ReadFailed, FontLoadFailed, ResourceLimit])
+	load_store_font! = |store, config| {
+		glyph_count = extra_glyph_count(config.glyphs)
+		if glyph_count > max_font_glyphs {
+			return Err(GlyphsOutOfRange({ requested: glyph_count, max: max_font_glyphs }))
+		}
+		match Host.text_load_store_font!({ store: store.for_host(), path: config.path.to_str(), size: config.size, glyphs: config.glyphs }) {
 			Ok(font) => Ok(font)
 			Err(PathInvalid) => Err(PathInvalid)
 			Err(NotFound) => Err(NotFound)
@@ -990,21 +1014,77 @@ Draw := [].{
 			Err(FontLoadFailed) => Err(FontLoadFailed)
 			Err(ResourceLimit) => Err(ResourceLimit)
 		}
+	}
 
 	## Decode an authored, compile-time embedded font.
 	##
 	## The bytes are borrowed while raylib copies and decodes them, so no extra
 	## Roc payload-sized buffer is created. Legal in `init!`, `update!`, and
-	## tasks; refused in `render!`.
-	decode_font! : FontBytes => Try(Font, [FontLoadFailed, ResourceLimit])
-	decode_font! = |config|
-		match Host.text_load_font!({ format: config.format, bytes: config.bytes, size: config.size }) {
+	## tasks; refused in `render!`. More than `max_font_glyphs` characters
+	## beyond ASCII in `glyphs` returns `GlyphsOutOfRange`.
+	decode_font! : FontBytes => Try(Font, [GlyphsOutOfRange(GlyphCountError), FontLoadFailed, ResourceLimit])
+	decode_font! = |config| {
+		glyph_count = extra_glyph_count(config.glyphs)
+		if glyph_count > max_font_glyphs {
+			return Err(GlyphsOutOfRange({ requested: glyph_count, max: max_font_glyphs }))
+		}
+		match Host.text_load_font!({ format: config.format, bytes: config.bytes, size: config.size, glyphs: config.glyphs }) {
 			Ok(font) => Ok(font)
 			Err(FontLoadFailed) => Err(FontLoadFailed)
 			Err(ResourceLimit) => Err(ResourceLimit)
 		}
+	}
 
 }
+
+## Count the distinct code points beyond ASCII. In UTF-8 each is a lead byte
+## of 0xC0 or more followed by continuation bytes from 0x80 to 0xBF.
+extra_glyph_count : Str -> U64
+extra_glyph_count = |glyphs| {
+	add = |seen, sequence| if (List.is_empty(sequence)) seen else seen.insert(sequence)
+	start : { seen : Set(List(U8)), sequence : List(U8) }
+	start = { seen: Set.empty(), sequence: [] }
+	final = List.fold(
+		Str.to_utf8(glyphs),
+		start,
+		|state, byte|
+			if byte >= 0x80 and byte < 0xC0 {
+				{ ..state, sequence: List.append(state.sequence, byte) }
+			} else {
+				{ seen: add(state.seen, state.sequence), sequence: if (byte >= 0xC0) [byte] else [] }
+			},
+	)
+	add(final.seen, final.sequence).len()
+}
+
+## A font loads printable ASCII only unless `glyphs` is given.
+expect {
+	config : Draw.FontBytes
+	config = { format: Ttf, bytes: [], size: 20 }
+	config.glyphs == ""
+}
+
+## A store font loads printable ASCII only unless `glyphs` is given.
+expect {
+	config : Draw.LoadFont
+	config = { path: Files.RelativePath.from_str("font.ttf") ?? crash "valid path", size: 20 }
+	config.glyphs == ""
+}
+
+## ASCII, control characters included, adds no glyphs.
+expect extra_glyph_count("abc ~\n\t") == 0
+
+## Each character beyond ASCII counts once, whatever its encoded length.
+expect extra_glyph_count("°·é中😀") == 5
+
+## Repeats and the ASCII between them do not count.
+expect extra_glyph_count("°a°·°\n·") == 2
+
+## Characters that share a lead byte are told apart.
+expect extra_glyph_count("éè") == 2
+
+## Repeating one character any number of times counts once.
+expect extra_glyph_count(Str.repeat("é", Draw.max_font_glyphs + 1)) == 1
 
 texture_instance : Draw.TextureDraw -> TextureInstanceConfig
 texture_instance = |props| {

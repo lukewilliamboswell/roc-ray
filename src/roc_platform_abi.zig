@@ -1361,15 +1361,17 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_ed5b92da8bbf1351
-pub const __AnonStruct_ed5b92da8bbf1351 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_4476288c3f3f498b
+pub const __AnonStruct_4476288c3f3f498b = if (@sizeOf(usize) == 4) extern struct {
     bytes: RocListWith(u8, false),
+    glyphs: RocStr,
     size: i32,
     format: OtfOrTtf,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.bytes.decref(roc_host);
+        value.glyphs.decref(roc_host);
         value.format.decref(roc_host);
     }
 
@@ -1377,16 +1379,19 @@ pub const __AnonStruct_ed5b92da8bbf1351 = if (@sizeOf(usize) == 4) extern struct
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
         value.bytes.incref(amount);
+        value.glyphs.incref(amount);
         value.format.incref(amount);
     }
 } else extern struct {
     bytes: RocListWith(u8, false),
+    glyphs: RocStr,
     size: i32,
     format: OtfOrTtf,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.bytes.decref(roc_host);
+        value.glyphs.decref(roc_host);
         value.format.decref(roc_host);
     }
 
@@ -1394,29 +1399,32 @@ pub const __AnonStruct_ed5b92da8bbf1351 = if (@sizeOf(usize) == 4) extern struct
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
         value.bytes.incref(amount);
+        value.glyphs.incref(amount);
         value.format.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_ed5b92da8bbf1351) != 32) @compileError("__AnonStruct_ed5b92da8bbf1351 size mismatch");
-        if (@alignOf(__AnonStruct_ed5b92da8bbf1351) != 8) @compileError("__AnonStruct_ed5b92da8bbf1351 alignment mismatch");
+        if (@sizeOf(__AnonStruct_4476288c3f3f498b) != 56) @compileError("__AnonStruct_4476288c3f3f498b size mismatch");
+        if (@alignOf(__AnonStruct_4476288c3f3f498b) != 8) @compileError("__AnonStruct_4476288c3f3f498b alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_ed5b92da8bbf1351) != 20) @compileError("__AnonStruct_ed5b92da8bbf1351 size mismatch");
-        if (@alignOf(__AnonStruct_ed5b92da8bbf1351) != 4) @compileError("__AnonStruct_ed5b92da8bbf1351 alignment mismatch");
+        if (@sizeOf(__AnonStruct_4476288c3f3f498b) != 32) @compileError("__AnonStruct_4476288c3f3f498b size mismatch");
+        if (@alignOf(__AnonStruct_4476288c3f3f498b) != 4) @compileError("__AnonStruct_4476288c3f3f498b alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_80c864420ea33e1e
-pub const __AnonStruct_80c864420ea33e1e = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_de5b7bd0e1a4383f
+pub const __AnonStruct_de5b7bd0e1a4383f = if (@sizeOf(usize) == 4) extern struct {
+    glyphs: RocStr,
     path: RocStr,
     store: *u64,
     size: i32,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.glyphs.decref(roc_host);
         value.path.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
     }
@@ -1424,16 +1432,19 @@ pub const __AnonStruct_80c864420ea33e1e = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.glyphs.incref(amount);
         value.path.incref(amount);
         increfBox(@ptrCast(value.store), amount);
     }
 } else extern struct {
+    glyphs: RocStr,
     path: RocStr,
     store: *u64,
     size: i32,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.glyphs.decref(roc_host);
         value.path.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
     }
@@ -1441,6 +1452,7 @@ pub const __AnonStruct_80c864420ea33e1e = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.glyphs.incref(amount);
         value.path.incref(amount);
         increfBox(@ptrCast(value.store), amount);
     }
@@ -1448,12 +1460,12 @@ pub const __AnonStruct_80c864420ea33e1e = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_80c864420ea33e1e) != 40) @compileError("__AnonStruct_80c864420ea33e1e size mismatch");
-        if (@alignOf(__AnonStruct_80c864420ea33e1e) != 8) @compileError("__AnonStruct_80c864420ea33e1e alignment mismatch");
+        if (@sizeOf(__AnonStruct_de5b7bd0e1a4383f) != 64) @compileError("__AnonStruct_de5b7bd0e1a4383f size mismatch");
+        if (@alignOf(__AnonStruct_de5b7bd0e1a4383f) != 8) @compileError("__AnonStruct_de5b7bd0e1a4383f alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_80c864420ea33e1e) != 20) @compileError("__AnonStruct_80c864420ea33e1e size mismatch");
-        if (@alignOf(__AnonStruct_80c864420ea33e1e) != 4) @compileError("__AnonStruct_80c864420ea33e1e alignment mismatch");
+        if (@sizeOf(__AnonStruct_de5b7bd0e1a4383f) != 32) @compileError("__AnonStruct_de5b7bd0e1a4383f size mismatch");
+        if (@alignOf(__AnonStruct_de5b7bd0e1a4383f) != 4) @compileError("__AnonStruct_de5b7bd0e1a4383f alignment mismatch");
     }
 }
 
@@ -19223,16 +19235,18 @@ pub const HostTask_spawnArgs = extern struct {
 };
 
 /// Arguments for Host.text_load_font!
-/// Roc signature: { bytes : List(U8), format : [Otf, Ttf], size : I32 } => Try(Font, [FontLoadFailed, ResourceLimit])
+/// Roc signature: { bytes : List(U8), format : [Otf, Ttf], glyphs : Str, size : I32 } => Try(Font, [FontLoadFailed, ResourceLimit])
 /// Refcounted fields are owned by the hosted function.
 pub const HostText_load_fontArgs = if (@sizeOf(usize) == 4) extern struct {
     bytes: RocListWith(u8, false),
+    glyphs: RocStr,
     size: i32,
     format: OtfOrTtf,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.bytes.decref(roc_host);
+        value.glyphs.decref(roc_host);
         value.format.decref(roc_host);
     }
 
@@ -19240,16 +19254,19 @@ pub const HostText_load_fontArgs = if (@sizeOf(usize) == 4) extern struct {
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
         value.bytes.incref(amount);
+        value.glyphs.incref(amount);
         value.format.incref(amount);
     }
 } else extern struct {
     bytes: RocListWith(u8, false),
+    glyphs: RocStr,
     size: i32,
     format: OtfOrTtf,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
         value.bytes.decref(roc_host);
+        value.glyphs.decref(roc_host);
         value.format.decref(roc_host);
     }
 
@@ -19257,31 +19274,34 @@ pub const HostText_load_fontArgs = if (@sizeOf(usize) == 4) extern struct {
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
         value.bytes.incref(amount);
+        value.glyphs.incref(amount);
         value.format.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostText_load_fontArgs) != 32) @compileError("HostText_load_fontArgs size mismatch");
+        if (@sizeOf(HostText_load_fontArgs) != 56) @compileError("HostText_load_fontArgs size mismatch");
         if (@alignOf(HostText_load_fontArgs) != 8) @compileError("HostText_load_fontArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostText_load_fontArgs) != 20) @compileError("HostText_load_fontArgs size mismatch");
+        if (@sizeOf(HostText_load_fontArgs) != 32) @compileError("HostText_load_fontArgs size mismatch");
         if (@alignOf(HostText_load_fontArgs) != 4) @compileError("HostText_load_fontArgs alignment mismatch");
     }
 }
 
 /// Arguments for Host.text_load_store_font!
-/// Roc signature: { path : Str, size : I32, store : Resource.Handle([StoreResource]) } => Try(Font, [FontLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit])
+/// Roc signature: { glyphs : Str, path : Str, size : I32, store : Resource.Handle([StoreResource]) } => Try(Font, [FontLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit])
 /// Refcounted fields are owned by the hosted function.
 pub const HostText_load_store_fontArgs = if (@sizeOf(usize) == 4) extern struct {
+    glyphs: RocStr,
     path: RocStr,
     store: *u64,
     size: i32,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.glyphs.decref(roc_host);
         value.path.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
     }
@@ -19289,16 +19309,19 @@ pub const HostText_load_store_fontArgs = if (@sizeOf(usize) == 4) extern struct 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.glyphs.incref(amount);
         value.path.incref(amount);
         increfBox(@ptrCast(value.store), amount);
     }
 } else extern struct {
+    glyphs: RocStr,
     path: RocStr,
     store: *u64,
     size: i32,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
+        value.glyphs.decref(roc_host);
         value.path.decref(roc_host);
         decrefBoxWith(@ptrCast(value.store), @alignOf(u64), false, null, roc_host);
     }
@@ -19306,6 +19329,7 @@ pub const HostText_load_store_fontArgs = if (@sizeOf(usize) == 4) extern struct 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
+        value.glyphs.incref(amount);
         value.path.incref(amount);
         increfBox(@ptrCast(value.store), amount);
     }
@@ -19313,11 +19337,11 @@ pub const HostText_load_store_fontArgs = if (@sizeOf(usize) == 4) extern struct 
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostText_load_store_fontArgs) != 40) @compileError("HostText_load_store_fontArgs size mismatch");
+        if (@sizeOf(HostText_load_store_fontArgs) != 64) @compileError("HostText_load_store_fontArgs size mismatch");
         if (@alignOf(HostText_load_store_fontArgs) != 8) @compileError("HostText_load_store_fontArgs alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostText_load_store_fontArgs) != 20) @compileError("HostText_load_store_fontArgs size mismatch");
+        if (@sizeOf(HostText_load_store_fontArgs) != 32) @compileError("HostText_load_store_fontArgs size mismatch");
         if (@alignOf(HostText_load_store_fontArgs) != 4) @compileError("HostText_load_store_fontArgs alignment mismatch");
     }
 }
@@ -20427,10 +20451,10 @@ pub const IgnoreManifestOrRequireManifestRequireManifest = __AnonStruct_fa85b913
 pub const HostStore_openErr = AssetSetMismatchOrContentHashMismatchOrContentVersionMismatchOrManifestMalformedOrManifestMissingOrManifestUnreadableOrPathInvalidOrPermissionDeniedOrResourceLimitOrRootNotDirectoryOrRootNotFoundOrRootUnreadableOrSchemaMismatch;
 pub const FontMetrics = __AnonStruct_2bfb89334ad27c35;
 pub const FontMetricsGlyphs = __AnonStruct_a31979034eec4b2e;
-pub const HostText_load_fontArg0 = __AnonStruct_ed5b92da8bbf1351;
+pub const HostText_load_fontArg0 = __AnonStruct_4476288c3f3f498b;
 pub const HostText_load_fontErr = FontLoadFailedOrResourceLimit;
 pub const HostText_load_fontOk = Font;
-pub const HostText_load_store_fontArg0 = __AnonStruct_80c864420ea33e1e;
+pub const HostText_load_store_fontArg0 = __AnonStruct_de5b7bd0e1a4383f;
 pub const HostText_load_store_fontErr = FontLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit;
 pub const HostText_load_store_fontOk = Font;
 pub const HostText_prepareArg0 = __AnonStruct_7f4d6dac6c3eef5e;
@@ -20839,8 +20863,8 @@ pub const HostText_load_fontResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_ed5b92da8bbf1351Release = struct {
-    pub fn release(value: __AnonStruct_ed5b92da8bbf1351, roc_host: *RocHost) void {
+pub const __AnonStruct_4476288c3f3f498bRelease = struct {
+    pub fn release(value: __AnonStruct_4476288c3f3f498b, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -20873,8 +20897,8 @@ pub const HostText_load_store_fontResultRelease = struct {
     }
 };
 
-pub const __AnonStruct_80c864420ea33e1eRelease = struct {
-    pub fn release(value: __AnonStruct_80c864420ea33e1e, roc_host: *RocHost) void {
+pub const __AnonStruct_de5b7bd0e1a4383fRelease = struct {
+    pub fn release(value: __AnonStruct_de5b7bd0e1a4383f, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -24159,9 +24183,9 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocListWith(__AnonStruct_a31979034eec4b2e, false)) return RocListSpineRelease(RocListWith(__AnonStruct_a31979034eec4b2e, false));
     if (T == HostText_startup_default_fontResult) return HostText_startup_default_fontResultRelease;
     if (T == HostText_load_fontResult) return HostText_load_fontResultRelease;
-    if (T == __AnonStruct_ed5b92da8bbf1351) return __AnonStruct_ed5b92da8bbf1351Release;
+    if (T == __AnonStruct_4476288c3f3f498b) return __AnonStruct_4476288c3f3f498bRelease;
     if (T == HostText_load_store_fontResult) return HostText_load_store_fontResultRelease;
-    if (T == __AnonStruct_80c864420ea33e1e) return __AnonStruct_80c864420ea33e1eRelease;
+    if (T == __AnonStruct_de5b7bd0e1a4383f) return __AnonStruct_de5b7bd0e1a4383fRelease;
     if (T == HostText_prepareResult) return HostText_prepareResultRelease;
     if (T == __AnonStruct_e1165210b218b76c) return __AnonStruct_e1165210b218b76cRelease;
     if (T == __AnonStruct_7f4d6dac6c3eef5e) return __AnonStruct_7f4d6dac6c3eef5eRelease;
@@ -25056,7 +25080,7 @@ pub extern fn roc_task_spawn(arg0: RocErasedCallable) callconv(.c) void;
 pub extern fn roc_text_default_font_raw() callconv(.c) Font;
 
 /// Hosted symbol for Host.text_load_font!
-/// Roc signature: { bytes : List(U8), format : [Otf, Ttf], size : I32 } => Try(Font, [FontLoadFailed, ResourceLimit])
+/// Roc signature: { bytes : List(U8), format : [Otf, Ttf], glyphs : Str, size : I32 } => Try(Font, [FontLoadFailed, ResourceLimit])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
@@ -25064,7 +25088,7 @@ pub extern fn roc_text_default_font_raw() callconv(.c) Font;
 pub extern fn roc_text_load_font_raw(arg0: HostText_load_fontArgs) callconv(.c) HostText_load_fontResult;
 
 /// Hosted symbol for Host.text_load_store_font!
-/// Roc signature: { path : Str, size : I32, store : Resource.Handle([StoreResource]) } => Try(Font, [FontLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit])
+/// Roc signature: { glyphs : Str, path : Str, size : I32, store : Resource.Handle([StoreResource]) } => Try(Font, [FontLoadFailed, NotFound, PathInvalid, ReadFailed, ResourceLimit])
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);

@@ -89,7 +89,7 @@ config = [
 					"roc-docs",
 					|system| match system {
 						"x86_64-darwin" => Unavailable
-						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.12.1/roc-docs-{system}")(system)
+						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.14.0/roc-docs-{system}")(system)
 					},
 				),
 			]),
@@ -115,7 +115,7 @@ config = [
 			Programs([
 				Fetch(
 					"release-package",
-					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.13.0/release-package-{system}"),
+					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.14.0/release-package-{system}"),
 				),
 			]),
 			Expect(["roc", "git", "gh", "tar", "zip", "sha256sum"]),
@@ -182,7 +182,7 @@ config = [
 	Task("glue-update", [Use("dev"), Run(["scripts/check_glue.roc", "--", "--update"])]),
 	Task("test", [Use("dev"), Run(["zig", "build", "test"])]),
 	# The manual, as the docs workflow builds it, for previewing locally.
-	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-ray.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-ray/"])]),
+	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-ray.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-ray/", "--repository-url", "https://github.com/lukewilliamboswell/roc-ray"])]),
 	# The verified renderer's path, which CI hands to actions/build-docs.
 	Task("docs-renderer", [Use("docs"), Run(["sh", "-c", "realpath \"$(command -v roc-docs)\""])]),
 	# Release host libraries carry no Zig debug allocator; run after a ReleaseFast build.

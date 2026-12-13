@@ -318,11 +318,12 @@ jobs:
 
       - id: manual
         name: Build the manual
-        uses: lukewilliamboswell/roc-automation/actions/build-docs@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
+        uses: lukewilliamboswell/roc-automation/actions/build-docs@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           renderer-binary: ${{ steps.renderer.outputs.path }}
           pdf-filename: roc-ray.pdf
           site-url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          repository-url: https://github.com/${{ github.repository }}
           docs-version: ${{ needs.build.outputs.release_version }}
 
       # Polish private adapter entries and validate the published effect
@@ -559,7 +560,7 @@ jobs:
       # Only the pinned publisher uses a write token. It compares the draft
       # assets with these transferred files and tags the tested commit.
       - name: Publish release
-        uses: lukewilliamboswell/roc-automation/actions/publish-release@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
+        uses: lukewilliamboswell/roc-automation/actions/publish-release@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           version: ${{ needs.build.outputs.release_version }}
           prerelease: ${{ needs.build.outputs.is_prerelease }}

@@ -12,11 +12,11 @@
 //! `connect`, `accept`, `read`, and `write` park the calling coroutine on zio's
 //! event loop so the frame loop keeps drawing while I/O is in flight.
 //!
-//! Every waiting operation wraps its wait in `zio.AutoCancel` rather than relying
-//! solely on per-call timeouts, so multi-step loops (`connect` across DNS +
-//! candidate addresses, `read_exact`, `write`) share one deadline and cleanly
-//! separate deadline expiry (`timeout`) from shutdown cancellation (`unavailable`)
-//! without leaving a consumed timeout stuck on the coroutine.
+//! Every waiting operation wraps its wait in `zio.AutoCancel`, so multi-step
+//! loops (`connect` across DNS and candidate addresses, `read_exact`, `write`)
+//! share one deadline and separate deadline expiry (`timeout`) from shutdown
+//! cancellation (`unavailable`) without leaving a consumed timeout on the
+//! coroutine.
 //!
 //! ## Bounds
 //!

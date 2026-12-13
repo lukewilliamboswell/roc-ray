@@ -1,9 +1,7 @@
 ## Task-based TCP stream listeners and connections.
 ##
-## TCP moves ordered byte streams between two endpoints, for multiplayer
-## lobbies, control protocols, and livecoding bridges. Framing, serialization,
-## TLS, and session policy remain the app's or a package's; this module moves
-## bytes and nothing else.
+## TCP carries ordered byte streams between two endpoints. Your app or a
+## package handles framing, serialization, TLS, and session state.
 ##
 ## `listen!`, `shutdown_write!`, and `close!` do not wait: they are legal in
 ## `init!`, `update!`, and tasks, and refused in `render!`. `connect!`,
@@ -47,8 +45,7 @@
 ## only on ports declared with `TcpListen`, or uses `TcpLoopback` for loopback
 ## traffic on this machine; `TcpAny` lifts those limits. A target outside the
 ## declarations returns `PermissionDenied` before any DNS lookup or socket call,
-## and using `Tcp` with no TCP declaration at all stops the app as a programmer
-## error.
+## and using `Tcp` with no TCP declaration stops the app as a programmer error.
 import Host
 import Resource
 
@@ -142,9 +139,9 @@ Tcp := [].{
 	## How long a waiting TCP effect may park before returning `Timeout`.
 	##
 	## `Milliseconds(0)` polls without parking on `accept!` and `read!`, and
-	## expires immediately with `Timeout` on `connect!`, `read_exact!`, and
-	## `write_with!`. `WaitForever` keeps the task parked until completion,
-	## explicit close, or app shutdown.
+	## expires immediately with `Timeout` on `connect!`, `read_exact!`,
+	## `write_with!`, and `write_str_with!`. `WaitForever` keeps the task parked
+	## until completion, explicit close, or app shutdown.
 	Timeout : [Milliseconds(U64), WaitForever]
 
 	## Outbound connection options. Omit fields to use a five-second deadline
@@ -192,7 +189,7 @@ Tcp := [].{
 	max_read_bytes : U32
 	max_read_bytes = 1_048_576
 
-	## The largest payload one `write!` call may submit: 1 MiB. A larger slice
+	## The largest payload one write call may submit: 1 MiB. A larger payload
 	## returns `TooLarge` before reaching the socket.
 	max_write_bytes : U64
 	max_write_bytes = 1_048_576
@@ -310,7 +307,7 @@ Tcp := [].{
 		UnexpectedEof,
 	]
 
-	## Why `write!` or `write_with!` did not finish writing the payload.
+	## Why a TCP write did not finish sending the payload.
 	##
 	## `TooLarge` reports a payload above `max_write_bytes`. `AlreadyWriting`
 	## means another task is already parked writing on this connection.
@@ -387,7 +384,7 @@ Tcp := [].{
 
 		## Write all bytes within the configured deadline.
 		##
-		## Loops across partial writes until the entire slice is handed to the
+		## Loops across partial writes until the entire payload is handed to the
 		## kernel or the deadline expires. Payloads above `max_write_bytes` are
 		## refused with `TooLarge`. `Milliseconds(0)` expires immediately with
 		## `Timeout`.

@@ -125,9 +125,9 @@ Declare each facility as narrowly as possible.
 |===
 |Declaration |Permits
 
-|`TcpConnect({ host, port })` |Opening outbound TCP connections to one validated DNS name, IPv4 address, or IPv6 address and non-zero port. Matching is checked before DNS lookup.
+|`TcpConnect({ host, port })` |Opening outbound TCP connections to one DNS name, IPv4 address, or IPv6 address and non-zero port. Checked against the target before any DNS lookup.
 |`TcpListen(port)` |Binding a TCP listener on one non-zero local port
-|`TcpLoopback` |Listening and connecting on any port (including ephemeral port `0` for `listen!`) of loopback addresses (`127.0.0.0/8`, `::1`, or a DNS name such as `"localhost"` whose resolved address is loopback)
+|`TcpLoopback` |Listening and connecting on any port (including ephemeral port `0` for `listen!`) of loopback addresses (`127.0.0.0/8`, `::1`, or `"localhost"` when it resolves to loopback)
 |`TcpAny` |Listening on any port and connecting to any host and port
 |===
 
@@ -221,7 +221,7 @@ The path's form, or a link along it, is refused::
 The operating system refuses::
   A declaration controls only what RocRay allows; the operating system can
   still refuse. A write, `stat!`, or a directory open that the system refuses
-  returns `AccessRefused`, and so does binding a UDP port below 1024 without
+  returns `AccessRefused`, and so does binding a UDP or TCP port below 1024 without
   privileges. A read the system refuses returns `ReadFailed`, because the
   host cannot tell that apart from other read failures; call `stat!` on
   the path to find out which it was.

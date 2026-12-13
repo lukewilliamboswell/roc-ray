@@ -135,7 +135,7 @@ paths. Each path must be tracked and resolve to regular Git blobs. The check
 refuses uncommitted edits to the selected sources. Ordinary builds reject a
 stale lock until the newly attested release is adopted.
 
-Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.2 at
+Build candidates on x86_64 Linux. The Wayland recipe downloads raylib 6.2 at
 its pinned source commit, checks the source archive's SHA-256, and compiles
 the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
 install `build-essential`, `cmake`, `curl`, `pkg-config`, `libegl1-mesa-dev`,

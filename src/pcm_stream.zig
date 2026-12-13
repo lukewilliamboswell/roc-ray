@@ -62,7 +62,7 @@ pub const Queue = struct {
     }
 
     /// Consume one whole queued block without resampling, for headless runs
-    /// that pace consumption by host cycles rather than wall-clock audio.
+    /// paced by host cycles.
     pub fn consumeBlock(self: *Queue) bool {
         const read = self.read_block.load(.monotonic);
         const written = self.write_block.load(.acquire);

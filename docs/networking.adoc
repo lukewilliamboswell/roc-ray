@@ -158,9 +158,8 @@ each other's pointer.
 
 == TCP streams
 
-TCP moves an ordered, reliable byte stream between two endpoints, suited for
-multiplayer lobbies, control channels, and livecoding bridges. Open a listener
-or connect in `init!` or a task, store handles in the model, and drive
+TCP carries an ordered, reliable byte stream between two endpoints. Open a
+listener or connect in `init!` or a task, keep the handle in the model, and run
 accepts, reads, and writes from tasks:
 
 [source,roc]
@@ -179,59 +178,48 @@ update! = |model, input, _io| {
 }
 ----
 
-* `io.tcp().listen!(address)` binds a listening socket with a 128-connection
-  kernel backlog. It does not wait, so it is legal in `init!`, `update!`, and
-  tasks. Pass port `0` (permitted under `TcpLoopback` or `TcpAny`) for an
-  ephemeral port and read it back with `listener.local_address()`.
-* `io.tcp().connect!(request)` resolves a `Tcp.Host` (a DNS name or an IPv4 or
-  IPv6 address) and opens a connection. It waits, so it is legal in `init!`
-  and tasks and refused in `update!` and `render!`. The default deadline is
-  5 seconds and `TCP_NODELAY` defaults to enabled.
-* `listener.accept!(config)` waits for an incoming peer (1 second by default,
-  `TCP_NODELAY` enabled). `Milliseconds(0)` polls for an already pending peer
-  and returns `Timeout` when none is queued. A second concurrent `accept!` on
-  the same listener returns `AlreadyAccepting`.
-* `connection.read!(config)` returns `Bytes(chunk)` (up to `max_bytes`,
-  defaulting to 64 KiB and capped at `Tcp.max_read_bytes`, 1 MiB) or
-  `EndOfStream` when the peer closes its write side. `Milliseconds(0)` polls
-  already buffered bytes and returns `Timeout` when none are ready.
-* `connection.read_exact!({ count, timeout })` reads exactly `count` bytes
-  (up to 1 MiB) across as many chunks as needed, returning `UnexpectedEof` if
-  the peer ends the stream early.
-* `connection.write!(bytes)` and `connection.write_str!(text)` write the full
-  payload (capped at `Tcp.max_write_bytes`, 1 MiB; larger payloads return
-  `TooLarge`) within a 5-second default deadline. Use `write_with!` or
-  `write_str_with!` to override the timeout.
-* Connections are full-duplex: one task may park in `read!` or `read_exact!`
-  while another task writes on the same connection. A second concurrent read
-  returns `AlreadyReading`, and a second concurrent write returns
-  `AlreadyWriting`.
-* `connection.shutdown_write!()` half-closes the write direction idempotently
-  so the peer sees `EndOfStream` while this side can keep reading. It does not
-  wait, so it is legal in `init!`, `update!`, and tasks.
-* `listener.close!()` and `connection.close!()` close a handle immediately,
-  are idempotent, do not wait (legal in `init!`, `update!`, and tasks), and
-  wake any parked accept, read, or write task with `Closed`. Dropping the last
-  reference to a handle also closes the socket automatically.
+[cols="2,4,2",options="header"]
+|===
+|Operation |Behavior and defaults |Legal in
+
+|`io.tcp().listen!(address)` |Binds a listening socket with a 128-connection kernel backlog. Pass port `0` under `TcpLoopback` or `TcpAny` for an ephemeral port, then read the chosen port with `listener.local_address()`. |`init!`, `update!`, tasks
+|`io.tcp().connect!(request)` |Resolves a `Tcp.Host` and opens an outbound connection. Defaults to a 5-second deadline and `TCP_NODELAY` enabled. |`init!`, tasks
+|`listener.accept!(config)` |Waits for one incoming peer (1-second default deadline, `TCP_NODELAY` enabled). `Milliseconds(0)` polls and returns `Timeout` when no peer is pending. |`init!`, tasks
+|`connection.read!(config)` |Returns `Bytes(chunk)` up to `max_bytes` (default 64 KiB, max `Tcp.max_read_bytes` = 1 MiB) or `EndOfStream` when the peer closes its write half. `Milliseconds(0)` polls already buffered bytes. |`init!`, tasks
+|`connection.read_exact!({ count })` |Reads `count` bytes (1 to 1 MiB) across as many chunks as needed within one deadline (default 5 seconds), or returns `UnexpectedEof` if the stream ends early. |`init!`, tasks
+|`connection.write!(bytes)`, `write_str!(text)` |Writes the full payload (up to `Tcp.max_write_bytes` = 1 MiB; larger payloads return `TooLarge`) within 5 seconds. Use `write_with!` or `write_str_with!` to change the deadline. |`init!`, tasks
+|`connection.shutdown_write!()` |Half-closes the write direction so the peer sees `EndOfStream` while this side keeps reading. Idempotent on an open connection. |`init!`, `update!`, tasks
+|`listener.close!()`, `connection.close!()` |Closes the socket immediately and wakes any parked `accept!`, `read!`, `read_exact!`, or `write!` with `Closed`. Idempotent. |`init!`, `update!`, tasks
+|===
+
+Connections are full-duplex: one task can park in `read!` or `read_exact!`
+while another writes on the same connection. A second concurrent read returns
+`AlreadyReading`, a second concurrent write returns `AlreadyWriting`, and a
+second concurrent accept on a listener returns `AlreadyAccepting`. Dropping the
+last reference to a listener or connection closes the socket automatically.
 
 === What to expect
 
-* **Endpoints.** `Tcp.Ip` accepts IPv4 dotted quads and RFC 5952 IPv6
-  addresses; `Tcp.Host` accepts either a `Tcp.Ip` or an ASCII RFC 1123 DNS
-  name. Quoted literals are checked at compile time; runtime text goes through
-  `Tcp.Ip.from_str` and `Tcp.Host.from_str`.
-* **Capacity.** The host allows up to 8 open TCP listeners and 32 open TCP
-  connections at once (`ResourceLimit` when full). Before allocating or
-  parking, each read reserves twice its requested `max_bytes` from a shared
-  16 MiB TCP read working budget (`Busy` when temporarily full).
-* **Permissions.** Declare `TcpConnect({ host, port })` for outbound targets,
-  `TcpListen(port)` for bound ports, `TcpLoopback` for loopback traffic on
-  this machine (checked both before and after DNS resolution), or `TcpAny` to
-  lift those limits. Targets outside the declarations return
-  `PermissionDenied` before any DNS lookup or socket call. Stub handles refuse
-  every operation with `PermissionDenied`.
-* **Framing and TLS.** TCP is an unframed, unencrypted byte stream. Framing,
-  serialization, TLS, and session policy remain the app's or a package's.
+Endpoints::
+  `Tcp.Ip` accepts IPv4 dotted quads and RFC 5952 IPv6 addresses. `Tcp.Host`
+  accepts either a `Tcp.Ip` or an ASCII RFC 1123 DNS name. Quoted literals are
+  checked at compile time; parse runtime strings with `Tcp.Ip.from_str` and
+  `Tcp.Host.from_str`.
+Capacity::
+  The host admits up to 8 open TCP listeners and 32 open TCP connections at
+  once (`ResourceLimit` when full). Before allocating or parking, each read
+  reserves twice its `max_bytes` from a shared 16 MiB TCP read working budget
+  (`Busy` when full).
+Permissions::
+  Declare `TcpConnect({ host, port })` for outbound targets, `TcpListen(port)`
+  for bound ports, `TcpLoopback` for loopback addresses (`127.0.0.0/8`, `::1`,
+  and `"localhost"` when it resolves to loopback), or `TcpAny` to lift those
+  limits. Targets outside the declarations return `PermissionDenied` before any
+  DNS lookup or socket call, and using `Tcp` with no TCP declaration stops the
+  app at once. Stub handles refuse every operation with `PermissionDenied`.
+Framing and TLS::
+  TCP gives you an unframed, unencrypted byte stream. Your app or a package
+  handles framing, serialization, TLS, and session state.
 
 == Further reading
 

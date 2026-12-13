@@ -122,10 +122,11 @@ Audio := [].{
 
 	## Starts the application's PCM stream. Legal only in `init!`. The host
 	## admits one live stream and resamples submitted blocks from their input
-	## sample rate to the mixer's output rate. A headless host consumes one
-	## block per cycle without producing sound. Dropping the last reference
-	## retires the stream; the host gives accepted samples a bounded chance
-	## to drain.
+	## sample rate to the mixer's output rate. Rates outside
+	## `PcmStream.min_sample_rate` through `PcmStream.max_sample_rate` return
+	## `SampleRateOutOfRange`. A headless host consumes one block per cycle
+	## without producing sound. Dropping the last reference retires the stream;
+	## the host gives accepted samples a bounded chance to drain.
 	open_pcm_stream! : PcmStreamConfig => Try(PcmStream, PcmOpenError)
 	open_pcm_stream! = |config| {
 		check_pcm_sample_rate(config.sample_rate)?

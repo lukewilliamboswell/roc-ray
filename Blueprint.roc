@@ -11,11 +11,14 @@
 #
 # `roc-stable` is the numbered Roc release that runs the scripts under
 # scripts/. The platform, examples and tests use the latest nightly as `roc`.
-app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0-rc.2/6jcvjAfdyVPrCuABJbEykYo42qDwddZ9ivPLoNNEadsv.tar.zst" }
+app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0/5giAmGTfXJEHeG1gewGLv1fCGsF8cWowLJLkk7qij9di.tar.zst" }
 
 import pf.Recipes
 import pf.Config
 import pf.System
+
+# Numbered Roc release used for scripts and release-bundle compatibility checks.
+roc_release_version = "0.1.0"
 
 models_node : System -> Config.Download
 models_node = |system| {
@@ -46,7 +49,7 @@ config = [
 	Environment(
 		"script-runtime",
 		[
-			Programs([Fetch("roc-stable", Recipes.roc_release("0.1.0"))]),
+			Programs([Fetch("roc-stable", Recipes.roc_release(roc_release_version))]),
 			# Every bundle the scripts depend on, including dependencies of
 			# dependencies: `roc-stable deps scripts/check_glue.roc` lists them.
 			RocPackages([
@@ -137,6 +140,7 @@ config = [
 	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),
 	Environment("doom-wad", [Extend("scripts"), Expect(["bsdtar", "sha256sum", "python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
+	Environment("roc-stable-path", [Extend("script-runtime"), Expect(["sh", "realpath"])]),
 	Shell("default", [Use("dev")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
@@ -185,6 +189,8 @@ config = [
 	Task("check-release-hosts", [Use("scripts"), Run(["scripts/check_release_hosts.roc"])]),
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
+	# Resolved path of the Blueprint-managed numbered Roc release executable.
+	Task("roc-stable-path", [Use("roc-stable-path"), Run(["sh", "-c", "realpath \"$(command -v roc-stable)\""])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
 	Task("probe-headless-observatory", [Use("observatory"), Run(["scripts/probe_headless_observatory.roc"])]),
 	Task("probe-graphical-observatory", [Use("observatory"), Run(["scripts/probe_graphical_observatory.roc"])]),

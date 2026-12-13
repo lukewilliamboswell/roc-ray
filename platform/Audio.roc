@@ -473,7 +473,7 @@ check_pcm_sample_count = |count|
 
 check_pcm_sample_rate : U32 -> Try({}, [SampleRateOutOfRange(Audio.SampleRateError)])
 check_pcm_sample_rate = |rate|
-	if (rate >= Audio.PcmStream.min_sample_rate and rate <= Audio.PcmStream.max_sample_rate) {
+	if rate >= Audio.PcmStream.min_sample_rate and rate <= Audio.PcmStream.max_sample_rate {
 		Ok({})
 	} else {
 		Err(SampleRateOutOfRange({ requested_hz: rate, min_hz: Audio.PcmStream.min_sample_rate, max_hz: Audio.PcmStream.max_sample_rate }))

@@ -437,11 +437,13 @@ Tcp := [].{
 		##
 		## Effects made through this stub return `PermissionDenied`.
 		stub : Connection
-		stub = Connection.({
-			handle: Resource.Handle.stub({}),
-			local: { ip: "0.0.0.0", port: 0 },
-			peer: { ip: "0.0.0.0", port: 0 },
-		})
+		stub = Connection.(
+			{
+				handle: Resource.Handle.stub({}),
+				local: { ip: "0.0.0.0", port: 0 },
+				peer: { ip: "0.0.0.0", port: 0 },
+			},
+		)
 	}
 
 	## An open TCP listening socket.
@@ -480,10 +482,12 @@ Tcp := [].{
 		##
 		## Effects made through this stub return `PermissionDenied`.
 		stub : Listener
-		stub = Listener.({
-			handle: Resource.Handle.stub({}),
-			local: { ip: "0.0.0.0", port: 0 },
-		})
+		stub = Listener.(
+			{
+				handle: Resource.Handle.stub({}),
+				local: { ip: "0.0.0.0", port: 0 },
+			},
+		)
 	}
 
 	## Opaque TCP authority supplied by `App.Io`, scoped by the app's declared
@@ -728,11 +732,13 @@ from_host_address = |{ ip, port }| { ip: Tcp.Ip.(ip), port }
 
 from_host_connected : Host.TcpConnected -> Tcp.Connection
 from_host_connected = |connected|
-	Tcp.Connection.({
-		handle: connected.handle,
-		local: from_host_address(connected.local),
-		peer: from_host_address(connected.peer),
-	})
+	Tcp.Connection.(
+		{
+			handle: connected.handle,
+			local: from_host_address(connected.local),
+			peer: from_host_address(connected.peer),
+		},
+	)
 
 perform_connect! : Resource.Authority, Tcp.ConnectRequest => Try(Tcp.Connection, Tcp.ConnectError)
 perform_connect! = |authority, request| {
@@ -881,10 +887,12 @@ expect {
 		("2001:0:0:1:0:0:1:1", "2001::1:0:0:1:1"),
 		("1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8"),
 	]
-	cases.all(|(input, expected)| match Tcp.Ip.from_str(input) {
-		Ok(ip) => ip.to_str() == expected and Tcp.Ip.from_str(ip.to_str()) == Ok(ip)
-		Err(_) => Bool.False
-	})
+	cases.all(
+		|(input, expected)| match Tcp.Ip.from_str(input) {
+			Ok(ip) => ip.to_str() == expected and Tcp.Ip.from_str(ip.to_str()) == Ok(ip)
+			Err(_) => Bool.False
+		},
+	)
 }
 
 ## Parsed and quoted IPv6 addresses compare equally and share a hash.

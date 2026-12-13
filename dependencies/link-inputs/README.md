@@ -69,10 +69,10 @@ producer workflow in the lock.
 
 The Linux X11 and Windows static libraries match the official raylib 6.0
 release assets byte for byte. The macOS archive uses that release as a base
-and replaces `rcore.o` in both slices with a source build of the window-size
-backport.
-Every other object matches the upstream base. Rebuilding the two objects
-and reassembling the slices with the documented Xcode toolchain reproduces
+and replaces `rcore.o` and `rglfw.o` in both slices with source builds of the
+window-size and key-equivalents backports.
+Every other object matches the upstream base. Rebuilding the four objects
+and reassembling the slices with the documented toolchain reproduces
 the checked-in archive byte for byte.
 [raylib 6.0 release](https://github.com/raysan5/raylib/releases/tag/6.0) ·
 [macOS patch and build commands](../../vendor/raylib/macos/README.md)
@@ -84,7 +84,7 @@ license terms. The repository's copy includes a raylib attribution header.
 | Checked-in archive under `vendor/raylib/` | SHA-256 |
 | --- | --- |
 | `linux-x64/libraylib.a` | `1199fb5be52a663c099ed42eae5eabba83754ca9a8d7f82e1514ae4d6623874b` |
-| `macos/libraylib.a` (patched) | `6230c2aa0ce40aedddb66fea8aa2bbdd07df79b5aa460138eb24fdb39e20f814` |
+| `macos/libraylib.a` (patched) | `66f8941d114e742bd4179ac8db739fe7f441fdde4688cff3b4f59974da668528` |
 | `windows-x64/raylib.lib` (MSVC static) | `e979fda995ea6b4ac0162156c6bc5d44c1ef6d995941f648a4f05ee19f3e00cb` |
 
 | Upstream release asset | Asset SHA-256 |

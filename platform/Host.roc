@@ -45,6 +45,7 @@
 ## > `Cmd`: bounded child-process execution and captured output.
 ## > `Stdio`: bounded queued writes to standard output and error.
 ## > `Udp`: bound sockets and bounded datagram send/receive batches.
+## > `Tcp`: stream listeners and connections with bounded reads and writes.
 ## > `Sqlite`: connection and statement handles plus flattened query results.
 ##
 ## Platform resource values carry an opaque
@@ -292,6 +293,9 @@ Host := [].{
 	## A declared UDP peer: a dotted-quad IPv4 address and a port.
 	UdpPeerDeclaration : { address : Str, port : U16 }
 
+	## A declared TCP destination: a DNS name or IP literal and a port.
+	TcpConnectDeclaration : { host : Str, port : U16 }
+
 	## One `Permission`, with an `HttpOrigin` reduced to its origin string.
 	PermissionDeclaration : [
 		HttpOrigin(Str),
@@ -300,6 +304,10 @@ Host := [].{
 		UdpPeer(UdpPeerDeclaration),
 		UdpLoopback,
 		UdpAny,
+		TcpConnect(TcpConnectDeclaration),
+		TcpListen(U16),
+		TcpLoopback,
+		TcpAny,
 		Command(Str),
 		CommandAny,
 		EnvVar(Str),
@@ -852,6 +860,179 @@ Host := [].{
 	## Wait for at least one datagram, then drain what is already buffered.
 	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
 	udp_receive! : UdpReceiveArgs => Try(UdpBatch, UdpReceiveError)
+
+	## Tcp interface
+	## One validated IPv4 or IPv6 address.
+	## IPv4 uses a host-order word; IPv6 uses two big-endian 64-bit halves.
+	TcpIp : [Ipv4(U32), Ipv6({ hi : U64, lo : U64 })]
+
+	## One validated TCP connection target: an ASCII DNS name or an IP address.
+	TcpHost : [Name(Str), Ip(TcpIp)]
+
+	## One TCP socket endpoint.
+	TcpAddress : { ip : TcpIp, port : U16 }
+
+	## Deadline for a waiting TCP operation.
+	TcpTimeout : [Milliseconds(U64), WaitForever]
+
+	## Outbound connection parameters.
+	TcpConnectArgs : {
+		host : TcpHost,
+		port : U16,
+		timeout : TcpTimeout,
+		nodelay : Bool,
+	}
+
+	## A connected stream and its local and peer addresses.
+	TcpConnected : {
+		handle : Resource.TcpConnection,
+		local : TcpAddress,
+		peer : TcpAddress,
+	}
+
+	## Failures while resolving or opening a TCP connection.
+	## `NoRoute` is what `Tcp` exposes as `Unreachable`; it is spelled
+	## differently here because `roc glue` lowers a tag to a Zig enum member
+	## and `unreachable` is a Zig keyword.
+	TcpConnectError : [
+		AccessRefused,
+		AddressUnavailable,
+		ConnectFailed,
+		ConnectionRefused,
+		ConnectionReset,
+		HostNotFound,
+		InvalidPort(U16),
+		NoRoute,
+		PermissionDenied,
+		ResourceLimit,
+		Timeout,
+		Unavailable,
+	]
+
+	## Bind a TCP listener to a local IP address; port `0` requests an assigned port.
+	TcpListenArgs : {
+		ip : TcpIp,
+		port : U16,
+	}
+
+	## A bound listener and the address the kernel assigned it.
+	TcpBound : {
+		handle : Resource.TcpListener,
+		local : TcpAddress,
+	}
+
+	## Failures while binding and listening on a TCP socket.
+	TcpListenError : [
+		AccessRefused,
+		AddressInUse,
+		AddressUnavailable,
+		ListenFailed,
+		PermissionDenied,
+		ResourceLimit,
+		Unavailable,
+	]
+
+	## Accept request with deadline and TCP_NODELAY preference.
+	TcpAcceptArgs : {
+		listener : Resource.TcpListener,
+		timeout : TcpTimeout,
+		nodelay : Bool,
+	}
+
+	## Failures while waiting for an incoming TCP connection.
+	TcpAcceptError : [
+		AcceptFailed,
+		AlreadyAccepting,
+		Closed,
+		PermissionDenied,
+		ResourceLimit,
+		Timeout,
+		Unavailable,
+	]
+
+	## Read request with deadline, byte bound, and exact-fill mode.
+	TcpReadArgs : {
+		connection : Resource.TcpConnection,
+		timeout : TcpTimeout,
+		max_bytes : U32,
+		exact : Bool,
+	}
+
+	## One bounded chunk from a TCP stream, or a clean peer end-of-stream.
+	TcpReadChunk : [Bytes(List(U8)), EndOfStream]
+
+	## Failures while reading from a TCP connection.
+	TcpReadError : [
+		AlreadyReading,
+		Busy,
+		Closed,
+		ConnectionReset,
+		InvalidMaxBytes(U32),
+		LimitExceedsMax({ requested : U32, max : U32 }),
+		PermissionDenied,
+		ReadFailed,
+		Timeout,
+		Unavailable,
+		UnexpectedEof,
+	]
+
+	## Write request with deadline and complete byte payload.
+	TcpWriteArgs : {
+		connection : Resource.TcpConnection,
+		timeout : TcpTimeout,
+		bytes : List(U8),
+	}
+
+	## Failures while writing to a TCP connection.
+	TcpWriteError : [
+		AlreadyWriting,
+		BrokenPipe,
+		Closed,
+		ConnectionReset,
+		PermissionDenied,
+		Timeout,
+		TooLarge,
+		Unavailable,
+		WriteFailed,
+	]
+
+	## Failures while half-closing the write side of a TCP connection.
+	TcpShutdownError : [Closed, PermissionDenied, ShutdownFailed, Unavailable]
+
+	## Failures while explicitly closing a TCP connection or listener.
+	TcpCloseError : [PermissionDenied, Unavailable]
+
+	## Resolve and connect to a TCP endpoint.
+	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
+	tcp_connect! : Resource.Authority, TcpConnectArgs => Try(TcpConnected, TcpConnectError)
+
+	## Open and bind a TCP listener.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	tcp_listen! : Resource.Authority, TcpListenArgs => Try(TcpBound, TcpListenError)
+
+	## Wait for an incoming TCP connection on a listener.
+	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
+	tcp_listener_accept! : TcpAcceptArgs => Try(TcpConnected, TcpAcceptError)
+
+	## Explicitly close a TCP listener.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	tcp_listener_close! : Resource.TcpListener => Try({}, TcpCloseError)
+
+	## Read up to `max_bytes`, or exactly `max_bytes` when `exact` is true.
+	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
+	tcp_read! : TcpReadArgs => Try(TcpReadChunk, TcpReadError)
+
+	## Write all bytes to a TCP connection within its deadline.
+	## Legal in `init!`, where it blocks startup, and in tasks, where it parks the task; refused in `update!` and `render!`.
+	tcp_write! : TcpWriteArgs => Try({}, TcpWriteError)
+
+	## Half-close the write half of a TCP connection idempotently.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	tcp_shutdown_write! : Resource.TcpConnection => Try({}, TcpShutdownError)
+
+	## Explicitly close a TCP connection.
+	## Legal in `init!`, `update!`, and tasks; refused in `render!`.
+	tcp_close! : Resource.TcpConnection => Try({}, TcpCloseError)
 
 	## App interface
 	## Private application-lifetime authority supplied by the host.

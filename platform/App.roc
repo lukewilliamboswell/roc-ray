@@ -46,6 +46,7 @@
 import Host
 import Resource
 import Sqlite
+import Tcp
 import Udp
 import Stderr
 import Stdout
@@ -373,6 +374,10 @@ App := [].{
 		## Select udp authority without performing an effect.
 		udp : Io -> Udp.Network
 		udp = |Io.(authority)| Udp.Network.for_host(authority)
+
+		## Select tcp authority without performing an effect.
+		tcp : Io -> Tcp.Network
+		tcp = |Io.(authority)| Tcp.Network.for_host(authority)
 
 		## Select sqlite authority without performing an effect.
 		sqlite : Io -> Sqlite.Service

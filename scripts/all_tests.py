@@ -735,6 +735,7 @@ def verify_msaa_capture_outputs(directory: Path, capture: Path) -> list[str]:
 UNDECLARED_PROBES = {
     "http": ["declares no permission", "HttpOrigin"],
     "udp": ["declares no permission", "UdpBind"],
+    "tcp": ["declares no permission", "TcpListen"],
     "command": ["declares no permission", "Command"],
     "env": ["declares no permission", "EnvVar"],
     "clipboard-read": ["declares no permission", "ClipboardRead"],
@@ -1595,6 +1596,41 @@ def run_udp_probe(
         )
         if not ok:
             failures.append(f"run udp probe ({label})")
+    print("ok" if not failures else "FAILED")
+    return failures
+
+
+def run_tcp_probe(
+    root: Path, packages: local_bundles.ServedPackages, verbose: bool
+) -> list[str]:
+    """Check loopback TCP streams, half-close EOF, close wakeup, and parked accept timeouts."""
+    fixture = root / "tests" / "tcp" / "main.roc"
+    if not fixture.is_file():
+        return []
+
+    print("\nRunning TCP stream probe...", end=" ", flush=True)
+    staged = local_bundles.stage_app(fixture, packages, packages.scratch_dir / "tcp")
+    if not run_cmd(
+        ["roc", "build", *ROC_BUILD_ARGS, staged.name, *LIMITS], "build tcp probe", verbose, cwd=staged.parent
+    ):
+        print("FAILED")
+        return ["build tcp probe"]
+
+    failures: list[str] = []
+    for label, extra in (("round trip", []), ("timeout", ["--tcp-expect-timeout"])):
+        ok = run_cmd(
+            [
+                str(executable_for(staged)),
+                "--host-headless",
+                "--host-headless-frames=300",
+                *extra,
+            ],
+            f"run tcp probe ({label})",
+            verbose,
+            cwd=staged.parent,
+        )
+        if not ok:
+            failures.append(f"run tcp probe ({label})")
     print("ok" if not failures else "FAILED")
     return failures
 
@@ -2527,6 +2563,7 @@ def _run_built_stages(
         failed.extend(run_designation_probe(root, packages, args.verbose))
         failed.extend(run_close_request_probe(root, packages, args.verbose))
         failed.extend(run_udp_probe(root, packages, args.verbose))
+        failed.extend(run_tcp_probe(root, packages, args.verbose))
         failed.extend(run_virtual_keys_probe(root, packages, args.verbose))
         failed.extend(run_cmd_probe(root, packages, args.verbose))
         failed.extend(run_sqlite_probe(root, packages, args.verbose))

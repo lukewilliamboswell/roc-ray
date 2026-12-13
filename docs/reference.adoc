@@ -106,6 +106,8 @@ frees its place for another.
 |Asset stores |16 |`ResourceLimit`
 |Directory cursors |16 |`Busy`; release a cursor to make room
 |UDP sockets |8 |`ResourceLimit`
+|TCP listeners |8 |`ResourceLimit`
+|TCP connections |32 |`ResourceLimit`
 |SQLite connections and statements |8 and 64 |`TooManyConnections` or `TooManyStatements`
 |===
 
@@ -128,6 +130,8 @@ frees its place for another.
 |HTTP request deadline and response body |30 seconds and 8 MiB by default; at most 64 MiB per response |A deadline or oversized decoded body fails the request; configurable per send
 |HTTP response working budget |256 MiB in total, reserving twice each in-flight request's response limit |`HttpErr(Busy)` before any network work if the requested reservation is temporarily unavailable
 |HTTP redirects followed |3 |The request fails
+|TCP stream read and write payloads |1 MiB per `read!`, `read_exact!`, or `write!` (`Tcp.max_read_bytes`, `Tcp.max_write_bytes`); 128 kernel listen backlog |`LimitExceedsMax` for a larger read bound, `InvalidMaxBytes(0)` for zero, `TooLarge` for a larger write
+|TCP read working budget |16 MiB in total, reserving twice each in-flight read's `max_bytes` |`Busy` before allocating or parking if the reservation is temporarily unavailable
 |SQLite query result |1,000,000 cells; 16 MiB of text and blob data by default, configurable up to 64 MiB |The query is refused, never truncated
 |Permission declarations |64 |The app stops before `init!`
 |===

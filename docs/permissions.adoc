@@ -120,6 +120,17 @@ Declare each facility as narrowly as possible.
 |`UdpAny` |Binding any port and sending to any peer
 |===
 
+.TCP
+[cols="2,3",options="header"]
+|===
+|Declaration |Permits
+
+|`TcpConnect({ host, port })` |Opening outbound TCP connections to one validated DNS name, IPv4 address, or IPv6 address and non-zero port. Matching is checked before DNS lookup.
+|`TcpListen(port)` |Binding a TCP listener on one non-zero local port
+|`TcpLoopback` |Listening and connecting on any port (including ephemeral port `0` for `listen!`) of loopback addresses (`127.0.0.0/8`, `::1`, or a DNS name such as `"localhost"` whose resolved address is loopback)
+|`TcpAny` |Listening on any port and connecting to any host and port
+|===
+
 .Programs
 [cols="2,3",options="header"]
 |===
@@ -160,7 +171,7 @@ Declare each facility as narrowly as possible.
 A `mode` is `ReadOnly` or `ReadWrite`. A `ReadWrite` declaration also permits
 reading.
 
-Each facility's unscoped form (`HttpAny`, `UdpAny`, `CommandAny`, `EnvAny`,
+Each facility's unscoped form (`HttpAny`, `UdpAny`, `TcpAny`, `CommandAny`, `EnvAny`,
 `FilesAny`) has a name that stands out when someone reviews the code.
 
 === How directory declarations match
@@ -225,9 +236,10 @@ A declaration is malformed::
   `HttpOrigin` takes a `Url`, so a malformed URL literal is already a compile
   error. The startup checks refuse:
 +
-* a UDP port of `0` in `UdpBind` or `UdpPeer`;
+* a UDP port of `0` in `UdpBind` or `UdpPeer`, or a TCP port of `0` in `TcpListen` or `TcpConnect`;
 * a `UdpPeer` address that is not a dotted-quad IPv4 address, such as
-  `"localhost"`;
+  `"localhost"`, or a `TcpConnect` host that is neither a valid IPv4/IPv6
+  address nor an ASCII DNS name;
 * an empty `Command` or `EnvVar` name, or an environment variable name
   containing `=`;
 * a `Directory` path that is empty, contains a `..` component, or is the

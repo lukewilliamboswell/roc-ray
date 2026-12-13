@@ -61,7 +61,7 @@ platform ""
 			render! : model, Draw.Frame => Try({}, [Exit(I64), ..]),
 		}
 	}
-	exposes [App, Assets, Audio, Camera, Capture, Cmd, Color, Devices, Draw, Files, Font, Gamepad, Http, Keys, Math, Mouse, Permission, Physics, Random, Shader, Sprite, Sqlite, Stderr, Stdout, Task, Text, Texture, Tilemap, Time, Trace, Udp, Url, Window]
+	exposes [App, Assets, Audio, Camera, Capture, Cmd, Color, Devices, Draw, Files, Font, Gamepad, Http, Keys, Math, Mouse, Permission, Physics, Random, Shader, Sprite, Sqlite, Stderr, Stdout, Task, Tcp, Text, Texture, Tilemap, Time, Trace, Udp, Url, Window]
 	packages {
 		http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 		rand: "https://github.com/kili-ilo/roc-random/releases/download/0.9.3/HoULZB8QzktiNPYSe9myzy9JQzm1nMbjDPVWoA63QpVf.tar.zst",
@@ -189,6 +189,14 @@ platform ""
 		"roc_store_open_raw": Host.store_open!,
 		"roc_task_sleep": Host.task_sleep!,
 		"roc_task_spawn": Host.task_spawn!,
+		"roc_tcp_close": Host.tcp_close!,
+		"roc_tcp_connect": Host.tcp_connect!,
+		"roc_tcp_listen": Host.tcp_listen!,
+		"roc_tcp_listener_accept": Host.tcp_listener_accept!,
+		"roc_tcp_listener_close": Host.tcp_listener_close!,
+		"roc_tcp_read": Host.tcp_read!,
+		"roc_tcp_shutdown_write": Host.tcp_shutdown_write!,
+		"roc_tcp_write": Host.tcp_write!,
 		"roc_text_default_font_raw": Host.text_default_font!,
 		"roc_text_load_font_raw": Host.text_load_font!,
 		"roc_text_load_store_font_raw": Host.text_load_store_font!,
@@ -261,6 +269,7 @@ import Random
 import Task
 import Trace
 import Http
+import Tcp
 import Udp
 import Url
 import Stdout

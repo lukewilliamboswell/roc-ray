@@ -17,6 +17,7 @@ const png = @import("png.zig");
 const tilemap_batch = @import("tilemap_batch.zig");
 const tmx_loader = @import("tmx_loader.zig");
 const http_effect = @import("http_effect.zig");
+const tcp_effect = @import("tcp_effect.zig");
 const udp_effect = @import("udp_effect.zig");
 const sqlite_effect = @import("sqlite_effect.zig");
 const stdio_effect = @import("stdio_effect.zig");
@@ -41,6 +42,7 @@ const roc_compiler_built_with = build_metadata.roc_compiler_built_with;
 // be collected. Reference it here instead.
 test {
     _ = http_effect;
+    _ = tcp_effect;
     _ = sqlite_effect;
     _ = cmd_effect;
     _ = permissions;
@@ -3162,6 +3164,438 @@ fn udpRocSlices(
     return list;
 }
 
+fn tcpPermissionIp(ip: abi.Ipv4OrIpv6) permissions.TcpIp {
+    return switch (ip.tag) {
+        .Ipv4 => .{ .ipv4 = ip.payload_ipv4() },
+        .Ipv6 => blk: {
+            const v6 = ip.payload_ipv6();
+            break :blk permissions.TcpIp.fromIpv6Halves(v6.hi, v6.lo);
+        },
+    };
+}
+
+fn tcpPermissionHost(host: *const abi.IpOrName) permissions.TcpHost {
+    return switch (host.tag) {
+        .Ip => .{ .ip = tcpPermissionIp(host.payload_ip()) },
+        .Name => .{ .name = payloadIn(abi.RocStr, host).asSlice() },
+    };
+}
+
+fn tcpEffectIp(ip: abi.Ipv4OrIpv6) tcp_effect.Ip {
+    return switch (ip.tag) {
+        .Ipv4 => .{ .ipv4 = ip.payload_ipv4() },
+        .Ipv6 => blk: {
+            const v6 = ip.payload_ipv6();
+            break :blk .{ .ipv6 = .{ .hi = v6.hi, .lo = v6.lo } };
+        },
+    };
+}
+
+fn tcpEffectHost(host: *const abi.IpOrName) tcp_effect.Host {
+    return switch (host.tag) {
+        .Ip => .{ .ip = tcpEffectIp(host.payload_ip()) },
+        .Name => .{ .name = payloadIn(abi.RocStr, host).asSlice() },
+    };
+}
+
+fn abiTcpIp(ip: tcp_effect.Ip) abi.Ipv4OrIpv6 {
+    return switch (ip) {
+        .ipv4 => |word| abiUnionPayload(abi.Ipv4OrIpv6, .Ipv4, "ipv4", word),
+        .ipv6 => |v6| abiUnionPayload(abi.Ipv4OrIpv6, .Ipv6, "ipv6", abi.Ipv4OrIpv6Ipv6{ .hi = v6.hi, .lo = v6.lo }),
+    };
+}
+
+fn abiTcpAddress(address: tcp_effect.Address) abi.HostTcp_listenOkLocal {
+    return .{
+        .ip = abiTcpIp(address.ip),
+        .port = address.port,
+    };
+}
+
+const TcpWaitTimeout = struct {
+    timeout: zio.Timeout,
+    park_hint_ms: ?u64,
+};
+
+fn tcpWaitTimeout(raw: abi.MillisecondsOrWaitForever) TcpWaitTimeout {
+    return switch (raw.tag) {
+        .Milliseconds => blk: {
+            const ms = raw.payload_milliseconds();
+            break :blk .{ .timeout = .fromMilliseconds(ms), .park_hint_ms = if (ms == 0) null else ms };
+        },
+        .WaitForever => .{ .timeout = .none, .park_hint_ms = 0 },
+    };
+}
+
+fn hostedTcpConnect(host: *RocHost, args: abi.HostTcp_connectArg1, loopback_only: bool) abi.HostTcp_connectResult {
+    const Result = abi.HostTcp_connectResult;
+    const Err = abi.HostTcp_connectErr;
+    var effect = EffectScope.begin("Tcp.Network.connect!", @sizeOf(u16));
+    defer effect.end();
+    defer args.decref(host);
+
+    if (args.port == 0) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnionPayload(Err, .InvalidPort, "invalid_port", @as(u16, 0)));
+    }
+
+    const wait = tcpWaitTimeout(args.timeout);
+    const target_host = tcpEffectHost(&args.host);
+
+    const external_started = observatoryMeasurementStart();
+    const outcome = outcome: {
+        const scope = if (wait.park_hint_ms != null) WaitScope.enter() else null;
+        defer if (scope) |parked| parked.leave();
+        const park = if (wait.park_hint_ms) |ms| AppTasks.observePark("tcp connect", ms) else null;
+        defer if (park) |token| AppTasks.observeResume(token, "tcp connect");
+
+        break :outcome tcp_effect.connect(target_host, args.port, wait.timeout, args.nodelay, loopback_only);
+    };
+    effect.setExternalElapsed(external_started);
+
+    const connection = switch (outcome) {
+        .ok => |conn| conn,
+        .err => |err| {
+            effect.setOutcome(if (err == .permission_denied or err == .invalid_port) .refused else .runtime_error);
+            return tcpConnectFailure(err);
+        },
+    };
+
+    const handle = tcp_connection_heap.insert(0, connection) orelse {
+        var rejected = connection;
+        destroyTcpConnection(&rejected);
+        effect.setOutcome(.refused);
+        return tcpConnectFailure(.resource_limit);
+    };
+
+    return abiTryOk(Result, abi.HostTcp_connectOk{
+        .handle = handle,
+        .local = abiTcpAddress(connection.local),
+        .peer = abiTcpAddress(connection.peer),
+    });
+}
+
+fn tcpConnectFailure(err: tcp_effect.ConnectError) abi.HostTcp_connectResult {
+    const Result = abi.HostTcp_connectResult;
+    const Union = abi.HostTcp_connectErr;
+    return abiTryErr(Result, switch (err) {
+        .access_refused => abiUnion(Union, .AccessRefused),
+        .address_unavailable => abiUnion(Union, .AddressUnavailable),
+        .connect_failed => abiUnion(Union, .ConnectFailed),
+        .connection_refused => abiUnion(Union, .ConnectionRefused),
+        .connection_reset => abiUnion(Union, .ConnectionReset),
+        .host_not_found => abiUnion(Union, .HostNotFound),
+        .invalid_port => |port| abiUnionPayload(Union, .InvalidPort, "invalid_port", port),
+        .no_route => abiUnion(Union, .NoRoute),
+        .permission_denied => abiUnion(Union, .PermissionDenied),
+        .resource_limit => abiUnion(Union, .ResourceLimit),
+        .timeout => abiUnion(Union, .Timeout),
+        .unavailable => abiUnion(Union, .Unavailable),
+    });
+}
+
+fn hostedTcpListen(host: *RocHost, args: abi.HostTcp_listenArg1) abi.HostTcp_listenResult {
+    const Result = abi.HostTcp_listenResult;
+    const Union = abi.HostTcp_listenErr;
+    var effect = EffectScope.begin("Tcp.Network.listen!", @sizeOf(u16));
+    defer effect.end();
+    defer args.decref(host);
+    const scope = PhaseScope.enter(active_phase);
+    defer scope.leave();
+
+    const listener = switch (tcp_effect.listen(tcpEffectIp(args.ip), args.port)) {
+        .ok => |value| value,
+        .err => |err| {
+            effect.setOutcome(.runtime_error);
+            return abiTryErr(Result, switch (err) {
+                .access_refused => Union.access_refused,
+                .address_in_use => Union.address_in_use,
+                .address_unavailable => Union.address_unavailable,
+                .listen_failed => Union.listen_failed,
+                .resource_limit => Union.resource_limit,
+                .unavailable => Union.unavailable,
+            });
+        },
+    };
+
+    const handle = tcp_listener_heap.insert(0, listener) orelse {
+        var rejected = listener;
+        destroyTcpListener(&rejected);
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Union.resource_limit);
+    };
+
+    return abiTryOk(Result, abi.HostTcp_listenOk{
+        .handle = handle,
+        .local = abiTcpAddress(listener.local),
+    });
+}
+
+fn hostedTcpListenerAccept(host: *RocHost, args: abi.HostTcp_listener_acceptArgs) callconv(.c) abi.HostTcp_listener_acceptResult {
+    const Result = abi.HostTcp_listener_acceptResult;
+    const Union = abi.HostTcp_listener_acceptErr;
+    enforcePhase(.tcp_listener_accept);
+    var effect = EffectScope.begin("Tcp.Listener.accept!", 0);
+    defer effect.end();
+    defer args.decref(host);
+
+    const listener = tcp_listener_heap.get(args.listener.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (args.listener.* == INVALID_RESOURCE_TOKEN) Union.permission_denied else Union.unavailable);
+    };
+
+    const wait = tcpWaitTimeout(args.timeout);
+    const external_started = observatoryMeasurementStart();
+    const outcome = outcome: {
+        const scope = if (wait.park_hint_ms != null) WaitScope.enter() else null;
+        defer if (scope) |parked| parked.leave();
+        const park = if (wait.park_hint_ms) |ms| AppTasks.observePark("tcp accept", ms) else null;
+        defer if (park) |token| AppTasks.observeResume(token, "tcp accept");
+
+        break :outcome tcp_effect.accept(listener, wait.timeout, args.nodelay);
+    };
+    effect.setExternalElapsed(external_started);
+
+    const connection = switch (outcome) {
+        .ok => |conn| conn,
+        .err => |err| {
+            effect.setOutcome(.runtime_error);
+            return abiTryErr(Result, switch (err) {
+                .accept_failed => Union.accept_failed,
+                .already_accepting => Union.already_accepting,
+                .closed => Union.closed,
+                .resource_limit => Union.resource_limit,
+                .timeout => Union.timeout,
+                .unavailable => Union.unavailable,
+            });
+        },
+    };
+
+    const handle = tcp_connection_heap.insert(0, connection) orelse {
+        var rejected = connection;
+        destroyTcpConnection(&rejected);
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Union.resource_limit);
+    };
+
+    return abiTryOk(Result, abi.HostTcp_listener_acceptOk{
+        .handle = handle,
+        .local = abiTcpAddress(connection.local),
+        .peer = abiTcpAddress(connection.peer),
+    });
+}
+
+fn exportedTcpListenerAccept(args: abi.HostTcp_listener_acceptArgs) callconv(.c) abi.HostTcp_listener_acceptResult {
+    return hostedTcpListenerAccept(activeHost(), args);
+}
+
+fn hostedTcpListenerClose(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+    const Result = abi.HostTcp_closeResult;
+    const Union = abi.HostTcp_closeErr;
+    enforcePhase(.tcp_listener_close);
+    var effect = EffectScope.begin("Tcp.Listener.close!", 0);
+    defer effect.end();
+    defer releaseResourceBox(host, handle);
+
+    const listener = tcp_listener_heap.get(handle.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (handle.* == INVALID_RESOURCE_TOKEN) Union.permission_denied else Union.unavailable);
+    };
+    listener.closeNow();
+    return abiTryEmptyOk(Result);
+}
+
+fn exportedTcpListenerClose(handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+    return hostedTcpListenerClose(activeHost(), handle);
+}
+
+fn hostedTcpRead(host: *RocHost, args: abi.HostTcp_readArgs) callconv(.c) abi.HostTcp_readResult {
+    const Result = abi.HostTcp_readResult;
+    const Err = abi.HostTcp_readErr;
+    enforcePhase(.tcp_connection_read);
+    var effect = EffectScope.begin("Tcp.Connection.read!", args.max_bytes);
+    defer effect.end();
+    defer args.decref(host);
+
+    if (args.max_bytes == 0) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, abiUnionPayload(Err, .InvalidMaxBytes, "invalid_max_bytes", @as(u32, 0)));
+    }
+    if (args.max_bytes > tcp_effect.max_read_bytes) {
+        effect.setOutcome(.refused);
+        const limit: abi.HostTcp_readErrLimitExceedsMax = .{
+            .requested = args.max_bytes,
+            .max = tcp_effect.max_read_bytes,
+        };
+        return abiTryErr(Result, abiUnionPayload(Err, .LimitExceedsMax, "limit_exceeds_max", limit));
+    }
+
+    const connection = tcp_connection_heap.get(args.connection.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (args.connection.* == INVALID_RESOURCE_TOKEN) abiUnion(Err, .PermissionDenied) else abiUnion(Err, .Unavailable));
+    };
+
+    const wait = tcpWaitTimeout(args.timeout);
+    const allocator = allocatorFromHost(host);
+    const external_started = observatoryMeasurementStart();
+    const outcome = outcome: {
+        const scope = if (wait.park_hint_ms != null) WaitScope.enter() else null;
+        defer if (scope) |parked| parked.leave();
+        const park = if (wait.park_hint_ms) |ms| AppTasks.observePark("tcp read", ms) else null;
+        defer if (park) |token| AppTasks.observeResume(token, "tcp read");
+
+        break :outcome tcp_effect.read(connection, wait.timeout, args.max_bytes, args.exact, allocator);
+    };
+    effect.setExternalElapsed(external_started);
+
+    const chunk = switch (outcome) {
+        .ok => |value| value,
+        .err => |err| {
+            effect.setOutcome(.runtime_error);
+            return tcpReadFailure(err);
+        },
+    };
+
+    const conversion_started = observatoryMeasurementStart();
+    const result = switch (chunk) {
+        .bytes => |owned| blk: {
+            defer owned.deinit(allocator);
+            const list = abi.RocListWith(u8, false).fromSlice(owned.slice(), host);
+            break :blk abiTryOk(Result, abiUnionPayload(abi.HostTcp_readOk, .Bytes, "bytes", list));
+        },
+        .end_of_stream => abiTryOk(Result, abiUnion(abi.HostTcp_readOk, .EndOfStream)),
+    };
+    effect.setConversionElapsed(conversion_started);
+    return result;
+}
+
+fn exportedTcpRead(args: abi.HostTcp_readArgs) callconv(.c) abi.HostTcp_readResult {
+    return hostedTcpRead(activeHost(), args);
+}
+
+fn tcpReadFailure(err: tcp_effect.ReadError) abi.HostTcp_readResult {
+    const Result = abi.HostTcp_readResult;
+    const Union = abi.HostTcp_readErr;
+    return abiTryErr(Result, switch (err) {
+        .already_reading => abiUnion(Union, .AlreadyReading),
+        .busy => abiUnion(Union, .Busy),
+        .closed => abiUnion(Union, .Closed),
+        .connection_reset => abiUnion(Union, .ConnectionReset),
+        .invalid_max_bytes => |count| abiUnionPayload(Union, .InvalidMaxBytes, "invalid_max_bytes", count),
+        .limit_exceeds_max => |limit| abiUnionPayload(Union, .LimitExceedsMax, "limit_exceeds_max", abi.HostTcp_readErrLimitExceedsMax{
+            .requested = limit.requested,
+            .max = limit.max,
+        }),
+        .read_failed => abiUnion(Union, .ReadFailed),
+        .timeout => abiUnion(Union, .Timeout),
+        .unavailable => abiUnion(Union, .Unavailable),
+        .unexpected_eof => abiUnion(Union, .UnexpectedEof),
+    });
+}
+
+fn hostedTcpWrite(host: *RocHost, args: abi.HostTcp_writeArgs) callconv(.c) abi.HostTcp_writeResult {
+    const Result = abi.HostTcp_writeResult;
+    const Union = abi.HostTcp_writeErr;
+    enforcePhase(.tcp_connection_write);
+    const bytes = args.bytes.items();
+    var effect = EffectScope.begin("Tcp.Connection.write!", bytes.len);
+    defer effect.end();
+    defer args.decref(host);
+
+    if (bytes.len > tcp_effect.max_write_bytes) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Union.too_large);
+    }
+
+    const connection = tcp_connection_heap.get(args.connection.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (args.connection.* == INVALID_RESOURCE_TOKEN) Union.permission_denied else Union.unavailable);
+    };
+
+    const wait = tcpWaitTimeout(args.timeout);
+    const external_started = observatoryMeasurementStart();
+    const outcome = outcome: {
+        const scope = if (wait.park_hint_ms != null) WaitScope.enter() else null;
+        defer if (scope) |parked| parked.leave();
+        const park = if (wait.park_hint_ms) |ms| AppTasks.observePark("tcp write", ms) else null;
+        defer if (park) |token| AppTasks.observeResume(token, "tcp write");
+
+        break :outcome tcp_effect.write(connection, wait.timeout, bytes);
+    };
+    effect.setExternalElapsed(external_started);
+
+    return switch (outcome) {
+        .ok => abiTryEmptyOk(Result),
+        .err => |err| blk: {
+            effect.setOutcome(.runtime_error);
+            break :blk abiTryErr(Result, switch (err) {
+                .already_writing => Union.already_writing,
+                .broken_pipe => Union.broken_pipe,
+                .closed => Union.closed,
+                .connection_reset => Union.connection_reset,
+                .timeout => Union.timeout,
+                .too_large => Union.too_large,
+                .unavailable => Union.unavailable,
+                .write_failed => Union.write_failed,
+            });
+        },
+    };
+}
+
+fn exportedTcpWrite(args: abi.HostTcp_writeArgs) callconv(.c) abi.HostTcp_writeResult {
+    return hostedTcpWrite(activeHost(), args);
+}
+
+fn hostedTcpShutdownWrite(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_shutdown_writeResult {
+    const Result = abi.HostTcp_shutdown_writeResult;
+    const Union = abi.HostTcp_shutdown_writeErr;
+    enforcePhase(.tcp_connection_shutdown_write);
+    var effect = EffectScope.begin("Tcp.Connection.shutdown_write!", 0);
+    defer effect.end();
+    defer releaseResourceBox(host, handle);
+
+    const connection = tcp_connection_heap.get(handle.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (handle.* == INVALID_RESOURCE_TOKEN) Union.permission_denied else Union.unavailable);
+    };
+
+    return switch (tcp_effect.shutdownWrite(connection)) {
+        .ok => abiTryEmptyOk(Result),
+        .closed => blk: {
+            effect.setOutcome(.runtime_error);
+            break :blk abiTryErr(Result, Union.closed);
+        },
+        .shutdown_failed => blk: {
+            effect.setOutcome(.runtime_error);
+            break :blk abiTryErr(Result, Union.shutdown_failed);
+        },
+    };
+}
+
+fn exportedTcpShutdownWrite(handle: *u64) callconv(.c) abi.HostTcp_shutdown_writeResult {
+    return hostedTcpShutdownWrite(activeHost(), handle);
+}
+
+fn hostedTcpClose(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+    const Result = abi.HostTcp_closeResult;
+    const Union = abi.HostTcp_closeErr;
+    enforcePhase(.tcp_connection_close);
+    var effect = EffectScope.begin("Tcp.Connection.close!", 0);
+    defer effect.end();
+    defer releaseResourceBox(host, handle);
+
+    const connection = tcp_connection_heap.get(handle.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, if (handle.* == INVALID_RESOURCE_TOKEN) Union.permission_denied else Union.unavailable);
+    };
+    connection.closeNow();
+    return abiTryEmptyOk(Result);
+}
+
+fn exportedTcpClose(handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+    return hostedTcpClose(activeHost(), handle);
+}
+
 /// Name a SQLite outcome in one effect's closed error union.
 ///
 /// The host's own refusals are the negative `ERR_*` codes; anything else is a
@@ -4711,6 +5145,14 @@ fn destroyUdpSocket(resource: *udp_effect.Socket) void {
     resource.inner.close();
 }
 
+fn destroyTcpListener(resource: *tcp_effect.Listener) void {
+    resource.destroy();
+}
+
+fn destroyTcpConnection(resource: *tcp_effect.Connection) void {
+    resource.destroy();
+}
+
 fn writeU64Token(payload: *u64, token: u64) void {
     payload.* = token;
 }
@@ -4786,6 +5228,12 @@ const StoreHeap = host_resource.HostResourceHeap(u64, StoreResource, 16, .store,
 const MAX_LIVE_UDP_SOCKETS: usize = 8;
 
 const UdpSocketHeap = host_resource.HostResourceHeap(u64, udp_effect.Socket, MAX_LIVE_UDP_SOCKETS, .udp_socket, writeU64Token, readU64Token, destroyUdpSocket);
+
+const MAX_LIVE_TCP_LISTENERS: usize = 8;
+const MAX_LIVE_TCP_CONNECTIONS: usize = 32;
+
+const TcpListenerHeap = host_resource.HostResourceHeap(u64, tcp_effect.Listener, MAX_LIVE_TCP_LISTENERS, .tcp_listener, writeU64Token, readU64Token, destroyTcpListener);
+const TcpConnectionHeap = host_resource.HostResourceHeap(u64, tcp_effect.Connection, MAX_LIVE_TCP_CONNECTIONS, .tcp_connection, writeU64Token, readU64Token, destroyTcpConnection);
 
 /// Bytes a finished read handed over, and the allocator that owns them.
 ///
@@ -4881,6 +5329,8 @@ var store_heap: StoreHeap = .{};
 var directory_cursor_heap: DirectoryCursorHeap = .{};
 var directory_cursor_openings: usize = 0;
 var udp_socket_heap: UdpSocketHeap = .{};
+var tcp_listener_heap: TcpListenerHeap = .{};
+var tcp_connection_heap: TcpConnectionHeap = .{};
 
 /// Every typed resource heap the host owns: what a Roc deallocation is offered
 /// to, and what the kind-coverage check below reads.
@@ -4897,6 +5347,8 @@ const resource_heaps = .{
     &store_heap,
     &directory_cursor_heap,
     &udp_socket_heap,
+    &tcp_listener_heap,
+    &tcp_connection_heap,
     &sqlite_effect.stmt_heap,
     &sqlite_effect.db_heap,
 };
@@ -11443,6 +11895,11 @@ fn deinitResources() void {
     directory_cursor_heap.deinitAll();
     std.debug.assert(udp_socket_heap.active() == 0);
     udp_socket_heap.deinitAll();
+    std.debug.assert(tcp_listener_heap.active() == 0);
+    std.debug.assert(tcp_connection_heap.active() == 0);
+    std.debug.assert(tcp_effect.reservedReadBytes() == 0);
+    tcp_listener_heap.deinitAll();
+    tcp_connection_heap.deinitAll();
     std.debug.assert(sqlite_effect.stmt_heap.active() == 0);
     std.debug.assert(sqlite_effect.db_heap.active() == 0);
     sqlite_effect.stmt_heap.deinitAll();
@@ -11631,6 +12088,14 @@ comptime {
         @export(&capsExportedUdpBind, .{ .name = "roc_udp_bind" });
         @export(&exportedUdpSend, .{ .name = "roc_udp_send" });
         @export(&exportedUdpReceive, .{ .name = "roc_udp_receive" });
+        @export(&capsExportedTcpConnect, .{ .name = "roc_tcp_connect" });
+        @export(&capsExportedTcpListen, .{ .name = "roc_tcp_listen" });
+        @export(&exportedTcpListenerAccept, .{ .name = "roc_tcp_listener_accept" });
+        @export(&exportedTcpListenerClose, .{ .name = "roc_tcp_listener_close" });
+        @export(&exportedTcpRead, .{ .name = "roc_tcp_read" });
+        @export(&exportedTcpWrite, .{ .name = "roc_tcp_write" });
+        @export(&exportedTcpShutdownWrite, .{ .name = "roc_tcp_shutdown_write" });
+        @export(&exportedTcpClose, .{ .name = "roc_tcp_close" });
         @export(&capsExportedCmdRun, .{ .name = "roc_cmd_run" });
     }
 }
@@ -13120,6 +13585,8 @@ fn drainRetiredResources() void {
 /// Destroy up to `limit` retired resources across every heap.
 fn drainRetiredResourcesUpTo(limit: usize) void {
     var budget = limit;
+    budget -= tcp_connection_heap.drainRetired(budget);
+    budget -= tcp_listener_heap.drainRetired(budget);
     budget -= udp_socket_heap.drainRetired(budget);
     // Statements before connections: a connection whose statements are gone
     // closes outright instead of becoming a zombie that lingers a frame.
@@ -15570,8 +16037,12 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     // the same handle the task registry holds. Withdrawn before the registry
     // tears the runtime down, so a late send reports a stopped app instead of
     // reaching a dead event loop.
-    if (app_tasks.rt) |rt| http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+    if (app_tasks.rt) |rt| {
+        http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+        tcp_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+    }
     defer http_effect.deactivate();
+    defer tcp_effect.deactivate();
 
     const init_started_ns = observatoryMeasurementStart();
     const init_result = initModel();
@@ -15821,8 +16292,12 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     // the same handle the task registry holds. Withdrawn before the registry
     // tears the runtime down, so a late send reports a stopped app instead of
     // reaching a dead event loop.
-    if (app_tasks.rt) |rt| http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+    if (app_tasks.rt) |rt| {
+        http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+        tcp_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
+    }
     defer http_effect.deactivate();
+    defer tcp_effect.deactivate();
 
     const init_started_ns = observatoryMeasurementStart();
     const init_result = initModel();
@@ -17090,6 +17565,13 @@ fn declarationFromConfig(declaration: *const abi.App_config_for_hostOkPermission
         },
         .UdpLoopback => .udp_loopback,
         .UdpAny => .udp_any,
+        .TcpConnect => blk: {
+            const target = payloadIn(@TypeOf(declaration.payload_tcp_connect()), declaration);
+            break :blk .{ .tcp_connect = .{ .host = target.host.asSlice(), .port = target.port } };
+        },
+        .TcpListen => .{ .tcp_listen = declaration.payload_tcp_listen() },
+        .TcpLoopback => .tcp_loopback,
+        .TcpAny => .tcp_any,
         .Command => .{ .command = payloadIn(abi.RocStr, declaration).asSlice() },
         .CommandAny => .command_any,
         .EnvVar => .{ .env_var = payloadIn(abi.RocStr, declaration).asSlice() },
@@ -17325,6 +17807,41 @@ fn capsExportedUdpBind(authority: u64, args: abi.HostUdp_bindArg1) callconv(.c) 
     return exportedUdpBind(args);
 }
 
+/// Capability boundary for tcp_connect!; the implementation below it is trusted host code.
+fn capsExportedTcpConnect(authority: u64, args: abi.HostTcp_connectArg1) callconv(.c) abi.HostTcp_connectResult {
+    const operation: PhaseOperation = .tcp_network_connect;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
+    if (!authorityIsLive(authority)) {
+        return refuseEffect(abi.HostTcp_connectResult, name, .{args});
+    }
+    const perm_host = tcpPermissionHost(&args.host);
+    if (args.port == 0) {
+        if (!admitDeclared(name, .tcp, if (active_policy.declares(.tcp)) .allow else .undeclared)) {
+            return refuseEffect(abi.HostTcp_connectResult, name, .{args});
+        }
+        return hostedTcpConnect(activeHost(), args, false);
+    }
+    const admission = active_policy.admitTcpConnect(perm_host, args.port);
+    if (!admitDeclared(name, .tcp, admission)) {
+        return refuseEffect(abi.HostTcp_connectResult, name, .{args});
+    }
+    const loopback_only = active_policy.tcpConnectLoopbackOnly(perm_host, args.port);
+    return hostedTcpConnect(activeHost(), args, loopback_only);
+}
+
+/// Capability boundary for tcp_listen!; the implementation below it is trusted host code.
+fn capsExportedTcpListen(authority: u64, args: abi.HostTcp_listenArg1) callconv(.c) abi.HostTcp_listenResult {
+    const operation: PhaseOperation = .tcp_network_listen;
+    enforcePhase(operation);
+    const name = effect_phase.ruleFor(operation).name;
+    const admission = active_policy.admitTcpListen(tcpPermissionIp(args.ip), args.port);
+    if (!authorityIsLive(authority) or !admitDeclared(name, .tcp, admission)) {
+        return refuseEffect(abi.HostTcp_listenResult, name, .{args});
+    }
+    return hostedTcpListen(activeHost(), args);
+}
+
 /// Capability boundary for store_open!; the implementation below it is trusted host code.
 ///
 /// A store is opened from a `Files.ReadDir`, which carries its authority.
@@ -17515,7 +18032,7 @@ test "io authority is fixed for one lifetime and never accepts a stub or stale i
 /// a refusal under it can only come from the authority.
 fn testPolicyDeclaringEverything() !permissions.Policy {
     var policy: permissions.Policy = .{};
-    for ([_]permissions.Declaration{ .http_any, .udp_any, .command_any, .env_any, .clipboard_read, .clipboard_write, .{ .files_any = .read_write } }) |declaration| {
+    for ([_]permissions.Declaration{ .http_any, .udp_any, .tcp_any, .command_any, .env_any, .clipboard_read, .clipboard_write, .{ .files_any = .read_write } }) |declaration| {
         try policy.add(declaration);
     }
     return policy;
@@ -17559,6 +18076,11 @@ test "every gated entry point refuses a stub authority and consumes arguments" {
     try expectPermissionDenied(capsExportedStdioWriteText(stub, .{ .stream = .stderr, .text = abi.RocStr.fromSlice(long_test_text, &roc_host) }));
     try expectPermissionDenied(capsExportedStdioWriteBytes(stub, .{ .stream = .stderr, .bytes = abi.RocListWith(u8, false).empty() }));
     try expectPermissionDenied(capsExportedUdpBind(stub, deniedTestArgument(abi.HostUdp_bindArg1)));
+    var tcp_connect_stub = deniedTestArgument(abi.HostTcp_connectArg1);
+    tcp_connect_stub.host = abiUnionPayload(abi.IpOrName, .Name, "name", abi.RocStr.fromSlice(long_test_text, &roc_host));
+    tcp_connect_stub.port = 7000;
+    try expectPermissionDenied(capsExportedTcpConnect(stub, tcp_connect_stub));
+    try expectPermissionDenied(capsExportedTcpListen(stub, deniedTestArgument(abi.HostTcp_listenArg1)));
     var sqlite_args = deniedTestArgument(abi.HostSqlite_openArgs);
     sqlite_args.authority = stub;
     sqlite_args.target = abiUnionNamed(abi.InMemoryOrOnDisk, "InMemory");
@@ -17604,6 +18126,8 @@ test "a target outside every declared scope is refused with PermissionDenied and
     var policy: permissions.Policy = .{};
     try policy.add(.{ .http_origin = "https://api.example.com" });
     try policy.add(.{ .udp_bind = 40000 });
+    try policy.add(.{ .tcp_listen = 7000 });
+    try policy.add(.{ .tcp_connect = .{ .host = "lobby.example.com", .port = 7001 } });
     try policy.add(.{ .command = "git" });
     try policy.add(.{ .env_var = "ROC_RAY_DECLARED" });
     try policy.add(.{ .working_directory = .read_only });
@@ -17639,6 +18163,14 @@ test "a target outside every declared scope is refused with PermissionDenied and
     bind.ip = 0x7f000001;
     bind.port = 40001;
     try expectPermissionDenied(capsExportedUdpBind(live, bind));
+    var tcp_listen_outside = deniedTestArgument(abi.HostTcp_listenArg1);
+    tcp_listen_outside.ip = abiUnionPayload(abi.Ipv4OrIpv6, .Ipv4, "ipv4", @as(u32, 0x7f000001));
+    tcp_listen_outside.port = 7001;
+    try expectPermissionDenied(capsExportedTcpListen(live, tcp_listen_outside));
+    var tcp_connect_outside = deniedTestArgument(abi.HostTcp_connectArg1);
+    tcp_connect_outside.host = abiUnionPayload(abi.IpOrName, .Name, "name", abi.RocStr.fromSlice("outside.example.com.with.a.long.hostname", &roc_host));
+    tcp_connect_outside.port = 7001;
+    try expectPermissionDenied(capsExportedTcpConnect(live, tcp_connect_outside));
     if (builtin.os.tag == .windows) {
         try expectPermissionDenied(capsExportedAppReadEnvWindows(live, abi.RocStr.fromSlice("AN_UNDECLARED_VARIABLE_WITH_A_LONG_NAME", &roc_host)));
     } else {
@@ -17693,6 +18225,13 @@ test "using a facility the app never declared is a programmer error that names t
     try expectUndeclared(.{ .facility = .command, .operation = "Cmd.Runner.run!" });
     try expectPermissionDenied(capsExportedUdpBind(live, deniedTestArgument(abi.HostUdp_bindArg1)));
     try expectUndeclared(.{ .facility = .udp, .operation = "Udp.Network.bind!" });
+    var undeclared_tcp_connect = deniedTestArgument(abi.HostTcp_connectArg1);
+    undeclared_tcp_connect.host = abiUnionPayload(abi.IpOrName, .Name, "name", abi.RocStr.fromSlice("undeclared.example.com.long.name", &roc_host));
+    undeclared_tcp_connect.port = 7000;
+    try expectPermissionDenied(capsExportedTcpConnect(live, undeclared_tcp_connect));
+    try expectUndeclared(.{ .facility = .tcp, .operation = "Tcp.Network.connect!" });
+    try expectPermissionDenied(capsExportedTcpListen(live, deniedTestArgument(abi.HostTcp_listenArg1)));
+    try expectUndeclared(.{ .facility = .tcp, .operation = "Tcp.Network.listen!" });
     try expectPermissionDenied(capsExportedReadClipboard(live));
     try expectUndeclared(.{ .facility = .clipboard_read, .operation = "Window.Clipboard.read_text!" });
     try expectPermissionDenied(capsExportedSetClipboardText(live, abi.RocStr.fromSlice(long_test_text, &roc_host)));
@@ -17742,9 +18281,11 @@ test "short strings in tag payloads are read in place, in every build mode" {
         testDeclaration(.EnvVar, "HOME", &roc_host),
         testDeclaration(.Directory, "saves", &roc_host),
         testDeclaration(.UdpPeer, "10.0.0.2", &roc_host),
+        testDeclaration(.TcpConnect, "a.test", &roc_host),
     };
     @as(*@TypeOf(declarations[3].payload_directory()), @ptrCast(@alignCast(&declarations[3].payload))).mode = .read_write;
     @as(*@TypeOf(declarations[4].payload_udp_peer()), @ptrCast(@alignCast(&declarations[4].payload))).port = 9000;
+    @as(*@TypeOf(declarations[5].payload_tcp_connect()), @ptrCast(@alignCast(&declarations[5].payload))).port = 7000;
     for (&declarations) |*declaration| {
         const text = @as(*const abi.RocStr, @ptrCast(@alignCast(&declaration.payload)));
         try std.testing.expect(text.isSmallStr());
@@ -17758,6 +18299,7 @@ test "short strings in tag payloads are read in place, in every build mode" {
             .env_var => |name| name,
             .directory => |directory| directory.path,
             .udp_peer => |peer| peer.address,
+            .tcp_connect => |target| target.host,
             else => unreachable,
         };
         try std.testing.expect(sliceWithin(text, declaration));
@@ -17776,6 +18318,7 @@ test "short strings in tag payloads are read in place, in every build mode" {
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitEnv("HOME"));
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitPath("saves/slot1", true));
     try std.testing.expectEqual(permissions.Admission.allow, policy.admitUdpPeer(permissions.parseIp4("10.0.0.2").?, 9000));
+    try std.testing.expectEqual(permissions.Admission.allow, policy.admitTcpConnect(.{ .name = "a.test" }, 7000));
 
     // A files root and a designation carry their paths the same way.
     const root = testFilesRoot(.Declared, "saves", &roc_host);
@@ -17816,4 +18359,291 @@ test "startup refuses an invalid declaration or an escaping output directory" {
     valid.output_dir = abi.RocStr.fromSlice("../outside", &roc_host);
     defer valid.output_dir.decref(&roc_host);
     try std.testing.expectError(error.InvalidOutputDirectory, policyFromConfig(&valid, &policy));
+}
+
+test "TCP phase enforcement distinguishes waiting operations from update-legal ones" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = routingTestHost(&roc_env);
+    const previous_host = active_roc_host;
+    active_roc_host = &roc_host;
+    defer active_roc_host = previous_host;
+    const everything = try testPolicyDeclaringEverything();
+    beginIoLifetime(&everything);
+    defer endIoLifetime();
+    defer last_phase_violation = null;
+
+    // Waiting TCP effects must report a phase violation when called in `update!`.
+    {
+        const update = PhaseScope.enter(.update);
+        defer update.leave();
+
+        last_phase_violation = null;
+        _ = capsExportedTcpConnect(0, deniedTestArgument(abi.HostTcp_connectArg1));
+        try std.testing.expect(last_phase_violation != null);
+        try std.testing.expectEqual(Phase.update, last_phase_violation.?.actual);
+
+        last_phase_violation = null;
+        const stub_listener = allocateTestResourceStub(&roc_host);
+        _ = hostedTcpListenerAccept(&roc_host, .{
+            .listener = stub_listener,
+            .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 0)),
+            .nodelay = true,
+        });
+        try std.testing.expect(last_phase_violation != null);
+
+        last_phase_violation = null;
+        const stub_conn_r = allocateTestResourceStub(&roc_host);
+        _ = hostedTcpRead(&roc_host, .{
+            .connection = stub_conn_r,
+            .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 0)),
+            .max_bytes = 64,
+            .exact = false,
+        });
+        try std.testing.expect(last_phase_violation != null);
+
+        last_phase_violation = null;
+        const stub_conn_w = allocateTestResourceStub(&roc_host);
+        _ = hostedTcpWrite(&roc_host, .{
+            .connection = stub_conn_w,
+            .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 0)),
+            .bytes = abi.RocListWith(u8, false).empty(),
+        });
+        try std.testing.expect(last_phase_violation != null);
+
+        // Non-waiting TCP effects (`listen!`, `close!`, `shutdown_write!`) are legal in `update!`.
+        last_phase_violation = null;
+        try expectPermissionDenied(capsExportedTcpListen(0, deniedTestArgument(abi.HostTcp_listenArg1)));
+        try std.testing.expect(last_phase_violation == null);
+        try expectPermissionDenied(hostedTcpListenerClose(&roc_host, allocateTestResourceStub(&roc_host)));
+        try std.testing.expect(last_phase_violation == null);
+        try expectPermissionDenied(hostedTcpShutdownWrite(&roc_host, allocateTestResourceStub(&roc_host)));
+        try std.testing.expect(last_phase_violation == null);
+        try expectPermissionDenied(hostedTcpClose(&roc_host, allocateTestResourceStub(&roc_host)));
+        try std.testing.expect(last_phase_violation == null);
+    }
+
+    // All non-waiting TCP effects must be refused in `render!`.
+    {
+        const render = PhaseScope.enter(.render);
+        defer render.leave();
+
+        last_phase_violation = null;
+        _ = capsExportedTcpListen(0, deniedTestArgument(abi.HostTcp_listenArg1));
+        try std.testing.expect(last_phase_violation != null);
+        try std.testing.expectEqual(Phase.render, last_phase_violation.?.actual);
+
+        last_phase_violation = null;
+        _ = hostedTcpListenerClose(&roc_host, allocateTestResourceStub(&roc_host));
+        try std.testing.expect(last_phase_violation != null);
+
+        last_phase_violation = null;
+        _ = hostedTcpShutdownWrite(&roc_host, allocateTestResourceStub(&roc_host));
+        try std.testing.expect(last_phase_violation != null);
+
+        last_phase_violation = null;
+        _ = hostedTcpClose(&roc_host, allocateTestResourceStub(&roc_host));
+        try std.testing.expect(last_phase_violation != null);
+    }
+}
+
+test "TCP stub handles return PermissionDenied and consume arguments cleanly" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = routingTestHost(&roc_env);
+    const startup = PhaseScope.enter(.startup);
+    defer startup.leave();
+
+    try expectPermissionDenied(hostedTcpListenerAccept(&roc_host, .{
+        .listener = allocateTestResourceStub(&roc_host),
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 10)),
+        .nodelay = true,
+    }));
+    try expectPermissionDenied(hostedTcpListenerClose(&roc_host, allocateTestResourceStub(&roc_host)));
+    try expectPermissionDenied(hostedTcpRead(&roc_host, .{
+        .connection = allocateTestResourceStub(&roc_host),
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 10)),
+        .max_bytes = 64,
+        .exact = false,
+    }));
+    try expectPermissionDenied(hostedTcpWrite(&roc_host, .{
+        .connection = allocateTestResourceStub(&roc_host),
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 10)),
+        .bytes = abi.RocListWith(u8, false).fromSlice("must-be-freed", &roc_host),
+    }));
+    try expectPermissionDenied(hostedTcpShutdownWrite(&roc_host, allocateTestResourceStub(&roc_host)));
+    try expectPermissionDenied(hostedTcpClose(&roc_host, allocateTestResourceStub(&roc_host)));
+}
+
+test "TCP listener and connection heaps report ResourceLimit at saturation and reuse retired slots" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = routingTestHost(&roc_env);
+    const startup = PhaseScope.enter(.startup);
+    defer startup.leave();
+    defer {
+        drainRetiredResourcesUpTo(std.math.maxInt(usize));
+        tcp_connection_heap.deinitAll();
+        tcp_listener_heap.deinitAll();
+    }
+
+    const rt = zio.Runtime.init(std.testing.allocator, .{
+        .executors = .exact(1),
+        .enable_main_executor = true,
+    }) catch return;
+    defer rt.deinit();
+    tcp_effect.activate(rt, false);
+    defer tcp_effect.deactivate();
+
+    const loopback_ip = abiUnionPayload(abi.Ipv4OrIpv6, .Ipv4, "ipv4", @as(u32, 0x7f000001));
+    var listeners: [MAX_LIVE_TCP_LISTENERS]*u64 = undefined;
+    for (&listeners) |*handle| {
+        const bound = hostedTcpListen(&roc_host, .{ .ip = loopback_ip, .port = 0 });
+        try std.testing.expectEqual(abi.HostTcp_listenResultTag.Ok, bound.tag);
+        handle.* = bound.payload_ok().handle;
+    }
+    try std.testing.expectEqual(MAX_LIVE_TCP_LISTENERS, tcp_listener_heap.active());
+
+    const refused_listener = hostedTcpListen(&roc_host, .{ .ip = loopback_ip, .port = 0 });
+    try std.testing.expectEqual(abi.HostTcp_listenResultTag.Err, refused_listener.tag);
+    try std.testing.expectEqual(abi.HostTcp_listenErr.resource_limit, refused_listener.payload_err());
+
+    // Releasing one listener lets the next listen reuse its retired slot.
+    const retired_token = listeners[0].*;
+    releaseResourceBox(&roc_host, listeners[0]);
+    const reused = hostedTcpListen(&roc_host, .{ .ip = loopback_ip, .port = 0 });
+    try std.testing.expectEqual(abi.HostTcp_listenResultTag.Ok, reused.tag);
+    listeners[0] = reused.payload_ok().handle;
+    const listen_port = reused.payload_ok().local.port;
+
+    // Stale token no longer resolves.
+    const stale = allocateTestResourceStub(&roc_host);
+    stale.* = retired_token;
+    const stale_close = hostedTcpListenerClose(&roc_host, stale);
+    try std.testing.expectEqual(abi.HostTcp_closeResultTag.Err, stale_close.tag);
+    try std.testing.expectEqual(abi.HostTcp_closeErr.unavailable, stale_close.payload_err());
+
+    // Fill all 32 connection slots (16 loopback pairs = 32 connections).
+    var conns: [MAX_LIVE_TCP_CONNECTIONS]*u64 = undefined;
+    var count: usize = 0;
+    while (count < MAX_LIVE_TCP_CONNECTIONS) : (count += 2) {
+        const client = hostedTcpConnect(&roc_host, .{
+            .host = abiUnionPayload(abi.IpOrName, .Ip, "ip", loopback_ip),
+            .port = listen_port,
+            .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 2000)),
+            .nodelay = true,
+        }, true);
+        try std.testing.expectEqual(abi.HostTcp_connectResultTag.Ok, client.tag);
+        conns[count] = client.payload_ok().handle;
+
+        const server = hostedTcpListenerAccept(&roc_host, .{
+            .listener = retainTestResourceBox(listeners[0]),
+            .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 2000)),
+            .nodelay = true,
+        });
+        try std.testing.expectEqual(abi.HostTcp_listener_acceptResultTag.Ok, server.tag);
+        conns[count + 1] = server.payload_ok().handle;
+    }
+    try std.testing.expectEqual(MAX_LIVE_TCP_CONNECTIONS, tcp_connection_heap.active());
+
+    // 33rd connection must be refused with ResourceLimit.
+    const refused_conn = hostedTcpConnect(&roc_host, .{
+        .host = abiUnionPayload(abi.IpOrName, .Ip, "ip", loopback_ip),
+        .port = listen_port,
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 2000)),
+        .nodelay = true,
+    }, true);
+    try std.testing.expectEqual(abi.HostTcp_connectResultTag.Err, refused_conn.tag);
+    try std.testing.expectEqual(abi.HostTcp_connectErrTag.ResourceLimit, refused_conn.payload_err().tag);
+
+    for (conns) |handle| releaseResourceBox(&roc_host, handle);
+    for (listeners) |handle| releaseResourceBox(&roc_host, handle);
+    drainRetiredResourcesUpTo(std.math.maxInt(usize));
+    try std.testing.expectEqual(@as(usize, 0), tcp_connection_heap.active());
+    try std.testing.expectEqual(@as(usize, 0), tcp_listener_heap.active());
+}
+
+test "shutdown cancellation wakes tasks parked in TCP accept and read with Unavailable" {
+    var roc_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var roc_host = routingTestHost(&roc_env);
+    const previous_host = active_roc_host;
+    active_roc_host = &roc_host;
+    defer active_roc_host = previous_host;
+    defer {
+        drainRetiredResourcesUpTo(std.math.maxInt(usize));
+        tcp_connection_heap.deinitAll();
+        tcp_listener_heap.deinitAll();
+    }
+
+    const rt = zio.Runtime.init(std.testing.allocator, .{
+        .executors = .exact(1),
+        .enable_main_executor = true,
+    }) catch return;
+    defer rt.deinit();
+    tcp_effect.activate(rt, false);
+    defer tcp_effect.deactivate();
+
+    const startup = PhaseScope.enter(.startup);
+    const loopback_ip = abiUnionPayload(abi.Ipv4OrIpv6, .Ipv4, "ipv4", @as(u32, 0x7f000001));
+    const bound = hostedTcpListen(&roc_host, .{ .ip = loopback_ip, .port = 0 });
+    try std.testing.expectEqual(abi.HostTcp_listenResultTag.Ok, bound.tag);
+    const listener = bound.payload_ok().handle;
+    const port = bound.payload_ok().local.port;
+    defer releaseResourceBox(&roc_host, listener);
+
+    const client = hostedTcpConnect(&roc_host, .{
+        .host = abiUnionPayload(abi.IpOrName, .Ip, "ip", loopback_ip),
+        .port = port,
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 2000)),
+        .nodelay = true,
+    }, true);
+    try std.testing.expectEqual(abi.HostTcp_connectResultTag.Ok, client.tag);
+    const client_handle = client.payload_ok().handle;
+    defer releaseResourceBox(&roc_host, client_handle);
+
+    const server = hostedTcpListenerAccept(&roc_host, .{
+        .listener = retainTestResourceBox(listener),
+        .timeout = abiUnionPayload(abi.MillisecondsOrWaitForever, .Milliseconds, "milliseconds", @as(u64, 2000)),
+        .nodelay = true,
+    });
+    try std.testing.expectEqual(abi.HostTcp_listener_acceptResultTag.Ok, server.tag);
+    const server_handle = server.payload_ok().handle;
+    defer releaseResourceBox(&roc_host, server_handle);
+    startup.leave();
+
+    const AcceptWorker = struct {
+        fn run(host: *RocHost, handle: *u64) !void {
+            const task = PhaseScope.enter(.task);
+            defer task.leave();
+            const res = hostedTcpListenerAccept(host, .{
+                .listener = handle,
+                .timeout = abiUnion(abi.MillisecondsOrWaitForever, .WaitForever),
+                .nodelay = true,
+            });
+            try std.testing.expectEqual(abi.HostTcp_listener_acceptResultTag.Err, res.tag);
+            try std.testing.expectEqual(abi.HostTcp_listener_acceptErr.unavailable, res.payload_err());
+        }
+    };
+    const ReadWorker = struct {
+        fn run(host: *RocHost, handle: *u64) !void {
+            const task = PhaseScope.enter(.task);
+            defer task.leave();
+            const res = hostedTcpRead(host, .{
+                .connection = handle,
+                .timeout = abiUnion(abi.MillisecondsOrWaitForever, .WaitForever),
+                .max_bytes = 4096,
+                .exact = false,
+            });
+            try std.testing.expectEqual(abi.HostTcp_readResultTag.Err, res.tag);
+            try std.testing.expectEqual(abi.HostTcp_readErrTag.Unavailable, res.payload_err().tag);
+        }
+    };
+
+    var accept_task = try rt.spawn(AcceptWorker.run, .{ &roc_host, retainTestResourceBox(listener) });
+    var read_task = try rt.spawn(ReadWorker.run, .{ &roc_host, retainTestResourceBox(server_handle) });
+    try rt.sleep(.fromMilliseconds(20));
+
+    accept_task.cancel();
+    read_task.cancel();
+    try accept_task.join();
+    try read_task.join();
+
+    try std.testing.expectEqual(@as(usize, 0), tcp_effect.reservedReadBytes());
 }

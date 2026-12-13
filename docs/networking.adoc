@@ -1,8 +1,10 @@
 [#networking]
-= HTTP and UDP
+= HTTP, UDP, and TCP
 
-This chapter covers fetching over HTTP and exchanging UDP datagrams. It assumes
-xref:tasks.adoc#tasks[Tasks: operations that wait], because a request and a receive both wait, and xref:permissions.adoc#permissions[Permissions: what your app can access],
+This chapter covers fetching over HTTP, exchanging UDP datagrams, and opening
+TCP stream sockets. It assumes xref:tasks.adoc#tasks[Tasks: operations that wait],
+because requests, receives, accepts, reads, and writes all wait, and
+xref:permissions.adoc#permissions[Permissions: what your app can access],
 because every destination must be declared.
 
 == HTTP requests
@@ -154,6 +156,83 @@ and multicast are disabled.
 https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/udp_cursor/main.roc[UDP Cursor] runs two instances that show
 each other's pointer.
 
+== TCP streams
+
+TCP moves an ordered, reliable byte stream between two endpoints, suited for
+multiplayer lobbies, control channels, and livecoding bridges. Open a listener
+or connect in `init!` or a task, store handles in the model, and drive
+accepts, reads, and writes from tasks:
+
+[source,roc]
+----
+Msg : [
+    Accepted(Try(Tcp.Connection, Tcp.AcceptError)),
+    Read(Try(Tcp.ReadChunk, Tcp.ReadError)),
+]
+
+update! = |model, input, _io| {
+    listener = model.listener
+    if !model.accepting {
+        Task.spawn!(input, || Accepted(listener.accept!({})))
+    }
+    Ok({ ..model, accepting: Bool.True })
+}
+----
+
+* `io.tcp().listen!(address)` binds a listening socket with a 128-connection
+  kernel backlog. It does not wait, so it is legal in `init!`, `update!`, and
+  tasks. Pass port `0` (permitted under `TcpLoopback` or `TcpAny`) for an
+  ephemeral port and read it back with `listener.local_address()`.
+* `io.tcp().connect!(request)` resolves a `Tcp.Host` (a DNS name or an IPv4 or
+  IPv6 address) and opens a connection. It waits, so it is legal in `init!`
+  and tasks and refused in `update!` and `render!`. The default deadline is
+  5 seconds and `TCP_NODELAY` defaults to enabled.
+* `listener.accept!(config)` waits for an incoming peer (1 second by default,
+  `TCP_NODELAY` enabled). `Milliseconds(0)` polls for an already pending peer
+  and returns `Timeout` when none is queued. A second concurrent `accept!` on
+  the same listener returns `AlreadyAccepting`.
+* `connection.read!(config)` returns `Bytes(chunk)` (up to `max_bytes`,
+  defaulting to 64 KiB and capped at `Tcp.max_read_bytes`, 1 MiB) or
+  `EndOfStream` when the peer closes its write side. `Milliseconds(0)` polls
+  already buffered bytes and returns `Timeout` when none are ready.
+* `connection.read_exact!({ count, timeout })` reads exactly `count` bytes
+  (up to 1 MiB) across as many chunks as needed, returning `UnexpectedEof` if
+  the peer ends the stream early.
+* `connection.write!(bytes)` and `connection.write_str!(text)` write the full
+  payload (capped at `Tcp.max_write_bytes`, 1 MiB; larger payloads return
+  `TooLarge`) within a 5-second default deadline. Use `write_with!` or
+  `write_str_with!` to override the timeout.
+* Connections are full-duplex: one task may park in `read!` or `read_exact!`
+  while another task writes on the same connection. A second concurrent read
+  returns `AlreadyReading`, and a second concurrent write returns
+  `AlreadyWriting`.
+* `connection.shutdown_write!()` half-closes the write direction idempotently
+  so the peer sees `EndOfStream` while this side can keep reading. It does not
+  wait, so it is legal in `init!`, `update!`, and tasks.
+* `listener.close!()` and `connection.close!()` close a handle immediately,
+  are idempotent, do not wait (legal in `init!`, `update!`, and tasks), and
+  wake any parked accept, read, or write task with `Closed`. Dropping the last
+  reference to a handle also closes the socket automatically.
+
+=== What to expect
+
+* **Endpoints.** `Tcp.Ip` accepts IPv4 dotted quads and RFC 5952 IPv6
+  addresses; `Tcp.Host` accepts either a `Tcp.Ip` or an ASCII RFC 1123 DNS
+  name. Quoted literals are checked at compile time; runtime text goes through
+  `Tcp.Ip.from_str` and `Tcp.Host.from_str`.
+* **Capacity.** The host allows up to 8 open TCP listeners and 32 open TCP
+  connections at once (`ResourceLimit` when full). Before allocating or
+  parking, each read reserves twice its requested `max_bytes` from a shared
+  16 MiB TCP read working budget (`Busy` when temporarily full).
+* **Permissions.** Declare `TcpConnect({ host, port })` for outbound targets,
+  `TcpListen(port)` for bound ports, `TcpLoopback` for loopback traffic on
+  this machine (checked both before and after DNS resolution), or `TcpAny` to
+  lift those limits. Targets outside the declarations return
+  `PermissionDenied` before any DNS lookup or socket call. Stub handles refuse
+  every operation with `PermissionDenied`.
+* **Framing and TLS.** TCP is an unframed, unencrypted byte stream. Framing,
+  serialization, TLS, and session policy remain the app's or a package's.
+
 == Further reading
 
-* The `Http`, `Url`, and `Udp` pages of the https://lukewilliamboswell.github.io/roc-ray/api/[API reference].
+* The `Http`, `Url`, `Udp`, and `Tcp` pages of the https://lukewilliamboswell.github.io/roc-ray/api/[API reference].

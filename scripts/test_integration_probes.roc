@@ -135,6 +135,11 @@ run_cases! = |settings, plan, stage, executable| {
 			deadline = check!({ ..command, label: "run udp probe (timeout)", args: IntegrationProbe.headless(300, ["--udp-expect-timeout"]) }, settings.verbose)?
 			Ok(round_trip.concat(deadline))
 		}
+		TcpStreams => {
+			round_trip = check!({ ..command, label: "run tcp probe (round trip)", args: IntegrationProbe.headless(300, []) }, settings.verbose)?
+			deadline = check!({ ..command, label: "run tcp probe (timeout)", args: IntegrationProbe.headless(300, ["--tcp-expect-timeout"]) }, settings.verbose)?
+			Ok(round_trip.concat(deadline))
+		}
 		Privacy({ frames, name, sentinel }) => {
 			capture = stage.join("${name}-privacy.rrstats")
 			args = IntegrationProbe.headless(frames, ["--host-stats-output=${capture.display()}", "--host-stats-detail=full"])

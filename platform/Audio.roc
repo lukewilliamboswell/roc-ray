@@ -46,23 +46,50 @@ Audio := [].{
 	## A host-owned stream of interleaved signed 16-bit stereo PCM.
 	PcmStream :: Resource.PcmStream.{
 
-		## Sample frames per second. Each frame contains a left and a right sample.
-		sample_rate : U64
-		sample_rate = 48_000
+		## Default input sample rate in frames per second.
+		default_sample_rate : U32
+		default_sample_rate = 48_000
+
+		## Lowest accepted input sample rate in frames per second.
+		min_sample_rate : U32
+		min_sample_rate = 8_000
+
+		## Highest accepted input sample rate in frames per second.
+		max_sample_rate : U32
+		max_sample_rate = 192_000
 
 		## Stereo frames in one submission. A block contains twice as many samples.
 		block_frames : U64
 		block_frames = 512
 
-		## Queue exactly one block in left, right order. `Ok({})` means the
-		## mixer owns a copy. `QueueFull` leaves the queue untouched and the
-		## app can try again. `InvalidSampleCount` carries the supplied length.
-		## A stub returns `PermissionDenied` for a well-formed block.
+		## Set the input sample rate in hertz for subsequent `submit!` blocks
+		## without closing the stream. Blocks already queued finish at the rate
+		## they were submitted with. Rates outside `min_sample_rate` through
+		## `max_sample_rate` return `SampleRateOutOfRange`. A stub returns
+		## `PermissionDenied`.
+		##
+		## Legal in `init!`, `update!`, and tasks. Refused in `render!`.
+		set_sample_rate! : PcmStream, U32 => Try({}, PcmSampleRateError)
+		set_sample_rate! = |PcmStream.(stream), sample_rate| {
+			check_pcm_sample_rate(sample_rate)?
+			match Host.audio_set_pcm_sample_rate!(stream, sample_rate) {
+				Ok({}) => Ok({})
+				Err(PermissionDenied) => Err(PermissionDenied)
+				Err(SampleRateOutOfRange) => Err(SampleRateOutOfRange({ requested_hz: sample_rate, min_hz: PcmStream.min_sample_rate, max_hz: PcmStream.max_sample_rate }))
+			}
+		}
+
+		## Queue exactly one block in left, right order at the stream's current
+		## input sample rate. `Ok({})` means the mixer owns a copy. `QueueFull`
+		## leaves the queue untouched and the app can try again.
+		## `InvalidSampleCount` carries the supplied length. A stub returns
+		## `PermissionDenied` for a well-formed block.
 		##
 		## The queue holds four blocks. Submitting never waits for the
-		## device. The mixer plays silence when it runs out of samples. Submit
-		## as many blocks per update as your simulation generates and the queue
-		## admits. Legal in `init!`, `update!`, and tasks. Refused in `render!`.
+		## device. The mixer resamples blocks to the output device rate and
+		## plays silence when it runs out of samples. Submit as many blocks
+		## per update as your simulation generates and the queue admits.
+		## Legal in `init!`, `update!`, and tasks. Refused in `render!`.
 		submit! : PcmStream, List(I16) => Try({}, PcmSubmitError)
 		submit! = |PcmStream.(stream), samples|
 			match check_pcm_sample_count(List.len(samples)) {
@@ -75,22 +102,41 @@ Audio := [].{
 		stub = PcmStream.(Resource.Handle.stub({}))
 	}
 
+	## Settings for opening an application PCM stream. Omitting `sample_rate`
+	## uses `PcmStream.default_sample_rate` (48,000 Hz).
+	PcmStreamConfig := {
+		sample_rate : U32 ?? PcmStream.default_sample_rate,
+	}
+
+	## A rejected PCM sample rate, in hertz, and the host's accepted bounds.
+	SampleRateError : { requested_hz : U32, min_hz : U32, max_hz : U32 }
+
 	## Runtime outcomes when starting a PCM stream.
-	PcmOpenError : [DeviceUnavailable, ResourceLimit, StreamOpenFailed]
+	PcmOpenError : [DeviceUnavailable, ResourceLimit, SampleRateOutOfRange(SampleRateError), StreamOpenFailed]
+
+	## Refusals while changing a PCM stream's input sample rate.
+	PcmSampleRateError : [PermissionDenied, SampleRateOutOfRange(SampleRateError)]
 
 	## Refusals while submitting one PCM block.
 	PcmSubmitError : [InvalidSampleCount(U64), PermissionDenied, QueueFull]
 
 	## Starts the application's PCM stream. Legal only in `init!`. The host
-	## admits one live stream. A headless host consumes one block per cycle
-	## without producing sound. Dropping the last reference retires the
-	## stream; the host gives accepted samples a bounded chance to drain.
-	open_pcm_stream! : {} => Try(PcmStream, PcmOpenError)
-	open_pcm_stream! = |{}|
-		match Host.audio_open_pcm_stream!({}) {
+	## admits one live stream and resamples submitted blocks from their input
+	## sample rate to the mixer's output rate. A headless host consumes one
+	## block per cycle without producing sound. Dropping the last reference
+	## retires the stream; the host gives accepted samples a bounded chance
+	## to drain.
+	open_pcm_stream! : PcmStreamConfig => Try(PcmStream, PcmOpenError)
+	open_pcm_stream! = |config| {
+		check_pcm_sample_rate(config.sample_rate)?
+		match Host.audio_open_pcm_stream!(config.sample_rate) {
 			Ok(stream) => Ok(PcmStream.(stream))
-			Err(problem) => Err(problem)
+			Err(DeviceUnavailable) => Err(DeviceUnavailable)
+			Err(ResourceLimit) => Err(ResourceLimit)
+			Err(SampleRateOutOfRange) => Err(SampleRateOutOfRange({ requested_hz: config.sample_rate, min_hz: PcmStream.min_sample_rate, max_hz: PcmStream.max_sample_rate }))
+			Err(StreamOpenFailed) => Err(StreamOpenFailed)
 		}
+	}
 
 	## Host-owned short sound effect. Use methods such as `sound.play!()`.
 	##
@@ -425,8 +471,25 @@ check_pcm_sample_count : U64 -> Try({}, [InvalidSampleCount(U64)])
 check_pcm_sample_count = |count|
 	if (count == Audio.PcmStream.block_frames * 2) Ok({}) else Err(InvalidSampleCount(count))
 
+check_pcm_sample_rate : U32 -> Try({}, [SampleRateOutOfRange(Audio.SampleRateError)])
+check_pcm_sample_rate = |rate|
+	if (rate >= Audio.PcmStream.min_sample_rate and rate <= Audio.PcmStream.max_sample_rate) {
+		Ok({})
+	} else {
+		Err(SampleRateOutOfRange({ requested_hz: rate, min_hz: Audio.PcmStream.min_sample_rate, max_hz: Audio.PcmStream.max_sample_rate }))
+	}
+
 ## Accepts only a whole block of interleaved samples.
 expect check_pcm_sample_count(1024) == Ok({})
 
 ## Reports the supplied length without padding a short block.
 expect check_pcm_sample_count(1023) == Err(InvalidSampleCount(1023))
+
+## Accepts sample rates at both inclusive bounds and the default.
+expect check_pcm_sample_rate(Audio.PcmStream.min_sample_rate) == Ok({})
+expect check_pcm_sample_rate(Audio.PcmStream.default_sample_rate) == Ok({})
+expect check_pcm_sample_rate(Audio.PcmStream.max_sample_rate) == Ok({})
+
+## Rejects sample rates outside the accepted range with the requested value.
+expect check_pcm_sample_rate(7_999) == Err(SampleRateOutOfRange({ requested_hz: 7_999, min_hz: 8_000, max_hz: 192_000 }))
+expect check_pcm_sample_rate(192_001) == Err(SampleRateOutOfRange({ requested_hz: 192_001, min_hz: 8_000, max_hz: 192_000 }))

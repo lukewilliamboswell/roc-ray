@@ -109,6 +109,7 @@ const rules = .{
     .assets_update_texture_region = rule("Assets.update_texture_region!", .update),
     .audio_generate_sound = rule("Audio.generate_sound!", .load),
     .audio_open_pcm_stream = rule("Audio.open_pcm_stream!", .startup),
+    .audio_set_pcm_sample_rate = rule("Audio.PcmStream.set_sample_rate!", .update),
     .audio_submit_pcm = rule("Audio.PcmStream.submit!", .update),
     .audio_load_music = rule("Audio.load_music!", .wait),
     .audio_load_sound = rule("Audio.load_sound!", .wait),

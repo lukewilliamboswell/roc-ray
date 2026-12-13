@@ -4720,7 +4720,11 @@ fn readU64Token(payload: *const u64) u64 {
 }
 
 const pcm_stream = @import("pcm_stream.zig");
-const PcmResource = union(enum) { headless, native: raylib.AudioStream };
+const PcmBackend = union(enum) { headless, native: raylib.AudioStream };
+const PcmResource = struct {
+    backend: PcmBackend,
+    input_sample_rate: u32,
+};
 var pcm_queue: pcm_stream.Queue = .{};
 
 fn fillPcmOutput(buffer: ?*anyopaque, frames: c_uint) callconv(.c) void {
@@ -4730,7 +4734,7 @@ fn fillPcmOutput(buffer: ?*anyopaque, frames: c_uint) callconv(.c) void {
 }
 
 fn destroyPcmStream(resource: *PcmResource) void {
-    switch (resource.*) {
+    switch (resource.backend) {
         .headless => {},
         .native => |stream| if (!builtin.is_test) raylib.closePcmStream(stream),
     }
@@ -10870,27 +10874,32 @@ fn storeMusic(resource: MusicResource) ?*u64 {
     };
 }
 
-fn hostedAudioOpenPcmStream() callconv(.c) abi.HostAudio_open_pcm_streamResult {
+fn hostedAudioOpenPcmStream(sample_rate: u32) callconv(.c) abi.HostAudio_open_pcm_streamResult {
     const Result = abi.HostAudio_open_pcm_streamResult;
     const Error = abi.HostAudio_open_pcm_streamErr;
     enforcePhase(.audio_open_pcm_stream);
     var effect = EffectScope.begin("Audio.open_pcm_stream!", 0);
     defer effect.end();
+    if (!pcm_stream.isValidSampleRate(sample_rate)) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Error.sample_rate_out_of_range);
+    }
     if (pcm_heap.active() != 0) {
         effect.setOutcome(.refused);
         return abiTryErr(Result, Error.resource_limit);
     }
-    const resource: PcmResource = if (headlessMode()) .headless else native: {
+    const backend: PcmBackend = if (headlessMode()) .headless else native: {
         if (!raylib.isAudioDeviceReady()) {
             effect.setOutcome(.runtime_error);
             return abiTryErr(Result, Error.device_unavailable);
         }
-        const stream = raylib.openPcmStream(pcm_stream.sample_rate, pcm_stream.channels, fillPcmOutput) orelse {
+        const stream = raylib.openPcmStream(pcm_stream.output_sample_rate, pcm_stream.channels, fillPcmOutput) orelse {
             effect.setOutcome(.runtime_error);
             return abiTryErr(Result, Error.stream_open_failed);
         };
         break :native .{ .native = stream };
     };
+    const resource: PcmResource = .{ .backend = backend, .input_sample_rate = sample_rate };
     const handle = pcm_heap.insert(0, resource) orelse {
         var unused = resource;
         destroyPcmStream(&unused);
@@ -10898,6 +10907,29 @@ fn hostedAudioOpenPcmStream() callconv(.c) abi.HostAudio_open_pcm_streamResult {
         return abiTryErr(Result, Error.resource_limit);
     };
     return abiTryOk(Result, handle);
+}
+
+fn hostedAudioSetPcmSampleRate(host: *RocHost, args: abi.HostAudio_set_pcm_sample_rateArgs) abi.HostAudio_set_pcm_sample_rateResult {
+    const Result = abi.HostAudio_set_pcm_sample_rateResult;
+    const Error = abi.HostAudio_set_pcm_sample_rateErr;
+    enforcePhase(.audio_set_pcm_sample_rate);
+    var effect = EffectScope.begin("Audio.PcmStream.set_sample_rate!", 0);
+    defer effect.end();
+    defer releaseResourceBox(host, args.arg0);
+    if (!pcm_stream.isValidSampleRate(args.arg1)) {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Error.sample_rate_out_of_range);
+    }
+    const resource = pcm_heap.get(args.arg0.*) orelse {
+        effect.setOutcome(.refused);
+        return abiTryErr(Result, Error.permission_denied);
+    };
+    resource.input_sample_rate = args.arg1;
+    return abiTryEmptyOk(Result);
+}
+
+fn exportedAudioSetPcmSampleRate(handle: *u64, sample_rate: u32) callconv(.c) abi.HostAudio_set_pcm_sample_rateResult {
+    return hostedAudioSetPcmSampleRate(activeHost(), .{ .arg0 = handle, .arg1 = sample_rate });
 }
 
 fn hostedAudioSubmitPcm(host: *RocHost, args: abi.HostAudio_submit_pcmArgs) abi.HostAudio_submit_pcmResult {
@@ -10913,11 +10945,11 @@ fn hostedAudioSubmitPcm(host: *RocHost, args: abi.HostAudio_submit_pcmArgs) abi.
         effect.setOutcome(.refused);
         return abiTryErr(Result, abiUnionPayload(Error, .InvalidSampleCount, "invalid_sample_count", @as(u64, @intCast(samples.len))));
     }
-    if (pcm_heap.get(args.arg0.*) == null) {
+    const resource = pcm_heap.get(args.arg0.*) orelse {
         effect.setOutcome(.refused);
         return abiTryErr(Result, abiUnion(Error, .PermissionDenied));
-    }
-    if (!pcm_queue.submit(samples[0..pcm_stream.block_samples])) {
+    };
+    if (!pcm_queue.submit(samples[0..pcm_stream.block_samples], resource.input_sample_rate)) {
         effect.setOutcome(.refused);
         return abiTryErr(Result, abiUnion(Error, .QueueFull));
     }
@@ -11425,9 +11457,10 @@ fn deinitResources() void {
     font_heap.deinitAll();
     startup_font_handle = null;
     std.debug.assert(pcm_heap.active() == pcm_heap.retiredCount());
-    // Give the queued blocks to the mixer before unloading. A stopped or
-    // disconnected device must not prevent the application from exiting.
-    for (0..25) |_| {
+    // Give the queued blocks to the mixer before unloading. At 8 kHz four
+    // blocks span 256 ms, so 30 x 10 ms bounds drain without stranding them,
+    // while a stopped or disconnected device still cannot hang shutdown.
+    for (0..30) |_| {
         if (pcm_queue.isEmpty()) break;
         if (headlessMode()) {
             consumeHeadlessPcm();
@@ -11471,6 +11504,7 @@ comptime {
         @export(&hostedTextureSetFilterRaw, .{ .name = "roc_texture_set_filter_raw" });
         @export(&hostedTextureSetWrapRaw, .{ .name = "roc_texture_set_wrap_raw" });
         @export(&hostedAudioOpenPcmStream, .{ .name = "roc_audio_open_pcm_stream_raw" });
+        @export(&exportedAudioSetPcmSampleRate, .{ .name = "roc_audio_set_pcm_sample_rate_raw" });
         @export(&exportedAudioSubmitPcm, .{ .name = "roc_audio_submit_pcm_raw" });
         @export(&hostedAudioGenSound, .{ .name = "roc_audio_gen_sound_raw" });
         @export(&exportedAudioLoadMusic, .{ .name = "roc_audio_load_music_raw" });
@@ -15751,9 +15785,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
 }
 
 fn consumeHeadlessPcm() void {
-    if (pcm_queue.isEmpty()) return;
-    var muted: [pcm_stream.block_samples]i16 = undefined;
-    pcm_queue.consume(&muted);
+    _ = pcm_queue.consumeBlock();
 }
 
 fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOptions) c_int {

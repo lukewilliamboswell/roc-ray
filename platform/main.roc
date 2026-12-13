@@ -99,6 +99,7 @@ platform ""
 		"roc_audio_set_music_pitch_raw": Host.audio_set_music_pitch!,
 		"roc_audio_set_music_repeat_raw": Host.audio_set_music_repeat!,
 		"roc_audio_set_music_volume_raw": Host.audio_set_music_volume!,
+		"roc_audio_set_pcm_sample_rate_raw": Host.audio_set_pcm_sample_rate!,
 		"roc_audio_stop_music_raw": Host.audio_stop_music!,
 		"roc_audio_stop_raw": Host.audio_stop_sound!,
 		"roc_audio_submit_pcm_raw": Host.audio_submit_pcm!,

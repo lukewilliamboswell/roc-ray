@@ -3357,8 +3357,8 @@ comptime {
 
 /// Element type for __AnonStruct_57579d3e61ecb258
 pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType281,
-    width: AtLeastOrUnconstrainedType281,
+    height: AtLeastOrUnconstrainedType284,
+    width: AtLeastOrUnconstrainedType284,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -3373,8 +3373,8 @@ pub const __AnonStruct_57579d3e61ecb258 = if (@sizeOf(usize) == 4) extern struct
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType281,
-    width: AtLeastOrUnconstrainedType281,
+    height: AtLeastOrUnconstrainedType284,
+    width: AtLeastOrUnconstrainedType284,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -6851,7 +6851,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType486,
+    min_size: AtLeastOrUnconstrainedType489,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -6905,7 +6905,7 @@ pub const __AnonStruct_292d96b300016d58 = if (@sizeOf(usize) == 4) extern struct
     exit_key: ExitKeyOrNoExitKey,
     frame_pacing: AppFramePacing,
     height: i32,
-    min_size: AtLeastOrUnconstrainedType486,
+    min_size: AtLeastOrUnconstrainedType489,
     width: i32,
     antialiasing: NoAntialiasingOrPreferMsaa4x,
     close_request: DeliverOrExit,
@@ -9437,7 +9437,7 @@ pub const HostAudio_open_pcm_streamResultTag = enum(u8) {
 
 /// Payload union for Try.
 pub const HostAudio_open_pcm_streamResultPayload = extern union {
-    err: DeviceUnavailableOrResourceLimitOrStreamOpenFailed,
+    err: DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed,
     ok: *u64,
 };
 
@@ -9445,8 +9445,8 @@ pub const HostAudio_open_pcm_streamResultPayload = extern union {
 pub const HostAudio_open_pcm_streamResult = if (@sizeOf(usize) == 4) extern struct {
     payload: [4]u8 align(4),
     tag: HostAudio_open_pcm_streamResultTag,
-    pub fn payload_err(self: *const @This()) DeviceUnavailableOrResourceLimitOrStreamOpenFailed {
-        const ptr: *const DeviceUnavailableOrResourceLimitOrStreamOpenFailed = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_err(self: *const @This()) DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed {
+        const ptr: *const DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -9465,7 +9465,7 @@ pub const HostAudio_open_pcm_streamResult = if (@sizeOf(usize) == 4) extern stru
 } else extern struct {
     payload: HostAudio_open_pcm_streamResultPayload,
     tag: HostAudio_open_pcm_streamResultTag,
-    pub fn payload_err(self: *const @This()) DeviceUnavailableOrResourceLimitOrStreamOpenFailed {
+    pub fn payload_err(self: *const @This()) DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed {
         return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) *u64 {
@@ -9495,11 +9495,12 @@ comptime {
     }
 }
 
-/// Tag union: DeviceUnavailableOrResourceLimitOrStreamOpenFailed
-pub const DeviceUnavailableOrResourceLimitOrStreamOpenFailed = enum(u8) {
+/// Tag union: DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed
+pub const DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed = enum(u8) {
     device_unavailable = 0,
     resource_limit = 1,
-    stream_open_failed = 2,
+    sample_rate_out_of_range = 2,
+    stream_open_failed = 3,
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         _ = self;
@@ -9515,12 +9516,99 @@ pub const DeviceUnavailableOrResourceLimitOrStreamOpenFailed = enum(u8) {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(DeviceUnavailableOrResourceLimitOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrStreamOpenFailed size mismatch");
-        if (@alignOf(DeviceUnavailableOrResourceLimitOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrStreamOpenFailed alignment mismatch");
+        if (@sizeOf(DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed size mismatch");
+        if (@alignOf(DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(DeviceUnavailableOrResourceLimitOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrStreamOpenFailed size mismatch");
-        if (@alignOf(DeviceUnavailableOrResourceLimitOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrStreamOpenFailed alignment mismatch");
+        if (@sizeOf(DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed size mismatch");
+        if (@alignOf(DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed) != 1) @compileError("DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed alignment mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const HostAudio_set_pcm_sample_rateResultTag = enum(u8) {
+    Err = 0,
+    Ok = 1,
+};
+
+/// Payload union for Try.
+pub const HostAudio_set_pcm_sample_rateResultPayload = extern union {
+    err: PermissionDeniedOrSampleRateOutOfRange,
+    ok: [0]u8,
+};
+
+/// Tag union: Try
+pub const HostAudio_set_pcm_sample_rateResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [1]u8 align(1),
+    tag: HostAudio_set_pcm_sample_rateResultTag,
+    pub fn payload_err(self: *const @This()) PermissionDeniedOrSampleRateOutOfRange {
+        const ptr: *const PermissionDeniedOrSampleRateOutOfRange = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefHostAudio_set_pcm_sample_rateResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfHostAudio_set_pcm_sample_rateResult(self, amount);
+    }
+} else extern struct {
+    payload: HostAudio_set_pcm_sample_rateResultPayload,
+    tag: HostAudio_set_pcm_sample_rateResultTag,
+    pub fn payload_err(self: *const @This()) PermissionDeniedOrSampleRateOutOfRange {
+        return self.payload.err;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefHostAudio_set_pcm_sample_rateResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfHostAudio_set_pcm_sample_rateResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(HostAudio_set_pcm_sample_rateResult) != 2) @compileError("HostAudio_set_pcm_sample_rateResult size mismatch");
+        if (@alignOf(HostAudio_set_pcm_sample_rateResult) != 1) @compileError("HostAudio_set_pcm_sample_rateResult alignment mismatch");
+        if (@offsetOf(HostAudio_set_pcm_sample_rateResult, "tag") != 1) @compileError("HostAudio_set_pcm_sample_rateResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(HostAudio_set_pcm_sample_rateResult) != 2) @compileError("HostAudio_set_pcm_sample_rateResult size mismatch");
+        if (@alignOf(HostAudio_set_pcm_sample_rateResult) != 1) @compileError("HostAudio_set_pcm_sample_rateResult alignment mismatch");
+        if (@offsetOf(HostAudio_set_pcm_sample_rateResult, "tag") != 1) @compileError("HostAudio_set_pcm_sample_rateResult tag offset mismatch");
+    }
+}
+
+/// Tag union: PermissionDeniedOrSampleRateOutOfRange
+pub const PermissionDeniedOrSampleRateOutOfRange = enum(u8) {
+    permission_denied = 0,
+    sample_rate_out_of_range = 1,
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        _ = self;
+        _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        _ = self;
+        _ = amount;
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(PermissionDeniedOrSampleRateOutOfRange) != 1) @compileError("PermissionDeniedOrSampleRateOutOfRange size mismatch");
+        if (@alignOf(PermissionDeniedOrSampleRateOutOfRange) != 1) @compileError("PermissionDeniedOrSampleRateOutOfRange alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(PermissionDeniedOrSampleRateOutOfRange) != 1) @compileError("PermissionDeniedOrSampleRateOutOfRange size mismatch");
+        if (@alignOf(PermissionDeniedOrSampleRateOutOfRange) != 1) @compileError("PermissionDeniedOrSampleRateOutOfRange alignment mismatch");
     }
 }
 
@@ -12675,61 +12763,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType281Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType284Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType281Payload = extern union {
+pub const AtLeastOrUnconstrainedType284Payload = extern union {
     at_least: i32,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType281 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType284 = if (@sizeOf(usize) == 4) extern struct {
     payload: [4]u8 align(4),
-    tag: AtLeastOrUnconstrainedType281Tag,
+    tag: AtLeastOrUnconstrainedType284Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         const ptr: *const i32 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType281(self, roc_host);
+        decrefAtLeastOrUnconstrainedType284(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType281(self, amount);
+        increfAtLeastOrUnconstrainedType284(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType281Payload,
-    tag: AtLeastOrUnconstrainedType281Tag,
+    payload: AtLeastOrUnconstrainedType284Payload,
+    tag: AtLeastOrUnconstrainedType284Tag,
     pub fn payload_at_least(self: *const @This()) i32 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType281(self, roc_host);
+        decrefAtLeastOrUnconstrainedType284(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType281(self, amount);
+        increfAtLeastOrUnconstrainedType284(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType281) != 8) @compileError("AtLeastOrUnconstrainedType281 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType281) != 4) @compileError("AtLeastOrUnconstrainedType281 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType281, "tag") != 4) @compileError("AtLeastOrUnconstrainedType281 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType284) != 8) @compileError("AtLeastOrUnconstrainedType284 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType284) != 4) @compileError("AtLeastOrUnconstrainedType284 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType284, "tag") != 4) @compileError("AtLeastOrUnconstrainedType284 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType281) != 8) @compileError("AtLeastOrUnconstrainedType281 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType281) != 4) @compileError("AtLeastOrUnconstrainedType281 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType281, "tag") != 4) @compileError("AtLeastOrUnconstrainedType281 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType284) != 8) @compileError("AtLeastOrUnconstrainedType284 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType284) != 4) @compileError("AtLeastOrUnconstrainedType284 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType284, "tag") != 4) @compileError("AtLeastOrUnconstrainedType284 tag offset mismatch");
     }
 }
 
@@ -14228,120 +14316,120 @@ comptime {
 }
 
 /// Tag discriminant for HardwareOrVirtual.
-pub const HardwareOrVirtualType436Tag = enum(u8) {
+pub const HardwareOrVirtualType439Tag = enum(u8) {
     Hardware = 0,
     Virtual = 1,
 };
 
 /// Payload union for HardwareOrVirtual.
-pub const HardwareOrVirtualType436Payload = extern union {
+pub const HardwareOrVirtualType439Payload = extern union {
     hardware: [0]u8,
     virtual: __AnonStruct_3ee2b2eaf848da63,
 };
 
 /// Tag union: HardwareOrVirtual
-pub const HardwareOrVirtualType436 = if (@sizeOf(usize) == 4) extern struct {
+pub const HardwareOrVirtualType439 = if (@sizeOf(usize) == 4) extern struct {
     payload: [24]u8 align(4),
-    tag: HardwareOrVirtualType436Tag,
+    tag: HardwareOrVirtualType439Tag,
     pub fn payload_virtual(self: *const @This()) __AnonStruct_3ee2b2eaf848da63 {
         const ptr: *const __AnonStruct_3ee2b2eaf848da63 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefHardwareOrVirtualType436(self, roc_host);
+        decrefHardwareOrVirtualType439(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfHardwareOrVirtualType436(self, amount);
+        increfHardwareOrVirtualType439(self, amount);
     }
 } else extern struct {
-    payload: HardwareOrVirtualType436Payload,
-    tag: HardwareOrVirtualType436Tag,
+    payload: HardwareOrVirtualType439Payload,
+    tag: HardwareOrVirtualType439Tag,
     pub fn payload_virtual(self: *const @This()) __AnonStruct_3ee2b2eaf848da63 {
         return self.payload.virtual;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefHardwareOrVirtualType436(self, roc_host);
+        decrefHardwareOrVirtualType439(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfHardwareOrVirtualType436(self, amount);
+        increfHardwareOrVirtualType439(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HardwareOrVirtualType436) != 48) @compileError("HardwareOrVirtualType436 size mismatch");
-        if (@alignOf(HardwareOrVirtualType436) != 8) @compileError("HardwareOrVirtualType436 alignment mismatch");
-        if (@offsetOf(HardwareOrVirtualType436, "tag") != 40) @compileError("HardwareOrVirtualType436 tag offset mismatch");
+        if (@sizeOf(HardwareOrVirtualType439) != 48) @compileError("HardwareOrVirtualType439 size mismatch");
+        if (@alignOf(HardwareOrVirtualType439) != 8) @compileError("HardwareOrVirtualType439 alignment mismatch");
+        if (@offsetOf(HardwareOrVirtualType439, "tag") != 40) @compileError("HardwareOrVirtualType439 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HardwareOrVirtualType436) != 28) @compileError("HardwareOrVirtualType436 size mismatch");
-        if (@alignOf(HardwareOrVirtualType436) != 4) @compileError("HardwareOrVirtualType436 alignment mismatch");
-        if (@offsetOf(HardwareOrVirtualType436, "tag") != 24) @compileError("HardwareOrVirtualType436 tag offset mismatch");
+        if (@sizeOf(HardwareOrVirtualType439) != 28) @compileError("HardwareOrVirtualType439 size mismatch");
+        if (@alignOf(HardwareOrVirtualType439) != 4) @compileError("HardwareOrVirtualType439 alignment mismatch");
+        if (@offsetOf(HardwareOrVirtualType439, "tag") != 24) @compileError("HardwareOrVirtualType439 tag offset mismatch");
     }
 }
 
 /// Tag discriminant for HardwareOrVirtual.
-pub const HardwareOrVirtualType438Tag = enum(u8) {
+pub const HardwareOrVirtualType441Tag = enum(u8) {
     Hardware = 0,
     Virtual = 1,
 };
 
 /// Payload union for HardwareOrVirtual.
-pub const HardwareOrVirtualType438Payload = extern union {
+pub const HardwareOrVirtualType441Payload = extern union {
     hardware: [0]u8,
     virtual: __AnonStruct_17853d62a16ca9b2,
 };
 
 /// Tag union: HardwareOrVirtual
-pub const HardwareOrVirtualType438 = if (@sizeOf(usize) == 4) extern struct {
+pub const HardwareOrVirtualType441 = if (@sizeOf(usize) == 4) extern struct {
     payload: [12]u8 align(4),
-    tag: HardwareOrVirtualType438Tag,
+    tag: HardwareOrVirtualType441Tag,
     pub fn payload_virtual(self: *const @This()) __AnonStruct_17853d62a16ca9b2 {
         const ptr: *const __AnonStruct_17853d62a16ca9b2 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefHardwareOrVirtualType438(self, roc_host);
+        decrefHardwareOrVirtualType441(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfHardwareOrVirtualType438(self, amount);
+        increfHardwareOrVirtualType441(self, amount);
     }
 } else extern struct {
-    payload: HardwareOrVirtualType438Payload,
-    tag: HardwareOrVirtualType438Tag,
+    payload: HardwareOrVirtualType441Payload,
+    tag: HardwareOrVirtualType441Tag,
     pub fn payload_virtual(self: *const @This()) __AnonStruct_17853d62a16ca9b2 {
         return self.payload.virtual;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefHardwareOrVirtualType438(self, roc_host);
+        decrefHardwareOrVirtualType441(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfHardwareOrVirtualType438(self, amount);
+        increfHardwareOrVirtualType441(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HardwareOrVirtualType438) != 32) @compileError("HardwareOrVirtualType438 size mismatch");
-        if (@alignOf(HardwareOrVirtualType438) != 8) @compileError("HardwareOrVirtualType438 alignment mismatch");
-        if (@offsetOf(HardwareOrVirtualType438, "tag") != 24) @compileError("HardwareOrVirtualType438 tag offset mismatch");
+        if (@sizeOf(HardwareOrVirtualType441) != 32) @compileError("HardwareOrVirtualType441 size mismatch");
+        if (@alignOf(HardwareOrVirtualType441) != 8) @compileError("HardwareOrVirtualType441 alignment mismatch");
+        if (@offsetOf(HardwareOrVirtualType441, "tag") != 24) @compileError("HardwareOrVirtualType441 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HardwareOrVirtualType438) != 16) @compileError("HardwareOrVirtualType438 size mismatch");
-        if (@alignOf(HardwareOrVirtualType438) != 4) @compileError("HardwareOrVirtualType438 alignment mismatch");
-        if (@offsetOf(HardwareOrVirtualType438, "tag") != 12) @compileError("HardwareOrVirtualType438 tag offset mismatch");
+        if (@sizeOf(HardwareOrVirtualType441) != 16) @compileError("HardwareOrVirtualType441 size mismatch");
+        if (@alignOf(HardwareOrVirtualType441) != 4) @compileError("HardwareOrVirtualType441 alignment mismatch");
+        if (@offsetOf(HardwareOrVirtualType441, "tag") != 12) @compileError("HardwareOrVirtualType441 tag offset mismatch");
     }
 }
 
@@ -15454,61 +15542,61 @@ comptime {
 }
 
 /// Tag discriminant for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType486Tag = enum(u8) {
+pub const AtLeastOrUnconstrainedType489Tag = enum(u8) {
     AtLeast = 0,
     Unconstrained = 1,
 };
 
 /// Payload union for AtLeastOrUnconstrained.
-pub const AtLeastOrUnconstrainedType486Payload = extern union {
+pub const AtLeastOrUnconstrainedType489Payload = extern union {
     at_least: __AnonStruct_bc8fa73ca49a5ac0,
     unconstrained: [0]u8,
 };
 
 /// Tag union: AtLeastOrUnconstrained
-pub const AtLeastOrUnconstrainedType486 = if (@sizeOf(usize) == 4) extern struct {
+pub const AtLeastOrUnconstrainedType489 = if (@sizeOf(usize) == 4) extern struct {
     payload: [8]u8 align(4),
-    tag: AtLeastOrUnconstrainedType486Tag,
+    tag: AtLeastOrUnconstrainedType489Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         const ptr: *const __AnonStruct_bc8fa73ca49a5ac0 = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType486(self, roc_host);
+        decrefAtLeastOrUnconstrainedType489(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType486(self, amount);
+        increfAtLeastOrUnconstrainedType489(self, amount);
     }
 } else extern struct {
-    payload: AtLeastOrUnconstrainedType486Payload,
-    tag: AtLeastOrUnconstrainedType486Tag,
+    payload: AtLeastOrUnconstrainedType489Payload,
+    tag: AtLeastOrUnconstrainedType489Tag,
     pub fn payload_at_least(self: *const @This()) __AnonStruct_bc8fa73ca49a5ac0 {
         return self.payload.at_least;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefAtLeastOrUnconstrainedType486(self, roc_host);
+        decrefAtLeastOrUnconstrainedType489(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfAtLeastOrUnconstrainedType486(self, amount);
+        increfAtLeastOrUnconstrainedType489(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(AtLeastOrUnconstrainedType486) != 12) @compileError("AtLeastOrUnconstrainedType486 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType486) != 4) @compileError("AtLeastOrUnconstrainedType486 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType486, "tag") != 8) @compileError("AtLeastOrUnconstrainedType486 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType489) != 12) @compileError("AtLeastOrUnconstrainedType489 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType489) != 4) @compileError("AtLeastOrUnconstrainedType489 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType489, "tag") != 8) @compileError("AtLeastOrUnconstrainedType489 tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(AtLeastOrUnconstrainedType486) != 12) @compileError("AtLeastOrUnconstrainedType486 size mismatch");
-        if (@alignOf(AtLeastOrUnconstrainedType486) != 4) @compileError("AtLeastOrUnconstrainedType486 alignment mismatch");
-        if (@offsetOf(AtLeastOrUnconstrainedType486, "tag") != 8) @compileError("AtLeastOrUnconstrainedType486 tag offset mismatch");
+        if (@sizeOf(AtLeastOrUnconstrainedType489) != 12) @compileError("AtLeastOrUnconstrainedType489 size mismatch");
+        if (@alignOf(AtLeastOrUnconstrainedType489) != 4) @compileError("AtLeastOrUnconstrainedType489 alignment mismatch");
+        if (@offsetOf(AtLeastOrUnconstrainedType489, "tag") != 8) @compileError("AtLeastOrUnconstrainedType489 tag offset mismatch");
     }
 }
 
@@ -16580,6 +16668,13 @@ pub const HostAudio_music_time_playedArgs = extern struct {
     arg0: *u64,
 };
 
+/// Arguments for Host.audio_open_pcm_stream!
+/// Roc signature: U32 => Try(Resource.Handle([PcmStreamResource]), [DeviceUnavailable, ResourceLimit, SampleRateOutOfRange, StreamOpenFailed])
+/// Refcounted fields are owned by the hosted function.
+pub const HostAudio_open_pcm_streamArgs = extern struct {
+    arg0: u32,
+};
+
 /// Arguments for Host.audio_pause_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}
 /// Refcounted fields are owned by the hosted function.
@@ -16708,6 +16803,14 @@ pub const HostAudio_set_music_repeatArgs = extern struct {
 pub const HostAudio_set_music_volumeArgs = extern struct {
     arg0: *u64,
     arg1: f32,
+};
+
+/// Arguments for Host.audio_set_pcm_sample_rate!
+/// Roc signature: Resource.Handle([PcmStreamResource]), U32 => Try({}, [PermissionDenied, SampleRateOutOfRange])
+/// Refcounted fields are owned by the hosted function.
+pub const HostAudio_set_pcm_sample_rateArgs = extern struct {
+    arg0: *u64,
+    arg1: u32,
 };
 
 /// Arguments for Host.audio_stop_music!
@@ -16848,14 +16951,14 @@ pub const HostCapture_screenshot_textureArgs = extern struct {
 /// Roc signature: [Hardware, Virtual({ keys : List(U64) })] => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostCapture_set_virtual_keysArgs = extern struct {
-    arg0: HardwareOrVirtualType438,
+    arg0: HardwareOrVirtualType441,
 };
 
 /// Arguments for Host.capture_set_virtual_mouse!
 /// Roc signature: [Hardware, Virtual({ held : List(U64), wheel : F32, x : F32, y : F32 })] => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostCapture_set_virtual_mouseArgs = extern struct {
-    arg0: HardwareOrVirtualType436,
+    arg0: HardwareOrVirtualType439,
 };
 
 /// Arguments for Host.capture_set_virtual_text!
@@ -20066,8 +20169,8 @@ pub const HostWindow_set_target_fpsArgs = extern struct {
 /// Roc signature: { height : [AtLeast(I32), Unconstrained], width : [AtLeast(I32), Unconstrained] } => Try({}, [NotSupported])
 /// Refcounted fields are owned by the hosted function.
 pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern struct {
-    height: AtLeastOrUnconstrainedType281,
-    width: AtLeastOrUnconstrainedType281,
+    height: AtLeastOrUnconstrainedType284,
+    width: AtLeastOrUnconstrainedType284,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -20082,8 +20185,8 @@ pub const HostWindow_suggest_min_sizeArgs = if (@sizeOf(usize) == 4) extern stru
         value.width.incref(amount);
     }
 } else extern struct {
-    height: AtLeastOrUnconstrainedType281,
-    width: AtLeastOrUnconstrainedType281,
+    height: AtLeastOrUnconstrainedType284,
+    width: AtLeastOrUnconstrainedType284,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
@@ -20222,8 +20325,9 @@ pub const HostAudio_load_musicArg0 = __AnonStruct_e6634fb4c190c214;
 pub const HostAudio_load_musicErr = MusicLoadFailedOrNotFoundOrPathInvalidOrReadFailedOrResourceLimit;
 pub const HostAudio_load_soundArg0 = __AnonStruct_e6634fb4c190c214;
 pub const HostAudio_load_soundErr = NotFoundOrPathInvalidOrReadFailedOrResourceLimitOrSoundLoadFailed;
-pub const HostAudio_open_pcm_streamErr = DeviceUnavailableOrResourceLimitOrStreamOpenFailed;
+pub const HostAudio_open_pcm_streamErr = DeviceUnavailableOrResourceLimitOrSampleRateOutOfRangeOrStreamOpenFailed;
 pub const HostAudio_play_soundArg0 = __AnonStruct_1415d745203b6335;
+pub const HostAudio_set_pcm_sample_rateErr = PermissionDeniedOrSampleRateOutOfRange;
 pub const HostAudio_submit_pcmErr = InvalidSampleCountOrPermissionDeniedOrQueueFull;
 pub const HostAudio_submit_pcmErrPayload = InvalidSampleCountOrPermissionDeniedOrQueueFullPayload;
 pub const HostAudio_submit_pcmErrTag = InvalidSampleCountOrPermissionDeniedOrQueueFullTag;
@@ -20236,13 +20340,13 @@ pub const HostCapture_read_regionErr = BudgetExceededOrBusyOrReadbackFailedOrReg
 pub const HostCapture_screenshotErr = AlreadyPendingOrBusyOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrUnavailableOrWriteFailed;
 pub const HostCapture_screenshot_textureArg1 = __AnonStruct_aa2779af0bb79965;
 pub const HostCapture_screenshot_textureErr = BudgetExceededOrBusyOrOutOfMemoryOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrReadbackFailedOrTargetUnavailableOrUnavailableOrWriteFailed;
-pub const HostCapture_set_virtual_keysArg0 = HardwareOrVirtualType438;
-pub const HostCapture_set_virtual_keysArg0Payload = HardwareOrVirtualType438Payload;
-pub const HostCapture_set_virtual_keysArg0Tag = HardwareOrVirtualType438Tag;
+pub const HostCapture_set_virtual_keysArg0 = HardwareOrVirtualType441;
+pub const HostCapture_set_virtual_keysArg0Payload = HardwareOrVirtualType441Payload;
+pub const HostCapture_set_virtual_keysArg0Tag = HardwareOrVirtualType441Tag;
 pub const HostCapture_set_virtual_keysArg0Virtual = __AnonStruct_17853d62a16ca9b2;
-pub const HostCapture_set_virtual_mouseArg0 = HardwareOrVirtualType436;
-pub const HostCapture_set_virtual_mouseArg0Payload = HardwareOrVirtualType436Payload;
-pub const HostCapture_set_virtual_mouseArg0Tag = HardwareOrVirtualType436Tag;
+pub const HostCapture_set_virtual_mouseArg0 = HardwareOrVirtualType439;
+pub const HostCapture_set_virtual_mouseArg0Payload = HardwareOrVirtualType439Payload;
+pub const HostCapture_set_virtual_mouseArg0Tag = HardwareOrVirtualType439Tag;
 pub const HostCapture_set_virtual_mouseArg0Virtual = __AnonStruct_3ee2b2eaf848da63;
 pub const HostCapture_start_recordingArg1 = __AnonStruct_e41549f4d135650b;
 pub const HostCapture_start_recordingErr = AlreadyRecordingOrBudgetExceededOrEncodeFailedOrOutOfMemoryOrPathEscapesOutputDirOrPathInvalidOrPermissionDeniedOrUnsupportedFormatOrWriteFailed;
@@ -20522,12 +20626,12 @@ pub const HostWindow_scale_dpi = __AnonStruct_2818a50bdccefb1e;
 pub const HostWindow_set_clipboard_textErr = PermissionDeniedOrTooLargeOrUnavailable;
 pub const HostWindow_set_target_fpsResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_min_sizeArg0 = __AnonStruct_57579d3e61ecb258;
-pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType281;
-pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType281Payload;
-pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType281Tag;
-pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType281;
-pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType281Payload;
-pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType281Tag;
+pub const HostWindow_suggest_min_sizeArg0Height = AtLeastOrUnconstrainedType284;
+pub const HostWindow_suggest_min_sizeArg0HeightPayload = AtLeastOrUnconstrainedType284Payload;
+pub const HostWindow_suggest_min_sizeArg0HeightTag = AtLeastOrUnconstrainedType284Tag;
+pub const HostWindow_suggest_min_sizeArg0Width = AtLeastOrUnconstrainedType284;
+pub const HostWindow_suggest_min_sizeArg0WidthPayload = AtLeastOrUnconstrainedType284Payload;
+pub const HostWindow_suggest_min_sizeArg0WidthTag = AtLeastOrUnconstrainedType284Tag;
 pub const HostWindow_suggest_min_sizeResult = HostMouse_set_cursor_modeResult;
 pub const HostWindow_suggest_monitorErr = MonitorUnavailableOrNotSupported;
 pub const HostWindow_suggest_positionArg0 = __AnonStruct_3560e04f2553d83d;
@@ -20546,9 +20650,9 @@ pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyO
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryFilesAny = ReadOnlyOrReadWrite;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryUdpPeer = __AnonStruct_90b065c31c582eeb;
 pub const ClipboardReadOrClipboardWriteOrCommandOrCommandAnyOrDirectoryOrEnvAnyOrEnvVarOrFilesAnyOrHttpAnyOrHttpOriginOrUdpAnyOrUdpBindOrUdpLoopbackOrUdpPeerOrWorkingDirectoryWorkingDirectory = ReadOnlyOrReadWrite;
-pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType486;
-pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType486Payload;
-pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType486Tag;
+pub const App_config_for_hostOkMinSize = AtLeastOrUnconstrainedType489;
+pub const App_config_for_hostOkMinSizePayload = AtLeastOrUnconstrainedType489Payload;
+pub const App_config_for_hostOkMinSizeTag = AtLeastOrUnconstrainedType489Tag;
 pub const App_config_for_hostOkMinSizeAtLeast = __AnonStruct_bc8fa73ca49a5ac0;
 pub const Update_for_hostArg1 = __AnonStruct_cc58022c04812576;
 pub const CaptureStatusActive = __AnonStruct_7536fd9f199c8bf1;
@@ -21239,6 +21343,30 @@ fn increfHostAudio_open_pcm_streamResult(value: HostAudio_open_pcm_streamResult,
 
 pub const HostAudio_open_pcm_streamResultRelease = struct {
     pub fn release(value: HostAudio_open_pcm_streamResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefHostAudio_set_pcm_sample_rateResult(value: HostAudio_set_pcm_sample_rateResult, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Err => {
+            value.payload_err().decref(roc_host);
+        },
+        .Ok => {},
+    }
+}
+
+fn increfHostAudio_set_pcm_sample_rateResult(value: HostAudio_set_pcm_sample_rateResult, amount: isize) void {
+    switch (value.tag) {
+        .Err => {
+            value.payload_err().incref(amount);
+        },
+        .Ok => {},
+    }
+}
+
+pub const HostAudio_set_pcm_sample_rateResultRelease = struct {
+    pub fn release(value: HostAudio_set_pcm_sample_rateResult, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -22447,7 +22575,7 @@ pub const __AnonStruct_57579d3e61ecb258Release = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType281(value: AtLeastOrUnconstrainedType281, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType284(value: AtLeastOrUnconstrainedType284, roc_host: *RocHost) void {
     _ = roc_host;
     switch (value.tag) {
         .AtLeast => {},
@@ -22455,7 +22583,7 @@ fn decrefAtLeastOrUnconstrainedType281(value: AtLeastOrUnconstrainedType281, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType281(value: AtLeastOrUnconstrainedType281, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType284(value: AtLeastOrUnconstrainedType284, amount: isize) void {
     _ = amount;
     switch (value.tag) {
         .AtLeast => {},
@@ -22463,8 +22591,8 @@ fn increfAtLeastOrUnconstrainedType281(value: AtLeastOrUnconstrainedType281, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType281Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType281, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType284Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType284, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -23337,7 +23465,7 @@ pub const __AnonStruct_9642f7bb5fa5bc40Release = struct {
     }
 };
 
-fn decrefHardwareOrVirtualType436(value: HardwareOrVirtualType436, roc_host: *RocHost) void {
+fn decrefHardwareOrVirtualType439(value: HardwareOrVirtualType439, roc_host: *RocHost) void {
     switch (value.tag) {
         .Hardware => {},
         .Virtual => {
@@ -23346,7 +23474,7 @@ fn decrefHardwareOrVirtualType436(value: HardwareOrVirtualType436, roc_host: *Ro
     }
 }
 
-fn increfHardwareOrVirtualType436(value: HardwareOrVirtualType436, amount: isize) void {
+fn increfHardwareOrVirtualType439(value: HardwareOrVirtualType439, amount: isize) void {
     switch (value.tag) {
         .Hardware => {},
         .Virtual => {
@@ -23355,8 +23483,8 @@ fn increfHardwareOrVirtualType436(value: HardwareOrVirtualType436, amount: isize
     }
 }
 
-pub const HardwareOrVirtualType436Release = struct {
-    pub fn release(value: HardwareOrVirtualType436, roc_host: *RocHost) void {
+pub const HardwareOrVirtualType439Release = struct {
+    pub fn release(value: HardwareOrVirtualType439, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -23367,7 +23495,7 @@ pub const __AnonStruct_3ee2b2eaf848da63Release = struct {
     }
 };
 
-fn decrefHardwareOrVirtualType438(value: HardwareOrVirtualType438, roc_host: *RocHost) void {
+fn decrefHardwareOrVirtualType441(value: HardwareOrVirtualType441, roc_host: *RocHost) void {
     switch (value.tag) {
         .Hardware => {},
         .Virtual => {
@@ -23376,7 +23504,7 @@ fn decrefHardwareOrVirtualType438(value: HardwareOrVirtualType438, roc_host: *Ro
     }
 }
 
-fn increfHardwareOrVirtualType438(value: HardwareOrVirtualType438, amount: isize) void {
+fn increfHardwareOrVirtualType441(value: HardwareOrVirtualType441, amount: isize) void {
     switch (value.tag) {
         .Hardware => {},
         .Virtual => {
@@ -23385,8 +23513,8 @@ fn increfHardwareOrVirtualType438(value: HardwareOrVirtualType438, amount: isize
     }
 }
 
-pub const HardwareOrVirtualType438Release = struct {
-    pub fn release(value: HardwareOrVirtualType438, roc_host: *RocHost) void {
+pub const HardwareOrVirtualType441Release = struct {
+    pub fn release(value: HardwareOrVirtualType441, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -23743,7 +23871,7 @@ pub const AppFramePacingRelease = struct {
     }
 };
 
-fn decrefAtLeastOrUnconstrainedType486(value: AtLeastOrUnconstrainedType486, roc_host: *RocHost) void {
+fn decrefAtLeastOrUnconstrainedType489(value: AtLeastOrUnconstrainedType489, roc_host: *RocHost) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().decref(roc_host);
@@ -23752,7 +23880,7 @@ fn decrefAtLeastOrUnconstrainedType486(value: AtLeastOrUnconstrainedType486, roc
     }
 }
 
-fn increfAtLeastOrUnconstrainedType486(value: AtLeastOrUnconstrainedType486, amount: isize) void {
+fn increfAtLeastOrUnconstrainedType489(value: AtLeastOrUnconstrainedType489, amount: isize) void {
     switch (value.tag) {
         .AtLeast => {
             value.payload_at_least().incref(amount);
@@ -23761,8 +23889,8 @@ fn increfAtLeastOrUnconstrainedType486(value: AtLeastOrUnconstrainedType486, amo
     }
 }
 
-pub const AtLeastOrUnconstrainedType486Release = struct {
-    pub fn release(value: AtLeastOrUnconstrainedType486, roc_host: *RocHost) void {
+pub const AtLeastOrUnconstrainedType489Release = struct {
+    pub fn release(value: AtLeastOrUnconstrainedType489, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -24304,9 +24432,9 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_8de8550a76ed0c76) return __AnonStruct_8de8550a76ed0c76Release;
     if (T == RocListWith(__AnonStruct_579f93ecc4b905bc, false)) return RocListSpineRelease(RocListWith(__AnonStruct_579f93ecc4b905bc, false));
     if (T == __AnonStruct_4590bf705de0ab84) return __AnonStruct_4590bf705de0ab84Release;
-    if (T == HardwareOrVirtualType436) return HardwareOrVirtualType436Release;
+    if (T == HardwareOrVirtualType439) return HardwareOrVirtualType439Release;
     if (T == __AnonStruct_3ee2b2eaf848da63) return __AnonStruct_3ee2b2eaf848da63Release;
-    if (T == HardwareOrVirtualType438) return HardwareOrVirtualType438Release;
+    if (T == HardwareOrVirtualType441) return HardwareOrVirtualType441Release;
     if (T == __AnonStruct_17853d62a16ca9b2) return __AnonStruct_17853d62a16ca9b2Release;
     if (T == __AnonStruct_e41549f4d135650b) return __AnonStruct_e41549f4d135650bRelease;
     if (T == __AnonStruct_aa2779af0bb79965) return __AnonStruct_aa2779af0bb79965Release;
@@ -24433,9 +24561,9 @@ pub extern fn roc_audio_music_length_raw(arg0: *u64) callconv(.c) f32;
 pub extern fn roc_audio_music_time_played_raw(arg0: *u64) callconv(.c) f32;
 
 /// Hosted symbol for Host.audio_open_pcm_stream!
-/// Roc signature: {} => Try(Resource.Handle([PcmStreamResource]), [DeviceUnavailable, ResourceLimit, StreamOpenFailed])
+/// Roc signature: U32 => Try(Resource.Handle([PcmStreamResource]), [DeviceUnavailable, ResourceLimit, SampleRateOutOfRange, StreamOpenFailed])
 /// The result is owned by Roc: return exactly one owned reference.
-pub extern fn roc_audio_open_pcm_stream_raw() callconv(.c) HostAudio_open_pcm_streamResult;
+pub extern fn roc_audio_open_pcm_stream_raw(arg0: u32) callconv(.c) HostAudio_open_pcm_streamResult;
 
 /// Hosted symbol for Host.audio_pause_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}
@@ -24519,6 +24647,13 @@ pub extern fn roc_audio_set_music_repeat_raw(arg0: *u64, arg1: LoopingOrOnce) ca
 ///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
 pub extern fn roc_audio_set_music_volume_raw(arg0: *u64, arg1: f32) callconv(.c) void;
 
+/// Hosted symbol for Host.audio_set_pcm_sample_rate!
+/// Roc signature: Resource.Handle([PcmStreamResource]), U32 => Try({}, [PermissionDenied, SampleRateOutOfRange])
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefBoxWith(@ptrCast(arg0), @alignOf(u64), false, null, roc_host);
+pub extern fn roc_audio_set_pcm_sample_rate_raw(arg0: *u64, arg1: u32) callconv(.c) HostAudio_set_pcm_sample_rateResult;
+
 /// Hosted symbol for Host.audio_stop_music!
 /// Roc signature: Resource.Handle([MusicResource]) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -24575,14 +24710,14 @@ pub extern fn roc_capture_screenshot_texture(arg0: u64, arg1: __AnonStruct_aa277
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
-pub extern fn roc_capture_set_virtual_keys(arg0: HardwareOrVirtualType438) callconv(.c) void;
+pub extern fn roc_capture_set_virtual_keys(arg0: HardwareOrVirtualType441) callconv(.c) void;
 
 /// Hosted symbol for Host.capture_set_virtual_mouse!
 /// Roc signature: [Hardware, Virtual({ held : List(U64), wheel : F32, x : F32, y : F32 })] => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
-pub extern fn roc_capture_set_virtual_mouse(arg0: HardwareOrVirtualType436) callconv(.c) void;
+pub extern fn roc_capture_set_virtual_mouse(arg0: HardwareOrVirtualType439) callconv(.c) void;
 
 /// Hosted symbol for Host.capture_set_virtual_text!
 /// Roc signature: Str => {}

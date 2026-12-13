@@ -413,8 +413,11 @@ Host := [].{
 
 	## Audio interface
 
-	## Open the application PCM stream. Legal only in `init!`.
-	audio_open_pcm_stream! : {} => Try(Resource.PcmStream, [DeviceUnavailable, ResourceLimit, StreamOpenFailed])
+	## Open the application PCM stream at the requested input sample rate. Legal only in `init!`.
+	audio_open_pcm_stream! : U32 => Try(Resource.PcmStream, [DeviceUnavailable, ResourceLimit, SampleRateOutOfRange, StreamOpenFailed])
+
+	## Change the input sample rate for subsequent PCM blocks. Legal in `init!`, `update!`, and tasks.
+	audio_set_pcm_sample_rate! : Resource.PcmStream, U32 => Try({}, [PermissionDenied, SampleRateOutOfRange])
 
 	## Queue one complete PCM block. Legal in `init!`, `update!`, and tasks.
 	audio_submit_pcm! : Resource.PcmStream, List(I16) => Try({}, [InvalidSampleCount(U64), PermissionDenied, QueueFull])

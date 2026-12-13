@@ -16,7 +16,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
+    - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
       with:
         cache-binary: ${{ inputs.cache-binary }}
         install-nix: ${{ inputs.install-nix }}

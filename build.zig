@@ -383,6 +383,7 @@ pub fn build(b: *std.Build) void {
                 graphical_smoke.root_module.linkFramework("IOKit", .{});
                 graphical_smoke.root_module.linkFramework("CoreVideo", .{});
                 graphical_smoke.root_module.linkFramework("OpenGL", .{});
+                graphical_smoke.root_module.linkFramework("QuartzCore", .{});
             },
             .windows => {
                 inline for (windows_import_libs) |lib_name| {

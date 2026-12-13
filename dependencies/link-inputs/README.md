@@ -65,17 +65,12 @@ producer workflow in the lock.
 
 ## Vendored binary provenance
 
-### raylib 6.0
+### raylib 6.2
 
-The Linux X11 and Windows static libraries match the official raylib 6.0
-release assets byte for byte. The macOS archive uses that release as a base
-and replaces `rcore.o` in both slices with a source build of the window-size
-backport.
-Every other object matches the upstream base. Rebuilding the two objects
-and reassembling the slices with the documented Xcode toolchain reproduces
-the checked-in archive byte for byte.
-[raylib 6.0 release](https://github.com/raysan5/raylib/releases/tag/6.0) ·
-[macOS patch and build commands](../../vendor/raylib/macos/README.md)
+The Linux X11, macOS universal, and Windows static libraries match the official
+raylib 6.2 release assets byte for byte, with no local patches.
+[raylib 6.2 release](https://github.com/raysan5/raylib/releases/tag/6.2) ·
+[macOS notes](../../vendor/raylib/macos/README.md)
 
 The upstream license is zlib/libpng. Linux, macOS, and Windows ship the same
 license terms. The repository's copy includes a raylib attribution header.
@@ -83,18 +78,15 @@ license terms. The repository's copy includes a raylib attribution header.
 
 | Checked-in archive under `vendor/raylib/` | SHA-256 |
 | --- | --- |
-| `linux-x64/libraylib.a` | `1199fb5be52a663c099ed42eae5eabba83754ca9a8d7f82e1514ae4d6623874b` |
-| `macos/libraylib.a` (patched) | `6230c2aa0ce40aedddb66fea8aa2bbdd07df79b5aa460138eb24fdb39e20f814` |
-| `windows-x64/raylib.lib` (MSVC static) | `e979fda995ea6b4ac0162156c6bc5d44c1ef6d995941f648a4f05ee19f3e00cb` |
+| `linux-x64/libraylib.a` | `f0ac4cc3e9c1ceadae4ef6ead1f41a235ec333c5af21aa64aebd173c3b9dbcb1` |
+| `macos/libraylib.a` | `8b0c2a190adf0af2c5b176c041c2357bda3b13e2cacb4db6c00fe1d8da1c4c00` |
+| `windows-x64/raylib.lib` (MSVC static) | `e50c66cf2521659f6f866247858cbcbb256a4ac8e45a547b9179b5e204ce730d` |
 
 | Upstream release asset | Asset SHA-256 |
 | --- | --- |
-| [`raylib-6.0_linux_amd64.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_linux_amd64.tar.gz) | `b64ba618a19e7da9e9c0e09bb398ecfd477a77d2d7231901bafc8739d27c08d2` |
-| [`raylib-6.0_macos.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_macos.tar.gz) | `6ae5947fbd36aee4c280e3a2b3e1893316c433e292bda6e94e0f2b037498ad70` |
-| [`raylib-6.0_win64_msvc16.zip`](https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_win64_msvc16.zip) | `c93c7dc74576e00e3ee57fa2bd5fd109fbfc5aca87e12046dd7ec2c2268b3f78` |
-
-The unpatched macOS `lib/libraylib.a` inside the release asset has SHA-256
-`0f1b656b22083ec666ae5401b1610025f8f0830f64e0ae6bd406e19fb48e838d`.
+| [`raylib-6.2_linux_amd64.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.2/raylib-6.2_linux_amd64.tar.gz) | `586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d` |
+| [`raylib-6.2_macos.tar.gz`](https://github.com/raysan5/raylib/releases/download/6.2/raylib-6.2_macos.tar.gz) | `100437734a44d56ed9d2a1c4b249dbfc6d6cc3477a45e306f9f56fe5f1e2b4ef` |
+| [`raylib-6.2_win64_msvc16.zip`](https://github.com/raysan5/raylib/releases/download/6.2/raylib-6.2_win64_msvc16.zip) | `8467b5dd6db4d7ab942f3148a3d30d93be6ed9b2fab88069d177e59604268ebd` |
 
 ### Linux glibc startup objects
 
@@ -143,7 +135,7 @@ paths. Each path must be tracked and resolve to regular Git blobs. The check
 refuses uncommitted edits to the selected sources. Ordinary builds reject a
 stale lock until the newly attested release is adopted.
 
-Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.0 at
+Build candidates on x86_64 Linux. The Wayland recipe downloads Raylib 6.2 at
 its pinned source commit, checks the source archive's SHA-256, and compiles
 the static library with bundled GLFW in Wayland mode. On Ubuntu 24.04,
 install `build-essential`, `cmake`, `curl`, `pkg-config`, `libegl1-mesa-dev`,

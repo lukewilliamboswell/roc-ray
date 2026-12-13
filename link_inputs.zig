@@ -274,7 +274,7 @@ const libvpx_arm64_sources = [_][]const u8{
     "vpx_dsp/arm/variance_neon.c",
 };
 
-/// Xlib functions that raylib 6.0's `GetClipboardImage()` (rcore.c) calls
+/// Xlib functions that raylib 6.2's `GetClipboardImage()` (rcore.c) calls
 /// directly, instead of going through GLFW's dlopen-loaded X11 like every other
 /// X11 use. roc-ray never calls `GetClipboardImage`, but `rcore.o` is pulled
 /// into the final executable link, so these symbols must resolve. We ship a
@@ -282,8 +282,8 @@ const libvpx_arm64_sources = [_][]const u8{
 /// real libX11 (already loaded by GLFW) provides the implementations. See
 /// `generateX11SoStub` and the `x64v1glibc` link list in `platform/main.roc`.
 const x11_clipboard_syms = [_][]const u8{
-    "XConvertSelection", "XNextEvent",          "XGetWindowProperty", "XFree",
-    "XDestroyWindow",    "XCreateSimpleWindow", "XInternAtom",
+    "XCheckTypedEvent", "XConvertSelection", "XFree",
+    "XGetWindowProperty", "XInternAtom",     "XSync",
 };
 
 /// Windows system libraries that raylib depends on (need import libs for cross-compilation)

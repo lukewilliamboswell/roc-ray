@@ -208,9 +208,9 @@ RocDoomRuntime := [].{
 				}
 			} else {
 				match target {
-					Ok(target_actor) => {
+					Ok(hit_actor) => {
 						if turn.player_damage > 0 {
-							$actor_hits = List.append($actor_hits, { source: actor1.id, target: target_actor.id, damage: turn.player_damage })
+							$actor_hits = List.append($actor_hits, { source: actor1.id, target: hit_actor.id, damage: turn.player_damage })
 						}
 					}
 					Err(PlayerTarget) => {

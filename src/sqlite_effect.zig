@@ -45,6 +45,7 @@ const zio = @import("zio");
 const abi = @import("roc_platform_abi.zig");
 const host_resource = @import("host_resource.zig");
 const confined_path = @import("confined_path.zig");
+const sqlite_library = @import("sqlite_library.zig");
 
 const RocHost = abi.RocHost;
 
@@ -121,8 +122,6 @@ pub const ERR_COLUMN_NAME_NOT_UTF8: i64 = -11;
 
 const stub_token = std.math.maxInt(u64);
 
-extern fn rocray_sqlite_init() c_int;
-extern fn rocray_sqlite_shutdown() void;
 extern fn rocray_sqlite_open(path: [*:0]const u8, mode: c_int, busy_timeout_ms: c_int, out_db: *?*anyopaque) c_int;
 extern fn rocray_sqlite_close(db: ?*anyopaque) c_int;
 
@@ -280,24 +279,35 @@ pub var db_heap: DbHeap = .{};
 /// not linger as a zombie waiting on one.
 pub var stmt_heap: StmtHeap = .{};
 
-/// Set once, so a second `sqlite3_initialize` is not paid per connection.
+/// Whether this effect holds SQLite (see `sqlite_library.zig`). Set by the
+/// first connection, so the hold is taken once and not per connection.
 var initialized: std.atomic.Value(bool) = .init(false);
+/// Two workers can open their first connections at once. One takes the hold.
+var initializing: ConnectionLock = .{};
 var shutting_down: std.atomic.Value(bool) = .init(false);
 var pending_opens: usize = 0;
 var pending_prepares: usize = 0;
 
-/// Bring SQLite up. Idempotent, and cheap after the first call.
+/// Bring SQLite up for the app's connections. Idempotent, and cheap after
+/// the first call.
 pub fn initialize() bool {
     if (initialized.load(.acquire)) return true;
-    if (rocray_sqlite_init() != SQLITE_OK) return false;
+    initializing.lock();
+    defer initializing.unlock();
+    if (initialized.load(.acquire)) return true;
+    if (!sqlite_library.hold()) return false;
     initialized.store(true, .release);
     return true;
 }
 
-/// Release SQLite's own global state, after every connection is closed.
+/// Give up the app's hold on SQLite, after every connection is closed.
+///
+/// This does not shut SQLite down while an Observatory recording still holds
+/// it: the writer thread is inside SQLite until the recording ends, which is
+/// after this.
 pub fn shutdown() void {
     std.debug.assert(pending_opens == 0 and pending_prepares == 0 and pending_worker_jobs == 0);
-    if (initialized.swap(false, .acq_rel)) rocray_sqlite_shutdown();
+    if (initialized.swap(false, .acq_rel)) sqlite_library.release();
     shutting_down.store(false, .release);
 }
 

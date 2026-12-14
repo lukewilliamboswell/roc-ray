@@ -12,6 +12,7 @@
 //! cannot make an undrained bounded recorder unbounded.
 const std = @import("std");
 const builtin = @import("builtin");
+const sqlite_library = @import("sqlite_library.zig");
 
 /// Payload capacity of every preallocated recorder chunk.
 pub const chunk_bytes: usize = 4096;
@@ -442,7 +443,6 @@ fn recorderIo() std.Io {
 const SQLITE_OK = 0;
 const SQLITE_DONE = 101;
 
-extern fn rocray_sqlite_init() c_int;
 extern fn rocray_sqlite_sleep(milliseconds: c_int) c_int;
 extern fn rocray_sqlite_wall_time_ms() i64;
 extern fn rocray_sqlite_open(path: [*:0]const u8, mode: c_int, busy_timeout_ms: c_int, out_db: *?*anyopaque) c_int;
@@ -811,6 +811,11 @@ pub const Session = struct {
 
     pub fn start(allocator: std.mem.Allocator, options: SessionOptions) StartError!Session {
         if (options.transaction_chunks == 0) return error.InvalidCapacity;
+        // Held until `stop` has joined the writer. The app's SQLite effect is
+        // torn down while this session still records, and must not take
+        // SQLite's shared state with it.
+        if (!sqlite_library.hold()) return error.SqliteUnavailable;
+        errdefer sqlite_library.release();
         const shared = allocator.create(Shared) catch return error.OutOfMemory;
         errdefer allocator.destroy(shared);
         var pool = Pool.init(allocator, options.chunk_count, options.summary_reserve) catch |err| return switch (err) {
@@ -1191,6 +1196,9 @@ pub const Session = struct {
         self.shared.pool.deinit();
         allocator.destroy(self.shared);
         self.* = undefined;
+        // The writer has closed its connection and ended, and nothing above
+        // calls into SQLite after the join.
+        sqlite_library.release();
         return report;
     }
 };
@@ -1297,7 +1305,7 @@ const schema_sql =
 ;
 
 fn writerMain(shared: *Shared) void {
-    if (rocray_sqlite_init() != SQLITE_OK) return startupFailed(shared, error.SqliteUnavailable);
+    // The session that started this thread holds SQLite for its whole life.
     // Refuse an existing destination before any write-capable connection can
     // change its journal or schema. EXCLUSIVE on the create below closes the
     // check/create race with another recorder.
@@ -2372,6 +2380,49 @@ test "a producer asked to wait on a full buffer loses nothing" {
     try std.testing.expectEqual(@as(i64, 20_000), queryI64(db, "SELECT max(seq) FROM trace").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='full_buffer' AND value='wait'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_lost' AND value='0'").?);
+}
+
+test "a recording keeps SQLite up after the app's own hold on it ends" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/held.rrstats", .{tmp.sub_path});
+    const before = sqlite_library.holderCount();
+    // The app's `Sqlite` effect takes a hold with its first connection.
+    try std.testing.expect(sqlite_library.hold());
+    var session = try startTraceTestSession(path, .standard, .full, true, .none);
+    try std.testing.expectEqual(before + 2, sqlite_library.holderCount());
+
+    const long_name = @as([255]u8, @splat('h'));
+    var index: u64 = 0;
+    while (index < 5_000) : (index += 1) {
+        try std.testing.expectEqual(index + 1, session.recordTrace(.{ .level = .standard, .cycle = 1, .timestamp_ns = index, .name = long_name[0..] }));
+    }
+    // Resource teardown gives the app's hold up while the writer is still
+    // inside SQLite storing what teardown recorded. That used to shut SQLite
+    // down under the writer, and the frame thread's next question to SQLite
+    // (the time, in `stop`) brought it up again, zeroing the page cache the
+    // writer was reading.
+    sqlite_library.release();
+    try std.testing.expectEqual(before + 1, sqlite_library.holderCount());
+    while (index < 10_000) : (index += 1) {
+        try std.testing.expectEqual(index + 1, session.recordTrace(.{ .level = .standard, .cycle = 2, .timestamp_ns = index, .name = long_name[0..] }));
+        // The same sequence many times over a busy writer: with a release
+        // that shut SQLite down, this faults within a few rounds.
+        if (index % 50 == 0) {
+            try std.testing.expect(sqlite_library.hold());
+            sqlite_library.release();
+            _ = recorderWallTimeMs();
+        }
+    }
+    try std.testing.expectEqual(before + 1, sqlite_library.holderCount());
+    const report = session.stop();
+    try std.testing.expect(report.complete);
+    try std.testing.expectEqual(before, sqlite_library.holderCount());
+
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    try std.testing.expectEqual(@as(i64, 10_000), queryI64(db, "SELECT count(*) FROM trace").?);
 }
 
 test "a producer waiting on a full buffer is released when the writer stops" {

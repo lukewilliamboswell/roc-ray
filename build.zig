@@ -207,6 +207,21 @@ pub fn build(b: *std.Build) void {
     effect_scope_audit_tests.setCwd(b.path("."));
     test_step.dependOn(&effect_scope_audit_tests.step);
 
+    // Record the repository's behaviour runs under the harness and check
+    // every recording against the machines that apply to it. The machines
+    // are roc-star suites, built from a roc-star checkout, so this is its own
+    // step and not part of `zig build test`.
+    const trace_check_step = b.step("test-traces", "Record behaviour runs and check every recording against its machines (needs a roc-star checkout)");
+    const trace_check = b.addSystemCommand(&.{ "python3", "scripts/check_traces.py" });
+    if (b.option([]const u8, "roc-star", "The roc-star checkout `test-traces` builds its suites against (default: $ROC_RAY_ROC_STAR, else ../roc-star)")) |checkout| {
+        trace_check.addArgs(&.{ "--roc-star", checkout });
+    }
+    trace_check.setCwd(b.path("."));
+    trace_check.has_side_effects = true;
+    // The apps it builds link the host libraries of this checkout.
+    trace_check.step.dependOn(&copy_all.step);
+    trace_check_step.dependOn(&trace_check.step);
+
     const native_roc_target = detectNativeRocTarget(native_target.result);
 
     if (native_roc_target != null or run_roc_tests) {

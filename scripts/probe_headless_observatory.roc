@@ -198,7 +198,9 @@ build! = |settings, entry, description| {
 launch : { dir : Path, binary : Path }, U64, Path -> Cmd.Command
 launch = |{ dir, binary }, frames, capture|
 	Cmd.new(binary.to_os_str())
-		.args(["--host-headless", OsStr.from_str("--host-headless-frames=${frames.to_str()}"), OsStr.from_str("--host-stats-output=${capture.display()}")])
+		# A headless run keeps values and waits on a full buffer unless told
+		# otherwise. This probe checks a user's own recording.
+		.args(["--host-headless", OsStr.from_str("--host-headless-frames=${frames.to_str()}"), OsStr.from_str("--host-stats-output=${capture.display()}"), "--host-stats-payloads=none", "--host-stats-full-buffer=drop"])
 		.cwd(dir)
 
 run_complete! : Settings, Probe => Try(List(Str), Str)

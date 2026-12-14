@@ -5,11 +5,12 @@ app [target] { star: platform "../../../roc-star/platform/main.roc" }
 #
 #     roc test task_lifecycle.roc
 #     roc build --fuzz task_lifecycle.roc --output=task_lifecycle
-#     ./task_lifecycle replay ROWS.jsonl
+#     ./task_lifecycle validate CAPTURE.rrstats --query-file=queries/task_lifecycle.sql
 #
 # `queries/task_lifecycle.sql` selects the rows of one capture. The rules are
 # the invariants of `models/task_lifecycle.qnt`, stated over what a capture
-# records at debug detail.
+# records at debug detail. `python3 scripts/check_traces.py` records the
+# repository's own runs and checks each of them against this machine.
 
 import star.Fuzz
 import star.Model
@@ -18,6 +19,9 @@ import "recordings/tasks_cancelled_live.jsonl" as cancelled_live : List(U8)
 import "recordings/tasks_messages_dropped.jsonl" as messages_dropped : List(U8)
 import "recordings/tasks_cut_sleep_reported_success.jsonl" as cut_sleep_reported_success : List(U8)
 import "recordings/tasks_queued_past_the_slots.jsonl" as queued_past_the_slots : List(U8)
+import "recordings/tasks_command_cancelled.jsonl" as command_cancelled : List(U8)
+import "recordings/tasks_live_close_button.jsonl" as live_close_button : List(U8)
+import "recordings/tasks_crashed.jsonl" as crashed : List(U8)
 
 ## What the host records of its tasks, in the order it happened.
 ##
@@ -25,7 +29,13 @@ import "recordings/tasks_queued_past_the_slots.jsonl" as queued_past_the_slots :
 ## assigns queued tasks to free slots, oldest first. A task then starts, runs,
 ## parks in a waiting effect and resumes any number of times, and ends. Its
 ## message is staged for the next input and delivered inside that `update!`.
-## Teardown cancels what is left, in the stage the task had reached.
+## Teardown cancels what is left, in the stage the task had reached. A run
+## that crashes, or that the host gives up on, is `Stopped` where it stands:
+## nothing is cancelled or joined, and nothing more is recorded.
+##
+## `Waited` is the end of one waiting effect called on a task, whichever
+## effect it was. `TeardownBegan` says where in its cycle the frame loop
+## stopped, because that decides what is left to cancel.
 Event : [
 	Spawned(U64),
 	Queued(U64),
@@ -34,20 +44,41 @@ Event : [
 	RunBegan(U64),
 	Parked(U64),
 	Resumed(U64),
-	Slept({ outcome : SleepOutcome, asked_ms : U64, took_ns : U64 }),
+	Waited({ task : U64, effect : [Sleep, Other], outcome : WaitOutcome, asked_ms : U64, took_ns : U64 }),
 	RunEnded(U64, [Finished, Cancelled]),
 	Staged(U64),
 	Delivered(U64),
 	Dropped(U64),
 	CancelledAt(U64, [Queued, Live, Finished]),
-	TeardownBegan,
+	TeardownBegan(Stop),
 	SqliteInterrupted,
 	ChildrenEnded,
 	TasksJoined,
 	Ended,
+	Stopped,
 ]
 
-SleepOutcome : [Succeeded, CutShort, Failed]
+## How a waiting effect ended. `Cancelled` is the effect's own report that the
+## task it parked was being cancelled.
+WaitOutcome : [Succeeded, Cancelled, Failed]
+
+## Where the frame loop stopped, and whether the exit key stopped it.
+##
+## A cycle runs its tasks, stages their messages, and calls `update!`, which
+## takes them. The loop stops `BetweenCycles` for a close request, a frame
+## limit, an exit the app asked for, and for the exit key on a keyboard the
+## window system delivers: raylib ends the loop for that key itself. It stops
+## `BeforeUpdate` only for the exit key on a keyboard the host reads itself,
+## which is a key script's or one the app set with `Keys.set_source!`: the
+## host finds that key after the cycle's messages were staged. So a recording
+## with dropped messages is one a script or a virtual keyboard drove.
+Stop : { at : [Startup, BetweenCycles, BeforeUpdate, InUpdate, InRender], exit_key : Bool }
+
+between_cycles : Stop
+between_cycles = { at: BetweenCycles, exit_key: Bool.False }
+
+before_update : Stop
+before_update = { at: BeforeUpdate, exit_key: Bool.True }
 
 ## Where one task is. `Unplaced` is a task spawned and not yet queued or
 ## cancelled: the host does one of the two before anything else happens.
@@ -171,7 +202,13 @@ advance = |limit| |state, event| {
 			_ => step_phase(state, id, [Parked], Running, "resumed")
 		}
 
-		Slept(_) => if (state.open.any(|task| task.phase == Running or task.phase == Unwinding)) Ok(state) else Err("a sleep ended with no task running")
+		Waited(wait) => match phase_of(state, wait.task) {
+			Ok(Running) => Ok(state)
+			Ok(Unwinding) => Ok(state)
+			Ok(phase) => Err("a wait ended on task ${wait.task.to_str()} while ${Str.inspect(phase)}")
+			Err(Unknown) => Err("a wait ended on task ${wait.task.to_str()}, and no such task is open")
+		}
+
 		RunEnded(id, Finished) => step_phase(state, id, [Running], Completed, "finished").map_ok(|next| { ..next, completed: next.completed.append(id) })
 		RunEnded(id, Cancelled) => step_phase(state, id, [Unwinding], Unwinding, "ended cancelled").map_ok(|next| gone(next, id))
 		Staged(id) => step_phase(state, id, [Completed], Staged, "was staged").map_ok(|next| { ..next, completed: next.completed.drop_if(|other| other == id), staged: next.staged.append(id) })
@@ -186,11 +223,12 @@ advance = |limit| |state, event| {
 		CancelledAt(id, Queued) => step_phase(state, id, [Unplaced, Waiting, Ready], Ready, "was cancelled as queued").map_ok(|next| gone(next, id))
 		CancelledAt(id, Live) => step_phase(state, id, [Parked], Unwinding, "was cancelled as live")
 		CancelledAt(id, Finished) => step_phase(state, id, [Completed], Completed, "was cancelled as finished").map_ok(|next| { ..gone(next, id), completed: next.completed.drop_if(|other| other == id) })
-		TeardownBegan => if (state.teardown) Err("teardown began twice") else if (running(state) > 0) Err("teardown began while a task was running") else Ok({ ..state, teardown: Bool.True })
+		TeardownBegan(_) => if (state.teardown) Err("teardown began twice") else if (running(state) > 0) Err("teardown began while a task was running") else Ok({ ..state, teardown: Bool.True })
 		SqliteInterrupted => Ok({ ..state, teardown: Bool.True, sqlite_interrupted: Bool.True })
 		ChildrenEnded => Ok({ ..state, teardown: Bool.True, children_ended: Bool.True })
 		TasksJoined => if (state.open.is_empty()) Ok({ ..state, teardown: Bool.True, joined: Bool.True }) else Err("the tasks were joined with ${Str.inspect(state.open)} still open")
 		Ended => if (state.joined) Ok({ ..state, ended: Bool.True }) else Err("the run ended before the tasks were joined")
+		Stopped => if (state.teardown) Err("the run stopped on a crash or an error after teardown began") else Ok({ ..state, ended: Bool.True })
 	}
 }
 
@@ -198,8 +236,9 @@ advance = |limit| |state, event| {
 oldest_unstarted : State, U64 -> Bool
 oldest_unstarted = |state, id| !state.open.any(|task| task.id < id and (task.phase == Unplaced or task.phase == Waiting or task.phase == Ready))
 
-## The invariants of `models/task_lifecycle.qnt` that a capture can show, and
-## two about the sleep records, whose rows carry both an outcome and a cost.
+## The invariants of `models/task_lifecycle.qnt` that a capture can show,
+## three about the waiting effects, whose rows carry both an outcome and a
+## cost, and two about where the frame loop may stop with messages staged.
 rules : U64 -> List(Model.Rule(State, Event, Bool))
 rules = |limit| [
 	Model.always("live tasks never exceed the slots", |state| live(state) <= limit),
@@ -268,35 +307,68 @@ rules = |limit| [
 			_ => Bool.True
 		},
 	),
+	# `asked_ms` is the `millis` the app gave `Task.sleep!`, which is a value:
+	# a recording that kept no values (a run its user drove, by default) has
+	# zero here, and this rule then says nothing about it.
 	Model.step_always(
 		"a sleep that succeeds lasts as long as it was asked to",
 		|{ before: _, event, after: _ }| match event {
-			Slept({ outcome: Succeeded, asked_ms, took_ns }) => took_ns >= asked_ms * 1_000_000
+			Waited({ task: _, effect: Sleep, outcome: Succeeded, asked_ms, took_ns }) => took_ns >= asked_ms * 1_000_000
 			_ => Bool.True
 		},
 	),
 	Model.step_always(
-		"a sleep is cut short only for a task being cancelled",
+		"a wait reports cancelled only for a task being cancelled",
 		|{ before, event, after: _ }| match event {
-			Slept({ outcome: CutShort, asked_ms: _, took_ns: _ }) => in_phase(before, Unwinding) == 1
+			Waited({ task, effect: _, outcome: Cancelled, asked_ms: _, took_ns: _ }) => phase_of(before, task) == Ok(Unwinding)
+			_ => Bool.True
+		},
+	),
+	Model.step_always(
+		"a wait that ends for a task being cancelled reports cancelled",
+		|{ before, event, after: _ }| match event {
+			Waited({ task, effect: _, outcome, asked_ms: _, took_ns: _ }) => outcome == Cancelled or phase_of(before, task) != Ok(Unwinding)
+			_ => Bool.True
+		},
+	),
+	Model.step_always(
+		"messages are still staged at teardown only when the loop stopped before update!",
+		|{ before, event, after: _ }| match event {
+			TeardownBegan(stop) => stop.at == BeforeUpdate or before.staged.is_empty()
+			_ => Bool.True
+		},
+	),
+	Model.step_always(
+		"the loop stops before update! only for the exit key",
+		|{ before: _, event, after: _ }| match event {
+			TeardownBegan(stop) => stop.at != BeforeUpdate or stop.exit_key
 			_ => Bool.True
 		},
 	),
 	Model.sometimes("every slot is in use", |state| live(state) == limit),
 	Model.sometimes("a task waits for a slot", |state| in_phase(state, Waiting) > 0),
-	Model.step_sometimes("a message is delivered", |{ before: _, event, after: _ }| match event {
-		Delivered(_) => Bool.True
-		_ => Bool.False
-	}),
-	Model.step_sometimes("a live task is cancelled", |{ before: _, event, after: _ }| match event {
-		CancelledAt(_, Live) => Bool.True
-		_ => Bool.False
-	}),
-	Model.step_sometimes("a finished task's message never reaches the app", |{ before: _, event, after: _ }| match event {
-		Dropped(_) => Bool.True
-		CancelledAt(_, Finished) => Bool.True
-		_ => Bool.False
-	}),
+	Model.step_sometimes(
+		"a message is delivered",
+		|{ before: _, event, after: _ }| match event {
+			Delivered(_) => Bool.True
+			_ => Bool.False
+		},
+	),
+	Model.step_sometimes(
+		"a live task is cancelled",
+		|{ before: _, event, after: _ }| match event {
+			CancelledAt(_, Live) => Bool.True
+			_ => Bool.False
+		},
+	),
+	Model.step_sometimes(
+		"a finished task's message never reaches the app",
+		|{ before: _, event, after: _ }| match event {
+			Dropped(_) => Bool.True
+			CancelledAt(_, Finished) => Bool.True
+			_ => Bool.False
+		},
+	),
 	Model.step_sometimes("the run ends with every task accounted for", |{ before: _, event, after }| event == Ended and after.ended),
 ]
 
@@ -324,7 +396,7 @@ host_moves = |limit, tasks| |state| {
 			for task in state.open {
 				match task.phase {
 					Running => {
-						$events = $events.concat([Parked(task.id), RunEnded(task.id, Finished), Slept({ outcome: Succeeded, asked_ms: 1, took_ns: 1_000_000 })])
+						$events = $events.concat([Parked(task.id), RunEnded(task.id, Finished), Waited({ task: task.id, effect: Sleep, outcome: Succeeded, asked_ms: 1, took_ns: 1_000_000 })])
 					}
 					Parked => {
 						if idle {
@@ -357,7 +429,10 @@ host_moves = |limit, tasks| |state| {
 					}
 					Err(_) => {}
 				}
-				$events = $events.append(TeardownBegan)
+				# With messages staged, only the exit key found before
+				# `update!` stops the loop. Every other stop is between cycles,
+				# after `update!` took them.
+				$events = $events.append(if (state.staged.is_empty()) TeardownBegan(between_cycles) else TeardownBegan(before_update))
 			}
 			$events
 		} else if !state.sqlite_interrupted {
@@ -369,10 +444,15 @@ host_moves = |limit, tasks| |state| {
 		} else if !state.children_ended {
 			[ChildrenEnded]
 		} else if unwinding {
-			# The cancelled task runs to its end, and may spawn as it goes.
-			state.open.keep_if(|task| task.phase == Unwinding).map(|task| RunEnded(task.id, Cancelled)).concat(
-				if (state.newest < tasks) [Spawned(state.newest + 1), Slept({ outcome: CutShort, asked_ms: 1, took_ns: 0 })] else [Slept({ outcome: CutShort, asked_ms: 1, took_ns: 0 })],
-			)
+			# The cancelled task runs to its end, and may wait and spawn as it
+			# goes. Every wait it makes comes back cancelled.
+			var $events = if (state.newest < tasks) [Spawned(state.newest + 1)] else []
+			for task in state.open {
+				if task.phase == Unwinding {
+					$events = $events.concat([RunEnded(task.id, Cancelled), Waited({ task: task.id, effect: Sleep, outcome: Cancelled, asked_ms: 1, took_ns: 0 }), Waited({ task: task.id, effect: Other, outcome: Cancelled, asked_ms: 0, took_ns: 0 })])
+				}
+			}
+			$events
 		} else {
 			match state.open.find_first(|task| task.phase == Waiting) {
 				Ok(task) => [CancelledAt(task.id, Queued)]
@@ -425,7 +505,7 @@ machine : Model.Machine(State, Event)
 machine = machine_of(host_slots, 3)
 
 ## The columns `queries/task_lifecycle.sql` selects.
-Row : { seq : U64, phase : Str, name : Str, subject : U64, detail : Str, dur_ns : U64, amount : U64, lost : U64, detail_level : Str }
+Row : { seq : U64, phase : Str, name : Str, subject : U64, detail : Str, reason : Str, task : U64, dur_ns : U64, amount : U64, lost : U64, detail_level : Str }
 
 ## A capture's rows as events.
 decode : List(U8) -> Try(List(Event), Str)
@@ -443,6 +523,16 @@ decode = |bytes| {
 event_of : Row -> Try(Event, Str)
 event_of = |row| {
 	id = row.subject
+	# The end of a waiting effect names the task it was called on. No other
+	# row does.
+	if row.task != 0 {
+		outcome = match row.detail {
+			"success" => Succeeded
+			"cancelled" => Cancelled
+			_ => Failed
+		}
+		return Ok(Waited({ task: row.task, effect: if (row.name == "Task.sleep!") Sleep else Other, outcome, asked_ms: row.amount, took_ns: row.dur_ns }))
+	}
 	match (row.name, row.phase) {
 		("task.spawned", _) => Ok(Spawned(id))
 		("task.queued", _) => Ok(Queued(id))
@@ -456,11 +546,6 @@ event_of = |row| {
 		}
 		("task.parked", _) => Ok(Parked(id))
 		("task.resumed", _) => Ok(Resumed(id))
-		("Task.sleep!", "end") => match row.detail {
-			"success" => Ok(Slept({ outcome: Succeeded, asked_ms: row.amount, took_ns: row.dur_ns }))
-			"cancelled" => Ok(Slept({ outcome: CutShort, asked_ms: row.amount, took_ns: row.dur_ns }))
-			_ => Ok(Slept({ outcome: Failed, asked_ms: row.amount, took_ns: row.dur_ns }))
-		}
 		("task.staged", _) => Ok(Staged(id))
 		("task.delivered", _) => Ok(Delivered(id))
 		("task.dropped", _) => Ok(Dropped(id))
@@ -470,11 +555,26 @@ event_of = |row| {
 			"finished" => Ok(CancelledAt(id, Finished))
 			other => Err("row ${row.seq.to_str()}: unknown cancellation stage ${other}")
 		}
-		("teardown.begin", _) => Ok(TeardownBegan)
+		("teardown.begin", _) => {
+			exit_key = row.reason == "exit_key"
+			match row.detail {
+				"startup" => Ok(TeardownBegan({ at: Startup, exit_key }))
+				"between_cycles" => Ok(TeardownBegan({ at: BetweenCycles, exit_key }))
+				"before_update" => Ok(TeardownBegan({ at: BeforeUpdate, exit_key }))
+				"update" => Ok(TeardownBegan({ at: InUpdate, exit_key }))
+				"render" => Ok(TeardownBegan({ at: InRender, exit_key }))
+				other => Err("row ${row.seq.to_str()}: the loop stopped at ${other}, which is no place this model knows")
+			}
+		}
 		("teardown.sqlite_interrupted", _) => Ok(SqliteInterrupted)
 		("teardown.children_ended", _) => Ok(ChildrenEnded)
 		("teardown.tasks_joined", _) => Ok(TasksJoined)
-		("run.end", _) => if (row.detail == "exit") Ok(Ended) else Err("row ${row.seq.to_str()}: the run ended by ${row.detail}, and its tasks were never joined")
+		("run.end", _) => match row.detail {
+			"exit" => Ok(Ended)
+			"crash" => Ok(Stopped)
+			"error" => Ok(Stopped)
+			other => Err("row ${row.seq.to_str()}: the run ended by ${other} (${row.reason}), which this model does not know")
+		}
 		(other, _) => Err("row ${row.seq.to_str()}: unknown record ${other}")
 	}
 }
@@ -488,16 +588,38 @@ checks = {
 expect Model.check_trace(
 	machine,
 	checks,
-	[Spawned(1), Started(1), RunBegan(1), Parked(1), Resumed(1), Slept({ outcome: Succeeded, asked_ms: 5, took_ns: 5_100_000 }), RunEnded(1, Finished), Staged(1), Delivered(1), TeardownBegan, SqliteInterrupted, ChildrenEnded, TasksJoined, Ended],
+	[Spawned(1), Started(1), RunBegan(1), Parked(1), Resumed(1), Waited({ task: 1, effect: Sleep, outcome: Succeeded, asked_ms: 5, took_ns: 5_100_000 }), RunEnded(1, Finished), Staged(1), Delivered(1), TeardownBegan(between_cycles), SqliteInterrupted, ChildrenEnded, TasksJoined, Ended],
 ).is_accepted()
 
 ## A sleep that was cut short and still reports success breaks a rule by name.
 expect match Model.check_trace(
 	machine,
 	checks,
-	[Spawned(1), Started(1), RunBegan(1), Parked(1), TeardownBegan, SqliteInterrupted, ChildrenEnded, CancelledAt(1, Live), Resumed(1), Slept({ outcome: Succeeded, asked_ms: 1200, took_ns: 586_000_000 })],
+	[Spawned(1), Started(1), RunBegan(1), Parked(1), TeardownBegan(between_cycles), SqliteInterrupted, ChildrenEnded, CancelledAt(1, Live), Resumed(1), Waited({ task: 1, effect: Sleep, outcome: Succeeded, asked_ms: 1200, took_ns: 586_000_000 })],
 ) {
 	Violated({ rule: "a sleep that succeeds lasts as long as it was asked to", at: 9, event: _, before: _, after: _ }) => Bool.True
+	_ => Bool.False
+}
+
+## Any other waiting effect that ends for a cancelled task and does not say so
+## breaks the rule every waiting effect shares.
+expect match Model.check_trace(
+	machine,
+	checks,
+	[Spawned(1), Started(1), RunBegan(1), Parked(1), TeardownBegan(between_cycles), SqliteInterrupted, ChildrenEnded, CancelledAt(1, Live), Resumed(1), Waited({ task: 1, effect: Other, outcome: Failed, asked_ms: 0, took_ns: 0 })],
+) {
+	Violated({ rule: "a wait that ends for a task being cancelled reports cancelled", at: 9, event: _, before: _, after: _ }) => Bool.True
+	_ => Bool.False
+}
+
+## A loop that stopped between cycles has no message staged: `update!` took
+## them. One that says so with a message staged breaks a rule by name.
+expect match Model.check_trace(
+	machine,
+	checks,
+	[Spawned(1), Started(1), RunBegan(1), RunEnded(1, Finished), Staged(1), TeardownBegan(between_cycles)],
+) {
+	Violated({ rule: "messages are still staged at teardown only when the loop stopped before update!", at: 5, event: _, before: _, after: _ }) => Bool.True
 	_ => Bool.False
 }
 
@@ -521,12 +643,27 @@ expect accepted(cancelled_live) == Ok(Bool.True)
 
 expect accepted(messages_dropped) == Ok(Bool.True)
 
+## `tests/cmd` stopped at its sixth frame, with its task waiting on a child
+## process: the command, and each one the task goes on to ask for as it runs
+## to its end, comes back cancelled.
+expect accepted(command_cancelled) == Ok(Bool.True)
+
+## A run nothing drove: `examples/task_sleep` in a window, closed with its
+## close button while the task slept.
+expect accepted(live_close_button) == Ok(Bool.True)
+
+## `tests/trace_endings` crashing in `update!` with a task asleep: the run
+## stops where it stands, and nothing is cancelled or joined.
+expect accepted(crashed) == Ok(Bool.True)
+
 ## The frame-limit run as the host recorded it before `Task.sleep!` reported
 ## cancellation: a sleep of 1200 ms that ended after 586 ms as a success.
-expect verdict(cut_sleep_reported_success).map_ok(|found| match found {
-	Violated({ rule, at, event: _, before: _, after: _ }) => "${rule} at ${at.to_str()}"
-	_ => "no rule broken"
-}) == Ok("a sleep that succeeds lasts as long as it was asked to at 9")
+expect verdict(cut_sleep_reported_success).map_ok(
+	|found| match found {
+		Violated({ rule, at, event: _, before: _, after: _ }) => "${rule} at ${at.to_str()}"
+		_ => "no rule broken"
+	},
+) == Ok("a sleep that succeeds lasts as long as it was asked to at 9")
 
 target = Model.trace_target({
 	name: "task lifecycle",
@@ -539,5 +676,8 @@ target = Model.trace_target({
 		Fuzz.saved({ name: "a sleeping task is cancelled at the frame limit", revision: "1", bytes: cancelled_live }),
 		Fuzz.saved({ name: "the exit key drops six staged messages", revision: "1", bytes: messages_dropped }),
 		Fuzz.saved({ name: "a hundred tasks queue for 32 slots", revision: "1", bytes: queued_past_the_slots }),
+		Fuzz.saved({ name: "a command is cancelled at the frame limit", revision: "1", bytes: command_cancelled }),
+		Fuzz.saved({ name: "a window is closed while a task sleeps", revision: "1", bytes: live_close_button }),
+		Fuzz.saved({ name: "the app crashes with a task asleep", revision: "1", bytes: crashed }),
 	],
 })

@@ -817,6 +817,14 @@ pub fn recordHardwareKeyEdge(code: usize, edge: InputEdge) void {
     hardware_events.append(.keyboard, keyRecord(code, edge));
 }
 
+/// Whether the window system delivered a press of `code` that no cycle has
+/// sampled yet. raylib ends the frame loop for the exit key and for the close
+/// button alike; the loop asks this once it has ended, to record which.
+pub fn hardwareKeyPressPending(code: c_int) bool {
+    if (code <= 0 or code >= ffi.KEY_COUNT) return false;
+    return hardware_key_edges.bits[@intCast(code)] & ffi.INPUT_PRESSED != 0;
+}
+
 /// Record a mouse button edge the window system delivered, with the pointer
 /// position the click landed at.
 pub fn recordHardwareMouseButtonEdge(button: usize, edge: InputEdge, position: Vec2) void {

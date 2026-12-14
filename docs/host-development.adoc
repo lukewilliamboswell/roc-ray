@@ -311,47 +311,106 @@ Recorded runs (`tests/trace_models/`)::
   https://github.com/lukewilliamboswell/roc-star[roc-star] machines for the
   task lifecycle and host teardown, with the invariants of
   `task_lifecycle.qnt` and `host_teardown.qnt`. Each is searched with
-  `Model.check` and then given the `trace` rows of a real run of a built app,
+  `Model.check` and then given the `trace` rows of real runs of built apps,
   recorded at `debug` detail; see <<host-recorded-runs>>.
 
 [#host-recorded-runs]
-=== Check a recorded run
+=== Check recorded runs
 
-Record a run of any built app at `debug` detail, waiting on a full buffer so
-that no record is lost, then give the capture to a model with the query that
-selects its rows:
+One command builds the behaviour probes under `tests/` and Snake, runs each
+under the harness with the recorder on, and gives every recording to the
+machines that apply to it:
+
+[source,sh]
+----
+zig build test-traces -Droc-star=../roc-star
+python3 scripts/check_traces.py --roc-star ../roc-star
+----
+
+----
+recording                          driver  records  ending                 host teardown   task lifecycle  snake
+sleep.message_delivered            spec        450  exit/frame_limit       accepted        accepted        -
+delivery.exit_key_drops_staged     spec        103  exit/exit_key          accepted        accepted        -
+snake.headless                     spec       1883  exit/frame_limit       accepted        accepted        accepted
+live.close_button_during_task      live        120  exit/close_request     accepted        accepted        -
+ending.crash                       spec         26  crash/roc_crashed      accepted        accepted        -
+ending.killed                      spec         76  not ended              rejected        rejected        -               (rejection expected)
+
+check_traces: 30 recording(s), 62 check(s): 60 accepted, 2 rejected (2 expected), 0 unreadable; 0 recording(s) skipped; 0 failed
+----
+
+The command exits 0 when every recording got the verdict it expects, 1 when
+a recording was rejected, could not be read, or did not say what its case
+expects of `trace_integrity`, `trace_meta`, `run.end` and its `spec.step`
+records, and 2 when it could not run. A rejection prints the machine's own
+line, which names the rule and the row. `--only TEXT` runs the cases whose
+name contains the text, and `--list` names them all.
+
+The machines run on https://github.com/lukewilliamboswell/roc-star[roc-star],
+which the command finds in one place: `--roc-star PATH` (`-Droc-star=PATH`),
+else the environment variable `ROC_RAY_ROC_STAR`, else a checkout named
+`roc-star` beside the RocRay checkout. The suites name that sibling checkout
+in their headers, and the command builds a staged copy whose headers name the
+checkout it was given. CI does not run the command, because it has no roc-star
+to fetch.
+
+The cases end in every way a run can: an app that exits, the frame limit
+with a task asleep or a command running, a close request, the exit key while
+messages are staged, a Roc crash, a callback that calls an effect out of
+phase, and a process killed with its capture unfinished, which each machine
+must reject. On Windows three more are live runs, which no script drives: one
+ends itself, and the command ends the other two by posting the window the
+close-button and the Escape messages a user's click and key press post.
+
+A harness run and a live run differ, and a recording says how:
+xref:observatory.adoc#observatory-spec-steps[What a harness run records]. Three
+differences reach the machines.
+
+* A scripted exit key is found after task results are staged for the cycle,
+  so those messages are dropped: the stop is `at: before_update`. A key the
+  user presses stops the loop between cycles, with nothing staged. The task
+  machine allows dropped messages only for the first kind of stop.
+* A headless host has no window, audio device or capture, so its teardown
+  has three fewer steps, and a headless recording is no evidence for the
+  rules that order them. `window.*` and `live.*` cases have them.
+* A run its user drives keeps no values unless asked, and the rule that a
+  sleep lasts as long as it was asked to has nothing to compare without the
+  `millis` a `Task.sleep!` was given. The two live cases the command ends
+  itself ask for values; `live.ends_itself` keeps a user's settings.
+
+To check one recording by hand, record at `debug` detail and give a copy of
+the capture to a suite with the query that selects its rows:
 
 [source,sh]
 ----
 ./task_sleep --host-headless --host-headless-frames=100 \
-  --host-stats-output=run.rrstats --host-stats-detail=debug \
-  --host-stats-payloads=full --host-stats-full-buffer=wait
+  --host-stats-output=run.rrstats --host-stats-detail=debug
 roc build --fuzz tests/trace_models/task_lifecycle.roc --output=task_lifecycle
 ./task_lifecycle validate run.rrstats \
   --query-file=tests/trace_models/queries/task_lifecycle.sql
 ----
 
 ----
-accepted	run	14 rows	1847 bytes	...	reached 2 of 6 goals
+accepted	run	14 rows	2177 bytes	...	reached 2 of 6 goals
 ----
 
-The models name a checkout of roc-star beside the RocRay checkout.
-`validate` exits 0 when the model accepts the recording, and 1 when it rejects
-it or cannot read it; a rejection names the rule, the row, and the state
-before it. It opens the capture read-only, which still writes SQLite's `-shm`
-and `-wal` files beside it, so validate a copy when the directory must not
-change. `roc test tests/trace_models/task_lifecycle.roc` runs the searches and
-the recordings committed under `tests/trace_models/recordings/` without a
-capture.
+`validate` exits 0 when the machine accepts the recording, 1 when it rejects
+it, and 2 when it cannot read it. It opens the capture read-only, which still
+writes SQLite's `-shm` and `-wal` files beside it, so validate a copy when the
+directory must not change. `roc test tests/trace_models/task_lifecycle.roc`
+runs the searches and the recordings committed under
+`tests/trace_models/recordings/` without a capture.
 
 `task_lifecycle.roc` accepts a run that ends early, by the exit key, a close
-request, or the frame limit, as well as one whose tasks all deliver. It
-requires that tasks start in the order they were spawned, that no more than
-the limit are started at once, that every message handed to `update!` was
-staged first and that a message is staged, delivered, or dropped at most once,
-and that a `Task.sleep!` reported as a success lasted as long as it was asked
-to. `host_teardown.roc` requires each teardown step after the steps it depends
-on, in a windowed and a headless host.
+request, the frame limit, a crash or a host error, as well as one whose tasks
+all deliver. It requires that tasks start in the order they were spawned,
+that no more than the limit are started at once, that every message handed to
+`update!` was staged first and that a message is staged, delivered, or
+dropped at most once, that a `Task.sleep!` reported as a success lasted as
+long as it was asked to, and that a waiting effect reports `cancelled` when,
+and only when, its task was being cancelled. `host_teardown.roc` requires
+each teardown step after the steps it depends on, in a windowed and a
+headless host, and no teardown step at all after a crash.
 
 The teardown machine has two orders. `Host` is what the host does; `Quint` is
 `models/host_teardown.qnt`, which places the PCM drain after resource release
@@ -359,14 +418,15 @@ and only in a windowed host. The host drains queued PCM inside resource
 teardown, before streams are unloaded, in both modes, so real runs are accepted
 by `Host` and rejected by `Quint`; the suite pins both verdicts.
 
-A model that rejects a real run has found a difference between the model and
-the host. Decide which is wrong before changing either.
+A machine that rejects a real run has found a difference between the machine
+and the host. Decide which is wrong before changing either.
 
-The `trace` rows these models read come from `traceInternal` and
-`traceTeardown` in `src/host_native.zig`, and are recorded at `debug` detail
-only. xref:observatory.adoc#observatory-trace[The trace table] lists every record by level. A new host step that
-a model should see needs a `trace` record where the step takes effect, with
-the identity it concerns in `subject`.
+The `trace` rows these machines read come from `traceInternal`,
+`traceTeardown`, `traceSpecStep` and `EffectScope` in `src/host_native.zig`.
+xref:observatory.adoc#observatory-trace[The trace table] lists every record by level. A new host step that
+a machine should see needs a `trace` record where the step takes effect, with
+the identity it concerns in `subject`. A new harness switch needs a
+`spec.step` record where it acts.
 
 == Check host threads and failure paths
 

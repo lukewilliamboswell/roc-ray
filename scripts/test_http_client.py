@@ -208,6 +208,10 @@ def run_http_client_test(
                     token,
                     f"--host-stats-output={privacy_capture}",
                     "--host-stats-detail=full",
+                    # A scripted run keeps values unless told otherwise. This
+                    # capture is checked for what a user's own run would hold.
+                    "--host-stats-payloads=none",
+                    "--host-stats-full-buffer=drop",
                 ],
                 # The host echoes the body it read; the probe's exit code says
                 # the app received the same bytes.

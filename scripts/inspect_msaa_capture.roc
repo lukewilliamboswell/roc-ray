@@ -70,7 +70,7 @@ run! = |entry, opt, seconds, { verbose, reject_framebuffer_warnings }| {
 		_ => root.join("main")
 	}
 	capture = root.join("msaa.rrstats")
-	command = Cmd.new(binary.to_os_str()).args(["--host-hidden", "--host-frames=601", OsStr.from_str("--host-stats-output=${capture.display()}")])
+	command = Cmd.new(binary.to_os_str()).args(["--host-hidden", "--host-frames=601", OsStr.from_str("--host-stats-output=${capture.display()}"), "--host-stats-payloads=none", "--host-stats-full-buffer=drop"])
 		.cwd(root).timeout(Duration.seconds(60)).output_limit(NoLimit)
 	ran = command.run!() ? |error|
 		match error {

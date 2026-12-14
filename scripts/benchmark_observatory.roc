@@ -244,6 +244,10 @@ sample! = |{ executable, directory, frames, mode, repetition, order }| {
 			"--host-stats-detail=${detail}",
 			"--host-stats-max-mib=128",
 			"--host-stats-buffer-mib=${buffer}",
+			# The cost measured is that of a user's own recording, which a
+			# headless run no longer has by default.
+			"--host-stats-payloads=none",
+			"--host-stats-full-buffer=drop",
 		])
 	}
 	child = Cmd.new(executable.to_os_str()).args(run_args.map(OsStr.from_str)).cwd(directory).manage_tree(True)

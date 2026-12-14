@@ -15,7 +15,7 @@ HttpClientProbe := [].{
 			request({
 				name: "fetch",
 				url: "${url}/data.txt",
-				extra: ["--http-expect", token, "--host-stats-output=${capture}", "--host-stats-detail=full"],
+				extra: ["--http-expect", token, "--host-stats-output=${capture}", "--host-stats-detail=full", "--host-stats-payloads=none", "--host-stats-full-buffer=drop"],
 				trace: ok,
 			}),
 			request({

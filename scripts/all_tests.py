@@ -130,6 +130,12 @@ BUNDLE_TEST_SKIP: dict[str, str] = {}
 # CI job until its two-hour limit and never said which command hung.
 COMMAND_TIMEOUT_SECONDS = float(os.environ.get("ROC_RAY_TEST_TIMEOUT", 20 * 60))
 
+# A headless or scripted run records values and waits on a full buffer unless
+# told otherwise, because such a recording is made to be checked. These probes
+# check what a capture of a user's own run holds and how it behaves, so they
+# ask for that run's settings by name.
+USER_RECORDING = ["--host-stats-payloads=none", "--host-stats-full-buffer=drop"]
+
 
 def run_cmd(
     cmd: list[str],
@@ -554,6 +560,7 @@ def run_graphical_observatory_probe(
             f"--host-frames={frames}",
             f"--host-stats-output={capture}",
             "--host-stats-detail=full",
+            *USER_RECORDING,
         ]),
         # Match the ordinary windowed sweep and the published examples runner.
         cwd=example.parent,
@@ -682,7 +689,7 @@ def run_msaa_capture_probe(
     failures = _check_windowed_case(
         staged.parent,
         executable_for(staged),
-        {"args": [f"--host-stats-output={capture}"]},
+        {"args": [f"--host-stats-output={capture}", *USER_RECORDING]},
         {"frames": 601, "exit_code": 0, "timeout_seconds": 60},
         verbose,
         # Hosted runners can lack a playback device. This app does not use audio.
@@ -903,6 +910,7 @@ def run_observatory_probe(
             "--host-stats-detail=standard",
             "--host-stats-buffer-mib=1",
             "--host-stats-max-mib=16",
+            *USER_RECORDING,
         ],
         cwd=staged.parent,
         stdout=None if verbose else subprocess.PIPE,
@@ -932,6 +940,7 @@ def run_observatory_probe(
             "--host-headless",
             "--host-headless-frames=8",
             f"--host-stats-output={staged.parent / 'missing-parent' / 'capture.rrstats'}",
+            *USER_RECORDING,
         ],
         cwd=staged.parent,
         stdout=subprocess.PIPE,
@@ -954,6 +963,7 @@ def run_observatory_probe(
             "--host-headless-frames=8",
             f"--host-stats-output={capture}",
             "--host-stats-detail=standard",
+            *USER_RECORDING,
         ],
         cwd=staged.parent,
         stdout=subprocess.PIPE,
@@ -974,6 +984,7 @@ def run_observatory_probe(
         "--host-headless-frames=8",
         f"--host-stats-output={race_capture}",
         "--host-stats-detail=summary",
+        *USER_RECORDING,
     ]
     racers = [
         subprocess.Popen(race_command, cwd=staged.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1233,6 +1244,7 @@ def run_observatory_probe(
                 "--host-headless-frames=1000000000",
                 f"--host-stats-output={abrupt_capture}",
                 "--host-stats-detail=summary",
+                *USER_RECORDING,
             ],
             cwd=abrupt_staged.parent,
             stdout=subprocess.DEVNULL,
@@ -1491,6 +1503,7 @@ def run_file_write_probe(
             "--host-headless-frames=200",
             f"--host-stats-output={staged.parent / 'file-privacy.rrstats'}",
             "--host-stats-detail=full",
+            *USER_RECORDING,
         ],
         "run file write probe",
         verbose,
@@ -1535,6 +1548,7 @@ def run_cmd_probe(
             "--host-headless-frames=400",
             f"--host-stats-output={staged.parent / 'cmd-privacy.rrstats'}",
             "--host-stats-detail=full",
+            *USER_RECORDING,
         ],
         "run cmd probe",
         verbose,
@@ -1662,7 +1676,7 @@ def run_virtual_keys_probe(
         return ["build virtual keys probe"]
 
     ok = run_cmd(
-        [str(executable_for(staged)), "--host-headless", "--host-headless-frames=8", f"--host-stats-output={staged.parent / 'input-privacy.rrstats'}", "--host-stats-detail=full"],
+        [str(executable_for(staged)), "--host-headless", "--host-headless-frames=8", f"--host-stats-output={staged.parent / 'input-privacy.rrstats'}", "--host-stats-detail=full", *USER_RECORDING],
         "run virtual keys probe",
         verbose,
         cwd=staged.parent,
@@ -1707,6 +1721,7 @@ def run_sqlite_probe(
             "--host-headless-frames=200",
             f"--host-stats-output={staged.parent / 'sqlite-privacy.rrstats'}",
             "--host-stats-detail=full",
+            *USER_RECORDING,
         ],
         "run sqlite probe",
         verbose,

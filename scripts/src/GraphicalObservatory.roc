@@ -19,7 +19,9 @@ GraphicalObservatory := [].{
 	args : Str, Str -> List(Str)
 	args = |name, capture| {
 		limit = if (name == "http_fetch") "240" else "3"
-		["--host-hidden", "--host-frames=${limit}", "--host-stats-output=${capture}", "--host-stats-detail=full"]
+		# A run with a frame limit keeps values and waits on a full buffer
+		# unless told otherwise. This probe measures a user's own recording.
+		["--host-hidden", "--host-frames=${limit}", "--host-stats-output=${capture}", "--host-stats-detail=full", "--host-stats-payloads=none", "--host-stats-full-buffer=drop"]
 	}
 
 	check : { metadata : Dict(Str, Str), facts : List(Fact), totals : Try(RenderTotals, [MissingTotals]) } -> List(Str)
@@ -81,8 +83,8 @@ expect {
 	ordinary: GraphicalObservatory.args("pong", "/stage/capture.rrstats"),
 	http: GraphicalObservatory.args("http_fetch", "/stage/capture.rrstats"),
 } == {
-	ordinary: ["--host-hidden", "--host-frames=3", "--host-stats-output=/stage/capture.rrstats", "--host-stats-detail=full"],
-	http: ["--host-hidden", "--host-frames=240", "--host-stats-output=/stage/capture.rrstats", "--host-stats-detail=full"],
+	ordinary: ["--host-hidden", "--host-frames=3", "--host-stats-output=/stage/capture.rrstats", "--host-stats-detail=full", "--host-stats-payloads=none", "--host-stats-full-buffer=drop"],
+	http: ["--host-hidden", "--host-frames=240", "--host-stats-output=/stage/capture.rrstats", "--host-stats-detail=full", "--host-stats-payloads=none", "--host-stats-full-buffer=drop"],
 }
 
 ## Report every missing contract condition in the probe's established order.

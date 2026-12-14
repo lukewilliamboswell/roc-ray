@@ -305,7 +305,10 @@ fn beginAppLifetime() void {
     trace_span = 0;
     trace_cancelling_task = 0;
     trace_pending_delivery = &.{};
-    trace_end_cause = "host_returned";
+    trace_ending = "exit";
+    trace_end_reason = "host_returned";
+    trace_end_at = "startup";
+    spec_keys_scripted = false;
     resource_correlations = @as([resource_correlation_capacity]ResourceCorrelation, @splat(.{}));
     observatory_next_resource_id = 1;
     active_trace_owner = 0;
@@ -1190,6 +1193,7 @@ fn hostedFilesReadText(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.R
     }
     effect.setValidationElapsed(validation_started);
     effect.addCopiedBytes(bytes.len);
+    effect.noteResult("result", bytes);
     const conversion_started = observatoryDetailMeasurementStart();
     const contents = abi.RocStr.fromSlice(bytes, roc_host);
     effect.setConversionElapsed(conversion_started);
@@ -1238,6 +1242,7 @@ fn hostedFilesReadBytes(roc_host: *RocHost, root_arg: abi.RocStr, path_arg: abi.
         return abiTryErr(Result, filesReadBytesError(result.err, max_bytes));
     }
     effect.addOwnershipTransferBytes(result.bytes.items().len);
+    effect.noteResult("result", result.bytes.items());
     return abiTryOk(Result, result.bytes);
 }
 
@@ -2814,7 +2819,11 @@ fn hostedHttpSend(request: http_effect.Request) callconv(.c) abi.HostHttp_sendRe
     const external_started = observatoryMeasurementStart();
     const result = http_effect.send(roc_host, allocatorFromHost(roc_host), request, admitHttpHop);
     effect.setExternalElapsed(external_started);
-    if (result == .received) return abiTryOk(Result, result.received);
+    if (result == .received) {
+        effect.note(",\"status\":{d}", .{result.received.status});
+        effect.noteResult("body", result.received.body.items());
+        return abiTryOk(Result, result.received);
+    }
 
     const failure = result.failed;
     effect.setOutcome(switch (failure) {
@@ -2999,6 +3008,12 @@ fn hostedCmdRun(roc_host: *RocHost, args: abi.HostCmd_runArg1) callconv(.c) abi.
     switch (outcome) {
         .completed => |completion| {
             const Status = @FieldType(abi.HostCmd_runOk, "status");
+            switch (completion.status) {
+                .exited => |code| effect.note(",\"exited\":{d}", .{code}),
+                .signaled => |signal| effect.note(",\"signaled\":{d}", .{signal}),
+            }
+            effect.noteResult("stdout", completion.streams.stdout);
+            effect.noteResult("stderr", completion.streams.stderr);
             return abiTryOk(Result, abi.HostCmd_runOk{
                 .status = switch (completion.status) {
                     .exited => |code| abiUnionPayload(Status, .Exited, "exited", code),
@@ -3211,6 +3226,8 @@ fn hostedUdpReceive(host: *RocHost, args: abi.HostUdp_receiveArgs) callconv(.c) 
             return udpReceiveFailure(code);
         },
     };
+    effect.note(",\"datagrams\":{d}", .{batch.slices.len});
+    effect.noteResult("result", batch.payload);
     const conversion_started = observatoryMeasurementStart();
     const result = abiTryOk(abi.HostUdp_receiveResult, abi.HostUdp_receiveOk{
         .payload = abi.RocListWith(u8, false).fromSlice(batch.payload, host),
@@ -3551,10 +3568,14 @@ fn hostedTcpRead(host: *RocHost, args: abi.HostTcp_readArgs) callconv(.c) abi.Ho
     const result = switch (chunk) {
         .bytes => |owned| blk: {
             defer owned.deinit(allocator);
+            effect.noteResult("result", owned.slice());
             const list = abi.RocListWith(u8, false).fromSlice(owned.slice(), host);
             break :blk abiTryOk(Result, abiUnionPayload(abi.HostTcp_readOk, .Bytes, "bytes", list));
         },
-        .end_of_stream => abiTryOk(Result, abiUnion(abi.HostTcp_readOk, .EndOfStream)),
+        .end_of_stream => blk: {
+            effect.note(",\"end_of_stream\":true", .{});
+            break :blk abiTryOk(Result, abiUnion(abi.HostTcp_readOk, .EndOfStream));
+        },
     };
     effect.setConversionElapsed(conversion_started);
     return result;
@@ -4005,12 +4026,17 @@ fn enforcePhase(operation: PhaseOperation) void {
     last_phase_violation = .{ .operation = rule.name, .allowed = allowed, .actual = active_phase };
     if (comptime builtin.is_test) return;
     var buffer: [160]u8 = undefined;
-    std.debug.panic("roc-ray: {s} is only valid during {s}, but it was called during {s}.{s}", .{
+    var message_buffer: [512]u8 = undefined;
+    const message = std.fmt.bufPrint(&message_buffer, "roc-ray: {s} is only valid during {s}, but it was called during {s}.{s}", .{
         rule.name,
         describePhases(allowed, &buffer),
         active_phase.label(),
         rule.policy.suggestion(),
-    });
+    }) catch "roc-ray: an effect was called during a phase that does not allow it";
+    // Hosted effects run on the frame thread, which is the thread that stops
+    // the recorder, so the recording can say how this run ended.
+    traceAbruptEnd("error", null, "phase_violation", message);
+    std.debug.panic("{s}", .{message});
 }
 
 test "every hosted operation accepts and refuses the phases of its policy" {
@@ -4486,11 +4512,21 @@ var trace_span: u64 = 0;
 var trace_debug_detail: bool = false;
 /// Whether `trace.payload` is stored or hashed, so worth building.
 var trace_payloads_wanted: bool = false;
-/// Why the frame loop stopped, reported by `run.end`.
-var trace_end_cause: []const u8 = "host_returned";
+/// What is kept of a value the app or its user supplied.
+var trace_payload_setting: observatory.Payloads = .none;
+/// How the run ended, reported by `run.end`: `exit` for an orderly end,
+/// `error` for a run the host gave up on.
+var trace_ending: []const u8 = "exit";
+/// What brought the end about, reported by `teardown.begin` and `run.end`.
+var trace_end_reason: []const u8 = "host_returned";
+/// Where in its cycle the frame loop stopped. See `traceTeardownBegin`.
+var trace_end_at: []const u8 = "startup";
 /// The live task whose cancellation is unwinding, so its `task.run` end can
 /// say it was cancelled.
 var trace_cancelling_task: u64 = 0;
+/// Whether the key script held or tapped a key on the previous cycle, so the
+/// cycle that hands the keyboard back is recorded as a step too.
+var spec_keys_scripted: bool = false;
 /// Tasks whose messages the next `update!` receives, in delivery order.
 var trace_pending_delivery: []const u64 = &.{};
 /// `seq` of the `end` record of the entrypoint call that returned last, which
@@ -4661,16 +4697,28 @@ fn traceInternal(name: []const u8, subject: u64, comptime format: []const u8, ar
 /// `run.end`, then drain and finalize, so the capture is a complete account
 /// of a run that crashed rather than one cut short. Roc code runs only on
 /// the frame thread, which is the thread that stops the writer.
-fn traceCrashEnd(reason: []const u8) void {
+fn traceCrashEnd(message: []const u8) void {
+    traceAbruptEnd("crash", 1, "roc_crashed", message);
+}
+
+/// End the recording of a run that stops here, with no teardown: `crash` for
+/// a Roc crash the host caught, `error` for a run the host gives up on, such
+/// as an effect called in a phase that does not allow it. The spans open at
+/// this point stay open, which is how a reader tells this from an orderly
+/// end. `exit_code` is null when the host does not choose the exit status:
+/// it panics, and the operating system names the status of that.
+fn traceAbruptEnd(comptime ending: []const u8, exit_code: ?u8, comptime reason: []const u8, message: []const u8) void {
     const session = active_observatory orelse return;
     var buffer: [512]u8 = undefined;
     var json = TraceJson.init(&buffer);
-    json.raw("{\"ending\":\"crash\",\"reason\":");
-    json.string(reason[0..@min(reason.len, 300)]);
+    json.raw("{\"ending\":\"" ++ ending ++ "\"");
+    if (exit_code) |code| json.print(",\"exit_code\":{d}", .{code}) else json.raw(",\"exit_code\":null");
+    json.raw(",\"reason\":\"" ++ reason ++ "\",\"message\":");
+    json.string(message[0..@min(message.len, 300)]);
     json.raw("}");
     _ = session.recordTrace(.{ .level = .summary, .cycle = observatory_cycle, .timestamp_ns = traceNowNs(), .name = "run.end", .span = trace_span, .payload = json.text(), .keep_payload = true });
     active_observatory = null;
-    session.setApplicationOutcome("crash");
+    session.setApplicationOutcome(ending);
     _ = session.stop();
 }
 
@@ -4710,6 +4758,60 @@ fn traceQueueOperation(operation: anytype, queue: TraceQueue, timestamp_ns: u64,
 /// One stage of host teardown, named as in `models/host_teardown.qnt`.
 fn traceTeardown(comptime stage: []const u8) void {
     _ = traceInternal("teardown." ++ stage, 0, "", .{});
+}
+
+/// Stands for "raylib ended the loop" until the loop knows which of the close
+/// button and the exit key it was. Compared by address, never recorded.
+const window_ended_loop: []const u8 = "window";
+
+/// The frame loop is stopping: what brought that about, and where in its
+/// cycle it stops.
+///
+/// `at` is `startup` before the first cycle, `between_cycles` once a cycle is
+/// whole and before the next one pumps its tasks, `before_update` after this
+/// cycle's tasks ran and their messages were staged and before `update!` was
+/// called, and `update` or `render` when that callback asked to exit. Messages
+/// staged for an `update!` that is never called are dropped, which only a stop
+/// at `before_update` can cause.
+fn stopLoop(reason: []const u8, at: []const u8) void {
+    trace_end_reason = reason;
+    trace_end_at = at;
+}
+
+/// The first teardown record: why the frame loop stopped, and where.
+fn traceTeardownBegin() void {
+    _ = traceInternal("teardown.begin", 0, "{{\"reason\":\"{s}\",\"at\":\"{s}\"}}", .{ trace_end_reason, trace_end_at });
+}
+
+/// One thing the host's harness did to a run: a scripted key, text, drop or
+/// close request, a frame limit reached, or the standing differences of a
+/// headless run. A run its user drives has none of these.
+///
+/// The payload names the step and its arguments. It is the harness's own
+/// script, not something the app or its user supplied, so it is kept whatever
+/// the payload setting, and recorded at every detail level.
+fn traceSpecStep(cycle: u64, comptime format: []const u8, args: anytype) void {
+    if (active_observatory == null) return;
+    var buffer: [512]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.print(format, args);
+    traceSpecStepPayload(cycle, json.text());
+}
+
+fn traceSpecStepPayload(cycle: u64, payload: []const u8) void {
+    const session = active_observatory orelse return;
+    _ = session.recordTrace(.{ .level = .summary, .cycle = cycle, .timestamp_ns = traceNowNs(), .name = "spec.step", .span = trace_span, .payload = payload, .keep_payload = true });
+}
+
+/// A keyboard raylib does not watch pressed the exit key, and the host ends
+/// the loop for it after this cycle's messages were staged. A hardware press
+/// ends the loop between cycles instead, so under a key script this is a
+/// step a run its user drives does not take, and is recorded as one. An
+/// app's own `Keys.set_source!` takes the same path in any run; `at` on
+/// `teardown.begin` records it there.
+fn traceVirtualExitKey(options: RuntimeOptions, cycle: u64, staged: usize) void {
+    if (options.key_script == null) return;
+    traceSpecStep(cycle, "{{\"step\":\"exit_key\",\"cycle\":{d},\"key\":{d},\"staged\":{d}}}", .{ cycle, active_exit_key, staged });
 }
 
 /// One call of an app entrypoint: a `begin` record now, an `end` when it
@@ -4828,6 +4930,13 @@ const EffectScope = struct {
     /// Extra payload members, each written as `,"key":value`.
     note_len: u8 = 0,
     notes: [200]u8 = undefined,
+    /// The task this call was made on, or zero outside a task.
+    task_id: u64 = 0,
+    /// Whether this is a waiting effect, which parks its task.
+    waits: bool = false,
+    /// What the call itself returned, when the task it parked was cancelled
+    /// while it waited and `outcome` says `cancelled` instead.
+    returned: ?observatory.EffectOutcome = null,
 
     fn begin(name: []const u8, inbound_copied_bytes: u64) EffectScope {
         return beginArgs(name, inbound_copied_bytes, "", .{});
@@ -4858,6 +4967,8 @@ const EffectScope = struct {
             .wait, .frame_wait, .spawn => true,
             .startup, .render, .update, .load, .constant_time, .diagnostic => false,
         };
+        scope.waits = last_enforced_policy == .wait or last_enforced_policy == .frame_wait;
+        if (scope.waits and active_phase == .task) scope.task_id = AppTasks.executingTaskId();
         if (takes_time) {
             var buffer: [320]u8 = undefined;
             var json = TraceJson.init(&buffer);
@@ -4898,23 +5009,69 @@ const EffectScope = struct {
         if (!json.overflow) self.note_len += @intCast(json.len);
     }
 
+    /// Add what an effect returned that differs from run to run and is too
+    /// large or too private to keep, such as a file's contents or bytes from
+    /// the network: its length and a hash, as `"key":{"len":N,"hash":"..."}`.
+    /// Two runs given the same bytes record the same length; the hash is
+    /// keyed for one run, so it compares results within a recording.
+    fn noteResult(self: *EffectScope, comptime key: []const u8, bytes: []const u8) void {
+        if (!self.traced or !trace_payloads_wanted) return;
+        const session = active_observatory orelse return;
+        var hashed: [observatory.hashed_value_bytes]u8 = undefined;
+        self.note(",\"" ++ key ++ "\":{s}", .{session.hashedValue(&hashed, bytes)});
+    }
+
+    /// A waiting effect that ends on a task being cancelled reports
+    /// `cancelled`, whichever effect it is. The task still runs to its end,
+    /// so the call returned something to it: an effect on the event loop
+    /// comes back at once with an error, and work already handed to a worker
+    /// thread is waited for and comes back with its own result. `returned`
+    /// keeps that beside the outcome. `Task.sleep!` returns nothing, and
+    /// reports `cancelled` itself.
+    fn settleCancellation(self: *EffectScope) void {
+        if (!self.waits or self.task_id == 0 or self.task_id != trace_cancelling_task) return;
+        if (self.outcome == .cancelled) return;
+        self.returned = self.outcome;
+        self.outcome = .cancelled;
+    }
+
     /// The `end` or `point` record of this call. Returns its `seq`.
+    ///
+    /// How the call ended is the host's own fact and is kept under every
+    /// payload setting. The arguments and results the app or its user
+    /// supplied follow the setting: kept, left out, or replaced as one value
+    /// by their length and hash under `values`.
     fn traceEnd(self: *const EffectScope, ended_ns: i96) u64 {
         if (!self.traced) return 0;
         var buffer: [512]u8 = undefined;
         var json = TraceJson.init(&buffer);
+        json.print("{{\"outcome\":\"{s}\"", .{@tagName(self.outcome)});
+        if (self.returned) |own| json.print(",\"returned\":\"{s}\"", .{@tagName(own)});
+        if (self.task_id != 0) json.print(",\"task\":{d}", .{self.task_id});
         if (trace_payloads_wanted) {
-            json.print("{{\"outcome\":\"{s}\"", .{@tagName(self.outcome)});
-            if (self.begin_seq == 0 and self.inbound_copied_bytes != 0) json.print(",\"in_bytes\":{d}", .{self.inbound_copied_bytes});
-            if (self.outbound_copied_bytes != 0) json.print(",\"out_bytes\":{d}", .{self.outbound_copied_bytes});
-            json.raw(self.notes[0..self.note_len]);
-            json.raw("}");
+            var members_buffer: [320]u8 = undefined;
+            var members = TraceJson.init(&members_buffer);
+            if (self.begin_seq == 0 and self.inbound_copied_bytes != 0) members.print(",\"in_bytes\":{d}", .{self.inbound_copied_bytes});
+            if (self.outbound_copied_bytes != 0) members.print(",\"out_bytes\":{d}", .{self.outbound_copied_bytes});
+            members.raw(self.notes[0..self.note_len]);
+            if (members.len != 0 and !members.overflow) switch (trace_payload_setting) {
+                .none => {},
+                .full => json.raw(members_buffer[0..members.len]),
+                .hashed => if (active_observatory) |session| {
+                    // The members as the object they would have been.
+                    members_buffer[0] = '{';
+                    members.raw("}");
+                    var hashed: [observatory.hashed_value_bytes]u8 = undefined;
+                    json.print(",\"values\":{s}", .{session.hashedValue(&hashed, members_buffer[0..members.len])});
+                },
+            };
         }
+        json.raw("}");
         const duration: u64 = @intCast(@max(ended_ns - self.started_ns, 0));
         return if (self.begin_seq != 0)
-            traceAt(self.traceLevel(), self.traceTimestamp(ended_ns), .end, self.name, self.begin_seq, self.effect_id, duration, json.text())
+            traceFactAt(self.traceLevel(), self.traceTimestamp(ended_ns), .end, self.name, self.begin_seq, self.effect_id, duration, json.text())
         else
-            traceAt(self.traceLevel(), self.traceTimestamp(ended_ns), .point, self.name, trace_span, self.effect_id, duration, json.text());
+            traceFactAt(self.traceLevel(), self.traceTimestamp(ended_ns), .point, self.name, trace_span, self.effect_id, duration, json.text());
     }
 
     fn setOutcome(self: *EffectScope, outcome: observatory.EffectOutcome) void {
@@ -4959,8 +5116,10 @@ const EffectScope = struct {
         if (self.active) self.external_ns = observatoryMeasurementElapsed(started_ns);
     }
 
-    fn end(self: EffectScope) void {
-        if (!self.active) return;
+    fn end(ending: EffectScope) void {
+        if (!ending.active) return;
+        var self = ending;
+        self.settleCancellation();
         observatory_cycle_counts.effect +|= 1;
         if (self.is_draw) {
             if (!observatory_full_detail) return;
@@ -12751,12 +12910,11 @@ const RuntimeOptions = struct {
     record_stats: bool = false,
     stats_output: ?[]const u8 = null,
     stats_detail: StatsDetail = .standard,
-    /// What `trace.payload` holds. The default keeps a capture free of what a
-    /// user typed and of the app's own values.
-    stats_payloads: StatsPayloads = .none,
-    /// Wait for the writer when the recorder buffer is full, instead of
-    /// dropping. For test and validation runs.
-    stats_wait: bool = false,
+    /// What `trace.payload` holds, when the command line says. See `payloads`.
+    stats_payloads: ?StatsPayloads = null,
+    /// Whether to wait for the writer when the recorder buffer is full,
+    /// instead of dropping, when the command line says. See `waitWhenFull`.
+    stats_wait: ?bool = null,
     stats_buffer_mib: u64 = DEFAULT_STATS_BUFFER_MIB,
     stats_max_mib: u64 = DEFAULT_STATS_MAX_MIB,
     help: bool = false,
@@ -12765,6 +12923,29 @@ const RuntimeOptions = struct {
 
     fn deinit(self: RuntimeOptions, allocator: std.mem.Allocator) void {
         if (self.app_args_allocation) |allocation| allocator.free(allocation);
+    }
+
+    /// Whether the host's own harness drives this run: it has no window, or
+    /// a frame limit, or scripted keys, text, drops or close requests. Such a
+    /// run is recorded with `driver` `spec`, and each thing the harness does
+    /// is a `spec.step` record. `--host-hidden` alone drives nothing.
+    fn specDriven(self: RuntimeOptions) bool {
+        return self.headless or self.frames != null or self.key_script != null or self.text_script != null or self.drop_script != null or self.close_script != null;
+    }
+
+    /// What `trace.payload` holds. A run a user drives keeps a capture free
+    /// of what they typed and of the app's own values unless asked. A run the
+    /// harness drives is given only the harness's own input, and is recorded
+    /// to be checked, so it keeps values unless told otherwise.
+    fn payloads(self: RuntimeOptions) StatsPayloads {
+        return self.stats_payloads orelse if (self.specDriven()) .full else .none;
+    }
+
+    /// Whether a full recorder buffer holds the app until the writer catches
+    /// up. A run the harness drives waits unless told otherwise, because a
+    /// recording that lost a record cannot be checked.
+    fn waitWhenFull(self: RuntimeOptions) bool {
+        return self.stats_wait orelse self.specDriven();
     }
 };
 
@@ -13143,6 +13324,7 @@ fn scriptedDropsSnapshot(roc_host: *RocHost, cycle: u64) DroppedFiles {
             continue;
         }
         const path = segment[colon + 1 ..];
+        traceSpecText(cycle, "drop", "path", path);
         buffer[delivered] = .{ .path = abi.RocStr.fromSlice(path, roc_host), .position = .{ .x = 0, .y = 0 } };
         current_drops.record(path);
         delivered += 1;
@@ -13319,7 +13501,7 @@ fn printUsage() void {
         \\           [--host-drops=SCRIPT] [--host-close=CYCLE[,CYCLE...]]
         \\           [--host-debug-allocator] [--host-stats-record]
         \\           [--host-stats-output=PATH]
-        \\           [--host-stats-detail=summary|standard|full]
+        \\           [--host-stats-detail=summary|standard|full|debug]
         \\           [--host-stats-buffer-mib=N] [--host-stats-max-mib=N]
         \\           [--host-stats-payloads=none|hashed|full]
         \\           [--host-stats-full-buffer=drop|wait]
@@ -13337,10 +13519,12 @@ fn printUsage() void {
         \\  --host-stats-record  record host statistics to an .rrstats database
         \\  --host-stats-output=PATH  choose the recording path (also enables recording)
         \\  --host-stats-detail=LEVEL  summary, standard (default), full, or debug
-        \\  --host-stats-payloads=MODE  what trace payloads hold: none (default),
-        \\                      hashed, or full
-        \\  --host-stats-full-buffer=MODE  drop (default) or wait when the
-        \\                      recorder buffer is full; wait for validation runs
+        \\  --host-stats-payloads=MODE  what trace payloads hold: none, hashed, or
+        \\                      full; none by default, full in a headless or
+        \\                      scripted run
+        \\  --host-stats-full-buffer=MODE  drop or wait when the recorder buffer is
+        \\                      full; drop by default, wait in a headless or
+        \\                      scripted run
         \\  --host-stats-buffer-mib=N  bounded recorder memory (default 32 MiB)
         \\  --host-stats-max-mib=N  maximum recording size (default 4096 MiB)
         \\
@@ -13545,21 +13729,54 @@ fn applyInputScripts(options: RuntimeOptions, cycle: u64) void {
         var buffers = ScriptedKeyBuffers{};
         const scripted = scriptedKeysAtCycle(spec, cycle, &buffers) catch null;
         if (scripted) |keys| {
+            traceSpecKeys(cycle, keys.held, keys.taps);
+            spec_keys_scripted = true;
             applyVirtualKeys(true, keys.held);
             for (keys.taps) |code| {
                 raylib.recordVirtualKeyEdge(code, .press);
                 raylib.recordVirtualKeyEdge(code, .release);
             }
         } else {
+            // The cycle after a scripted one hands the keyboard back, which
+            // releases whatever the script held: a step as well.
+            if (spec_keys_scripted) traceSpecKeys(cycle, &.{}, &.{});
+            spec_keys_scripted = false;
             applyVirtualKeys(false, &.{});
         }
     }
     if (options.text_script) |spec| {
         const typed = scriptSegment(spec, cycle) catch null;
         if (typed) |text| {
+            traceSpecText(cycle, "text", "text", text);
             applyVirtualUtf8(text);
         }
     }
+}
+
+/// The key script's step for one cycle: the raylib codes it holds down and
+/// the ones it presses and releases inside the cycle. Both empty is the
+/// script letting go.
+fn traceSpecKeys(cycle: u64, held: []const u64, taps: []const u64) void {
+    if (active_observatory == null) return;
+    var buffer: [512]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.print("{{\"step\":\"keys\",\"cycle\":{d},\"via\":\"virtual_keyboard\",\"held\":[", .{cycle});
+    for (held, 0..) |code, index| json.print("{s}{d}", .{ if (index == 0) "" else ",", code });
+    json.raw("],\"taps\":[");
+    for (taps, 0..) |code, index| json.print("{s}{d}", .{ if (index == 0) "" else ",", code });
+    json.raw("]}");
+    traceSpecStepPayload(cycle, json.text());
+}
+
+/// A scripted step whose one argument is text: typed text, or a dropped path.
+fn traceSpecText(cycle: u64, comptime step: []const u8, comptime key: []const u8, text: []const u8) void {
+    if (active_observatory == null) return;
+    var buffer: [1024]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.print("{{\"step\":\"" ++ step ++ "\",\"cycle\":{d},\"" ++ key ++ "\":", .{cycle});
+    json.string(text);
+    json.raw("}");
+    traceSpecStepPayload(cycle, json.text());
 }
 
 test "a text script validates UTF-8 before input is sampled" {
@@ -13848,6 +14065,41 @@ test "runtime options parse Observatory flags and defaults" {
     try std.testing.expectEqual(@as(u64, 512), options.stats_max_mib);
     try std.testing.expectEqual(@as(usize, 2), options.app_args.len);
     try std.testing.expectEqualStrings("app-argument", std.mem.span(options.app_args[1]));
+}
+
+test "a run its user drives keeps no values and drops on a full buffer, and a harness run does neither" {
+    const Case = struct { argv: []const []const u8, spec: bool, payloads: RuntimeOptions.StatsPayloads, wait: bool };
+    const cases = [_]Case{
+        // A user's own run, and a hidden window alone, drive nothing.
+        .{ .argv = &.{"--host-stats-record"}, .spec = false, .payloads = .none, .wait = false },
+        .{ .argv = &.{ "--host-stats-record", "--host-hidden" }, .spec = false, .payloads = .none, .wait = false },
+        .{ .argv = &.{ "--host-stats-record", "--host-stats-payloads=full", "--host-stats-full-buffer=wait" }, .spec = false, .payloads = .full, .wait = true },
+        // Each thing the harness can do to a run makes it a harness run.
+        .{ .argv = &.{ "--host-stats-record", "--host-headless" }, .spec = true, .payloads = .full, .wait = true },
+        .{ .argv = &.{ "--host-stats-record", "--host-frames=3" }, .spec = true, .payloads = .full, .wait = true },
+        .{ .argv = &.{ "--host-stats-record", "--host-keys=1:A" }, .spec = true, .payloads = .full, .wait = true },
+        .{ .argv = &.{ "--host-stats-record", "--host-text=1:a" }, .spec = true, .payloads = .full, .wait = true },
+        .{ .argv = &.{ "--host-stats-record", "--host-drops=1:a.txt" }, .spec = true, .payloads = .full, .wait = true },
+        .{ .argv = &.{ "--host-stats-record", "--host-close=1" }, .spec = true, .payloads = .full, .wait = true },
+        // What the command line says wins either way.
+        .{ .argv = &.{ "--host-stats-record", "--host-headless", "--host-stats-payloads=none", "--host-stats-full-buffer=drop" }, .spec = true, .payloads = .none, .wait = false },
+        .{ .argv = &.{ "--host-stats-record", "--host-headless", "--host-stats-payloads=hashed" }, .spec = true, .payloads = .hashed, .wait = true },
+    };
+    for (cases) |case| {
+        var argv: [8][*:0]u8 = undefined;
+        argv[0] = @constCast("app");
+        var owned: [8][:0]u8 = undefined;
+        for (case.argv, 0..) |arg, index| {
+            owned[index] = try std.testing.allocator.dupeSentinel(u8, arg, 0);
+            argv[index + 1] = owned[index].ptr;
+        }
+        defer for (owned[0..case.argv.len]) |arg| std.testing.allocator.free(arg);
+        const options = try parseRuntimeOptions(std.testing.allocator, @intCast(case.argv.len + 1), &argv);
+        defer options.deinit(std.testing.allocator);
+        try std.testing.expectEqual(case.spec, options.specDriven());
+        try std.testing.expectEqual(case.payloads, options.payloads());
+        try std.testing.expectEqual(case.wait, options.waitWhenFull());
+    }
 }
 
 test "runtime options reject invalid Observatory configuration" {
@@ -16313,12 +16565,13 @@ fn startObservatory(allocator: std.mem.Allocator, options: RuntimeOptions) !Obse
                 .full => .full,
                 .debug => .debug,
             },
-            .payloads = switch (options.stats_payloads) {
+            .payloads = switch (options.payloads()) {
                 .none => .none,
                 .hashed => .hashed,
                 .full => .full,
             },
-            .wait_when_full = options.stats_wait,
+            .wait_when_full = options.waitWhenFull(),
+            .driver = if (options.specDriven()) .spec else .live,
             .app_build = executableBuildHash(),
             .host_build = host_build_identity,
             .rocray_version = rocray_build_version,
@@ -16730,6 +16983,8 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
 
     var app_tasks = AppTasks.init(allocator, hostGetEnv(TRACE_TASKS_ENV) != null) catch |err| {
         std.log.err("roc-ray: could not start the task runtime: {s}", .{@errorName(err)});
+        trace_ending = "error";
+        stopLoop("task_runtime_unavailable", "startup");
         return 1;
     };
     defer traceTeardown("tasks_joined");
@@ -16773,7 +17028,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     if (init_result.isErr()) {
         const err_code = init_result.getErr();
         if (TRACE_HOST) std.log.debug("[HOST] init returned Err({d})", .{err_code});
-        trace_end_cause = "init_exit";
+        stopLoop("init_exit", "startup");
         return initExitCode(err_code);
     }
 
@@ -16787,14 +17042,17 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     defer staging.release(roc_host);
 
     reportStartupAllocStats();
-    trace_end_cause = "window_close";
+    // Until a `break` below says otherwise, the loop ends because raylib
+    // ended it: the user closed the window or pressed the exit key.
+    stopLoop(window_ended_loop, "between_cycles");
     while (!raylib.windowShouldClose()) {
         // A scripted request stands in for the close button. Under `Exit` it
         // ends the loop here, before this cycle's input, exactly where a real
         // click would have ended it; under `Deliver` it rides the input.
         const scripted_close = scriptedCloseRequest(options.close_script, cycle_count);
+        if (scripted_close) traceSpecStep(cycle_count, "{{\"step\":\"close\",\"cycle\":{d},\"policy\":\"{s}\"}}", .{ cycle_count, @tagName(app_config.close_request) });
         if (scripted_close and app_config.close_request == .exit) {
-            trace_end_cause = "close_request";
+            stopLoop("close_request", "between_cycles");
             break;
         }
         observatory_cycle = cycle_count;
@@ -16840,7 +17098,8 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         // A hardware press of the exit key already ended the loop inside
         // raylib; a scripted one ends it here, before `update!` sees it.
         if (exitKeyPressedBy(if (virtual_keys_active) .virtual else .hardware)) {
-            trace_end_cause = "exit_key";
+            traceVirtualExitKey(options, cycle_count, staging.count());
+            stopLoop("exit_key", "before_update");
             break;
         }
         const mouse_pos = if (virtual_mouse_active)
@@ -16921,7 +17180,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         if (update_result.tag == .Err) {
             exit_code = @intCast(update_result.payload_err());
             if (TRACE_HOST) std.log.debug("[HOST] update returned Err({d})", .{exit_code});
-            trace_end_cause = "update_exit";
+            stopLoop("update_exit", "update");
             recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
             recordObservatoryDrawSummary(false, 0);
             break;
@@ -16950,7 +17209,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
             if (render_result.isErr()) {
                 exit_code = @intCast(render_result.getErr());
                 if (TRACE_HOST) std.log.debug("[HOST] render returned Err({d})", .{exit_code});
-                trace_end_cause = "render_exit";
+                stopLoop("render_exit", "render");
                 recordObservatoryDrawSummary(false, stats_render_ns);
                 recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
                 break;
@@ -16966,7 +17225,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
 
         if (exit_requested) |code| {
             exit_code = @intCast(code);
-            trace_end_cause = "app_exit";
+            stopLoop("app_exit", "between_cycles");
             break;
         }
 
@@ -16974,13 +17233,20 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         // frames it was asked for, exactly as if the window had been closed.
         if (options.frames) |limit| {
             if (cycle_count >= limit) {
-                trace_end_cause = "frame_limit";
+                traceSpecStep(cycle_count, "{{\"step\":\"frame_limit\",\"cycle\":{d},\"limit\":{d}}}", .{ cycle_count, limit });
+                stopLoop("frame_limit", "between_cycles");
                 break;
             }
         }
     }
+    // raylib raises the same flag for the close button and for the exit key,
+    // in the callback that received either, so neither reaches a cycle. The
+    // key's press is still waiting in the edges no cycle sampled.
+    if (trace_end_reason.ptr == window_ended_loop.ptr) {
+        stopLoop(if (raylib.hardwareKeyPressPending(active_exit_key)) "exit_key" else "close_request", "between_cycles");
+    }
 
-    _ = traceInternal("teardown.begin", 0, "{{\"cause\":\"{s}\"}}", .{trace_end_cause});
+    traceTeardownBegin();
     dropFinalModel(boxed_model);
     return finalExitCode(exit_code);
 }
@@ -17007,6 +17273,8 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
 
     var app_tasks = AppTasks.init(allocatorFromHost(roc_host), hostGetEnv(TRACE_TASKS_ENV) != null) catch |err| {
         std.log.err("roc-ray: could not start the task runtime: {s}", .{@errorName(err)});
+        trace_ending = "error";
+        stopLoop("task_runtime_unavailable", "startup");
         return 1;
     };
     defer traceTeardown("tasks_joined");
@@ -17050,7 +17318,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     if (init_result.isErr()) {
         const err_code = init_result.getErr();
         if (TRACE_HOST) std.log.debug("[HOST] init returned Err({d})", .{err_code});
-        trace_end_cause = "init_exit";
+        stopLoop("init_exit", "startup");
         return initExitCode(err_code);
     }
 
@@ -17064,14 +17332,20 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     defer staging.release(roc_host);
 
     reportStartupAllocStats();
-    trace_end_cause = "frame_limit";
+    // What a headless run does that a windowed one does not, said once: no
+    // window, audio device or GPU; a clock that advances by one fixed step a
+    // cycle whatever the real time; and cycles paced to that step only while
+    // a task is live, because task timers are real time.
+    traceSpecStep(0, "{{\"step\":\"headless\",\"cycle_ns\":{d},\"paced\":\"while_a_task_is_live\",\"frame_limit\":{d}}}", .{ HEADLESS_FRAME_NANOS, frames });
+    stopLoop("frame_limit", "between_cycles");
     while (cycle_count < frames) : (cycle_count += 1) {
         // There is no window to close, so a `--host-close` script is the only
         // request there is: under `Exit` it ends the run before this cycle's
         // input, and under `Deliver` it rides the input.
         const close_requested = scriptedCloseRequest(options.close_script, cycle_count);
+        if (close_requested) traceSpecStep(cycle_count, "{{\"step\":\"close\",\"cycle\":{d},\"policy\":\"{s}\"}}", .{ cycle_count, @tagName(app_config.close_request) });
         if (close_requested and app_config.close_request == .exit) {
-            trace_end_cause = "close_request";
+            stopLoop("close_request", "between_cycles");
             break;
         }
         observatory_cycle = cycle_count;
@@ -17104,7 +17378,8 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         // Every keyboard here is scripted, so the host is the one to honour
         // the exit key, as it does for a script in a windowed run.
         if (exitKeyPressedBy(.virtual)) {
-            trace_end_cause = "exit_key";
+            traceVirtualExitKey(options, cycle_count, staging.count());
+            stopLoop("exit_key", "before_update");
             break;
         }
         // A headless run has no pointer, so a scripted one is the only pointer
@@ -17169,7 +17444,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         if (update_result.tag == .Err) {
             exit_code = @intCast(update_result.payload_err());
             if (TRACE_HOST) std.log.debug("[HOST] update returned Err({d})", .{exit_code});
-            trace_end_cause = "update_exit";
+            stopLoop("update_exit", "update");
             recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
             recordObservatoryDrawSummary(false, 0);
             break;
@@ -17195,7 +17470,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
             if (render_result.isErr()) {
                 exit_code = @intCast(render_result.getErr());
                 if (TRACE_HOST) std.log.debug("[HOST] render returned Err({d})", .{exit_code});
-                trace_end_cause = "render_exit";
+                stopLoop("render_exit", "render");
                 recordObservatoryDrawSummary(false, stats_render_ns);
                 recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
                 break;
@@ -17211,12 +17486,13 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         reportCycleAllocStats(cycle_count);
         if (exit_requested) |code| {
             exit_code = @intCast(code);
-            trace_end_cause = "app_exit";
+            stopLoop("app_exit", "between_cycles");
             break;
         }
     }
+    if (cycle_count >= frames) traceSpecStep(cycle_count, "{{\"step\":\"frame_limit\",\"cycle\":{d},\"limit\":{d}}}", .{ cycle_count, frames });
 
-    _ = traceInternal("teardown.begin", 0, "{{\"cause\":\"{s}\"}}", .{trace_end_cause});
+    traceTeardownBegin();
     dropFinalModel(boxed_model);
     return finalExitCode(exit_code);
 }
@@ -17367,7 +17643,12 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
         observatory_task_detail = options.stats_detail != .summary;
         observatory_full_detail = options.stats_detail == .full;
         trace_debug_detail = options.stats_detail == .debug;
-        trace_payloads_wanted = options.stats_payloads != .none;
+        trace_payload_setting = switch (options.payloads()) {
+            .none => .none,
+            .hashed => .hashed,
+            .full => .full,
+        };
+        trace_payloads_wanted = trace_payload_setting != .none;
         observatory_next_input_id = 1;
         observatory_next_effect_id = 1;
         observatory_current_input_id = 0;
@@ -17406,7 +17687,7 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
         // The last record of the run. A capture without it was cut short.
         var end_buffer: [160]u8 = undefined;
         var end_json = TraceJson.init(&end_buffer);
-        end_json.print("{{\"ending\":\"exit\",\"cause\":\"{s}\",\"exit_code\":{d}}}", .{ trace_end_cause, app_exit_code });
+        end_json.print("{{\"ending\":\"{s}\",\"exit_code\":{d},\"reason\":\"{s}\"}}", .{ trace_ending, app_exit_code, trace_end_reason });
         _ = recording.session.recordTrace(.{ .level = .summary, .cycle = observatory_cycle, .timestamp_ns = traceNowNs(), .name = "run.end", .payload = end_json.text(), .keep_payload = true });
         trace_debug_detail = false;
         trace_payloads_wanted = false;

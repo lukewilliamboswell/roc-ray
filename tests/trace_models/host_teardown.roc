@@ -5,17 +5,25 @@ app [target] { star: platform "../../../roc-star/platform/main.roc" }
 #
 #     roc test host_teardown.roc
 #     roc build --fuzz host_teardown.roc --output=host_teardown
-#     ./host_teardown replay ROWS.jsonl
+#     ./host_teardown validate CAPTURE.rrstats --query-file=queries/host_teardown.sql
 #
 # `queries/host_teardown.sql` selects the rows of one capture. The stages and
 # their prerequisites are those of `models/host_teardown.qnt`, with the two
-# differences `prerequisites` names.
+# differences `prerequisites` names. `python3 scripts/check_traces.py` records
+# the repository's own runs and checks each of them against this machine.
 
 import star.Fuzz
 import star.Model
 import "recordings/teardown_headless.jsonl" as headless_run : List(U8)
 import "recordings/teardown_windowed.jsonl" as windowed_run : List(U8)
+import "recordings/teardown_live_exit_key.jsonl" as live_run : List(U8)
+import "recordings/teardown_crashed.jsonl" as crashed_run : List(U8)
 
+## A run its user drives always has a window. Only the host's harness runs
+## without one, and such a run says so in its first `spec.step` record. It
+## has no capture, audio device or window to close, so the rules that order
+## those three stages say nothing about it: a headless recording is no
+## evidence for them, and a windowed one is needed.
 Mode : [Windowed, Headless]
 
 Stage : [
@@ -90,10 +98,13 @@ prerequisites = |source, mode, stage| match stage {
 	ObservatoryClosed => [StdioDrained]
 }
 
-Event : [Booted(Mode), Retired(Stage)]
+## `Stopped` is a run that crashed, or that the host gave up on: it ends
+## where it stands, with no teardown at all.
+Event : [Booted(Mode), Retired(Stage), Stopped]
 
-## The mode, once the run says it, and the stages retired, in `stages` order.
-State : { mode : [NotBooted, Booted(Mode)], done : List(Stage) }
+## The mode, once the run says it, the stages retired, in `stages` order, and
+## whether the run stopped without a teardown.
+State : { mode : [NotBooted, Booted(Mode)], done : List(Stage), stopped : Bool }
 
 retired : State, Stage -> State
 retired = |state, stage| { ..state, done: stages.keep_if(|other| other == stage or state.done.contains(other)) }
@@ -105,8 +116,12 @@ advance = |source| |state, event| match (state.mode, event) {
 	(NotBooted, Booted(mode)) => Ok({ ..state, mode: Booted(mode) })
 	(Booted(_), Booted(_)) => Err("the host booted twice")
 	(NotBooted, Retired(stage)) => Err("${Str.inspect(stage)} retired before the host booted")
+	(NotBooted, Stopped) => Err("the run stopped before the host booted")
+	(Booted(_), Stopped) => if (state.stopped) Err("the run stopped twice") else if (state.done.is_empty()) Ok({ ..state, stopped: Bool.True }) else Err("the run stopped on a crash or an error with ${Str.inspect(state.done)} already retired")
 	(Booted(mode), Retired(stage)) =>
-		if state.done.contains(stage) {
+		if state.stopped {
+			Err("${Str.inspect(stage)} retired after the run stopped on a crash or an error")
+		} else if state.done.contains(stage) {
 			Err("${Str.inspect(stage)} retired twice")
 		} else if !applicable(source, mode).contains(stage) {
 			Err("${Str.inspect(stage)} is not a stage of a ${Str.inspect(mode)} host")
@@ -134,18 +149,26 @@ rules = |source| [
 	Model.always("the observatory closes after every other stage", |state| !state.done.contains(ObservatoryClosed) or complete(source, state)),
 	Model.sometimes("a windowed host is fully torn down", |state| state.mode == Booted(Windowed) and complete(source, state)),
 	Model.sometimes("a headless host is fully torn down", |state| state.mode == Booted(Headless) and complete(source, state)),
+	Model.sometimes("a run stops with no teardown", |state| state.stopped),
 ]
 
 ## Every order the prerequisites allow.
 any_order : Source -> (State -> List(Event))
 any_order = |source| |state| match state.mode {
 	NotBooted => [Booted(Windowed), Booted(Headless)]
-	Booted(mode) => applicable(source, mode).keep_if(|stage| !state.done.contains(stage) and prerequisites(source, mode, stage).all(|needed| state.done.contains(needed))).map(|stage| Retired(stage))
+	Booted(mode) =>
+		if state.stopped {
+			[]
+		} else {
+			next = applicable(source, mode).keep_if(|stage| !state.done.contains(stage) and prerequisites(source, mode, stage).all(|needed| state.done.contains(needed))).map(|stage| Retired(stage))
+			# A run can crash only before its teardown begins.
+			if (state.done.is_empty()) next.append(Stopped) else next
+		}
 }
 
 machine_of : Source -> Model.Machine(State, Event)
 machine_of = |source| {
-	init: { mode: NotBooted, done: [] },
+	init: { mode: NotBooted, done: [], stopped: Bool.False },
 	enabled: any_order(source),
 	step: |state, event| advance(source)(state, event) ?? state,
 	rules: rules(source),
@@ -160,7 +183,7 @@ machine : Model.Machine(State, Event)
 machine = machine_of(Host)
 
 ## The columns `queries/host_teardown.sql` selects.
-Row : { seq : U64, name : Str, ending : Str, lost : U64, detail_level : Str, backend : Str }
+Row : { seq : U64, name : Str, detail : Str, lost : U64, detail_level : Str }
 
 ## A capture's rows as events: the mode the run booted in, then each stage.
 ## `run.end` is the last record a recorder can make, so it stands for the
@@ -174,13 +197,14 @@ decode = |bytes| {
 	if first.detail_level != "debug" {
 		return Err("the capture was made at ${first.detail_level} detail, and this model needs debug")
 	}
-	mode = match first.backend {
-		"headless_stub" => Headless
-		_ => Windowed
-	}
-	staged = rows.keep_if(|row| row.name != "teardown.begin").map_try(|row| stage_of(row).map_ok(|stage| Retired(stage)))?
+	# The harness records that a run has no window before its first cycle.
+	mode = if (rows.any(|row| row.name == "spec.step")) Headless else Windowed
+	staged = rows.keep_if(|row| row.name != "teardown.begin" and row.name != "spec.step").map_try(event_of)?
 	Ok([Booted(mode)].concat(staged))
 }
+
+event_of : Row -> Try(Event, Str)
+event_of = |row| if (row.name == "run.end" and (row.detail == "crash" or row.detail == "error")) Ok(Stopped) else stage_of(row).map_ok(|stage| Retired(stage))
 
 stage_of : Row -> Try(Stage, Str)
 stage_of = |row| match row.name {
@@ -198,13 +222,13 @@ stage_of = |row| match row.name {
 	"teardown.config_released" => Ok(ConfigReleased)
 	"teardown.retirement_drained" => Ok(RetirementDrained)
 	"teardown.stdio_drained" => Ok(StdioDrained)
-	"run.end" => if (row.ending == "exit") Ok(ObservatoryClosed) else Err("row ${row.seq.to_str()}: the run ended by ${row.ending}, with no teardown to check")
+	"run.end" => if (row.detail == "exit") Ok(ObservatoryClosed) else Err("row ${row.seq.to_str()}: the run ended by ${row.detail}, which this model does not know")
 	other => Err("row ${row.seq.to_str()}: unknown record ${other}")
 }
 
 checks_of = |source| {
 	allows: |state, event| advance(source)(state, event).map_ok(|_| {}),
-	finished: |state| complete(source, state),
+	finished: |state| complete(source, state) or state.stopped,
 }
 
 checks = checks_of(Host)
@@ -216,6 +240,17 @@ verdict = |source, bytes| Ok(Model.check_trace(machine_of(source), checks_of(sou
 expect verdict(Host, headless_run).map_ok(|found| found.is_accepted()) == Ok(Bool.True)
 
 expect verdict(Host, windowed_run).map_ok(|found| found.is_accepted()) == Ok(Bool.True)
+
+## A run nothing drove, ended by its user's exit key, takes the same steps as
+## the windowed run the harness closed.
+expect verdict(Host, live_run).map_ok(|found| found.is_accepted()) == Ok(Bool.True)
+
+expect decode(live_run) == decode(windowed_run)
+
+## A run that crashed has no teardown, and says so.
+expect decode(crashed_run) == Ok([Booted(Headless), Stopped])
+
+expect verdict(Host, crashed_run).map_ok(|found| found.is_accepted()) == Ok(Bool.True)
 
 ## The same runs against the Quint model's order. A headless host drains PCM,
 ## which the Quint model does not list for it, and a windowed host drains PCM
@@ -245,5 +280,7 @@ target = Model.trace_target({
 	examples: [
 		Fuzz.saved({ name: "a headless run torn down at its frame limit", revision: "1", bytes: headless_run }),
 		Fuzz.saved({ name: "a windowed run torn down on a close request", revision: "1", bytes: windowed_run }),
+		Fuzz.saved({ name: "a run nothing drove, ended by the exit key", revision: "1", bytes: live_run }),
+		Fuzz.saved({ name: "a run that crashed", revision: "1", bytes: crashed_run }),
 	],
 })

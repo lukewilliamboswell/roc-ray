@@ -151,6 +151,10 @@ pub const Pool = struct {
     stop_waiting: std.atomic.Value(bool) = .init(false),
     /// Number of times a producer had to wait for the writer.
     full_waits: u64 = 0,
+    /// What a waiting producer sleeps on. The writer changes it when it
+    /// returns a chunk, and `stopWaiting` changes it when the writer stops, so
+    /// a wait ends on room or on the end of recording and never spins.
+    room: std.atomic.Value(u32) = .init(0),
 
     /// Allocate the complete recorder memory bound up front.
     pub fn init(allocator: std.mem.Allocator, capacity: usize, summary_reserve: usize) InitError!Pool {
@@ -237,12 +241,39 @@ pub const Pool = struct {
     fn appendEncoded(self: *Pool, priority: Priority, family: Family, bytes: []const u8, context: LossContext) bool {
         std.debug.assert(bytes.len + 2 <= chunk_bytes);
         while (true) {
+            // Read before the attempt: a chunk returned after the attempt
+            // finds the pool full changes `room`, and the wait returns at once.
+            const seen = self.room.load(.acquire);
             switch (self.tryAppendEncoded(priority, family, bytes, context)) {
                 .appended => return true,
                 .refused => return false,
-                .full => std.Thread.yield() catch std.atomic.spinLoopHint(),
+                .full => self.waitForRoom(seen),
             }
         }
+    }
+
+    /// Longest one sleep of a waiting producer lasts. A wake that is missed
+    /// costs one interval; the wait itself has no deadline, because a
+    /// validation run prefers a late record to a lost one, and ends when the
+    /// writer returns a chunk or stops.
+    const full_wait_interval_ms = 50;
+
+    /// Sleep until the writer returns a chunk or recording stops. Called with
+    /// no lock held: the writer needs the pool lock to return a chunk.
+    fn waitForRoom(self: *Pool, seen: u32) void {
+        recorderIo().futexWaitTimeout(u32, &self.room.raw, seen, .{ .duration = .{ .raw = .fromMilliseconds(full_wait_interval_ms), .clock = .awake } }) catch {};
+    }
+
+    fn wakeWaiters(self: *Pool) void {
+        _ = self.room.fetchAdd(1, .release);
+        recorderIo().futexWake(u32, &self.room.raw, std.math.maxInt(u32));
+    }
+
+    /// End every producer's wait, now and from here on: the writer has
+    /// stopped or failed, or the output limit was reached.
+    fn stopWaiting(self: *Pool) void {
+        self.stop_waiting.store(true, .release);
+        self.wakeWaiters();
     }
 
     const AppendOutcome = enum { appended, refused, full };
@@ -321,11 +352,15 @@ pub const Pool = struct {
 
     /// Return one writer-owned chunk to producer capacity.
     pub fn release(self: *Pool, submitted: Submitted) void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
-        std.debug.assert(self.free_len < self.free.len);
-        self.free[self.free_len] = submitted.index;
-        self.free_len += 1;
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            std.debug.assert(self.free_len < self.free.len);
+            self.free[self.free_len] = submitted.index;
+            self.free_len += 1;
+        }
+        // Only a validation run has anyone to wake.
+        if (self.wait_when_full) self.wakeWaiters();
     }
 
     /// Atomically take and clear loss counts for one explicit gap row.
@@ -396,6 +431,13 @@ pub const Pool = struct {
         self.refused_total +|= count;
     }
 };
+
+/// The futex backend a waiting producer and the writer meet on. These are
+/// address-based futexes on ordinary OS threads, the same as the standard
+/// stream queue uses.
+fn recorderIo() std.Io {
+    return if (builtin.is_test) std.testing.io else std.Io.Threaded.global_single_threaded.io();
+}
 
 const SQLITE_OK = 0;
 const SQLITE_DONE = 101;
@@ -552,6 +594,9 @@ pub const trace_version: u32 = 1;
 /// JSON object naming its length and hash, so the omission is visible.
 pub const max_trace_payload_bytes: usize = 64 * 1024;
 
+/// Room for the longest `{"len":N,"hash":"..."}`.
+pub const hashed_value_bytes: usize = 64;
+
 /// The lowest detail level that records a `trace` row.
 pub const TraceLevel = enum(u8) {
     /// Entrypoint calls, application records, and `run.end`.
@@ -569,6 +614,12 @@ pub const TraceScope = enum(u8) { host = 0, app = 1 };
 
 /// Whether a record is an instant, or one end of something that takes time.
 pub const TracePhase = enum(u8) { point = 0, begin = 1, end = 2 };
+
+/// What `trace_meta.payload_encoding` says: every payload is JSON text, the
+/// host's own facts and the values an app gave `Trace.event!` alike. The
+/// platform encodes an app's value (`platform/Trace.roc`), and is meant to
+/// move to CBOR; a capture names the encoding so that a reader need not guess.
+pub const payload_encoding = "json";
 
 /// One record of the unified sequence. `payload` is JSON object text.
 pub const TraceRecord = struct {
@@ -659,7 +710,13 @@ pub const SessionOptions = struct {
     app_build: []const u8 = "unavailable",
     /// Host version or hash.
     host_build: []const u8 = "unavailable",
+    /// What drove the run: `live` for its user, `spec` for the host's own
+    /// harness, which scripts input, close requests and a frame limit.
+    driver: Driver = .live,
 };
+
+/// Who drove a run. Stored in `trace_meta` as `driver`.
+pub const Driver = enum(u8) { live, spec };
 
 /// Failures reported synchronously before application startup continues.
 pub const StartError = error{ InvalidCapacity, OutOfMemory, PathTooLong, ThreadStartFailed, SqliteUnavailable, AlreadyExists, OpenFailed, SchemaFailed };
@@ -705,6 +762,7 @@ const Shared = struct {
     payloads: Payloads = .none,
     app_build: []const u8 = "unavailable",
     host_build: []const u8 = "unavailable",
+    driver: Driver = .live,
     /// The one counter every `trace` row is numbered from.
     trace_seq: std.atomic.Value(u64) = .init(0),
     /// Numbers taken whose record was then refused: the holes in `trace.seq`.
@@ -741,7 +799,7 @@ const Shared = struct {
     /// Refuse new events, and release any producer waiting on a full pool.
     fn closeAdmission(self: *Shared) void {
         self.accepting.store(false, .release);
-        self.pool.stop_waiting.store(true, .release);
+        self.pool.stopWaiting();
     }
 };
 
@@ -785,6 +843,7 @@ pub const Session = struct {
             .payloads = options.payloads,
             .app_build = options.app_build,
             .host_build = options.host_build,
+            .driver = options.driver,
             .hash_seed = (@as(u64, @bitCast(rocray_sqlite_wall_time_ms())) *% 0x9e3779b97f4a7c15) ^ @intFromPtr(shared),
         };
         shared.pool.wait_when_full = options.wait_when_full;
@@ -944,6 +1003,18 @@ pub const Session = struct {
         return self.shared.payloads != .none;
     }
 
+    /// The payload setting of this capture.
+    pub fn payloads(self: *const Session) Payloads {
+        return self.shared.payloads;
+    }
+
+    /// What stands for `value` when it is not stored: its length and a hash
+    /// keyed for this run, as `{"len":N,"hash":"..."}`. Equal values of one
+    /// run hash alike, so two records can still be compared.
+    pub fn hashedValue(self: *const Session, buffer: *[hashed_value_bytes]u8, value: []const u8) []const u8 {
+        return std.fmt.bufPrint(buffer, "{{\"len\":{d},\"hash\":\"{x:0>16}\"}}", .{ value.len, std.hash.Wyhash.hash(self.shared.hash_seed, value) }) catch unreachable;
+    }
+
     /// Add one record to the unified sequence and return its number, or zero
     /// when the detail level does not record it.
     ///
@@ -959,14 +1030,13 @@ pub const Session = struct {
             _ = shared.trace_lost.fetchAdd(1, .monotonic);
             return seq;
         }
-        var replaced: [96]u8 = undefined;
+        // A value too long to keep is replaced by its length and hash at
+        // every setting, in the same form `hashed` gives every value.
+        var replaced: [hashed_value_bytes]u8 = undefined;
         const payload: []const u8 = if (value.payload.len == 0) "" else switch (if (value.keep_payload) Payloads.full else shared.payloads) {
             .none => "",
-            .hashed => std.fmt.bufPrint(&replaced, "{{\"len\":{d},\"hash\":\"{x:0>16}\"}}", .{ value.payload.len, std.hash.Wyhash.hash(shared.hash_seed, value.payload) }) catch "",
-            .full => if (value.payload.len <= max_trace_payload_bytes)
-                value.payload
-            else
-                std.fmt.bufPrint(&replaced, "{{\"too_long\":true,\"len\":{d},\"hash\":\"{x:0>16}\"}}", .{ value.payload.len, std.hash.Wyhash.hash(shared.hash_seed, value.payload) }) catch "",
+            .hashed => self.hashedValue(&replaced, value.payload),
+            .full => if (value.payload.len <= max_trace_payload_bytes) value.payload else self.hashedValue(&replaced, value.payload),
         };
         const priority: Priority = if (value.level == .summary) .summary else .detail;
         const context = LossContext{ .cycle = value.cycle, .timestamp_ns = value.timestamp_ns, .producer = if (traceThread() == 1) .frame_thread else .host_worker };
@@ -1196,7 +1266,7 @@ const schema_sql =
     \\CREATE TABLE callback_summaries(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, phase INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, outcome INTEGER NOT NULL, reserved INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
     \\CREATE TABLE trace(seq INTEGER PRIMARY KEY, ts_ns INTEGER NOT NULL, thread INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('host','app')), phase TEXT NOT NULL CHECK(phase IN ('begin','end','point')), name TEXT NOT NULL, span INTEGER, payload TEXT, cycle INTEGER NOT NULL, subject INTEGER, dur_ns INTEGER, payload_bytes INTEGER, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
     \\CREATE TABLE trace_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    \\CREATE VIEW trace_completeness AS SELECT coalesce((SELECT max(seq) FROM trace), 0) AS highest_seq, (SELECT count(*) FROM trace) AS records, coalesce((SELECT max(seq) - count(*) FROM trace), 0) AS lost, coalesce((SELECT name = 'run.end' FROM trace ORDER BY seq DESC LIMIT 1), 0) AS ended, (SELECT count(*) FROM trace WHERE payload_bytes IS NOT NULL AND length(CAST(payload AS BLOB)) <> payload_bytes) AS cut_payloads;
+    \\CREATE VIEW trace_integrity AS SELECT (SELECT count(*) FROM trace) AS records, coalesce((SELECT max(seq) - count(*) FROM trace), 0) AS lost, EXISTS (SELECT 1 FROM trace WHERE name = 'run.end') AS ended;
     \\CREATE INDEX trace_by_name ON trace(name,seq);
     \\CREATE INDEX trace_by_span ON trace(span);
     \\CREATE INDEX annotations_by_run_cycle_time ON annotations(run_id,cycle,timestamp_ns);
@@ -1275,6 +1345,9 @@ fn writerMain(shared: *Shared) void {
         !insertTraceMeta(db, "app", shared.app_name) or
         !insertTraceMeta(db, "app_build", shared.app_build) or
         !insertTraceMeta(db, "host_build", shared.host_build) or
+        !insertTraceMeta(db, "host_os", @tagName(builtin.os.tag)) or
+        !insertTraceMeta(db, "driver", @tagName(shared.driver)) or
+        !insertTraceMeta(db, "payload_encoding", payload_encoding) or
         !insertTraceMeta(db, "detail", @tagName(shared.effective_detail)) or
         !insertTraceMeta(db, "payloads", @tagName(shared.payloads)) or
         !insertTraceMeta(db, "full_buffer", if (shared.pool.wait_when_full) "wait" else "drop") or
@@ -2060,11 +2133,18 @@ test "session refuses overwrite and an output limit still shuts down cleanly" {
         .task_executor_ns = 0,
         .host_other_ns = 0,
     }));
-    for (0..100_000) |_| {
-        if (session.outputLimited()) break;
-        std.Thread.yield() catch std.atomic.spinLoopHint();
-    }
+    // Whatever this test finds, the writer is stopped before the pool and
+    // the temporary directory go away.
+    var stopped = false;
+    defer if (!stopped) {
+        _ = session.stop();
+    };
+    // The writer reaches the limit after its first commit. That takes as long
+    // as the disk takes, so wait on the clock and not on a count of yields.
+    const waiting_since_ms = recorderWallTimeMs();
+    while (!session.outputLimited() and recorderWallTimeMs() -| waiting_since_ms < 30_000) _ = rocray_sqlite_sleep(1);
     try std.testing.expect(session.outputLimited());
+    stopped = true;
     _ = session.stop();
 
     const zpath = try std.testing.allocator.dupeSentinel(u8, path, 0);
@@ -2141,6 +2221,7 @@ fn startTraceTestSession(path: []const u8, detail: Detail, payloads: Payloads, w
         .app_name = "trace-test",
         .app_build = "0123456789abcdef",
         .host_build = "host-test",
+        .driver = .spec,
         .test_fault = fault,
     });
 }
@@ -2168,7 +2249,7 @@ test "trace rows share one sequence with spans, costs, identity and an end recor
     const app = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 12, .scope = .app, .name = "order.placed", .span = begin, .payload = "{\"id\":4}" });
     const internal = session.recordTrace(.{ .level = .debug, .cycle = 3, .timestamp_ns = 13, .name = "queue.reserve", .span = begin, .subject = 1 });
     const end = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 14, .phase = .end, .name = "update", .span = begin, .duration_ns = 4 });
-    const last = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 15, .name = "run.end", .payload = "{\"ending\":\"exit\"}", .keep_payload = true });
+    const last = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 15, .name = "run.end", .payload = "{\"ending\":\"exit\",\"exit_code\":0,\"reason\":\"frame_limit\"}", .keep_payload = true });
     try std.testing.expectEqual(@as(u64, 6), last);
     try std.testing.expectEqual(@as(u64, 6), session.lastTraceSeq());
     try std.testing.expect(app == 3 and internal == 4 and end == 5);
@@ -2192,10 +2273,16 @@ test "trace rows share one sequence with spans, costs, identity and an end recor
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='detail' AND value='debug'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='payloads' AND value='full'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='full_buffer' AND value='drop'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='driver' AND value='spec'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='host_os' AND value='" ++ @tagName(builtin.os.tag) ++ "'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_taken' AND value='6'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_lost' AND value='0'").?);
     // One row answers whether the recording is whole, with no finalization needed.
-    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_completeness WHERE highest_seq=6 AND records=6 AND lost=0 AND ended=1 AND cut_payloads=0").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_integrity WHERE records=6 AND lost=0 AND ended=1").?);
+    // A reader takes the view's columns as integers and every `trace_meta`
+    // value as text, whatever the value looks like.
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_integrity WHERE typeof(records)='integer' AND typeof(lost)='integer' AND typeof(ended)='integer'").?);
+    try std.testing.expectEqual(@as(i64, 0), queryI64(db, "SELECT count(*) FROM trace_meta WHERE typeof(key)<>'text' OR typeof(value)<>'text'").?);
 }
 
 test "each detail level records the trace rows it documents and numbers only those" {
@@ -2254,7 +2341,7 @@ test "a lost trace record leaves a hole in the sequence and is counted" {
     try std.testing.expectEqual(@as(i64, @intCast(lost)), highest - rows);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='after'").?);
     try std.testing.expectEqual(@as(i64, @intCast(lost)), queryI64(db, "SELECT CAST(value AS INTEGER) FROM trace_meta WHERE key='seq_lost'").?);
-    try std.testing.expectEqual(@as(i64, @intCast(lost)), queryI64(db, "SELECT lost FROM trace_completeness WHERE ended=0").?);
+    try std.testing.expectEqual(@as(i64, @intCast(lost)), queryI64(db, "SELECT lost FROM trace_integrity WHERE ended=0").?);
     try std.testing.expectEqual(highest, queryI64(db, "SELECT CAST(value AS INTEGER) FROM trace_meta WHERE key='seq_taken'").?);
     // The same loss is in the existing gap accounting, under its own family.
     try std.testing.expect(queryI64(db, "SELECT coalesce(sum(lost_count), 0) FROM recording_gaps WHERE family = 11").? > 0);
@@ -2285,6 +2372,27 @@ test "a producer asked to wait on a full buffer loses nothing" {
     try std.testing.expectEqual(@as(i64, 20_000), queryI64(db, "SELECT max(seq) FROM trace").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='full_buffer' AND value='wait'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_lost' AND value='0'").?);
+}
+
+test "a producer waiting on a full buffer is released when the writer stops" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/wait-stops.rrstats", .{tmp.sub_path});
+    // This writer returns after its first commit and takes no further chunk.
+    // A wait that only a returned chunk could end would never end.
+    var session = try startTraceTestSession(path, .standard, .full, true, .abrupt_after_first_commit);
+    const long_name = @as([255]u8, @splat('s'));
+    var index: u64 = 0;
+    while (index < 5_000) : (index += 1) {
+        try std.testing.expectEqual(index + 1, session.recordTrace(.{ .level = .standard, .cycle = 1, .timestamp_ns = index, .name = long_name[0..] }));
+    }
+    // What the stopped writer never took is counted as lost, not waited for.
+    try std.testing.expect(session.shared.trace_lost.load(.monotonic) > 0);
+    // The waits were sleeps, one for each time the pool was found full: far
+    // fewer than the records, where a retry loop counts millions.
+    try std.testing.expect(session.shared.pool.fullWaits() < 5_000);
+    _ = session.stop();
 }
 
 test "the payload setting keeps, hashes or drops payloads and never the host's own facts" {
@@ -2342,7 +2450,7 @@ test "a long payload is stored whole and one past the limit is replaced by its l
     try std.testing.expectEqual(@as(i64, 10_000), queryI64(db, "SELECT length(payload) FROM trace WHERE name='long'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='long' AND payload_bytes=10000 AND substr(payload, 1, 2)='\"p' AND substr(payload, 10000, 1)='\"' AND json_valid(payload)").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='short' AND payload='{}'").?);
-    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='too long' AND payload ->> 'too_long' = 1 AND payload ->> 'len' = 65537").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='too long' AND payload ->> 'len' = 65537 AND length(payload ->> 'hash') = 16 AND payload = json_object('len', 65537, 'hash', payload ->> 'hash')").?);
 }
 
 test "summary detail admits only summaries and rejects standard and full detail" {
@@ -2409,6 +2517,11 @@ test "abrupt shutdown leaves a queryable committed prefix marked unclean" {
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM cycles WHERE cycle=41").?);
     try std.testing.expectEqual(@as(i64, 0), queryI64(db, "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='clean_shutdown'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM metadata WHERE key='final_state' AND value='recording'").?);
+    // A capture nothing finalized still answers the two questions a reader
+    // asks first: one integrity row that says the run never ended, and the
+    // settings it was recorded under, as text.
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_integrity WHERE ended=0 AND lost=0 AND typeof(records)='integer' AND typeof(lost)='integer' AND typeof(ended)='integer'").?);
+    try std.testing.expectEqual(@as(i64, 10), queryI64(db, "SELECT count(*) FROM trace_meta WHERE typeof(value)='text' AND key IN ('trace_version','app','app_build','host_build','host_os','detail','payloads','full_buffer','driver','payload_encoding')").?);
 }
 
 test "post-start writer failure refuses recording without stopping the application" {

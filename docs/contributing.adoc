@@ -192,6 +192,15 @@ The example driver runs pure value tests from both platform roots,
 The Observatory report fixtures use `roc-stable` and the `sqlite3` CLI when
 Roc tests are enabled. The SQL corpus fixtures also run in native-only tests.
 The Roc release-command fixtures also use `bsdtar` and Perl.
+`zig build test` does not record runs. With a checkout of roc-star, check
+recordings of the behaviour probes against the host machines; see
+xref:host-development.adoc#host-recorded-runs[Check recorded runs]:
+
+[source,bash]
+----
+zig build test-traces -Droc-star=../roc-star
+----
+
 The lower-level driver is also useful while iterating:
 
 [source,bash]

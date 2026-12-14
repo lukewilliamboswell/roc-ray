@@ -99,15 +99,15 @@ happened, between the rows that begin and end the `update!` that made it:
 ----
 ./snake --host-stats-output=run.rrstats --host-stats-payloads=full
 sqlite3 -readonly -header -column run.rrstats \
-  "SELECT seq, phase, name, span, dur_ns, payload FROM trace WHERE scope = 'app' OR name = 'update' LIMIT 4"
+  "SELECT seq, phase, name, span, dur_ns, payload FROM trace WHERE scope = 'app' OR name = 'update' LIMIT 4 OFFSET 1"
 ----
 
 ----
 seq  phase  name         span  dur_ns  payload
-13   begin  update                     {"cycle":0,"simulation_ns":0,...}
-14   point  snake.tick   13            {"controls":{"requested_direction":"KeepDirection","restart_pressed":false},"dt":0}
-15   point  snake.world  13            {"events":[],"food":{"x":19,"y":5},"head":{"x":12,"y":9},"length":3,"score":0,"state":"Playing"}
-16   end    update       13    12700   {"outcome":"ok"}
+14   begin  update                     {"cycle":0,"simulation_ns":0,...}
+15   point  snake.tick   14            {"controls":{"requested_direction":"KeepDirection","restart_pressed":false},"dt":0}
+16   point  snake.world  14            {"events":[],"food":{"x":6,"y":0},"head":{"x":12,"y":9},"length":3,"score":0,"state":"Playing"}
+17   end    update       14    13600   {"outcome":"ok"}
 ----
 
 `span` is the `seq` of the callback the row was made in, and the `end` row of
@@ -119,6 +119,12 @@ A record is at most 64 KiB of JSON. A longer one is stored as its length and a
 hash. A type declared with `:=` needs `encoder_for : _` in its method block
 before a value containing it can be recorded, and `parser_for : _` before a
 test can read it back.
+
+The capture names the encoding in `trace_meta` under `payload_encoding`. It is
+`json` now, and is meant to become CBOR, written by the
+https://github.com/lukewilliamboswell/roc-cbor[roc-cbor] package, once a Roc
+compiler bug that affects that package is fixed. A call to `Trace.event!`
+does not change when it does.
 
 `Trace.event!` encodes its value whether or not anything is recording, so
 record what a callback decided, not every item of a large list.
@@ -160,9 +166,11 @@ roc build --fuzz examples/snake/trace_model.roc --output=snake_trace
 accepted	run	223 rows	44424 bytes	...	reached 3 of 3 goals
 ----
 
-A check needs every row, so record the run with
-`+--host-stats-full-buffer=wait+` and read `trace_completeness` in the query:
-`lost` is how many records the run made and the capture does not hold.
+A check needs every row and every value. A headless or scripted run is
+recorded that way unless you say otherwise; for a run you drive yourself, pass
+`+--host-stats-payloads=full+` and `+--host-stats-full-buffer=wait+`. Read
+`trace_integrity` in the query: `lost` is how many records the run made and
+the capture does not hold.
 
 [#observatory-privacy]
 == Privacy
@@ -179,8 +187,20 @@ and random values the host returned, and every value the app passes to
 of each value instead, which shows that two runs differed without showing how.
 Neither setting records the model, a task's message, the contents of a file,
 or bytes from the network, because the host cannot read the first two and does
-not copy the others. An app that passes its model to `Trace.event!` has chosen
-to record it.
+not copy the others. For a file read, bytes received, an HTTP body, and a
+command's output, `full` records the length and a hash, so that two reads of
+one run can be compared. An app that passes its model to `Trace.event!` has
+chosen to record it.
+
+A hash is keyed for one run. Equal values hash alike within a capture, and
+the same value hashes differently in the next one.
+
+A run the host's harness drives is given no input but its own script, and is
+recorded to be checked. So a run with `+--host-headless+`, `+--host-frames+`,
+`+--host-keys+`, `+--host-text+`, `+--host-drops+`, or `+--host-close+` keeps
+values and waits on a full buffer unless the command line names another
+setting. `trace_meta` says which kind of run a capture is: `driver` is `spec`
+for these and `live` for a run its user drove.
 
 Treat an `.rrstats` file as diagnostic data that may reveal the app's
 structure, its timing, the machine it ran on, the labels the app supplied,
@@ -194,8 +214,8 @@ and, with payloads, what the user typed.
 |`+--host-stats-record+` |Enable recording with the defaults.
 |`+--host-stats-output=PATH+` |Select the `.rrstats` destination and enable recording.
 |`+--host-stats-detail=LEVEL+` |Select captured detail: `summary`, `standard`, `full`, or `debug`; `standard` is the default. Summary records cycle and callback timing, aggregate counts and allocation traffic, annotations, backend facts, and recorder health. Standard adds non-drawing effects, tasks, queues, structural latency, and resource lifecycle transitions. Full adds individual allocations and draw operations. Debug is standard with the host's internal steps added to `trace`; it is for people working on the host.
-|`+--host-stats-payloads=SETTING+` |Select what is kept of recorded values: `none` (the default), `hashed`, or `full`. See <<observatory-privacy>>.
-|`+--host-stats-full-buffer=POLICY+` |Select what a full recorder buffer does: `drop` (the default) loses the record and counts it; `wait` holds the app until the writer catches up, so nothing is lost and timings include the wait. Use `wait` for a run you will check, and `drop` for a run you will time.
+|`+--host-stats-payloads=SETTING+` |Select what is kept of recorded values: `none`, `hashed`, or `full`. The default is `none`, and `full` in a headless or scripted run. See <<observatory-privacy>>.
+|`+--host-stats-full-buffer=POLICY+` |Select what a full recorder buffer does: `drop` loses the record and counts it; `wait` holds the app until the writer catches up, so nothing is lost and timings include the wait. The default is `drop`, and `wait` in a headless or scripted run. Use `wait` for a run you will check, and `drop` for a run you will time.
 |`+--host-stats-buffer-mib=N+` |Limit the recorder's memory, in MiB; default 32, valid range 1–4096. When memory runs short, detail records are dropped first, so the space reserved for the summary is kept.
 |`+--host-stats-max-mib=N+` |Stop recording new events once the database reaches this size; default 4096 MiB and must be greater than zero. The application keeps running.
 |===
@@ -211,8 +231,8 @@ into a bounded host-owned pool and never waits for SQLite. A dedicated writer
 thread owns the database, writes WAL transactions, and checkpoints during
 finalization. A full buffer and the output limit do not change how the app
 behaves; omissions appear in `recording_gaps` and `recorder_health`. With
-`+--host-stats-full-buffer=wait+` the frame thread instead waits for room,
-until the writer stops or fails.
+`+--host-stats-full-buffer=wait+` the frame thread instead sleeps until the
+writer returns room, and is woken when the writer stops or fails.
 
 Startup failures, including an invalid path, an existing destination, or an
 unavailable SQLite database, fail the requested recording rather than silently
@@ -361,11 +381,11 @@ event, so a query can join what a step cost to where it fell in the order.
 |`phase` |`begin` and `end` for a callback or an effect that takes time, `point` for everything else.
 |`name` |What happened. Callbacks are `init`, `update`, `render`, and `task.run`, a task's body from its start to its finish, including the time it is parked. An effect has its public name, such as `Task.sleep!`. An app record has the name the app gave it.
 |`span` |The `seq` of the `begin` row of the callback the record was made in, or `NULL` for a record made outside one. An `end` row has the `seq` of its own `begin`; a `begin` row of a callback has `NULL`.
-|`payload` |JSON, or `NULL`. See <<observatory-privacy>> for when values are kept. The host's own facts, such as the outcome on an `end` row and how the run ended, are kept under every setting.
+|`payload` |JSON, or `NULL`. See <<observatory-privacy>> for when values are kept. The host's own facts, such as the outcome on an `end` row, the steps of a harness run, and how the run ended, are kept under every setting. A value that is not kept is `{"len":N,"hash":"..."}` under `hashed`, and so is a value longer than 64 KiB under `full`. A whole number that may not fit a signed 64-bit integer, such as the run's entropy, is a JSON string.
 |`cycle` |The host cycle.
 |`subject` |The task, resource, or queue the record is about, so records can be matched when payloads are not kept.
 |`dur_ns` |On an `end` row, the time since its `begin`; on a `point` for an effect, how long the effect took.
-|`payload_bytes` |The size of the value before the payload setting was applied.
+|`payload_bytes` |The size in bytes of the payload as it was recorded. When a full buffer dropped part of a long payload, a finished capture stores `{"incomplete":true,"bytes":N}` in its place.
 |===
 
 Which records a capture holds depends on its detail level:
@@ -373,7 +393,7 @@ Which records a capture holds depends on its detail level:
 [cols="1,3",options="header"]
 |===
 |Level |Records
-|`summary` |Each callback's `begin` and `end`, the app's `Trace` records, and `run.end`.
+|`summary` |Each callback's `begin` and `end`, the app's `Trace` records, `spec.step` for each thing the harness did, and `run.end`.
 |`standard` |Those, each effect other than drawing, and `task.delivered` for each message given to `update!`.
 |`full` |Those, and a `point` for each draw effect.
 |`debug` |The `standard` records, and the host's internal steps: `task.spawned`, `task.queued`, `task.started`, `task.parked`, `task.resumed`, `task.staged`, `task.cancelled`, `task.dropped`, `queue.reserve`, `queue.release`, `queue.saturation`, `resource.*`, and `teardown.*`.
@@ -386,18 +406,63 @@ draws 92% of its rows.
 `debug` leaves them out so that the order of the host's own steps can be
 recorded without that cost.
 
-The last record of an orderly run is `run.end`. Its payload says how the run
-ended: `{"ending":"exit","cause":"frame_limit","exit_code":0}`, or
-`{"ending":"crash","reason":...}`. A capture with no `run.end` was cut short.
+An effect's `end` row, or its `point`, says how the call ended in `outcome`.
+A waiting effect called on a task also names the task in `task`. When the
+task was being cancelled, the outcome is `cancelled` whichever effect it was,
+and `returned` keeps what the call itself gave the task as it ran to its end.
+Under `hashed`, the values of the call are one `values` member, a length and
+hash.
 
-`trace_completeness` is one row: `highest_seq`, `records`, `lost` (numbers
-taken with no row), `ended` (whether `run.end` is present), and `cut_payloads`
-(values longer than 64 KiB, stored as a length and hash). `trace_meta` holds
-`trace_version`, the application name, a hash of the executable as
-`app_build`, the host's versions and build mode as `host_build`, and the
-`detail`, `payloads`, and `full_buffer` settings of the run. Read them before reading rows: a query written for `debug` records
-finds none in a `standard` capture, and that is not evidence that nothing
-happened.
+The last record of a run is `run.end`. Its payload says how the run ended:
+
+[cols="1,3",options="header"]
+|===
+|`ending` |Meaning
+|`exit` |An orderly end: `{"ending":"exit","exit_code":0,"reason":"frame_limit"}`. `reason` is `close_request`, `exit_key`, `frame_limit`, `update_exit`, `render_exit`, `app_exit`, or `init_exit`. Every teardown step is recorded before it.
+|`crash` |The app crashed: `{"ending":"crash","exit_code":1,"reason":"roc_crashed","message":"..."}`. No teardown follows.
+|`error` |The host gave up on the run, for example because an effect was called in a phase that does not allow it: `{"ending":"error","exit_code":null,"reason":"phase_violation","message":"..."}`. `exit_code` is `null` where the operating system chooses the status. No teardown follows.
+|===
+
+A capture with no `run.end` was cut short: the process was killed, or was
+stopped by a signal, which the host does not catch and so never records as
+`interrupted`.
+
+At `debug` detail, `teardown.begin` comes first in an orderly end and says
+where the frame loop stopped: `{"reason":"exit_key","at":"before_update"}`.
+`at` is `between_cycles` for a stop after a whole cycle, `before_update` for
+the exit key on a keyboard the host reads itself, which it finds after the
+cycle's messages were staged, and `update` or `render` for an exit the
+callback asked for.
+
+[#observatory-spec-steps]
+==== What a harness run records
+
+Each thing the host's harness does to a run is a `point` named `spec.step`,
+kept at every detail level and under every payload setting. A run its user
+drives has none.
+
+[cols="2,3",options="header"]
+|===
+|Payload |The step
+|`{"step":"headless","cycle_ns":16666667,"paced":"while_a_task_is_live","frame_limit":300}` |Once, before the first cycle of a `+--host-headless+` run: there is no window, audio device or GPU; `input.time` advances by `cycle_ns` a cycle whatever the real time; cycles are paced to that step only while a task is live, because task timers are real time.
+|`{"step":"keys","cycle":20,"via":"virtual_keyboard","held":[264],"taps":[]}` |The keys `+--host-keys+` holds or taps on this cycle, as raylib key codes. They reach the app through the virtual keyboard that `Keys.set_source!` also uses, not through the window system. Both lists empty is the script letting go.
+|`{"step":"text","cycle":2,"text":"abc"}` |Text `+--host-text+` types on this cycle.
+|`{"step":"drop","cycle":2,"path":"notes.txt"}` |A file `+--host-drops+` drops on this cycle.
+|`{"step":"close","cycle":5,"policy":"exit"}` |A close request from `+--host-close+`, taken where a click on the close button is taken, under the app's close policy.
+|`{"step":"exit_key","cycle":6,"key":256,"staged":0}` |The script pressed the exit key. The host ends the loop for it after this cycle's tasks ran and `staged` messages were staged, and before `update!`. A key from the window system ends the loop between cycles instead, so only this path can drop staged messages.
+|`{"step":"frame_limit","cycle":300,"limit":300}` |The run reached `+--host-frames+` or `+--host-headless-frames+`.
+|===
+
+`trace_integrity` is one row: `records`, `lost` (numbers taken with no row),
+and `ended` (1 when `run.end` was written). A capture of a killed process
+still answers it, with `ended` 0. `trace_meta` is `key` and `value`, both
+text: `trace_version`, the application name as `app`, a hash of the
+executable as `app_build`, the host's versions and build mode as
+`host_build`, `host_os`, `payload_encoding` (`json`), and the `detail`,
+`payloads`, `full_buffer`, and `driver` settings of the run. A finished capture adds `seq_taken`, `seq_lost`
+and `full_buffer_waits`, the number of times a record waited for room. Read
+them before reading rows: a query written for `debug` records finds none in a
+`standard` capture, and that is not evidence that nothing happened.
 
 Match names with `GLOB`, not `LIKE`. `LIKE 'task.%'` ignores case and also
 matches the effect `Task.spawn!`.

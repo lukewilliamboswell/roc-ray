@@ -11,8 +11,9 @@
 ##
 ## Labels and event names are stored verbatim. Do not put input contents,
 ## task messages, file contents, secrets, or personal data in them. An event's
-## value is stored only when the run asks for payloads with
-## `--host-stats-payloads=full`, and as a hash with `hashed`.
+## value is stored only when the run keeps payloads (`--host-stats-payloads=full`,
+## which a headless or scripted run has by default), and as its length and a
+## hash with `hashed`.
 ##
 ## Zones are nested per application-code owner and must be ended in strict
 ## last-in, first-out order. An invalid, expired, cross-owner, double-ended, or
@@ -50,6 +51,10 @@ Trace := [].{
 	## Legal in `init!`, `update!`, `render!`, and tasks.
 	event! : Str, _ => {}
 	event! = |name, value|
+		# The one place an app's value is encoded. JSON for now: CBOR, with the
+		# roc-cbor package, is the intended encoding once a Roc compiler bug
+		# that affects that package is fixed. Nothing in this function's type
+		# names a format, so no app changes when the encoding does.
 		match Json.to_str_try(value) {
 			Ok(json) => Host.trace_event!(name, json)
 			Err(problem) => Host.trace_event!(name, "{\"not_encoded\":\"${Str.inspect(problem)}\"}")

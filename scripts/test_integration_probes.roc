@@ -142,7 +142,7 @@ run_cases! = |settings, plan, stage, executable| {
 		}
 		Privacy({ frames, name, sentinel }) => {
 			capture = stage.join("${name}-privacy.rrstats")
-			args = IntegrationProbe.headless(frames, ["--host-stats-output=${capture.display()}", "--host-stats-detail=full"])
+			args = IntegrationProbe.headless(frames, ["--host-stats-output=${capture.display()}", "--host-stats-detail=full", "--host-stats-payloads=none", "--host-stats-full-buffer=drop"])
 			failed = check!({ ..command, args }, settings.verbose)?
 			if !failed.is_empty() {
 				return Ok(failed)

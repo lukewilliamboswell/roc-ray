@@ -112,6 +112,24 @@ xref:app-model.adoc#app-model-closing[Closing the window]):
 ./my-app --host-headless --host-headless-frames=600 --host-close=30
 ----
 
+== Details: recording a test run
+
+Add `+--host-stats-output=run.rrstats+` to record the run. A headless or
+scripted run keeps the values it recorded and waits when the recorder's
+buffer is full, so the recording is whole; a run its user drives does
+neither unless asked. Each thing a script did is in the recording as a
+`spec.step` record, beside what the app and the host did because of it:
+
+[source,sh]
+----
+./my-app --host-headless --host-headless-frames=30 --host-keys=3:S --host-stats-output=run.rrstats
+sqlite3 -readonly run.rrstats "SELECT cycle, payload FROM trace WHERE name = 'spec.step'"
+----
+
+xref:observatory.adoc#observatory-spec-steps[What a harness run records] lists the steps, and
+xref:observatory.adoc#observatory-events[Record what your app decided] checks a recording against the
+function that made the app's decisions.
+
 == Details: watching tasks
 
 Set the environment variable `ROC_RAY_TRACE_TASKS` to have the host print a

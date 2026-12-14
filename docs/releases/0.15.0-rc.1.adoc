@@ -1,0 +1,43 @@
+= RocRay 0.15.0-rc.1
+
+This release candidate is for testing before 0.15.0. Apps can open TCP stream
+sockets, choose and change the sample rate of a generated PCM stream, and draw
+characters beyond printable ASCII. RocRay now links raylib 6.2.
+
+== Use this release
+
+Update the platform URL in your app header using the matching bundle
+declaration below. For a first run, extract the examples archive and run
+this command from its top-level folder.
+
+[source,sh]
+----
+roc examples/hello_world/main.roc
+----
+
+The example opens a window with a circle that follows the pointer. Press
+Escape to quit.
+
+* *TCP streams.* `io.tcp().listen!` and `io.tcp().connect!` open sockets
+  under the new `TcpLoopback` and `TcpAny` permissions. Accepts, reads and
+  writes run in tasks, with bounded payloads and deadlines. See the HTTP, UDP,
+  and TCP chapter.
+* *PCM sample rate.* `Audio.open_pcm_stream!({ sample_rate: 32_768 })` opens
+  a stream at a producer's native rate, from 8,000 to 192,000 Hz, and
+  `stream.set_sample_rate!(hz)` changes it for later submissions.
+  `Audio.open_pcm_stream!({})` still opens a 48 kHz stream.
+* *Characters beyond ASCII.* List up to `Draw.max_font_glyphs` extra
+  characters in the `glyphs` field of `Draw.decode_font!` or
+  `Draw.load_store_font!`, such as `glyphs: "°·é"`.
+* *raylib 6.2.* The vendored raylib moves from 6.0 to 6.2 on every platform.
+
+Please report problems on the
+https://github.com/lukewilliamboswell/roc-ray/issues[issue tracker].
+
+== Migrate an existing app
+
+[cols="1,1,2",options="header"]
+|===
+|Old spelling |New spelling |Why
+|A `match` on every error of `Draw.decode_font!` or `Draw.load_store_font!` |Add a `GlyphsOutOfRange(error)` branch |The loaders refuse a `glyphs` list that is too long.
+|===

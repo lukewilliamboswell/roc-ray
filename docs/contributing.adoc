@@ -30,19 +30,22 @@ the smallest app or example that shows the problem.
 On x86_64 Linux and Apple Silicon macOS, `Blueprint.roc` declares the
 development environment and `Blueprint.lock` fixes it. With
 https://github.com/lukewilliamboswell/roc-blueprint[Blueprint] and Nix
-installed, and the Roc nightly as `roc` on `PATH`, run:
+installed, run:
 
 [source,bash]
 ----
-blueprint shell              # Zig, Python, zstd, sqlite3 and roc-stable on PATH
+blueprint shell              # Zig, Python, zstd, sqlite3, roc and roc-stable on PATH
+blueprint update roc         # move `roc` to the newest Roc nightly
 blueprint run glue           # the committed host ABI matches `roc glue`
 blueprint run check          # no compiler pins, the Roc scripts, zig build lint
 blueprint run test           # zig build test
 ----
 
-`Blueprint.roc` pins a numbered Roc release as `roc-stable` to run the
-Roc scripts under `scripts/`. Install the latest Roc nightly as `roc` to
-work on the platform, examples and tests.
+`Blueprint.roc` fetches two compilers. `roc` is the Roc nightly that
+`Blueprint.lock` pins, for the platform, examples and tests; `blueprint update
+roc` pins the newest one. `roc-stable` is a numbered Roc release that runs the
+Roc scripts under `scripts/`. `blueprint env compiler --github-path` prints
+the directory that holds both, for a CI job or another shell.
 Elsewhere, or without Nix, install:
 
 * https://ziglang.org/download/[Zig] 0.17.1
@@ -53,12 +56,12 @@ Elsewhere, or without Nix, install:
 * SQLite's `sqlite3` command-line tool for inspecting Observatory captures
 
 `scripts/all_tests.py` resolves `roc` from `PATH`, so the latest nightly has to
-come first on it. CI resolves the latest nightly and its Blueprint lock once
-per run, then shares that lock with every runner. Blueprint verifies compiler
+come first on it. CI runs `blueprint update roc` once per run, then shares
+that `Blueprint.lock` with every runner. Blueprint verifies compiler
 downloads against it; CI caches the Blueprint binary and verified compiler
 archives. A pull
-request can turn red when a new nightly lands; update your nightly first when a
-failure has nothing to do with your change. Record the exact compiler identity
+request can turn red when a new nightly lands; run `blueprint update roc`
+first when a failure has nothing to do with your change. Record the exact compiler identity
 when investigating a difference from CI.
 
 Build the native hosts with `roc-stable` and `sha256sum` on `PATH` so Zig

@@ -1,40 +1,35 @@
 name: Resolve the workflow compiler
-description: Resolve one nightly and publish its verified Blueprint lock for every runner.
+description: Pin the latest Roc nightly in Blueprint.lock once, and share that lock with every runner.
 outputs:
   tag:
     description: The nightly tag every job must use
-    value: ${{ steps.nightly.outputs.tag }}
+    value: ${{ steps.pin.outputs.tag }}
 runs:
   using: composite
   steps:
-    - id: nightly
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: echo "tag=$(gh api repos/roc-lang/nightlies/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
-
     - name: Set up cached Blueprint
       uses: ./.github/actions/setup-blueprint
       with:
         cache-binary: "true"
 
-    - name: Lock the workflow compiler for all runners
+    # Blueprint asks roc-lang/nightlies for its latest release. An unchanged
+    # pin costs that one question and no download; a new one is pinned with
+    # the digest of every system's download, and this runner's is fetched
+    # once to check it. Nothing is cached here: each runner system caches
+    # only the nightly its jobs use (see setup-toolchain).
+    - id: pin
+      name: Pin the latest nightly for all runners
       shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        ROC_NIGHTLY: ${{ steps.nightly.outputs.tag }}
-      run: >-
-        python3 "$GITHUB_ACTION_PATH/../../../scripts/setup_roc_blueprint.py"
-        --nightly "$ROC_NIGHTLY"
-        --directory "$RUNNER_TEMP/roc-toolchain"
-        --prepare
+      run: |
+        blueprint update roc
+        tag="$(blueprint lock show roc | awk '$1 == "release" { print $4 }')"
+        test -n "$tag"
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-    - name: Share the compiler manifest and lock
+    - name: Share the lock
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: roc-toolchain-${{ steps.nightly.outputs.tag }}
-        path: |
-          ${{ runner.temp }}/roc-toolchain/Blueprint.roc
-          ${{ runner.temp }}/roc-toolchain/Blueprint.lock
+        name: roc-toolchain-${{ steps.pin.outputs.tag }}
+        path: Blueprint.lock
         if-no-files-found: error
         retention-days: 7

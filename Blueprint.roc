@@ -10,8 +10,9 @@
 #     blueprint update           # refresh Blueprint.lock
 #
 # `roc-stable` is the numbered Roc release that runs the scripts under
-# scripts/. The platform, examples and tests use the latest nightly as `roc`.
-app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0/5giAmGTfXJEHeG1gewGLv1fCGsF8cWowLJLkk7qij9di.tar.zst" }
+# scripts/. The platform, examples and tests use the latest nightly as `roc`:
+# `blueprint update roc` pins the newest one in Blueprint.lock.
+app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.16.0-rc.1/J4bTpte9atfSdwYSwaoYaECwZNcTEDoUh81tEP9KbPsj.tar.zst" }
 
 import pf.Recipes
 import pf.Config
@@ -40,11 +41,14 @@ models_java = |system| {
 	}
 }
 
+dev_tools = ["nix#python3", "nix#zstd", "nix#curl", "nix#binutils", "nix#sqlite", "nix#libarchive", "nix#perl"]
+
 models_tools = Programs([Fetch("node", models_node), Fetch("java", models_java)])
 
 config = [
 	Name("roc-ray"),
-	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin"]),
+	# Windows runs the compilers only: every Nix tool is scoped to a Unix system.
+	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin", "x86_64-windows"]),
 	Packages("nix", From(NixPackages("github:NixOS/nixpkgs/nixos-unstable"))),
 	Environment(
 		"script-runtime",
@@ -58,7 +62,10 @@ config = [
 			]),
 		],
 	),
-	Environment("scripts", [Extend("script-runtime"), Expect(["roc", "git", "gh"])]),
+	# The two compilers every job uses: the pinned latest nightly as `roc` and
+	# the numbered release as `roc-stable`, with the scripts' packages.
+	Environment("compiler", [Extend("script-runtime"), Programs([FetchLatest("roc", Recipes.roc_latest_nightly)])]),
+	Environment("scripts", [Extend("compiler"), Expect(["git", "gh"])]),
 	Environment(
 		"dev",
 		[
@@ -76,7 +83,9 @@ config = [
 						},
 				),
 			]),
-			Tools(["nix#python3", "nix#zstd", "nix#curl", "nix#binutils", "nix#sqlite", "nix#libarchive", "nix#perl"]),
+			ToolsFor("x86_64-linux", dev_tools),
+			ToolsFor("aarch64-darwin", dev_tools),
+			ToolsFor("x86_64-darwin", dev_tools),
 		],
 	),
 	# The shared documentation renderer from roc-automation. Blueprint.lock
@@ -118,7 +127,8 @@ config = [
 					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.14.0/release-package-{system}"),
 				),
 			]),
-			Expect(["roc", "git", "gh", "tar", "zip", "sha256sum"]),
+			Extend("compiler"),
+			Expect(["git", "gh", "tar", "zip", "sha256sum"]),
 		],
 	),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
@@ -142,6 +152,8 @@ config = [
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
 	Environment("roc-stable-path", [Extend("script-runtime"), Expect(["sh", "realpath"])]),
 	Shell("default", [Use("dev")]),
+	# What a CI job puts on PATH: `blueprint env compiler --github-path`.
+	Shell("compiler", [Use("compiler")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
 	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),

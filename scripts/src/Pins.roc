@@ -66,25 +66,6 @@ Pins := [].{
 			[] => Err(NoHeader)
 		}
 
-	## The numbered version or nightly tag fetched as `roc-stable`.
-	stable_tag : Str -> Try(Str, [NoStableCompiler])
-	stable_tag = |blueprint| {
-		active = Str.join_with(blueprint.split_on("\n").drop_if(is_comment), "\n")
-		binding = match active.split_on("Fetch(\"roc-stable\", ") {
-			[_, argument] => argument
-			_ => return Err(NoStableCompiler)
-		}
-		body = match binding {
-			_ if binding.starts_with("Recipes.roc_release(\"") => binding.drop_prefix("Recipes.roc_release(\"")
-			_ if binding.starts_with("Recipes.roc_nightly(\"") => binding.drop_prefix("Recipes.roc_nightly(\"")
-			_ => return Err(NoStableCompiler)
-		}
-		match body.split_first("\"))") {
-			Ok({ before, .. }) if !before.is_empty() and !before.contains("\"") => Ok(before)
-			_ => Err(NoStableCompiler)
-		}
-	}
-
 	## The release named by the `roc` field of a file's header: the braces of
 	## an `app` or `package` header, or the `packages` braces of a `platform`
 	## header. A file with no such field, or with no header, names none.
@@ -195,32 +176,6 @@ platform_header =
 	\\		roc: "nightly-2026-10-23-18478ff",
 	\\	}
 	\\	provides { init!: "init" }
-
-## The Blueprint tools list supplies the nightly tag.
-expect Pins.stable_tag("\t\tPrograms([Fetch(\"roc-stable\", Recipes.roc_nightly(\"nightly-2026-10-23-18478ff\"))]),\n") == Ok("nightly-2026-10-23-18478ff")
-
-## A comment about roc-stable supplies no recipe.
-expect Pins.stable_tag("# `roc-stable` is fetched below\n") == Err(NoStableCompiler)
-
-## An empty recipe tag is missing.
-expect Pins.stable_tag("Fetch(\"roc-stable\", Recipes.roc_nightly(\"\"))") == Err(NoStableCompiler)
-
-## A numbered release supplies the version expected in script headers.
-expect Pins.stable_tag("Programs([Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))])") == Ok("0.1.0")
-
-## A commented recipe cannot supply a pin or override the active one.
-expect {
-	comment = " # Fetch(\"roc-stable\", Recipes.roc_nightly(\"old\"))\n"
-	numbered = "Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))"
-	[Pins.stable_tag(comment), Pins.stable_tag(comment.concat(numbered))] == [Err(NoStableCompiler), Ok("0.1.0")]
-}
-
-## Each repo has one script compiler binding, with a complete literal recipe.
-expect {
-	numbered = "Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"))"
-	nightly = "Fetch(\"roc-stable\", Recipes.roc_nightly(\"nightly-2026-11-24-ff5e544\"))"
-	[Pins.stable_tag(numbered.concat("\n").concat(nightly)), Pins.stable_tag("Fetch(\"roc-stable\", Recipes.roc_release(\"0.1.0\"")] == [Err(NoStableCompiler), Err(NoStableCompiler)]
-}
 
 ## The script header names its nightly compiler.
 expect Pins.roc_pin(script) == Ok("nightly-2026-10-23-18478ff")

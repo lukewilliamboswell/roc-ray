@@ -79,10 +79,105 @@ pub const ReadBudget = struct {
     }
 };
 
+/// Scalar outcome tag reported for a completed `accept` call.
+pub const AcceptOutcomeTag = enum {
+    ok,
+    accept_failed,
+    already_accepting,
+    closed,
+    resource_limit,
+    timeout,
+    unavailable,
+};
+
+/// Scalar outcome tag reported for a completed `read` call.
+pub const ReadOutcomeTag = enum {
+    bytes,
+    end_of_stream,
+    already_reading,
+    busy,
+    closed,
+    connection_reset,
+    invalid_max_bytes,
+    limit_exceeds_max,
+    read_failed,
+    timeout,
+    unavailable,
+    unexpected_eof,
+};
+
+/// Scalar outcome tag reported for a completed `write` call.
+pub const WriteOutcomeTag = enum {
+    ok,
+    already_writing,
+    broken_pipe,
+    closed,
+    connection_reset,
+    timeout,
+    too_large,
+    unavailable,
+    write_failed,
+};
+
+/// One scalar host-observed TCP lifecycle transition. No Roc value or pointer
+/// to Roc memory ever crosses this interface.
+pub const ObserverEvent = struct {
+    handle_id: u64,
+    reserved_bytes: usize,
+    kind: Kind,
+
+    /// Specific TCP lifecycle transition observed on the frame thread.
+    pub const Kind = union(enum) {
+        listener_opened,
+        listener_close_requested,
+        listener_closed,
+        connection_opened,
+        connection_shutdown_write: ShutdownOutcome,
+        connection_close_requested,
+        connection_closed,
+        accept_started,
+        accept_ended: AcceptOutcomeTag,
+        read_started: struct { max_bytes: u32, exact: bool, charge: usize },
+        read_ended: ReadOutcomeTag,
+        write_started: struct { len: usize },
+        write_ended: WriteOutcomeTag,
+        deactivated,
+    };
+};
+
+/// Optional synchronous observation of TCP lifecycle transitions on the frame
+/// thread. Zero overhead when `null`.
+pub const Observer = struct {
+    context: *anyopaque,
+    on_event: *const fn (context: *anyopaque, event: ObserverEvent) void,
+};
+
 // All accesses happen on the frame thread, including when tasks resume.
 var read_budget: ReadBudget = .{};
 var runtime: ?*zio.Runtime = null;
 var trace: bool = false;
+var next_handle_id: u64 = 1;
+var observer: ?Observer = null;
+
+/// Install or clear an optional synchronous observer for TCP lifecycle events.
+pub fn setObserver(obs: ?Observer) void {
+    observer = obs;
+}
+
+fn allocateHandleId() u64 {
+    const id = next_handle_id;
+    next_handle_id += 1;
+    return id;
+}
+
+fn observe(handle_id: u64, kind: ObserverEvent.Kind) void {
+    const obs = observer orelse return;
+    obs.on_event(obs.context, .{
+        .handle_id = handle_id,
+        .reserved_bytes = read_budget.reserved,
+        .kind = kind,
+    });
+}
 
 /// Publish the zio runtime TCP effects run on. Called next to `http_effect.activate`.
 pub fn activate(rt: *zio.Runtime, trace_tasks: bool) void {
@@ -94,6 +189,7 @@ pub fn activate(rt: *zio.Runtime, trace_tasks: bool) void {
 /// Withdraw the runtime at app shutdown so late calls return `unavailable`.
 pub fn deactivate() void {
     runtime = null;
+    observe(0, .deactivated);
 }
 
 /// Bytes currently reserved in the shared TCP read working budget.
@@ -155,6 +251,7 @@ fn localAddressOf(handle: zio.os.net.fd_t) ?Address {
 
 /// One open TCP listening socket.
 pub const Listener = struct {
+    id: u64 = 0,
     server: zio.net.Server,
     local: Address,
     accepting: bool = false,
@@ -164,11 +261,14 @@ pub const Listener = struct {
 
     /// Mark closed and wake any parked accept; defer fd close until active accept unwinds.
     pub fn closeNow(self: *Listener) void {
+        const was_closed = self.closed;
         self.closed = true;
+        if (!was_closed) observe(self.id, .listener_close_requested);
         if (self.handle_closed) return;
         if (!self.accepting) {
             zio.os.net.close(self.server.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .listener_closed);
             return;
         }
         if (self.accept_op) |op| {
@@ -179,10 +279,13 @@ pub const Listener = struct {
 
     /// Release the underlying OS socket during resource heap destruction.
     pub fn destroy(self: *Listener) void {
+        const was_closed = self.closed;
         self.closed = true;
+        if (!was_closed) observe(self.id, .listener_close_requested);
         if (!self.handle_closed) {
             zio.os.net.close(self.server.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .listener_closed);
         }
     }
 
@@ -190,12 +293,14 @@ pub const Listener = struct {
         if (self.closed and !self.accepting and !self.handle_closed) {
             zio.os.net.close(self.server.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .listener_closed);
         }
     }
 };
 
 /// One open full-duplex TCP stream connection.
 pub const Connection = struct {
+    id: u64 = 0,
     stream: zio.net.Stream,
     local: Address,
     peer: Address,
@@ -209,12 +314,15 @@ pub const Connection = struct {
 
     /// Mark closed and wake any parked read or write; defer fd close until active I/O unwinds.
     pub fn closeNow(self: *Connection) void {
+        const was_closed = self.closed;
         self.closed = true;
         self.write_shutdown = true;
+        if (!was_closed) observe(self.id, .connection_close_requested);
         if (self.handle_closed) return;
         if (!self.reading and !self.writing) {
             zio.os.net.close(self.stream.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .connection_closed);
             return;
         }
         if (runtime) |rt| {
@@ -226,11 +334,14 @@ pub const Connection = struct {
 
     /// Release the underlying OS socket during resource heap destruction.
     pub fn destroy(self: *Connection) void {
+        const was_closed = self.closed;
         self.closed = true;
         self.write_shutdown = true;
+        if (!was_closed) observe(self.id, .connection_close_requested);
         if (!self.handle_closed) {
             zio.os.net.close(self.stream.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .connection_closed);
         }
     }
 
@@ -238,6 +349,7 @@ pub const Connection = struct {
         if (self.closed and !self.reading and !self.writing and !self.handle_closed) {
             zio.os.net.close(self.stream.socket.handle);
             self.handle_closed = true;
+            observe(self.id, .connection_closed);
         }
     }
 };
@@ -376,7 +488,9 @@ pub fn listen(ip: Ip, port: u16) ListenOutcome {
         zio.os.net.close(server.socket.handle);
         return .{ .err = .listen_failed };
     };
-    return .{ .ok = .{ .server = server, .local = bound } };
+    const id = allocateHandleId();
+    observe(id, .listener_opened);
+    return .{ .ok = .{ .id = id, .server = server, .local = bound } };
 }
 
 /// Resolve a hostname if needed and open an outbound TCP stream.
@@ -404,7 +518,10 @@ pub fn connect(
     const timed_out = auto.check(error.Canceled);
 
     return switch (attempt) {
-        .ok => |conn| .{ .ok = conn },
+        .ok => |conn| blk: {
+            observe(conn.id, .connection_opened);
+            break :blk .{ .ok = conn };
+        },
         .err => |err| switch (err) {
             .unavailable => .{ .err = if (timed_out) .timeout else .unavailable },
             else => .{ .err = if (timed_out) .timeout else err },
@@ -465,7 +582,7 @@ fn finishConnectedStream(stream: zio.net.Stream, fallback_peer: zio.net.IpAddres
         zio.os.net.close(stream.socket.handle);
         return .{ .err = .connect_failed };
     };
-    return .{ .ok = .{ .stream = stream, .local = local, .peer = peer } };
+    return .{ .ok = .{ .id = allocateHandleId(), .stream = stream, .local = local, .peer = peer } };
 }
 
 const PendingOp = struct {
@@ -547,16 +664,36 @@ fn writeOne(rt: *zio.Runtime, connection: *Connection, bytes: []const u8) !usize
 /// Accept one incoming connection from `listener`.
 /// `Milliseconds(0)` performs a non-blocking poll without parking.
 pub fn accept(listener: *Listener, timeout: zio.Timeout, nodelay: bool) AcceptOutcome {
-    if (listener.closed) return .{ .err = .closed };
-    if (listener.accepting) return .{ .err = .already_accepting };
-    const rt = runtime orelse return .{ .err = .unavailable };
+    if (listener.closed) {
+        observe(listener.id, .{ .accept_ended = .closed });
+        return .{ .err = .closed };
+    }
+    if (listener.accepting) {
+        observe(listener.id, .{ .accept_ended = .already_accepting });
+        return .{ .err = .already_accepting };
+    }
+    const rt = runtime orelse {
+        observe(listener.id, .{ .accept_ended = .unavailable });
+        return .{ .err = .unavailable };
+    };
 
     listener.accepting = true;
-    defer {
-        listener.accepting = false;
-        listener.finishDeferredClose();
-    }
+    observe(listener.id, .accept_started);
 
+    const outcome = acceptActive(rt, listener, timeout, nodelay);
+    listener.accepting = false;
+    switch (outcome) {
+        .ok => |conn| {
+            observe(listener.id, .{ .accept_ended = .ok });
+            observe(conn.id, .connection_opened);
+        },
+        .err => |err| observe(listener.id, .{ .accept_ended = acceptErrorTag(err) }),
+    }
+    listener.finishDeferredClose();
+    return outcome;
+}
+
+fn acceptActive(rt: *zio.Runtime, listener: *Listener, timeout: zio.Timeout, nodelay: bool) AcceptOutcome {
     if (isZeroTimeout(timeout)) {
         return pollAccept(listener, nodelay);
     }
@@ -578,7 +715,7 @@ pub fn accept(listener: *Listener, timeout: zio.Timeout, nodelay: bool) AcceptOu
             return .{ .err = .accept_failed };
         };
         const local = localAddressOf(stream.socket.handle) orelse listener.local;
-        return .{ .ok = .{ .stream = stream, .local = local, .peer = peer } };
+        return .{ .ok = .{ .id = allocateHandleId(), .stream = stream, .local = local, .peer = peer } };
     } else |err| {
         if (listener.closed) return .{ .err = .closed };
         if (timed_out) return .{ .err = .timeout };
@@ -615,6 +752,7 @@ fn pollAccept(listener: *Listener, nodelay: bool) AcceptOutcome {
         };
         const local = localAddressOf(fd) orelse listener.local;
         return .{ .ok = .{
+            .id = allocateHandleId(),
             .stream = .{ .socket = .{ .handle = fd, .address = addr } },
             .local = local,
             .peer = peer,
@@ -632,27 +770,62 @@ pub fn read(
     exact: bool,
     allocator: std.mem.Allocator,
 ) ReadOutcome {
-    if (max_bytes == 0) return .{ .err = .{ .invalid_max_bytes = 0 } };
+    if (max_bytes == 0) {
+        observe(connection.id, .{ .read_ended = .invalid_max_bytes });
+        return .{ .err = .{ .invalid_max_bytes = 0 } };
+    }
     if (max_bytes > max_read_bytes) {
+        observe(connection.id, .{ .read_ended = .limit_exceeds_max });
         return .{ .err = .{ .limit_exceeds_max = .{ .requested = max_bytes, .max = max_read_bytes } } };
     }
-    if (connection.closed) return .{ .err = .closed };
-    if (connection.reading) return .{ .err = .already_reading };
-    const rt = runtime orelse return .{ .err = .unavailable };
+    if (connection.closed) {
+        observe(connection.id, .{ .read_ended = .closed });
+        return .{ .err = .closed };
+    }
+    if (connection.reading) {
+        observe(connection.id, .{ .read_ended = .already_reading });
+        return .{ .err = .already_reading };
+    }
+    const rt = runtime orelse {
+        observe(connection.id, .{ .read_ended = .unavailable });
+        return .{ .err = .unavailable };
+    };
 
     const charge = read_budget.reserve(max_bytes) catch |err| switch (err) {
-        error.LimitExceedsMax => return .{ .err = .{ .limit_exceeds_max = .{ .requested = max_bytes, .max = max_read_bytes } } },
-        error.Busy => return .{ .err = .busy },
+        error.LimitExceedsMax => {
+            observe(connection.id, .{ .read_ended = .limit_exceeds_max });
+            return .{ .err = .{ .limit_exceeds_max = .{ .requested = max_bytes, .max = max_read_bytes } } };
+        },
+        error.Busy => {
+            observe(connection.id, .{ .read_ended = .busy });
+            return .{ .err = .busy };
+        },
     };
-    defer read_budget.release(charge);
-
-    if (exact and isZeroTimeout(timeout)) return .{ .err = .timeout };
 
     connection.reading = true;
-    defer {
-        connection.reading = false;
-        connection.finishDeferredClose();
-    }
+    observe(connection.id, .{ .read_started = .{
+        .max_bytes = max_bytes,
+        .exact = exact,
+        .charge = charge,
+    } });
+
+    const outcome = readActive(rt, connection, timeout, max_bytes, exact, allocator);
+    read_budget.release(charge);
+    connection.reading = false;
+    observe(connection.id, .{ .read_ended = readOutcomeTag(outcome) });
+    connection.finishDeferredClose();
+    return outcome;
+}
+
+fn readActive(
+    rt: *zio.Runtime,
+    connection: *Connection,
+    timeout: zio.Timeout,
+    max_bytes: u32,
+    exact: bool,
+    allocator: std.mem.Allocator,
+) ReadOutcome {
+    if (exact and isZeroTimeout(timeout)) return .{ .err = .timeout };
 
     const buf = allocator.alloc(u8, max_bytes) catch return .{ .err = .read_failed };
 
@@ -742,19 +915,40 @@ fn pollRead(handle: zio.os.net.fd_t, buf: []u8) !usize {
 /// Write every byte of `bytes` to `connection` within `timeout`.
 /// `Milliseconds(0)` expires immediately with `timeout`.
 pub fn write(connection: *Connection, timeout: zio.Timeout, bytes: []const u8) WriteOutcome {
-    if (bytes.len > max_write_bytes) return .{ .err = .too_large };
-    if (connection.closed) return .{ .err = .closed };
-    if (connection.write_shutdown) return .{ .err = .broken_pipe };
-    if (connection.writing) return .{ .err = .already_writing };
-    const rt = runtime orelse return .{ .err = .unavailable };
-    if (isZeroTimeout(timeout)) return .{ .err = .timeout };
-    if (bytes.len == 0) return .ok;
+    if (bytes.len > max_write_bytes) {
+        observe(connection.id, .{ .write_ended = .too_large });
+        return .{ .err = .too_large };
+    }
+    if (connection.closed) {
+        observe(connection.id, .{ .write_ended = .closed });
+        return .{ .err = .closed };
+    }
+    if (connection.write_shutdown) {
+        observe(connection.id, .{ .write_ended = .broken_pipe });
+        return .{ .err = .broken_pipe };
+    }
+    if (connection.writing) {
+        observe(connection.id, .{ .write_ended = .already_writing });
+        return .{ .err = .already_writing };
+    }
+    const rt = runtime orelse {
+        observe(connection.id, .{ .write_ended = .unavailable });
+        return .{ .err = .unavailable };
+    };
 
     connection.writing = true;
-    defer {
-        connection.writing = false;
-        connection.finishDeferredClose();
-    }
+    observe(connection.id, .{ .write_started = .{ .len = bytes.len } });
+
+    const outcome = writeActive(rt, connection, timeout, bytes);
+    connection.writing = false;
+    observe(connection.id, .{ .write_ended = writeOutcomeTag(outcome) });
+    connection.finishDeferredClose();
+    return outcome;
+}
+
+fn writeActive(rt: *zio.Runtime, connection: *Connection, timeout: zio.Timeout, bytes: []const u8) WriteOutcome {
+    if (isZeroTimeout(timeout)) return .{ .err = .timeout };
+    if (bytes.len == 0) return .ok;
 
     var auto: zio.AutoCancel = .init;
     auto.set(timeout);
@@ -786,14 +980,72 @@ pub fn write(connection: *Connection, timeout: zio.Timeout, bytes: []const u8) W
 
 /// Half-close the write direction of `connection` idempotently.
 pub fn shutdownWrite(connection: *Connection) ShutdownOutcome {
-    if (connection.closed) return .closed;
-    if (connection.write_shutdown) return .ok;
+    if (connection.closed) {
+        observe(connection.id, .{ .connection_shutdown_write = .closed });
+        return .closed;
+    }
+    if (connection.write_shutdown) {
+        observe(connection.id, .{ .connection_shutdown_write = .ok });
+        return .ok;
+    }
     zio.os.net.shutdown(connection.stream.socket.handle, .send) catch |err| switch (err) {
         error.SocketUnconnected => {},
-        else => return .shutdown_failed,
+        else => {
+            observe(connection.id, .{ .connection_shutdown_write = .shutdown_failed });
+            return .shutdown_failed;
+        },
     };
     connection.write_shutdown = true;
+    observe(connection.id, .{ .connection_shutdown_write = .ok });
     return .ok;
+}
+
+fn acceptErrorTag(err: AcceptError) AcceptOutcomeTag {
+    return switch (err) {
+        .accept_failed => .accept_failed,
+        .already_accepting => .already_accepting,
+        .closed => .closed,
+        .resource_limit => .resource_limit,
+        .timeout => .timeout,
+        .unavailable => .unavailable,
+    };
+}
+
+fn readOutcomeTag(outcome: ReadOutcome) ReadOutcomeTag {
+    return switch (outcome) {
+        .ok => |chunk| switch (chunk) {
+            .bytes => .bytes,
+            .end_of_stream => .end_of_stream,
+        },
+        .err => |err| switch (err) {
+            .already_reading => .already_reading,
+            .busy => .busy,
+            .closed => .closed,
+            .connection_reset => .connection_reset,
+            .invalid_max_bytes => .invalid_max_bytes,
+            .limit_exceeds_max => .limit_exceeds_max,
+            .read_failed => .read_failed,
+            .timeout => .timeout,
+            .unavailable => .unavailable,
+            .unexpected_eof => .unexpected_eof,
+        },
+    };
+}
+
+fn writeOutcomeTag(outcome: WriteOutcome) WriteOutcomeTag {
+    return switch (outcome) {
+        .ok => .ok,
+        .err => |err| switch (err) {
+            .already_writing => .already_writing,
+            .broken_pipe => .broken_pipe,
+            .closed => .closed,
+            .connection_reset => .connection_reset,
+            .timeout => .timeout,
+            .too_large => .too_large,
+            .unavailable => .unavailable,
+            .write_failed => .write_failed,
+        },
+    };
 }
 
 fn isZeroTimeout(timeout: zio.Timeout) bool {

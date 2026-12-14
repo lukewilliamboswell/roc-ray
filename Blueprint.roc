@@ -146,6 +146,7 @@ config = [
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
 	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),
 	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
+	Task("models-traces", [Use("models"), Run(["sh", "models/check.sh", "traces"])]),
 	Task(
 		"test-example-runtime-roc",
 		[

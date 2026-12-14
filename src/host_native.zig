@@ -48,6 +48,8 @@ test {
     _ = permissions;
     _ = confined_path;
     _ = directory_cursor;
+    _ = @import("tcp_trace_conformance.zig");
+    _ = @import("mbt_itf.zig");
 }
 
 // Import backend

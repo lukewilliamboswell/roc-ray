@@ -17,7 +17,7 @@ main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |_args| {
 	var $failures = 0
 	for library in Hosts.libraries {
-		match Path.read_bytes!(Path.unix(library)) {
+		match Path.read_bytes!(Path.utf8(library)) {
 			Err(PathErr(cause, _)) => {
 				_ = Stderr.line!(describe_read_error(library, cause))
 				$failures = $failures + 1

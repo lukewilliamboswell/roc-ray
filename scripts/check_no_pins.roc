@@ -87,7 +87,7 @@ run! = |{}| {
 
 # A path Git lists can be deleted in the working tree and not yet staged.
 look_up_file! : Str => Try([Present, DeletedInWorkingTree], [FileLookupFailed(Str, IOErr), NotARegularFile(Str)])
-look_up_file! = |path| file_lookup(path, Path.type!(Path.unix(path)))
+look_up_file! = |path| file_lookup(path, Path.type!(Path.utf8(path)))
 
 file_lookup : Str, Try([IsFile, IsDir, IsSymLink, IsOther], [PathErr(IOErr, Path)]) -> Try([Present, DeletedInWorkingTree], [FileLookupFailed(Str, IOErr), NotARegularFile(Str)])
 file_lookup = |path, result|
@@ -112,7 +112,7 @@ expect file_lookup("source.roc", Ok(IsSymLink)) == Err(NotARegularFile("source.r
 
 read! : Str => Try(Str, [ReadFailed(Str, IOErr)])
 read! = |path|
-	match Path.read_utf8!(Path.unix(path)) {
+	match Path.read_utf8!(Path.utf8(path)) {
 		Ok(text) => Ok(text)
 		Err(PathErr(cause, _)) => Err(ReadFailed(path, cause))
 	}

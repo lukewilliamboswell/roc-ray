@@ -52,6 +52,16 @@ Elsewhere, or without Nix, install:
   bundle checks
 * SQLite's `sqlite3` command-line tool for inspecting Observatory captures
 
+On Windows, Blueprint runs without Nix. It fetches `roc-stable` and takes
+every other tool from `PATH`, so run it from Git Bash, which supplies `sh`,
+`sha256sum` and the other Unix tools the tasks call. The tasks and
+`zig build test` call `python3`, a name the python.org installer does not
+provide. `blueprint requirements` lists what each task expects and the tasks
+that cannot run: Blueprint supplies no Zig, Node, JDK or `roc-docs` on
+Windows, so `blueprint shell` and the `glue`, `check`, `test` and `docs`
+tasks are among them. Use the `zig build` commands in this chapter instead,
+with Zig and `roc-stable` on `PATH`.
+
 `scripts/all_tests.py` resolves `roc` from `PATH`, so the latest nightly has to
 come first on it. CI resolves the latest nightly and its Blueprint lock once
 per run, then shares that lock with every runner. Blueprint verifies compiler

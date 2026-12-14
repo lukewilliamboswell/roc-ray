@@ -207,6 +207,12 @@ pub fn build(b: *std.Build) void {
     effect_scope_audit_tests.setCwd(b.path("."));
     test_step.dependOn(&effect_scope_audit_tests.step);
 
+    // The trace check's own reading of what `validate` prints. These need no
+    // roc-star checkout, so they run with every `zig build test`.
+    const trace_check_tests = b.addSystemCommand(&.{ "python3", "scripts/test_check_traces.py" });
+    trace_check_tests.setCwd(b.path("."));
+    test_step.dependOn(&trace_check_tests.step);
+
     // Record the repository's behaviour runs under the harness and check
     // every recording against the machines that apply to it. The machines
     // are roc-star suites, built from a roc-star checkout, so this is its own

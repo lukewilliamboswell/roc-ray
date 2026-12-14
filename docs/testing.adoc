@@ -128,7 +128,8 @@ sqlite3 -readonly run.rrstats "SELECT cycle, payload FROM trace WHERE name = 'sp
 
 xref:observatory.adoc#observatory-spec-steps[What a harness run records] lists the steps, and
 xref:observatory.adoc#observatory-events[Record what your app decided] checks a recording against the
-function that made the app's decisions.
+function that made the app's decisions, and says what makes a recording
+`incomplete` or `unreadable` for that check.
 
 == Details: watching tasks
 

@@ -7,21 +7,24 @@ app [target] { star: platform "../../../roc-star/platform/main.roc" }
 #     roc build --fuzz task_lifecycle.roc --output=task_lifecycle
 #     ./task_lifecycle validate CAPTURE.rrstats --query-file=queries/task_lifecycle.sql
 #
-# `queries/task_lifecycle.sql` selects the rows of one capture. The rules are
-# the invariants of `models/task_lifecycle.qnt`, stated over what a capture
+# `queries/task_lifecycle.sql` selects the rows of one capture, and each file
+# under `recordings/` is one run as `validate` saved it. The rules are the
+# invariants of `models/task_lifecycle.qnt`, stated over what a capture
 # records at debug detail. `python3 scripts/check_traces.py` records the
 # repository's own runs and checks each of them against this machine.
 
 import star.Fuzz
 import star.Model
-import "recordings/tasks_message_delivered.jsonl" as message_delivered : List(U8)
-import "recordings/tasks_cancelled_live.jsonl" as cancelled_live : List(U8)
-import "recordings/tasks_messages_dropped.jsonl" as messages_dropped : List(U8)
-import "recordings/tasks_cut_sleep_reported_success.jsonl" as cut_sleep_reported_success : List(U8)
-import "recordings/tasks_queued_past_the_slots.jsonl" as queued_past_the_slots : List(U8)
-import "recordings/tasks_command_cancelled.jsonl" as command_cancelled : List(U8)
-import "recordings/tasks_live_close_button.jsonl" as live_close_button : List(U8)
-import "recordings/tasks_crashed.jsonl" as crashed : List(U8)
+import "recordings/tasks_message_delivered.recording" as message_delivered : List(U8)
+import "recordings/tasks_cancelled_live.recording" as cancelled_live : List(U8)
+import "recordings/tasks_messages_dropped.recording" as messages_dropped : List(U8)
+import "recordings/tasks_cut_sleep_reported_success.recording" as cut_sleep_reported_success : List(U8)
+import "recordings/tasks_queued_past_the_slots.recording" as queued_past_the_slots : List(U8)
+import "recordings/tasks_command_cancelled.recording" as command_cancelled : List(U8)
+import "recordings/tasks_live_close_button.recording" as live_close_button : List(U8)
+import "recordings/tasks_crashed.recording" as crashed : List(U8)
+import "recordings/tasks_killed.recording" as killed : List(U8)
+import "recordings/tasks_standard_detail.recording" as standard_detail : List(U8)
 
 ## What the host records of its tasks, in the order it happened.
 ##
@@ -504,85 +507,113 @@ host_slots = 32
 machine : Model.Machine(State, Event)
 machine = machine_of(host_slots, 3)
 
-## The columns `queries/task_lifecycle.sql` selects.
-Row : { seq : U64, phase : Str, name : Str, subject : U64, detail : Str, reason : Str, task : U64, dur_ns : U64, amount : U64, lost : U64, detail_level : Str }
+## The columns `queries/task_lifecycle.sql` selects. Each is NULL on the
+## records that do not carry it: `subject` on the teardown records and the
+## end of the run, `task` on everything but the end of a waiting effect, and
+## `amount` on a sleep whose recording kept no values.
+Row : {
+	seq : U64,
+	phase : Str,
+	name : Str,
+	subject : Try(U64, [Null]),
+	detail : Try(Str, [Null]),
+	reason : Try(Str, [Null]),
+	task : Try(U64, [Null]),
+	dur_ns : Try(U64, [Null]),
+	amount : Try(U64, [Null]),
+}
 
 ## A capture's rows as events.
-decode : List(U8) -> Try(List(Event), Str)
-decode = |bytes| {
-	rows : List(Row)
-	rows = Model.json_lines(bytes)?
-	Model.none_lost(rows, |row| row.lost)?
-	first = rows.first().map_err(|_| "the capture has no task or teardown records")?
-	if first.detail_level != "debug" {
-		return Err("the capture was made at ${first.detail_level} detail, and this model needs debug")
-	}
-	rows.map_try(event_of)
-}
+decode : { meta : Dict(Str, Str), rows : List(Row) } -> Try(List(Event), Str)
+decode = |{ meta: _, rows }| Model.map_rows(rows, event_of)
 
 event_of : Row -> Try(Event, Str)
 event_of = |row| {
-	id = row.subject
 	# The end of a waiting effect names the task it was called on. No other
 	# row does.
-	if row.task != 0 {
-		outcome = match row.detail {
-			"success" => Succeeded
-			"cancelled" => Cancelled
-			_ => Failed
+	match row.task {
+		Ok(task) => {
+			outcome = match row.detail {
+				Ok("success") => Succeeded
+				Ok("cancelled") => Cancelled
+				_ => Failed
+			}
+			return Ok(Waited({ task, effect: if (row.name == "Task.sleep!") Sleep else Other, outcome, asked_ms: row.amount ?? 0, took_ns: row.dur_ns ?? 0 }))
 		}
-		return Ok(Waited({ task: row.task, effect: if (row.name == "Task.sleep!") Sleep else Other, outcome, asked_ms: row.amount, took_ns: row.dur_ns }))
+		Err(Null) => {}
 	}
-	match (row.name, row.phase) {
-		("task.spawned", _) => Ok(Spawned(id))
-		("task.queued", _) => Ok(Queued(id))
-		("queue.release", _) => Ok(Assigned(row.amount))
-		("task.started", _) => Ok(Started(id))
-		("task.run", "begin") => Ok(RunBegan(id))
-		("task.run", "end") => match row.detail {
-			"finished" => Ok(RunEnded(id, Finished))
-			"cancelled" => Ok(RunEnded(id, Cancelled))
-			other => Err("row ${row.seq.to_str()}: unknown task outcome ${other}")
-		}
-		("task.parked", _) => Ok(Parked(id))
-		("task.resumed", _) => Ok(Resumed(id))
-		("task.staged", _) => Ok(Staged(id))
-		("task.delivered", _) => Ok(Delivered(id))
-		("task.dropped", _) => Ok(Dropped(id))
-		("task.cancelled", _) => match row.detail {
-			"queued" => Ok(CancelledAt(id, Queued))
-			"live" => Ok(CancelledAt(id, Live))
-			"finished" => Ok(CancelledAt(id, Finished))
-			other => Err("row ${row.seq.to_str()}: unknown cancellation stage ${other}")
-		}
-		("teardown.begin", _) => {
-			exit_key = row.reason == "exit_key"
-			match row.detail {
+	match (row.name, row.phase, row.subject, row.detail) {
+		("task.spawned", _, Ok(id), _) => Ok(Spawned(id))
+		("task.queued", _, Ok(id), _) => Ok(Queued(id))
+		("queue.release", _, _, _) => Ok(Assigned(row.amount ?? 0))
+		("task.started", _, Ok(id), _) => Ok(Started(id))
+		("task.run", "begin", Ok(id), _) => Ok(RunBegan(id))
+		("task.run", "end", Ok(id), Ok("finished")) => Ok(RunEnded(id, Finished))
+		("task.run", "end", Ok(id), Ok("cancelled")) => Ok(RunEnded(id, Cancelled))
+		("task.parked", _, Ok(id), _) => Ok(Parked(id))
+		("task.resumed", _, Ok(id), _) => Ok(Resumed(id))
+		("task.staged", _, Ok(id), _) => Ok(Staged(id))
+		("task.delivered", _, Ok(id), _) => Ok(Delivered(id))
+		("task.dropped", _, Ok(id), _) => Ok(Dropped(id))
+		("task.cancelled", _, Ok(id), Ok("queued")) => Ok(CancelledAt(id, Queued))
+		("task.cancelled", _, Ok(id), Ok("live")) => Ok(CancelledAt(id, Live))
+		("task.cancelled", _, Ok(id), Ok("finished")) => Ok(CancelledAt(id, Finished))
+		("teardown.begin", _, _, Ok(at)) => {
+			exit_key = row.reason == Ok("exit_key")
+			match at {
 				"startup" => Ok(TeardownBegan({ at: Startup, exit_key }))
 				"between_cycles" => Ok(TeardownBegan({ at: BetweenCycles, exit_key }))
 				"before_update" => Ok(TeardownBegan({ at: BeforeUpdate, exit_key }))
 				"update" => Ok(TeardownBegan({ at: InUpdate, exit_key }))
 				"render" => Ok(TeardownBegan({ at: InRender, exit_key }))
-				other => Err("row ${row.seq.to_str()}: the loop stopped at ${other}, which is no place this model knows")
+				other => Err("the loop stopped at ${other}, which is no place this model knows (record ${row.seq.to_str()})")
 			}
 		}
-		("teardown.sqlite_interrupted", _) => Ok(SqliteInterrupted)
-		("teardown.children_ended", _) => Ok(ChildrenEnded)
-		("teardown.tasks_joined", _) => Ok(TasksJoined)
-		("run.end", _) => match row.detail {
-			"exit" => Ok(Ended)
-			"crash" => Ok(Stopped)
-			"error" => Ok(Stopped)
-			other => Err("row ${row.seq.to_str()}: the run ended by ${other} (${row.reason}), which this model does not know")
-		}
-		(other, _) => Err("row ${row.seq.to_str()}: unknown record ${other}")
+		("teardown.sqlite_interrupted", _, _, _) => Ok(SqliteInterrupted)
+		("teardown.children_ended", _, _, _) => Ok(ChildrenEnded)
+		("teardown.tasks_joined", _, _, _) => Ok(TasksJoined)
+		("run.end", _, _, Ok("exit")) => Ok(Ended)
+		("run.end", _, _, Ok("crash")) => Ok(Stopped)
+		("run.end", _, _, Ok("error")) => Ok(Stopped)
+		_ => Err("not a task record this model knows: ${Str.inspect(row)}")
 	}
 }
 
-checks = {
+expect event_of({ seq: 9, phase: "point", name: "task.spawned", subject: Ok(4), detail: Err(Null), reason: Err(Null), task: Err(Null), dur_ns: Err(Null), amount: Err(Null) }) == Ok(Spawned(4))
+
+## A sleep whose recording kept no values has no `amount`, and the rule about
+## how long a sleep lasts then has nothing to hold it to.
+expect event_of({ seq: 9, phase: "end", name: "Task.sleep!", subject: Ok(7), detail: Ok("success"), reason: Err(Null), task: Ok(1), dur_ns: Ok(1_200_000_000), amount: Err(Null) }) == Ok(Waited({ task: 1, effect: Sleep, outcome: Succeeded, asked_ms: 0, took_ns: 1_200_000_000 }))
+
+expect event_of({ seq: 9, phase: "end", name: "task.run", subject: Ok(4), detail: Ok("lost"), reason: Err(Null), task: Err(Null), dur_ns: Ok(5), amount: Err(Null) }).is_err()
+
+## What a recording is checked with.
+##
+## `needs` lists the two settings the machine depends on. The names and
+## payloads it reads are those of version 1 of the `trace` table. The host
+## records a task's steps and the stages of its teardown at `debug` detail
+## only: a recording made at any other level holds a task's run with no
+## record of its spawn or start, which the machine would refuse as a host
+## fault.
+##
+## The payload setting is not listed, because every rule but one reads
+## columns and the host's own facts, which a capture keeps under every
+## setting. The one is "a sleep that succeeds lasts as long as it was asked
+## to": it needs the `millis` the app asked for, which is a value, and says
+## nothing about a recording that kept none. `payload_encoding` is not listed
+## either: it names the encoding of the values an app records, and this
+## machine reads none.
+config : Model.TraceTarget(State, Event, Row)
+config = {
+	name: "task lifecycle",
+	machine,
+	needs: [("trace_version", ["1"]), ("detail", ["debug"])],
+	decode,
 	allows: |state, event| advance(host_slots)(state, event).map_ok(|_| {}),
 	finished: |state| state.ended,
 }
+
+checks = { allows: config.allows, finished: config.finished }
 
 ## A short run pinned as events: one task sleeps, and its message is delivered.
 expect Model.check_trace(
@@ -623,61 +654,81 @@ expect match Model.check_trace(
 	_ => Bool.False
 }
 
-verdict : List(U8) -> Try(Model.TraceVerdict(State, Event), Str)
-verdict = |bytes| Ok(Model.check_trace(machine, checks, decode(bytes)?))
+## Where a run that tore itself down ends: every task it spawned is accounted
+## for, and every stage this machine follows has passed.
+torn_down : U64 -> State
+torn_down = |newest| { ..start, newest, teardown: Bool.True, sqlite_interrupted: Bool.True, children_ended: Bool.True, joined: Bool.True, ended: Bool.True }
 
-accepted : List(U8) -> Try(Bool, Str)
-accepted = |bytes| verdict(bytes).map_ok(|found| found.is_accepted())
+## The verdict on a run that tore itself down after `newest` tasks and
+## reached these goals and no others.
+accepted : U64, List(Str) -> Model.TraceVerdict(State, Event)
+accepted = |newest, reached| Accepted({ state: torn_down(newest), reached, unreached: Model.goals(machine).drop_if(|goal| reached.contains(goal)) })
 
-## Rows of real runs of `examples/task_sleep` and `tests/task_delivery`,
-## exported by `queries/task_lifecycle.sql`: a message delivered, a run that
-## reached its frame limit with a task asleep, and a run ended by the exit key
-## one cycle after six tasks finished, whose messages the app never saw.
-expect accepted(message_delivered) == Ok(Bool.True)
+## The recordings beside this file, each as `validate` saved it from a real
+## run. `examples/task_sleep`: a message delivered, and a run that reached
+## its frame limit with the task asleep.
+expect Model.check_recording(config, message_delivered) == accepted(1, ["a message is delivered", "the run ends with every task accounted for"])
+
+expect Model.check_recording(config, cancelled_live) == accepted(1, ["a live task is cancelled", "the run ends with every task accounted for"])
+
+## `tests/task_delivery` ended by a scripted exit key one cycle after six
+## tasks finished: their messages were staged, and the app never saw them.
+expect Model.check_recording(config, messages_dropped) == accepted(8, ["a live task is cancelled", "a finished task's message never reaches the app", "the run ends with every task accounted for"])
 
 ## `tests/task_cap` spawns a hundred tasks in one `update!`, stopped here at
 ## its second frame: 32 run, 68 wait, and teardown cancels what is left.
-expect accepted(queued_past_the_slots) == Ok(Bool.True)
-
-expect accepted(cancelled_live) == Ok(Bool.True)
-
-expect accepted(messages_dropped) == Ok(Bool.True)
+expect Model.check_recording(config, queued_past_the_slots) == accepted(100, ["every slot is in use", "a task waits for a slot", "a message is delivered", "a live task is cancelled", "the run ends with every task accounted for"])
 
 ## `tests/cmd` stopped at its sixth frame, with its task waiting on a child
 ## process: the command, and each one the task goes on to ask for as it runs
 ## to its end, comes back cancelled.
-expect accepted(command_cancelled) == Ok(Bool.True)
+expect Model.check_recording(config, command_cancelled) == accepted(1, ["a live task is cancelled", "the run ends with every task accounted for"])
 
 ## A run nothing drove: `examples/task_sleep` in a window, closed with its
 ## close button while the task slept.
-expect accepted(live_close_button) == Ok(Bool.True)
+expect Model.check_recording(config, live_close_button) == accepted(1, ["a live task is cancelled", "the run ends with every task accounted for"])
 
 ## `tests/trace_endings` crashing in `update!` with a task asleep: the run
 ## stops where it stands, and nothing is cancelled or joined.
-expect accepted(crashed) == Ok(Bool.True)
+expect Model.check_recording(config, crashed) == Accepted({ state: { ..start, newest: 1, open: [{ id: 1, phase: Parked }], ended: Bool.True }, reached: [], unreached: Model.goals(machine) })
+
+## The same app killed from outside while it recorded. Its capture has no
+## `run.end`, so the recording is not whole and the machine is not asked.
+expect Model.check_recording(config, killed) == Incomplete({ lost: 0, ended: Bool.False })
+
+## `examples/task_sleep` recorded at `standard` detail, where the host leaves
+## out the steps between a task's run beginning and ending. Without `needs`
+## the machine would refuse the run for a reason that is not the host's.
+expect Model.check_recording(config, standard_detail) == Unreadable("the recording's detail is \"standard\", and this machine needs \"debug\"")
+
+expect Model.check_recording({ ..config, needs: [] }, standard_detail) == Refused({ at: 0, event: RunBegan(1), state: start, why: "task 1 began to run, and no such task is open" })
 
 ## The frame-limit run as the host recorded it before `Task.sleep!` reported
 ## cancellation: a sleep of 1200 ms that ended after 586 ms as a success.
-expect verdict(cut_sleep_reported_success).map_ok(
-	|found| match found {
-		Violated({ rule, at, event: _, before: _, after: _ }) => "${rule} at ${at.to_str()}"
-		_ => "no rule broken"
-	},
-) == Ok("a sleep that succeeds lasts as long as it was asked to at 9")
+## No host makes this recording now, so its rows were converted by hand from
+## the capture of the time.
+expect {
+	unwinding = { ..start, newest: 1, open: [{ id: 1, phase: Unwinding }], teardown: Bool.True, sqlite_interrupted: Bool.True, children_ended: Bool.True }
+	Model.check_recording(config, cut_sleep_reported_success) == Violated({
+		rule: "a sleep that succeeds lasts as long as it was asked to",
+		at: 9,
+		event: Waited({ task: 1, effect: Sleep, outcome: Succeeded, asked_ms: 1200, took_ns: 586_003_100 }),
+		before: unwinding,
+		after: unwinding,
+	})
+}
 
+## `TARGET check` runs the accepted recordings, and grades the goals over
+## them.
 target = Model.trace_target({
-	name: "task lifecycle",
-	machine,
-	decode,
-	allows: checks.allows,
-	finished: checks.finished,
+	..config,
 	examples: [
-		Fuzz.saved({ name: "a task sleeps and its message is delivered", revision: "1", bytes: message_delivered }),
-		Fuzz.saved({ name: "a sleeping task is cancelled at the frame limit", revision: "1", bytes: cancelled_live }),
-		Fuzz.saved({ name: "the exit key drops six staged messages", revision: "1", bytes: messages_dropped }),
-		Fuzz.saved({ name: "a hundred tasks queue for 32 slots", revision: "1", bytes: queued_past_the_slots }),
-		Fuzz.saved({ name: "a command is cancelled at the frame limit", revision: "1", bytes: command_cancelled }),
-		Fuzz.saved({ name: "a window is closed while a task sleeps", revision: "1", bytes: live_close_button }),
-		Fuzz.saved({ name: "the app crashes with a task asleep", revision: "1", bytes: crashed }),
+		Fuzz.saved({ name: "a task sleeps and its message is delivered", revision: "2", bytes: message_delivered }),
+		Fuzz.saved({ name: "a sleeping task is cancelled at the frame limit", revision: "2", bytes: cancelled_live }),
+		Fuzz.saved({ name: "the exit key drops six staged messages", revision: "2", bytes: messages_dropped }),
+		Fuzz.saved({ name: "a hundred tasks queue for 32 slots", revision: "2", bytes: queued_past_the_slots }),
+		Fuzz.saved({ name: "a command is cancelled at the frame limit", revision: "2", bytes: command_cancelled }),
+		Fuzz.saved({ name: "a window is closed while a task sleeps", revision: "2", bytes: live_close_button }),
+		Fuzz.saved({ name: "the app crashes with a task asleep", revision: "2", bytes: crashed }),
 	],
 })

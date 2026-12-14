@@ -16,15 +16,25 @@ where roc-star really is: `--roc-star`, else `ROC_RAY_ROC_STAR`, else that
 sibling. It builds the suites from staged copies that point there, so the
 tracked sources never change.
 
+roc-star's `validate` decides whether a recording is whole: it reads the
+capture's `trace_integrity` and `trace_meta` before any machine runs, and a
+run that lost records or never ended is `incomplete`. This script still reads
+both itself, for what `validate` does not ask: that a run says what drove it,
+ended the way its case expects, and recorded each step of its script. It also
+requires that the recording `validate` saved states the same integrity and
+settings as the capture.
+
 The host libraries must be built first (`zig build hosts`); `zig build
 test-traces` does that. Exit status: 0 when every recording was read and
 every verdict is the one its case expects, 1 when any recording was rejected,
-unreadable or wrong about itself, 2 when the checks could not be run.
+incomplete, unreadable or wrong about itself, 2 when the checks could not be
+run.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -40,8 +50,45 @@ IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
 EXE = ".exe" if IS_WINDOWS else ""
 
-ACCEPTED, REJECTED, UNREADABLE = "accepted", "rejected", "unreadable"
-VERDICT_OF_EXIT = {0: ACCEPTED, 1: REJECTED, 2: UNREADABLE}
+# The four verdicts `validate` gives one recording. NOT_CHECKED is this
+# script's own: `validate` did not give exactly one verdict it stands by.
+ACCEPTED, REJECTED, INCOMPLETE, UNREADABLE = "accepted", "rejected", "incomplete", "unreadable"
+VERDICTS = (ACCEPTED, REJECTED, INCOMPLETE, UNREADABLE)
+NOT_CHECKED = "not checked"
+
+# `VERDICT<tab>NAME<tab>N rows<tab>N bytes<tab>SAVED FILE<tab>NOTE`, one line
+# for each recording, and the line that ends the run.
+RECORDING_LINE = re.compile(r"^(accepted|rejected|incomplete|unreadable)\t([^\t]*)\t\d+ rows\t\d+ bytes\t([^\t]*)\t")
+SUMMARY_LINE = re.compile(r"^validate: (\d+) recordings? from .*: (\d+) accepted, (\d+) rejected, (\d+) incomplete, (\d+) unreadable")
+
+
+def read_verdict(exit_code: int, printed: str) -> tuple[str, str, str]:
+    """The verdict `validate` gave its one recording, the file it saved, and why not if it gave none.
+
+    Three things must agree before a verdict counts: the recording's own
+    line, the counts on the summary line, and the exit status (0 only when
+    the recording is accepted, 1 for the other three verdicts). Anything
+    else, such as an exit status of 2, is NOT_CHECKED.
+    """
+    lines = printed.splitlines()
+    recordings = [match for match in map(RECORDING_LINE.match, lines) if match]
+    summaries = [match for match in map(SUMMARY_LINE.match, lines) if match]
+    if len(recordings) != 1 or len(summaries) != 1:
+        return NOT_CHECKED, "", f"validate printed {len(recordings)} recording line(s) and {len(summaries)} summary line(s), and exited {exit_code}"
+    verdict, saved = recordings[0].group(1), recordings[0].group(3)
+    total, *counts = (int(number) for number in summaries[0].groups())
+    expected_counts = [1 if verdict == name else 0 for name in VERDICTS]
+    if total != 1 or counts != expected_counts:
+        return NOT_CHECKED, saved, f"the recording's line says {verdict}, and the summary line does not: {summaries[0].group(0)}"
+    if exit_code != (0 if verdict == ACCEPTED else 1):
+        return NOT_CHECKED, saved, f"the recording's line says {verdict}, and validate exited {exit_code}"
+    return verdict, saved, ""
+
+
+def read_header(saved: Path) -> dict:
+    """What a saved recording states ahead of its rows."""
+    with saved.open(encoding="utf-8") as lines:
+        return json.loads(lines.readline())["recording"]
 
 
 @dataclass(frozen=True)
@@ -84,9 +131,13 @@ class Case:
     # The `step` of each `spec.step` record, in order, with repeats folded.
     steps: tuple[str, ...] | None = None
     suites: tuple[Suite, ...] = HOST_SUITES
-    # The verdict every suite must give. A killed run is rejected: it has no
-    # end, and no machine may accept it.
+    # The verdict every suite must give. A killed run is incomplete: it has
+    # no end, and no machine is asked about it.
     verdict: str = ACCEPTED
+    # The suites, by name, that must give another verdict than `verdict`.
+    but: tuple[tuple[str, str], ...] = ()
+    # The detail level to record at. Both host machines need `debug`.
+    detail: str = "debug"
     # Opens a real window, hidden. Skipped where there is no display.
     windowed: bool = False
     # Something this script does to the running app from outside: `kill` the
@@ -96,6 +147,10 @@ class Case:
     # Examples read their assets from their own directory. Probes write
     # files, so they run in a scratch directory.
     in_source_dir: bool = False
+
+    def expects(self, suite: Suite) -> str:
+        """The verdict this case expects of one suite."""
+        return dict(self.but).get(suite.name, self.verdict)
 
 
 def headless(frames: int, *more: str) -> tuple[str, ...]:
@@ -172,7 +227,13 @@ CASES = (
     # a process killed while it records.
     Case("ending.crash", "trace_endings", headless(50, "--ending=crash"), exit_code=1, ending="crash", reason="roc_crashed", steps=("headless",)),
     Case("ending.error", "trace_endings", headless(50, "--ending=error"), exit_code=None, ending="error", reason="phase_violation", steps=("headless",)),
-    Case("ending.killed", "trace_endings", headless(1_000_000_000), exit_code=None, ending=None, steps=("headless",), verdict=REJECTED, act="kill"),
+    Case("ending.killed", "trace_endings", headless(1_000_000_000), exit_code=None, ending=None, steps=("headless",), verdict=INCOMPLETE, act="kill"),
+    # Whole recordings made at a setting a machine cannot use. Each machine
+    # lists what it needs, and refuses these before it reads a row: the host
+    # machines a run without the host's internal steps, and Snake's a run
+    # whose values were stored as hashes.
+    Case("needs.standard_detail", "task_sleep", headless(100), reason="frame_limit", steps=("headless", "frame_limit"), verdict=UNREADABLE, detail="standard", in_source_dir=True),
+    Case("needs.hashed_payloads", "snake", headless(60, "--host-stats-payloads=hashed"), reason="frame_limit", suites=SUITES, steps=("headless", "frame_limit"), but=(("snake", UNREADABLE),), in_source_dir=True),
 )
 
 
@@ -245,6 +306,27 @@ def read_capture(path: Path) -> dict:
         db.close()
     folded = [step for index, step in enumerate(steps) if index == 0 or steps[index - 1] != step]
     return {"records": records, "lost": lost, "ended": ended, "meta": meta, "end": end, "steps": tuple(folded), "stored": stored}
+
+
+def clear(directory: Path, patience: float = 45.0) -> None:
+    """Empty one work directory, so that nothing of an earlier run can be read as this one's.
+
+    A program an app of the last run left running (`tests/cmd` starts one
+    that lasts 30 seconds) holds that app's output file open until it ends.
+    """
+    deadline = time.monotonic() + patience
+    waiting = False
+    while True:
+        shutil.rmtree(directory, ignore_errors=True)
+        if not directory.exists():
+            break
+        if time.monotonic() > deadline:
+            raise Unrunnable(f"could not clear {directory}: another program holds a file in it")
+        if not waiting:
+            print(f"check_traces: waiting for a program of an earlier run to let go of {directory}", flush=True)
+            waiting = True
+        time.sleep(0.5)
+    directory.mkdir(parents=True)
 
 
 def copy_capture(capture: Path, target: Path) -> None:
@@ -320,7 +402,7 @@ class Outcome:
     problems: list[str] = field(default_factory=list)
     verdicts: dict[str, str] = field(default_factory=dict)
     details: list[str] = field(default_factory=list)
-    # What a suite said when it rejected a recording that is meant to be rejected.
+    # What a suite said of a recording that is meant not to be accepted.
     expected: list[str] = field(default_factory=list)
     facts: dict | None = None
 
@@ -330,7 +412,7 @@ def record(case: Case, executable: Path, work: Path, timeout: float) -> tuple[Pa
     capture = work / "recordings" / f"{case.name}.rrstats"
     cwd = (REPO / APPS[case.app]).parent if case.in_source_dir else work / "run" / case.name
     cwd.mkdir(parents=True, exist_ok=True)
-    command = [str(executable), *case.args, f"--host-stats-output={capture}", "--host-stats-detail=debug"]
+    command = [str(executable), *case.args, f"--host-stats-output={capture}", f"--host-stats-detail={case.detail}"]
     problems: list[str] = []
     printed = work / "recordings" / f"{case.name}.out"
     # Output goes to a file, not a pipe: a child the app leaves running would
@@ -358,7 +440,7 @@ def check_facts(case: Case, facts: dict) -> list[str]:
     """What a recording must say about itself before any machine reads it."""
     problems = []
     meta = facts["meta"]
-    expected = {"driver": case.driver, "detail": "debug", "payload_encoding": "json"}
+    expected = {"driver": case.driver, "detail": case.detail, "payload_encoding": "json"}
     if not any(arg.startswith("--host-stats-payloads=") for arg in case.args):
         expected["payloads"] = "full" if case.driver == "spec" else "none"
     if not any(arg.startswith("--host-stats-full-buffer=") for arg in case.args):
@@ -388,8 +470,8 @@ def check_facts(case: Case, facts: dict) -> list[str]:
     return problems
 
 
-def validate(suite: Suite, executable: Path, capture: Path, name: str, work: Path, timeout: float) -> tuple[str, str]:
-    """One suite's verdict on a copy of one capture, and what it printed."""
+def validate(suite: Suite, executable: Path, capture: Path, name: str, work: Path, timeout: float, facts: dict) -> tuple[str, str, list[str]]:
+    """One suite's verdict on a copy of one capture, what it printed, and what is wrong with it."""
     directory = work / "validate" / suite.name.replace(" ", "_")
     directory.mkdir(parents=True, exist_ok=True)
     copy = directory / f"{name}.rrstats"
@@ -397,9 +479,25 @@ def validate(suite: Suite, executable: Path, capture: Path, name: str, work: Pat
     try:
         result = run([str(executable), "validate", copy.name, f"--query-file={REPO / suite.query}"], directory, timeout)
     except subprocess.TimeoutExpired:
-        return UNREADABLE, "validate did not finish"
+        return NOT_CHECKED, "", ["validate did not finish"]
     printed = (result.stdout + result.stderr).strip()
-    return VERDICT_OF_EXIT.get(result.returncode, UNREADABLE), printed
+    verdict, saved, problem = read_verdict(result.returncode, result.stdout)
+    if problem:
+        return verdict, printed, [problem]
+    # The saved recording is what the machine was given. It must state what
+    # the capture itself says.
+    try:
+        header = read_header(directory / saved)
+    except (OSError, ValueError, KeyError) as unread:
+        return verdict, printed, [f"the saved recording {saved} has no header this script can read: {unread}"]
+    problems = [
+        f"the saved recording states {key} {header.get(key)!r}, and the capture says {facts[key]!r}"
+        for key in ("records", "lost", "ended")
+        if header.get(key) != facts[key]
+    ]
+    if header.get("meta") != facts["meta"]:
+        problems.append(f"the saved recording's meta is {header.get('meta')!r}, and the capture's trace_meta is {facts['meta']!r}")
+    return verdict, printed, problems
 
 
 def main() -> int:
@@ -428,8 +526,7 @@ def main() -> int:
         if not (roc_star / "platform" / "main.roc").is_file():
             raise Unrunnable(f"no roc-star platform at {roc_star / 'platform' / 'main.roc'}; pass --roc-star or set ROC_RAY_ROC_STAR")
         for part in ("bin", "stage", "recordings", "run", "validate"):
-            shutil.rmtree(work / part, ignore_errors=True)
-            (work / part).mkdir(parents=True)
+            clear(work / part)
         print(f"check_traces: roc-star at {roc_star}")
         print(f"check_traces: work in {work}")
 
@@ -473,12 +570,14 @@ def main() -> int:
             continue
         outcome.problems = check_facts(case, outcome.facts)
         for suite in case.suites:
-            verdict, printed = validate(suite, checkers[suite.name], capture, case.name, work, args.timeout)
+            verdict, printed, problems = validate(suite, checkers[suite.name], capture, case.name, work, args.timeout, outcome.facts)
             outcome.verdicts[suite.name] = verdict
-            if verdict == case.verdict and verdict != ACCEPTED:
-                outcome.expected.append(f"{suite.name}: {printed.splitlines()[0] if printed else verdict}")
-            if verdict != case.verdict:
-                outcome.problems.append(f"{suite.name}: {verdict}, and {case.verdict} was expected")
+            outcome.problems.extend(f"{suite.name}: {problem}" for problem in problems)
+            if verdict == case.expects(suite) and verdict != ACCEPTED and not problems:
+                outcome.expected.append(f"{suite.name}: " + "\n".join(printed.splitlines()[:2]))
+            if verdict != case.expects(suite):
+                outcome.problems.append(f"{suite.name}: {verdict}, and {case.expects(suite)} was expected")
+            if verdict != case.expects(suite) or problems:
                 outcome.details.append(f"{suite.name} printed:\n{printed}")
 
     width = max(len(case.name) for case in cases)
@@ -492,10 +591,11 @@ def main() -> int:
         facts = outcome.facts or {"meta": {}, "records": "?", "end": None, "ended": "?"}
         ending = "/".join(part for part in (facts["end"] or ("not ended",)) if part)
         columns = "  ".join(f"{outcome.verdicts.get(suite.name, '-' if suite not in case.suites else 'not checked'):14}" for suite in SUITES)
-        mark = "  FAILED" if outcome.problems else ("  (rejection expected)" if case.verdict == REJECTED else "")
+        unusual = sorted({case.expects(suite) for suite in case.suites} - {ACCEPTED})
+        mark = "  FAILED" if outcome.problems else (f"  ({', '.join(unusual)} expected)" if unusual else "")
         print(f"{case.name:{width}}  {facts['meta'].get('driver', '?'):6}  {facts['records']!s:>7}  {ending:21}  {columns}{mark}")
         for said in outcome.expected:
-            print(f"{'':{width}}    {said}")
+            print(f"{'':{width}}    " + said.replace("\n", f"\n{'':{width}}    "))
 
     failed = [outcome for outcome in outcomes if outcome.problems]
     for outcome in failed:
@@ -505,12 +605,12 @@ def main() -> int:
 
     ran = [outcome for outcome in outcomes if not outcome.skipped]
     verdicts = [verdict for outcome in ran for verdict in outcome.verdicts.values()]
-    expected_rejections = sum(len(outcome.verdicts) for outcome in ran if outcome.case.verdict == REJECTED and not outcome.problems)
+    as_expected = sum(1 for outcome in ran for suite in outcome.case.suites if outcome.verdicts.get(suite.name) == outcome.case.expects(suite))
     print()
     print(
         f"check_traces: {len(ran)} recording(s), {len(verdicts)} check(s): "
-        f"{verdicts.count(ACCEPTED)} accepted, {verdicts.count(REJECTED)} rejected ({expected_rejections} expected), "
-        f"{verdicts.count(UNREADABLE)} unreadable; {len(outcomes) - len(ran)} recording(s) skipped; {len(failed)} failed"
+        + ", ".join(f"{verdicts.count(name)} {name}" for name in (*VERDICTS, NOT_CHECKED))
+        + f"; {as_expected} as expected; {len(outcomes) - len(ran)} recording(s) skipped; {len(failed)} failed"
     )
     return 1 if failed else 0
 

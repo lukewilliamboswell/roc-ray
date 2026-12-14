@@ -1,0 +1,14 @@
+{"recording":{"version":1,"records":450,"lost":0,"ended":1,"rows":13,"meta":{"app":"task_sleep.exe","app_build":"b844b87ba2b7dfe8","commit_interval":"queue drain; 1 ms idle poll","detail":"debug","driver":"spec","full_buffer":"wait","full_buffer_waits":"0","host_build":"rocray unavailable; roc unavailable; debug","host_os":"windows","payload_encoding":"json","payloads":"full","seq_lost":"0","seq_taken":"450","trace_version":"1"}}}
+{"seq":9,"name":"spec.step","ending":null}
+{"seq":436,"name":"teardown.tcp_withdrawn","ending":null}
+{"seq":437,"name":"teardown.http_withdrawn","ending":null}
+{"seq":438,"name":"teardown.sqlite_interrupted","ending":null}
+{"seq":439,"name":"teardown.children_ended","ending":null}
+{"seq":440,"name":"teardown.tasks_joined","ending":null}
+{"seq":441,"name":"teardown.worker_reservations_released","ending":null}
+{"seq":445,"name":"teardown.pcm_drained","ending":null}
+{"seq":446,"name":"teardown.resources_released","ending":null}
+{"seq":447,"name":"teardown.config_released","ending":null}
+{"seq":448,"name":"teardown.retirement_drained","ending":null}
+{"seq":449,"name":"teardown.stdio_drained","ending":null}
+{"seq":450,"name":"run.end","ending":"exit"}

@@ -154,7 +154,9 @@ the entropy the host recorded, applies `Game.update` to each recorded tick, and
 refuses the recording where the world the app recorded is not the world the
 rules make. Its rules are about the game (the snake stays on the board, the
 food is never under it) and one is about cost: no `update!` may take more than
-2 ms. `examples/snake/queries/ticks.sql` is the query that selects its rows.
+2 ms. `examples/snake/queries/ticks.sql` is the query that selects its rows,
+and each column it names is a field of the suite's `Row`, with
+`Try(_, [Null])` for a column that can be NULL.
 
 [source,sh]
 ----
@@ -163,14 +165,51 @@ roc build --fuzz examples/snake/trace_model.roc --output=snake_trace
 ----
 
 ----
-accepted	run	223 rows	44424 bytes	...	reached 3 of 3 goals
+accepted	run	263 rows	52885 bytes	.roc-star/reports/.../recordings/0001-run.recording	reached 3 of 3 goals
+  reached: the snake eats; the snake crashes; a new game starts after a crash
+validate: 1 recording from run.rrstats: 1 accepted, 0 rejected, 0 incomplete, 0 unreadable; reached 3 of 3 goals
 ----
 
-A check needs every row and every value. A headless or scripted run is
-recorded that way unless you say otherwise; for a run you drive yourself, pass
-`+--host-stats-payloads=full+` and `+--host-stats-full-buffer=wait+`. Read
-`trace_integrity` in the query: `lost` is how many records the run made and
-the capture does not hold.
+`validate` gives a recording one of four verdicts, and exits 0 only when
+every one is `accepted`:
+
+[cols="1,4",options="header"]
+|===
+|Verdict |Meaning
+|`accepted` |The machine took every row and broke no rule.
+|`rejected` |The machine refused a row or a rule broke. The next line names the row and the rule.
+|`incomplete` |The capture lost records or has no `run.end`. `validate` reads `trace_integrity` for this itself, before the machine runs, so a query does not select it.
+|`unreadable` |The recording is not one this machine can judge: a setting it needs is another value, or a row is not what the suite reads.
+|===
+
+A suite lists the `trace_meta` settings its machine depends on as `needs`.
+Snake's runs the game again from recorded values, so it needs `payloads` to
+be `full`, and it needs the entropy the host returned, which is recorded from
+`standard` detail up:
+
+[source,roc]
+----
+needs: [("trace_version", ["1"]), ("detail", ["standard", "full", "debug"]), ("payloads", ["full"]), ("payload_encoding", ["json"])],
+----
+
+A recording made any other way is `unreadable`, and the line says which
+setting: `the recording's payloads is "hashed", and this machine needs
+"full"`. A headless or scripted run keeps values and waits on a full buffer
+unless you say otherwise; for a run you drive yourself, pass
+`+--host-stats-payloads=full+` and `+--host-stats-full-buffer=wait+`.
+
+`validate` saves what the machine was given as the `.recording` file its
+line names: a first line stating the capture's integrity and settings, then
+one line a row. Copy that file beside the suite and import it to keep the run
+as a test that needs no capture, as `examples/snake/recordings/` does:
+
+[source,roc]
+----
+expect Model.check_recording(config, hashed_payloads) == Unreadable("the recording's payloads is \"hashed\", and this machine needs \"full\"")
+----
+
+roc-star's `docs/traces.adoc` describes the whole of `validate` and the
+`Model` functions a suite uses.
 
 [#observatory-privacy]
 == Privacy

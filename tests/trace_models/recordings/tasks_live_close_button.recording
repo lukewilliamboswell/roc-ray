@@ -1,0 +1,14 @@
+{"recording":{"version":1,"records":120,"lost":0,"ended":1,"rows":13,"meta":{"app":"task_sleep.exe","app_build":"b844b87ba2b7dfe8","commit_interval":"queue drain; 1 ms idle poll","detail":"debug","driver":"live","full_buffer":"wait","full_buffer_waits":"0","host_build":"rocray unavailable; roc unavailable; debug","host_os":"windows","payload_encoding":"json","payloads":"full","seq_lost":"0","seq_taken":"120","trace_version":"1"}}}
+{"seq":11,"phase":"point","name":"task.spawned","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":16,"phase":"point","name":"task.started","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":18,"phase":"begin","name":"task.run","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":21,"phase":"point","name":"task.parked","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":95,"phase":"point","name":"teardown.begin","subject":null,"detail":"between_cycles","reason":"close_request","task":null,"dur_ns":null,"amount":null}
+{"seq":100,"phase":"point","name":"teardown.sqlite_interrupted","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":101,"phase":"point","name":"teardown.children_ended","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":103,"phase":"point","name":"task.cancelled","subject":1,"detail":"live","reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":104,"phase":"point","name":"task.resumed","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":105,"phase":"end","name":"Task.sleep!","subject":6,"detail":"cancelled","reason":null,"task":1,"dur_ns":270300700,"amount":1200}
+{"seq":106,"phase":"end","name":"task.run","subject":1,"detail":"cancelled","reason":null,"task":null,"dur_ns":270316100,"amount":null}
+{"seq":107,"phase":"point","name":"teardown.tasks_joined","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":120,"phase":"point","name":"run.end","subject":null,"detail":"exit","reason":"close_request","task":null,"dur_ns":null,"amount":null}

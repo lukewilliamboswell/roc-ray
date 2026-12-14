@@ -1,0 +1,6 @@
+{"recording":{"version":1,"records":419,"lost":0,"ended":1,"rows":5,"meta":{"app":"task_sleep.exe","app_build":"b844b87ba2b7dfe8","commit_interval":"queue drain; 1 ms idle poll","detail":"standard","driver":"spec","full_buffer":"wait","full_buffer_waits":"0","host_build":"rocray unavailable; roc unavailable; debug","host_os":"windows","payload_encoding":"json","payloads":"full","seq_lost":"0","seq_taken":"419","trace_version":"1"}}}
+{"seq":12,"phase":"begin","name":"task.run","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":169,"phase":"end","name":"Task.sleep!","subject":6,"detail":"success","reason":null,"task":1,"dur_ns":1201954600,"amount":1200}
+{"seq":171,"phase":"end","name":"task.run","subject":1,"detail":"finished","reason":null,"task":null,"dur_ns":1201983800,"amount":null}
+{"seq":173,"phase":"point","name":"task.delivered","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":419,"phase":"point","name":"run.end","subject":null,"detail":"exit","reason":"frame_limit","task":null,"dur_ns":null,"amount":null}

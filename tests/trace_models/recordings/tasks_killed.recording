@@ -1,0 +1,5 @@
+{"recording":{"version":1,"records":76,"lost":0,"ended":0,"rows":4,"meta":{"app":"trace_endings.exe","app_build":"e0c28e4b96f4997f","commit_interval":"queue drain; 1 ms idle poll","detail":"debug","driver":"spec","full_buffer":"wait","host_build":"rocray unavailable; roc unavailable; debug","host_os":"windows","payload_encoding":"json","payloads":"full","trace_version":"1"}}}
+{"seq":8,"phase":"point","name":"task.spawned","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":11,"phase":"point","name":"task.started","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":12,"phase":"begin","name":"task.run","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":14,"phase":"point","name":"task.parked","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}

@@ -5,18 +5,18 @@
 -- The app's records are the three `snake.*` events of `main.roc`: the first
 -- world, then a `snake.tick` and a `snake.world` for every `update!`. The host's
 -- are the entropy the run was given and the record that ends the run.
--- `update_ns` is what the `update!` that made an app record cost: the `end`
--- row of the same call, found by the span the two rows share.
+--
+-- `value` is what the app recorded, whole, as the platform encoded it.
+-- `entropy` and `ending` are what the host recorded on its two rows; each is
+-- NULL on every other row. `update_ns` is what the `update!` that made an app
+-- record cost: the `end` row of the same call, found by the span the two rows
+-- share. `init!` makes the first app record, so that row has none.
 SELECT seq,
        name,
-       CASE
-           WHEN scope = 'app' THEN coalesce(payload, 'null')
-           WHEN name = 'run.end' THEN coalesce(payload ->> 'ending', '')
-           ELSE coalesce(payload ->> 'value', '')
-       END AS payload,
-       coalesce((SELECT cost.dur_ns FROM trace AS cost WHERE cost.span = trace.span AND cost.name = 'update' AND cost.phase = 'end'), 0) AS update_ns,
-       (SELECT lost FROM trace_integrity) AS lost,
-       (SELECT value FROM trace_meta WHERE key = 'payloads') AS payloads
+       CASE WHEN scope = 'app' THEN payload END AS value,
+       CASE WHEN name = 'App.Io.read_entropy!' THEN payload ->> 'value' END AS entropy,
+       CASE WHEN name = 'run.end' THEN payload ->> 'ending' END AS ending,
+       (SELECT cost.dur_ns FROM trace AS cost WHERE cost.span = trace.span AND cost.name = 'update' AND cost.phase = 'end') AS update_ns
 FROM trace
 WHERE (scope = 'app' AND name GLOB 'snake.*')
    OR (scope = 'host' AND name IN ('App.Io.read_entropy!', 'run.end'))

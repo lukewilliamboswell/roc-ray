@@ -331,20 +331,36 @@ python3 scripts/check_traces.py --roc-star ../roc-star
 recording                          driver  records  ending                 host teardown   task lifecycle  snake
 sleep.message_delivered            spec        450  exit/frame_limit       accepted        accepted        -
 delivery.exit_key_drops_staged     spec        103  exit/exit_key          accepted        accepted        -
-snake.headless                     spec       1883  exit/frame_limit       accepted        accepted        accepted
+snake.headless                     spec       1884  exit/frame_limit       accepted        accepted        accepted
 live.close_button_during_task      live        120  exit/close_request     accepted        accepted        -
 ending.crash                       spec         26  crash/roc_crashed      accepted        accepted        -
-ending.killed                      spec         76  not ended              rejected        rejected        -               (rejection expected)
+ending.killed                      spec         76  not ended              incomplete      incomplete      -               (incomplete expected)
+                                     host teardown: incomplete	ending.killed	1 rows	422 bytes	...	target verdict
+                                       recording incomplete: the run did not end
+needs.standard_detail              spec        419  exit/frame_limit       unreadable      unreadable      -               (unreadable expected)
+                                     host teardown: unreadable	needs.standard_detail	2 rows	525 bytes	...	target verdict
+                                       recording unreadable: the recording's detail is "standard", and this machine needs "debug"
+needs.hashed_payloads              spec        410  exit/frame_limit       accepted        accepted        unreadable      (unreadable expected)
 
-check_traces: 30 recording(s), 62 check(s): 60 accepted, 2 rejected (2 expected), 0 unreadable; 0 recording(s) skipped; 0 failed
+check_traces: 32 recording(s), 67 check(s): 62 accepted, 0 rejected, 2 incomplete, 3 unreadable, 0 not checked; 67 as expected; 0 recording(s) skipped; 0 failed
 ----
 
-The command exits 0 when every recording got the verdict it expects, 1 when
-a recording was rejected, could not be read, or did not say what its case
-expects of `trace_integrity`, `trace_meta`, `run.end` and its `spec.step`
-records, and 2 when it could not run. A rejection prints the machine's own
-line, which names the rule and the row. `--only TEXT` runs the cases whose
-name contains the text, and `--list` names them all.
+Each verdict is the one `validate` printed for the recording:
+xref:observatory.adoc#observatory-events[Record what your app decided] lists
+the four. The command takes a verdict only when the recording's line, the
+summary line and the exit status of `validate` agree, and counts anything
+else as `not checked`, which fails the case. It also reads each capture's
+`trace_integrity` and `trace_meta` itself, and requires that the recording
+`validate` saved states the same.
+
+The command exits 0 when every recording got the verdict its case expects, 1
+when one got another verdict or did not say what its case expects of
+`trace_integrity`, `trace_meta`, `run.end` and its `spec.step` records, and 2
+when it could not run. A verdict a case expects that is not `accepted` prints
+the lines `validate` gave for it. `--only TEXT` runs the cases whose name
+contains the text, and `--list` names them all.
+`python3 scripts/test_check_traces.py` tests how the command reads what
+`validate` prints, and is part of `zig build test`.
 
 The machines run on https://github.com/lukewilliamboswell/roc-star[roc-star],
 which the command finds in one place: `--roc-star PATH` (`-Droc-star=PATH`),
@@ -357,8 +373,10 @@ to fetch.
 The cases end in every way a run can: an app that exits, the frame limit
 with a task asleep or a command running, a close request, the exit key while
 messages are staged, a Roc crash, a callback that calls an effect out of
-phase, and a process killed with its capture unfinished, which each machine
-must reject. On Windows three more are live runs, which no script drives: one
+phase, and a process killed with its capture unfinished, which is `incomplete`
+before a machine reads a row. Two more are whole runs recorded at a setting a
+machine cannot use, which that machine must call `unreadable`. On Windows
+three more are live runs, which no script drives: one
 ends itself, and the command ends the other two by posting the window the
 close-button and the Escape messages a user's click and key press post.
 
@@ -391,15 +409,41 @@ roc build --fuzz tests/trace_models/task_lifecycle.roc --output=task_lifecycle
 ----
 
 ----
-accepted	run	14 rows	2177 bytes	...	reached 2 of 6 goals
+accepted	run	14 rows	2337 bytes	.roc-star/reports/.../recordings/0001-run.recording	reached 2 of 6 goals
+  reached: a message is delivered; the run ends with every task accounted for
+Never reached (4):
+  every slot is in use
+  a task waits for a slot
+  a live task is cancelled
+  a finished task's message never reaches the app
+validate: 1 recording from run.rrstats: 1 accepted, 0 rejected, 0 incomplete, 0 unreadable; reached 2 of 6 goals
 ----
 
-`validate` exits 0 when the machine accepts the recording, 1 when it rejects
-it, and 2 when it cannot read it. It opens the capture read-only, which still
-writes SQLite's `-shm` and `-wal` files beside it, so validate a copy when the
-directory must not change. `roc test tests/trace_models/task_lifecycle.roc`
-runs the searches and the recordings committed under
-`tests/trace_models/recordings/` without a capture.
+`validate` exits 0 when the machine accepts the recording, 1 when the
+recording is rejected, incomplete or unreadable, and 2 when it could not do
+its work, as when the query selects no rows. It opens the capture read-only,
+which still writes SQLite's `-shm` and `-wal` files beside it, so validate a
+copy when the directory must not change.
+
+`roc test tests/trace_models/task_lifecycle.roc` runs the searches and the
+recordings committed under `tests/trace_models/recordings/` without a
+capture. Each of those is a `.recording` file `validate` saved, copied from
+the path its line names, and the suite states the whole verdict it expects of
+it. To pin a run, copy the saved file there, import it, and add an `expect`
+with `Model.check_recording`. `tasks_cut_sleep_reported_success.recording` is
+the one exception: no host makes that run now, so its rows were converted by
+hand from a capture of the host that did.
+
+Both machines list what they need of a recording: `trace_version` 1, because
+they read the names of that version, and `debug` detail, because the host
+records a task's steps and the stages of teardown at no other level. A
+recording at another level is `unreadable`. Without that the task machine
+would refuse a `standard` run at its first row, and the teardown machine
+would reject it as a host that closed its observatory first, and both would
+read as host faults. Neither lists the payload settings: they read names,
+ids and outcomes, which a capture keeps under every setting. The rule that a
+sleep lasts as long as it was asked to has nothing to compare when a run kept
+no values, and passes.
 
 `task_lifecycle.roc` accepts a run that ends early, by the exit key, a close
 request, the frame limit, a crash or a host error, as well as one whose tasks

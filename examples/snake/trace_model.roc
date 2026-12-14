@@ -1,6 +1,6 @@
 app [target] {
-	star: platform "../../../roc-star/platform/main.roc",
 	rr: "../../platform/pure.roc",
+	star: platform "../../../roc-star/platform/main.roc",
 }
 
 # A recorded Snake run, run again through the game's own rules.
@@ -8,6 +8,9 @@ app [target] {
 #     roc test trace_model.roc
 #     roc build --fuzz trace_model.roc --output=snake_trace
 #     ./snake_trace validate CAPTURE.rrstats --query-file=queries/ticks.sql
+#
+# `queries/ticks.sql` selects the rows of one capture, and each file under
+# `recordings/` is one run as `validate` saved it.
 #
 # `main.roc` records what each `update!` gave `Game.update` and what the world
 # looked like afterwards. This suite starts from the entropy the host recorded
@@ -20,7 +23,8 @@ import star.Model
 import Board
 import Game
 import Snake
-import "recordings/eat_crash_restart.jsonl" as eat_crash_restart : List(U8)
+import "recordings/eat_crash_restart.recording" as eat_crash_restart : List(U8)
+import "recordings/hashed_payloads.recording" as hashed_payloads : List(U8)
 
 ## What a capture says happened: the entropy the host gave the run, the first
 ## world as the app saw it, then one tick for every `update!`.
@@ -166,59 +170,81 @@ expect {
 	{ verdict: report.verdict, states: report.states, unreached: report.unreached } == { verdict: Holds(Bounded), states: 19543, unreached: [] }
 }
 
-## The columns `queries/ticks.sql` selects.
-Row : { seq : U64, name : Str, payload : Str, update_ns : U64, lost : U64, payloads : Str }
+## The columns `queries/ticks.sql` selects. `value` is what the app recorded,
+## as the JSON text `Trace.event!` wrote from the app's own type. `entropy`
+## and `ending` are the host's, each on one row. `update_ns` is what the
+## `update!` that made an app record cost; the first world is made in `init!`
+## and has none.
+Row : { seq : U64, name : Str, value : Try(Str, [Null]), entropy : Try(Str, [Null]), ending : Try(Str, [Null]), update_ns : Try(U64, [Null]) }
 
 ## A capture's rows as events. Each `snake.tick` is followed by the
 ## `snake.world` of the same `update!`.
-decode : List(U8) -> Try(List(Event), Str)
-decode = |bytes| {
-	rows : List(Row)
-	rows = Model.json_lines(bytes)?
-	Model.none_lost(rows, |row| row.lost)?
-	first = rows.first().map_err(|_| "the capture has no Snake records")?
-	if first.payloads != "full" {
-		return Err("the capture was made with ${first.payloads} payloads, and this model needs full")
-	}
+decode : { meta : Dict(Str, Str), rows : List(Row) } -> Try(List(Event), Str)
+decode = |{ meta: _, rows }| {
 	var $events = []
 	var $pending = NoTick
+	var $number = 0.U64
 	for row in rows {
-		match (row.name, $pending) {
-			("App.Io.read_entropy!", NoTick) => {
-				entropy = U64.from_str(row.payload).map_err(|_| "row ${row.seq.to_str()}: the entropy is not a number: ${row.payload}")?
+		$number = $number + 1
+		match (row.name, $pending, row.value) {
+			("App.Io.read_entropy!", NoTick, _) => {
+				# The host writes a `U64` as text: a JSON number that large
+				# is not exact in SQLite.
+				text = row.entropy.map_err(|_| "row ${$number.to_str()}: the host recorded no entropy value")?
+				entropy = U64.from_str(text).map_err(|_| "row ${$number.to_str()}: the entropy is not a number: ${text}")?
 				$events = $events.append(Seeded(entropy))
 			}
-			("snake.started", NoTick) => {
-				seen : Game.Seen
-				seen = Model.json_text(row.payload).map_err(|problem| "row ${row.seq.to_str()}: ${problem}")?
-				$events = $events.append(Started(seen))
+			("snake.started", NoTick, Ok(json)) => {
+				$events = $events.append(Started(recorded($number, json)?))
 			}
-			("snake.tick", NoTick) => {
-				tick : Game.Tick
-				tick = Model.json_text(row.payload).map_err(|problem| "row ${row.seq.to_str()}: ${problem}")?
-				$pending = Tick(tick)
+			("snake.tick", NoTick, Ok(json)) => {
+				$pending = Tick(recorded($number, json)?)
 			}
-			("snake.world", Tick(tick)) => {
-				seen : Game.Seen
-				seen = Model.json_text(row.payload).map_err(|problem| "row ${row.seq.to_str()}: ${problem}")?
-				$events = $events.append(Ticked({ tick, seen, update_ns: row.update_ns }))
+			("snake.world", Tick(tick), Ok(json)) => {
+				$events = $events.append(Ticked({ tick, seen: recorded($number, json)?, update_ns: row.update_ns ?? 0 }))
 				$pending = NoTick
 			}
-			("run.end", NoTick) => {
-				if row.payload != "exit" {
-					return Err("row ${row.seq.to_str()}: the run ended by ${row.payload}")
+			("run.end", NoTick, _) => {
+				# How the run ended is this row's own fact, and a Snake that
+				# crashed is not a run to accept.
+				if row.ending != Ok("exit") {
+					return Err("row ${$number.to_str()}: the run ended by ${Str.inspect(row.ending)}")
 				}
 				$events = $events.append(Ended)
 			}
-			(other, _) => {
-				return Err("row ${row.seq.to_str()}: ${other} is out of place")
+			(other, _, _) => {
+				return Err("row ${$number.to_str()}: ${other} is out of place, or has no value")
 			}
 		}
 	}
 	Ok($events)
 }
 
-checks = {
+## One recorded value as the app's own type.
+recorded : U64, Str -> Try(a, Str)
+	where [a.Json.Parseable([InvalidJson(Str)])]
+recorded = |number, json| {
+	value : Try(a, [InvalidJson(Str)])
+	value = Json.parse(json)
+	value.map_err(|_| "row ${number.to_str()}: not a value this build of Snake records: ${json}")
+}
+
+## What a recording is checked with.
+##
+## `needs` lists every setting the machine depends on. The names and
+## payloads it reads are those of version 1 of the `trace` table. It runs
+## `Game.update` again from the values the app recorded and the entropy the
+## host returned, so the recording must have kept values (`payloads` is
+## `full`; with `hashed` each is a length and a hash, and with `none` there
+## are none), and they must be the JSON this suite reads. The host records
+## the entropy effect from `standard` detail up; at `summary` the recording
+## has no seed to start from.
+config : Model.TraceTarget(State, Event, Row)
+config = {
+	name: "snake",
+	machine,
+	needs: [("trace_version", ["1"]), ("detail", ["standard", "full", "debug"]), ("payloads", ["full"]), ("payload_encoding", ["json"])],
+	decode,
 	allows: |state, event| advance(state, event).map_ok(|_| {}),
 	finished: |state| match state {
 		Over(_) => Bool.True
@@ -226,45 +252,42 @@ checks = {
 	},
 }
 
-verdict : List(U8) -> Try(Model.TraceVerdict(State, Event), Str)
-verdict = |bytes| Ok(Model.check_trace(machine, checks, decode(bytes)?))
-
-## A real headless run: the snake turns up, eats on its way to the wall and
-## crashes into it, and the game restarts on Space.
-expect verdict(eat_crash_restart).map_ok(|found| found.is_accepted()) == Ok(Bool.True)
+## A real headless run, as `validate` saved it: the snake turns up, eats on
+## its way to the wall and crashes into it, and the game restarts on Space.
+## The last state holds the whole world, so the verdict is matched in part.
+expect match Model.check_recording(config, eat_crash_restart) {
+	Accepted({ state: Over(_), reached, unreached }) => reached == Model.goals(machine) and unreached == []
+	_ => Bool.False
+}
 
 ## The same run said to start from other entropy: the first world the app
 ## recorded is not the one the rules make from that seed.
-expect match decode(eat_crash_restart) {
-	Ok(events) => match Model.check_trace(
-		machine,
-		checks,
-		events.map(|event| match event {
-			Seeded(entropy) => Seeded(entropy + 1)
-			other => other
-		}),
-	) {
-		Refused({ at: 1, event: _, state: _, why: _ }) => Bool.True
+expect {
+	reseeded = |input| decode(input).map_ok(
+		|events| events.map(
+			|event| match event {
+				Seeded(entropy) => Seeded(entropy + 1)
+				other => other
+			},
+		),
+	)
+	match Model.check_recording({ ..config, decode: reseeded }, eat_crash_restart) {
+		Refused({ at: 1, event: Started(_), state: Seeded(_), why: _ }) => Bool.True
 		_ => Bool.False
 	}
-	Err(_) => Bool.False
 }
 
 ## The same run held to a microsecond an update: the cost rule names the first
 ## update that took longer, from the row that also carried what it decided.
-expect match decode(eat_crash_restart) {
-	Ok(events) => match Model.check_trace({ ..machine, rules: rules_within(1_000) }, checks, events) {
-		Violated({ rule: "an update fits its share of the frame", at: 2, event: _, before: _, after: _ }) => Bool.True
-		_ => Bool.False
-	}
-	Err(_) => Bool.False
+expect match Model.check_recording({ ..config, machine: { ..machine, rules: rules_within(1_000) } }, eat_crash_restart) {
+	Violated({ rule: "an update fits its share of the frame", at: 2, event: _, before: _, after: _ }) => Bool.True
+	_ => Bool.False
 }
 
-target = Model.trace_target({
-	name: "snake",
-	machine,
-	decode,
-	allows: checks.allows,
-	finished: checks.finished,
-	examples: [Fuzz.saved({ name: "the snake eats, crashes, and starts again", revision: "1", bytes: eat_crash_restart })],
-})
+## A run recorded with `--host-stats-payloads=hashed`: every value is a
+## length and a hash. The machine cannot run the game again from those, and
+## says which setting it needs before it reads a row.
+expect Model.check_recording(config, hashed_payloads) == Unreadable("the recording's payloads is \"hashed\", and this machine needs \"full\"")
+
+## `TARGET check` runs the accepted recording, and grades the goals over it.
+target = Model.trace_target({ ..config, examples: [Fuzz.saved({ name: "the snake eats, crashes, and starts again", revision: "2", bytes: eat_crash_restart })] })

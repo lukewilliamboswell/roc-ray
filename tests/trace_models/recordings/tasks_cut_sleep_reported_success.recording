@@ -1,0 +1,14 @@
+{"recording":{"version":1,"records":121,"lost":0,"ended":1,"rows":13,"meta":{"app":"task_sleep.exe","detail":"debug","driver":"spec","payload_encoding":"json","payloads":"full","pinned_from":"a capture of the host before Task.sleep! reported cancellation, converted by hand","trace_version":"1"}}}
+{"seq":11,"phase":"point","name":"task.spawned","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":16,"phase":"point","name":"task.started","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":17,"phase":"begin","name":"task.run","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":21,"phase":"point","name":"task.parked","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":100,"phase":"point","name":"teardown.begin","subject":null,"detail":"between_cycles","reason":"frame_limit","task":null,"dur_ns":null,"amount":null}
+{"seq":105,"phase":"point","name":"teardown.sqlite_interrupted","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":106,"phase":"point","name":"teardown.children_ended","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":108,"phase":"point","name":"task.cancelled","subject":1,"detail":"live","reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":109,"phase":"point","name":"task.resumed","subject":1,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":110,"phase":"end","name":"Task.sleep!","subject":6,"detail":"success","reason":null,"task":1,"dur_ns":586003100,"amount":1200}
+{"seq":111,"phase":"end","name":"task.run","subject":1,"detail":"cancelled","reason":null,"task":null,"dur_ns":586020000,"amount":null}
+{"seq":112,"phase":"point","name":"teardown.tasks_joined","subject":null,"detail":null,"reason":null,"task":null,"dur_ns":null,"amount":null}
+{"seq":121,"phase":"point","name":"run.end","subject":null,"detail":"exit","reason":"frame_limit","task":null,"dur_ns":null,"amount":null}

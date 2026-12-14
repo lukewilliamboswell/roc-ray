@@ -1,0 +1,3 @@
+{"recording":{"version":1,"records":419,"lost":0,"ended":1,"rows":2,"meta":{"app":"task_sleep.exe","app_build":"b844b87ba2b7dfe8","commit_interval":"queue drain; 1 ms idle poll","detail":"standard","driver":"spec","full_buffer":"wait","full_buffer_waits":"0","host_build":"rocray unavailable; roc unavailable; debug","host_os":"windows","payload_encoding":"json","payloads":"full","seq_lost":"0","seq_taken":"419","trace_version":"1"}}}
+{"seq":6,"name":"spec.step","ending":null}
+{"seq":419,"name":"run.end","ending":"exit"}

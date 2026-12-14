@@ -7,6 +7,7 @@ import cli.Env
 import cli.File
 import cli.OsStr
 import cli.Path
+import src/ArchivePath
 import src/DependencyTar
 import src/MacosInterfaceCatalog
 import src/MacosInterfaces
@@ -60,7 +61,7 @@ build! = |destination| {
 	entry = Path.from_os_str(program).canonicalize!() ? path_error
 	directory = entry.parent() ? |_| "could not locate the generator's source directory"
 	root = directory.parent() ? |_| "could not locate the source tree"
-	inputs = root.join("dependencies/macos-interfaces")
+	inputs = ArchivePath.join(root, "dependencies/macos-interfaces")
 	archives = match destination {
 		ArchiveBoundTree(options) => Ok(options.archives)
 		_ => Err(NoArchives)
@@ -196,7 +197,7 @@ publish_tree! : List(DependencyTar.Member), Path, Path => Try({}, Str)
 publish_tree! = |files, pending, destination| {
 	pending.create_dir!() ? path_error
 	for member in files {
-		file = pending.join(member.name)
+		file = ArchivePath.join(pending, member.name)
 		parent = file.parent() ? |_| "interface file needs a parent directory: ${member.name}"
 		parent.create_all!() ? path_error
 		File.with_writer!(file, RequireNew, {}, |writer| writer.write_bytes!(member.bytes)) ? |error|

@@ -44,8 +44,7 @@ def manifest(nightly: str, project: str) -> str:
     package_lines = "\n".join(f"            {url}," for url in re.findall(bundle, packages[1]))
 
     # Blueprint verifies and prefills these bundles before a CI script starts.
-    # The compiler-only manifest also has a Windows system, which the root
-    # Blueprint cannot include because its development environment uses Nix.
+    # The compiler-only manifest declares every CI runner's system itself.
     systems = ", ".join(f'"{system}"' for system in SYSTEMS)
     return f'''app [config] {{ bp: platform "{platform[1]}" }}
 import bp.Recipes

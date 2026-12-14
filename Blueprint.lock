@@ -24,6 +24,14 @@
 		(system "x86_64-darwin")
 		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-macos_x86_64-0.1.0.tar.gz"))
 		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0")) (
+		(name "roc-stable")
+		(obtained Both)
+		(served ("release-assets.githubusercontent.com"))
+		(sha256 "32ec57fc3a22303877043b6e0a8a45d10700624abb8ff3ddee180cb176d259ae")
+		(size 92938776)
+		(system "x86_64-windows")
+		(urls ("https://github.com/roc-lang/roc/releases/download/0.1.0/roc-windows_x86_64-0.1.0.zip"))
+		(witness "https://api.github.com/repos/roc-lang/roc/releases/tags/0.1.0")) (
 		(name "zig")
 		(obtained Computed)
 		(served ("pkg.hexops.org"))
@@ -111,6 +119,14 @@
 		(size 2490824)
 		(system "x86_64-darwin")
 		(urls ("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.13.0/release-package-x86_64-darwin"))
+		(witness "https://api.github.com/repos/lukewilliamboswell/roc-automation/releases/tags/tools-0.13.0")) (
+		(name "release-package")
+		(obtained Both)
+		(served ("release-assets.githubusercontent.com"))
+		(sha256 "5b5086d582c28eb74695094668c3132d64e196e072f58e2c71470fd773f3e89b")
+		(size 5308928)
+		(system "x86_64-windows")
+		(urls ("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.13.0/release-package-x86_64-windows"))
 		(witness "https://api.github.com/repos/lukewilliamboswell/roc-automation/releases/tags/tools-0.13.0"))))
 	(format (
 		(major 2)

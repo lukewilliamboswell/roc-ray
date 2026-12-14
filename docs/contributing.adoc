@@ -156,7 +156,7 @@ git config core.hooksPath .githooks
 |`src/` |Zig host, raylib backend, ABI types, resources, and native tests
 |`examples/` |Complete apps and focused, reusable patterns
 |`scripts/` |Local development, profiling, ABI, bundle, docs, and release helpers
-|`tests/` |Probe apps, compile-fail fixtures, and expected-output specifications
+|`tests/` |Probe apps, compile-fail fixtures, expected-output specifications, and models that check recorded runs
 |`models/` |Quint models and standalone checks for host behavior
 |`docs/` |This manual, its theme, and the gallery recordings
 |`docs/releases/` |Release notes, one file per release

@@ -2,8 +2,12 @@
 import Board
 
 Snake := { cells : List(Board.Cell), direction : Direction, pending_direction : Direction }.{
+	is_eq : _
+
 	Direction := [Up, Down, Left, Right].{
 		is_eq : _
+		encoder_for : _
+		parser_for : _
 	}
 
 	initial : Snake

@@ -52,7 +52,9 @@ recorded demo runs the app's ordinary code.
 |`--host-debug-allocator` |In a Debug build, use Zig's stack-tracing allocator to diagnose leaks
 |`--host-stats-record` |Record an Observatory capture; see xref:observatory.adoc#observatory[Measuring performance with Observatory]
 |`--host-stats-output=PATH` |Choose the capture's path, and record
-|`--host-stats-detail=LEVEL` |`summary`, `standard` (the default), or `full`
+|`--host-stats-detail=LEVEL` |`summary`, `standard` (the default), `full`, or `debug`
+|`--host-stats-payloads=SETTING` |Keep recorded values: `none` (the default), `hashed`, or `full`
+|`--host-stats-full-buffer=POLICY` |`drop` (the default) or `wait` when the recorder's buffer is full
 |`--host-stats-buffer-mib=N` |Recorder memory in MiB, 1 to 4096; default 32
 |`--host-stats-max-mib=N` |Stop recording once the capture reaches this size; default 4096
 |`--host-help` |Print a summary of these switches

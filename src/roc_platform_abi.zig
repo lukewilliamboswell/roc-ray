@@ -21607,6 +21607,14 @@ pub const HostTrace_endArgs = extern struct {
     arg0: u64,
 };
 
+/// Arguments for Host.trace_event!
+/// Roc signature: Str, Str => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostTrace_eventArgs = extern struct {
+    arg0: RocStr,
+    arg1: RocStr,
+};
+
 /// Arguments for Host.trace_mark!
 /// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
@@ -27453,6 +27461,14 @@ pub extern fn roc_trace_begin(arg0: RocStr) callconv(.c) u64;
 /// Hosted symbol for Host.trace_end!
 /// Roc signature: U64 => {}
 pub extern fn roc_trace_end(arg0: u64) callconv(.c) void;
+
+/// Hosted symbol for Host.trace_event!
+/// Roc signature: Str, Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+///     arg1.decref(roc_host);
+pub extern fn roc_trace_event(arg0: RocStr, arg1: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.trace_mark!
 /// Roc signature: Str => {}

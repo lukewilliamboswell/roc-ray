@@ -130,5 +130,7 @@ state.
 
 * xref:reference.adoc#reference-switches[Host switches] lists every host switch and environment variable.
 * xref:observatory.adoc#observatory[Measuring performance with Observatory] records timing and allocation data for a run.
+* xref:observatory.adoc#observatory-events[Record what your app decided] records the app's own decisions, and checks a recorded
+  run against the function that made them.
 * https://github.com/lukewilliamboswell/roc-ray/blob/main/examples/breakout/main.roc[Breakout] separates its game logic from
   its effects and tests them with `expect`.

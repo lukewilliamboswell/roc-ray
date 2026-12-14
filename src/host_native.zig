@@ -301,6 +301,11 @@ fn beginAppLifetime() void {
     std.debug.assert(file_bytes_delivery_reservations.retained_bytes == 0);
     trace_tracks = @as([TRACE_TRACK_CAPACITY]TraceTrack, @splat(.{}));
     task_trace_owners = @as([tasks_mod.max_live_tasks]TaskTraceOwner, @splat(.{}));
+    task_runs = @as([tasks_mod.max_live_tasks]TaskRun, @splat(.{}));
+    trace_span = 0;
+    trace_cancelling_task = 0;
+    trace_pending_delivery = &.{};
+    trace_end_cause = "host_returned";
     resource_correlations = @as([resource_correlation_capacity]ResourceCorrelation, @splat(.{}));
     observatory_next_resource_id = 1;
     active_trace_owner = 0;
@@ -318,6 +323,11 @@ fn beginAppLifetime() void {
 /// and a burst only pays while it establishes a larger high-water mark.
 const TaskResultStaging = struct {
     items: std.ArrayListUnmanaged(TaskResultEnvelope) = .empty,
+    /// The task each staged message came from, for the unified trace.
+    ids: std.ArrayListUnmanaged(u64) = .empty,
+    /// The ids of the list `take` returned last, which the `update!` it was
+    /// built for records as delivered.
+    taken_ids: std.ArrayListUnmanaged(u64) = .empty,
     high_water: usize = 0,
     oldest_at_ns: u64 = 0,
 
@@ -329,9 +339,17 @@ const TaskResultStaging = struct {
     /// assembled. `deliver` is always an owned reference, taken from the task
     /// registry. No Roc call happens in Zig.
     fn append(self: *TaskResultStaging, roc_host: *RocHost, deliver: abi.RocErasedCallable) void {
+        self.appendTask(roc_host, 0, deliver);
+    }
+
+    /// As `append`, naming the task the message came from.
+    fn appendTask(self: *TaskResultStaging, roc_host: *RocHost, task_id: u64, deliver: abi.RocErasedCallable) void {
         std.debug.assert(deliver != null);
         self.items.ensureUnusedCapacity(allocatorFromHost(roc_host), 1) catch
             @panic("roc-ray: out of memory while staging a task result");
+        self.ids.ensureUnusedCapacity(allocatorFromHost(roc_host), 1) catch
+            @panic("roc-ray: out of memory while staging a task result");
+        self.ids.appendAssumeCapacity(task_id);
         self.items.appendAssumeCapacity(.{ .deliver = deliver });
         self.high_water = @max(self.high_water, self.count());
         const observed_at = recordTaskStagingQueue(.reserve, 1, self.count(), self.high_water, self.oldest_at_ns);
@@ -350,6 +368,11 @@ const TaskResultStaging = struct {
         else
             abi.RocList(TaskResultEnvelope).fromSlice(self.items.items, roc_host);
         self.items.clearRetainingCapacity();
+        // The `update!` this list is built for records one `task.delivered`
+        // per id, inside its span.
+        std.mem.swap(std.ArrayListUnmanaged(u64), &self.ids, &self.taken_ids);
+        self.ids.clearRetainingCapacity();
+        trace_pending_delivery = self.taken_ids.items;
         if (released != 0) _ = recordTaskStagingQueue(.release, released, 0, self.high_water, self.oldest_at_ns);
         self.oldest_at_ns = 0;
         return list;
@@ -359,9 +382,18 @@ const TaskResultStaging = struct {
     /// finished during the frame the app exited on.
     fn release(self: *TaskResultStaging, roc_host: *RocHost) void {
         const released = self.count();
+        // Staged for an `update!` that never ran: the app does not see these.
+        for (self.ids.items) |task_id| _ = traceInternal("task.dropped", task_id, "", .{});
         for (self.items.items) |item| item.decref(roc_host);
         self.items.deinit(allocatorFromHost(roc_host));
         self.items = .empty;
+        self.ids.deinit(allocatorFromHost(roc_host));
+        self.ids = .empty;
+        // Taken for an `update!` that the run ended before calling.
+        for (trace_pending_delivery) |task_id| _ = traceInternal("task.dropped", task_id, "", .{});
+        self.taken_ids.deinit(allocatorFromHost(roc_host));
+        self.taken_ids = .empty;
+        trace_pending_delivery = &.{};
         if (released != 0) _ = recordTaskStagingQueue(.release, released, 0, self.high_water, self.oldest_at_ns);
         self.oldest_at_ns = 0;
     }
@@ -390,7 +422,9 @@ fn recordTaskStagingQueue(operation: TaskStagingQueueOperation, amount: usize, c
     const now = traceNowNs();
     const session = active_observatory orelse return now;
     observatory_cycle_counts.queue +|= 1;
-    _ = session.recordQueue(taskStagingQueueEvent(operation, amount, current, high_water, oldest_at_ns, now));
+    var event = taskStagingQueueEvent(operation, amount, current, high_water, oldest_at_ns, now);
+    event.seq = traceQueueOperation(operation, .task_staged, now, true, amount, current, 0);
+    _ = session.recordQueue(event);
     return now;
 }
 
@@ -615,8 +649,28 @@ const TaskHooks = struct {
         active_phase = .task;
         const owner = beginTraceOwner();
         rememberTaskTraceOwner(task_id, owner);
+        // A task run is an entrypoint call: `run_task_for_host` on its own
+        // stack. A task started inside `Task.spawn!` begins inside that
+        // `update!` or task run, which is what its `span` then names.
+        if (active_observatory != null) {
+            const now = traceNowNs();
+            const seq = traceAt(.summary, now, .begin, "task.run", trace_span, task_id, null, "");
+            rememberTaskRun(task_id, seq, now);
+            trace_span = seq;
+        }
     }
     pub fn leaveTaskPhase(task_id: u64) void {
+        if (active_observatory != null) {
+            const run = takeTaskRun(task_id);
+            const cancelled = trace_cancelling_task == task_id;
+            if (cancelled) trace_cancelling_task = 0;
+            const now = traceNowNs();
+            last_task_run_end_seq = traceFactAt(.summary, now, .end, "task.run", run.seq, task_id, now -| run.started_ns, if (cancelled)
+                "{\"outcome\":\"cancelled\"}"
+            else
+                "{\"outcome\":\"finished\"}");
+        }
+        trace_span = 0;
         forgetTaskTraceOwner(task_id);
         finishTraceOwner(active_trace_owner);
         active_trace_owner = 0;
@@ -696,12 +750,35 @@ fn observatoryTaskNow(_: *anyopaque) u64 {
     return if (observatory_task_detail) traceNowNs() else 0;
 }
 
+/// The host-internal steps of the task registry, at debug detail. The run
+/// itself is the `task.run` span, so `started` and `finished` add no row.
+/// `delivered` is the registry handing a finished result to the frame loop's
+/// staging area; the message reaches the app later, as `task.delivered`
+/// inside an `update!` span, or never, as `task.dropped`.
+fn traceTaskStep(event: tasks_mod.ObserverEvent) u64 {
+    return switch (event.kind) {
+        .spawned => traceInternal("task.spawned", event.task_id, "{{\"live\":{d},\"queued\":{d}}}", .{ event.counters.live, event.counters.queued }),
+        .queued => |queued| traceInternal("task.queued", event.task_id, "{{\"ahead\":{d}}}", .{queued.tasks_ahead}),
+        .parked => |parked| traceInternal("task.parked", event.task_id, "{{\"effect\":\"{s}\",\"millis\":{d}}}", .{ parked.effect, parked.millis_hint }),
+        .resumed => |resumed| traceInternal("task.resumed", event.task_id, "{{\"effect\":\"{s}\"}}", .{resumed.effect}),
+        .delivered => traceInternal("task.staged", event.task_id, "", .{}),
+        .cancelled => |stage| traceInternal("task.cancelled", event.task_id, "{{\"stage\":\"{s}\"}}", .{@tagName(stage)}),
+        .started => |started| traceInternal("task.started", event.task_id, "{{\"queued_cycles\":{d}}}", .{started.queued_cycles}),
+        // The `end` of the task's run is the record of its finishing.
+        .finished => last_task_run_end_seq,
+    };
+}
+
 fn recordObservatoryTask(context: *anyopaque, event: tasks_mod.ObserverEvent) void {
     observatory_cycle_counts.task +|= 1;
     switch (event.kind) {
-        .cancelled => |stage| if (stage == .live) abortTaskTraceOwner(event.task_id, sessionFromContext(context)),
+        .cancelled => |stage| if (stage == .live) {
+            abortTaskTraceOwner(event.task_id, sessionFromContext(context));
+            trace_cancelling_task = event.task_id;
+        },
         else => {},
     }
+    const trace_seq = traceTaskStep(event);
     if (!observatory_task_detail) return;
     switch (event.kind) {
         .finished => {
@@ -720,6 +797,7 @@ fn recordObservatoryTask(context: *anyopaque, event: tasks_mod.ObserverEvent) vo
         .cancelled => detail.timestamp_ns = traceNowNs(),
         else => {},
     }
+    detail.seq = trace_seq;
     _ = session.recordTask(detail);
 }
 
@@ -736,6 +814,7 @@ fn recordObservatoryTaskQueue(context: *anyopaque, event: tasks_mod.QueueObserva
         .value_a = event.current,
         .value_b = event.amount,
         .name = "task pending closures",
+        .seq = traceQueueOperation(event.operation, .task_pending, event.timestamp_ns, true, event.amount, event.current, 0),
     });
 }
 
@@ -831,7 +910,7 @@ fn stageTaskResults(app_tasks: *AppTasks, staging: *TaskResultStaging, roc_host:
         // The recorder sees only its task identity and when the message became
         // eligible for a later Input, never the message or its layout.
         recordStructuralLatency(2, item.id, 0, traceNowNs(), "task_message_staged");
-        staging.append(roc_host, item.result);
+        staging.appendTask(roc_host, item.id, item.result);
     }
 }
 
@@ -843,16 +922,19 @@ fn stageTaskResults(app_tasks: *AppTasks, staging: *TaskResultStaging, roc_host:
 const WaitScope = struct {
     resumed: Phase,
     resumed_trace_owner: u32,
+    resumed_span: u64,
     parked_started_ns: i96,
 
     fn enter() WaitScope {
         const scope = WaitScope{
             .resumed = active_phase,
             .resumed_trace_owner = active_trace_owner,
+            .resumed_span = trace_span,
             .parked_started_ns = if (active_observatory != null) observatoryAwakeNs() else 0,
         };
         active_phase = .idle;
         active_trace_owner = 0;
+        trace_span = 0;
         return scope;
     }
 
@@ -862,6 +944,7 @@ const WaitScope = struct {
         }
         active_phase = self.resumed;
         active_trace_owner = self.resumed_trace_owner;
+        trace_span = self.resumed_span;
     }
 };
 
@@ -882,7 +965,7 @@ fn waitingIo() std.Io {
 /// `Task.sleep!`: park the calling task, or block during `init!`.
 fn hostedTaskSleep(millis: u64) callconv(.c) void {
     enforcePhase(.task_sleep);
-    var effect = EffectScope.begin("Task.sleep!", 0);
+    var effect = EffectScope.beginArgs("Task.sleep!", 0, ",\"millis\":{d}", .{millis});
     defer effect.end();
     const scope = WaitScope.enter();
     defer scope.leave();
@@ -890,7 +973,8 @@ fn hostedTaskSleep(millis: u64) callconv(.c) void {
     const external_started = observatoryDetailMeasurementStart();
     zio.sleep(.fromMilliseconds(@intCast(millis))) catch |err| switch (err) {
         // Cancelled at shutdown: return at once so the task can run to its end.
-        error.Canceled => {},
+        // The capture must not report a sleep cut short as one that succeeded.
+        error.Canceled => effect.setOutcome(.cancelled),
     };
     effect.setExternalElapsed(external_started);
     AppTasks.observeResume(park, "sleep");
@@ -2002,9 +2086,12 @@ fn timestampFromNanos(nanos: i128) abi.HostTime_nowRetRecord {
 /// `WaitScope` and needs none of the parking machinery a waiting effect has.
 fn hostedTimeNow() callconv(.c) abi.HostTime_nowRetRecord {
     enforcePhase(.time_now);
-    const effect = EffectScope.begin("Time.now!", 0);
+    var effect = EffectScope.begin("Time.now!", 0);
     defer effect.end();
-    return timestampFromNanos(std.Io.Clock.real.now(waitingIo()).nanoseconds);
+    // The clock is a value that differs between runs: record what the app saw.
+    const unix_nanos = std.Io.Clock.real.now(waitingIo()).nanoseconds;
+    effect.note(",\"unix_ns\":{d}", .{unix_nanos});
+    return timestampFromNanos(unix_nanos);
 }
 
 const StdioStream = @FieldType(abi.HostStdio_write_textArg1, "stream");
@@ -2049,6 +2136,7 @@ fn hostedStdioWriteTextCode(roc_host: *RocHost, stream: StdioStream, text_arg: a
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
     defer text_arg.decref(roc_host);
+    effect.noteText("text", text_arg.asSlice());
     const result = queueStreamWrite(stream, text_arg.asSlice(), &.{});
     if (result != 0) effect.setOutcome(.refused);
     return result;
@@ -2065,6 +2153,7 @@ fn hostedStdioWriteLineCode(roc_host: *RocHost, stream: StdioStream, text_arg: a
     var effect = EffectScope.begin(name, text_arg.asSlice().len);
     defer effect.end();
     defer text_arg.decref(roc_host);
+    effect.noteText("text", text_arg.asSlice());
     const result = queueStreamWrite(stream, text_arg.asSlice(), "\n");
     if (result != 0) effect.setOutcome(.refused);
     return result;
@@ -3854,12 +3943,13 @@ const PhaseScope = struct {
     previous: Phase,
     previous_trace_owner: u32,
     trace_owner: u32,
+    previous_span: u64,
 
     fn enter(phase: Phase) PhaseScope {
         const previous = active_phase;
         const previous_trace_owner = active_trace_owner;
         const trace_owner = if (previous == .idle and phase != .idle) beginTraceOwner() else active_trace_owner;
-        const scope = PhaseScope{ .previous = previous, .previous_trace_owner = previous_trace_owner, .trace_owner = trace_owner };
+        const scope = PhaseScope{ .previous = previous, .previous_trace_owner = previous_trace_owner, .trace_owner = trace_owner, .previous_span = trace_span };
         active_phase = phase;
         return scope;
     }
@@ -3868,6 +3958,9 @@ const PhaseScope = struct {
         if (self.previous == .idle and self.trace_owner != 0) finishTraceOwner(self.trace_owner);
         active_phase = self.previous;
         active_trace_owner = self.previous_trace_owner;
+        // A task started inside this call may have parked or finished and
+        // cleared the span; the caller's records still belong to its call.
+        trace_span = self.previous_span;
     }
 };
 
@@ -3898,6 +3991,7 @@ fn describePhases(allowed: PhaseSet, buffer: []u8) []const u8 {
 /// the runner would make the guard itself untestable.
 fn enforcePhase(operation: PhaseOperation) void {
     const rule = effect_phase.ruleFor(operation);
+    last_enforced_policy = rule.policy;
     const allowed = rule.policy.phases();
     if (allowed.contains(active_phase)) {
         // A draw summary counts accepted public Draw effects, including scope
@@ -3985,6 +4079,8 @@ const TRACE_TRACK_CAPACITY: usize = tasks_mod.max_live_tasks + 2;
 
 const TraceZoneEntry = struct {
     token: u64,
+    /// `seq` of this zone's `begin` record in `trace`, or zero.
+    seq: u64 = 0,
     started_ns: u64,
     parked_ns: u64 = 0,
     label_len: u8,
@@ -4003,6 +4099,26 @@ var next_trace_token: u32 = 1;
 var last_trace_violation: ?[]const u8 = null;
 const TaskTraceOwner = struct { task_id: u64 = 0, owner: u32 = 0 };
 var task_trace_owners: [tasks_mod.max_live_tasks]TaskTraceOwner = @as([tasks_mod.max_live_tasks]TaskTraceOwner, @splat(.{}));
+
+/// The `begin` record of each live task's run, kept until its `end`.
+const TaskRun = struct { task_id: u64 = 0, seq: u64 = 0, started_ns: u64 = 0 };
+var task_runs: [tasks_mod.max_live_tasks]TaskRun = @as([tasks_mod.max_live_tasks]TaskRun, @splat(.{}));
+
+fn rememberTaskRun(task_id: u64, seq: u64, started_ns: u64) void {
+    for (&task_runs) |*entry| if (entry.task_id == 0) {
+        entry.* = .{ .task_id = task_id, .seq = seq, .started_ns = started_ns };
+        return;
+    };
+}
+
+fn takeTaskRun(task_id: u64) TaskRun {
+    for (&task_runs) |*entry| if (entry.task_id == task_id) {
+        const run = entry.*;
+        entry.* = .{};
+        return run;
+    };
+    return .{};
+}
 
 fn rememberTaskTraceOwner(task_id: u64, owner: u32) void {
     if (task_id == 0) return;
@@ -4041,6 +4157,7 @@ fn abortTaskTraceOwner(task_id: u64, session: *observatory.Session) void {
                 .wall_ns = durations.wall,
                 .active_ns = durations.active,
                 .parked_ns = durations.parked,
+                .seq = traceZoneEnd(entry, ended_ns, durations, true),
             });
             track.depth -= 1;
         }
@@ -4151,18 +4268,62 @@ fn observatoryMeasurementElapsed(started_ns: i96) u64 {
     return @intCast(@max(observatoryAwakeNs() - started_ns, 0));
 }
 
+/// Add one record the app made to the unified sequence, with `scope` set to
+/// `app`. It carries the span of the entrypoint call that made it. App
+/// records are kept at every detail level.
+fn traceApp(timestamp_ns: u64, phase: observatory.TracePhase, name: []const u8, span: u64, duration_ns: ?u64, payload: []const u8) u64 {
+    const session = active_observatory orelse return 0;
+    return session.recordTrace(.{
+        .level = .summary,
+        .cycle = observatory_cycle,
+        .timestamp_ns = timestamp_ns,
+        .scope = .app,
+        .phase = phase,
+        .name = name,
+        .span = span,
+        .duration_ns = duration_ns,
+        .payload = payload,
+    });
+}
+
+const trace_unit_names = [_][]const u8{ "bytes", "count", "nanoseconds", "microseconds", "milliseconds", "ratio" };
+
+/// Record a mark or a sample in `annotations`, and as an app `point` in
+/// `trace` named by its label. Zones record their own `begin` and `end`.
 fn traceEmit(kind: observatory.AnnotationKind, label: []const u8, integer: i64, real: f64, unit: u8) void {
     const session = active_observatory orelse return;
+    const now = traceNowNs();
+    var buffer: [96]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    if (trace_payloads_wanted) switch (kind) {
+        .sample_i64 => json.print("{{\"value\":{d},\"unit\":\"{s}\"}}", .{ integer, trace_unit_names[unit] }),
+        .sample_f64 => json.print("{{\"value\":{d},\"unit\":\"{s}\"}}", .{ real, trace_unit_names[unit] }),
+        .mark, .zone_begin, .zone_end, .zone_abort => {},
+    };
+    const seq = switch (kind) {
+        .mark, .sample_i64, .sample_f64 => traceApp(now, .point, label, trace_span, null, json.text()),
+        .zone_begin, .zone_end, .zone_abort => 0,
+    };
     _ = session.recordAnnotation(.{
         .cycle = observatory_cycle,
-        .timestamp_ns = traceNowNs(),
+        .timestamp_ns = now,
         .phase = @backingInt(active_phase),
         .kind = kind,
         .name = label,
         .integer = integer,
         .real = real,
         .unit = unit,
+        .seq = seq,
     });
+}
+
+/// The `end` record of a zone: its payload splits the wall time in `dur_ns`
+/// into time running and time parked in waits.
+fn traceZoneEnd(entry: *const TraceZoneEntry, ended_ns: u64, durations: anytype, aborted: bool) u64 {
+    var buffer: [128]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    if (trace_payloads_wanted) json.print("{{\"active_ns\":{d},\"parked_ns\":{d}{s}}}", .{ durations.active, durations.parked, if (aborted) ",\"aborted\":true" else "" });
+    return traceApp(ended_ns, .end, entry.label[0..entry.label_len], entry.seq, durations.wall, json.text());
 }
 
 fn observeHostResource(event: host_resource.Observation) u64 {
@@ -4185,6 +4346,9 @@ fn observeHostResource(event: host_resource.Observation) u64 {
     _ = session.recordResource(.{
         .cycle = observatory_cycle,
         .timestamp_ns = now,
+        .seq = switch (event.operation) {
+            inline else => |operation| traceInternal("resource." ++ @tagName(operation), private_id, "{{\"kind\":\"{s}\",\"active\":{d},\"high_water\":{d}}}", .{ @tagName(event.kind), event.active, event.high_water }),
+        },
         .kind = @backingInt(event.operation),
         .subject_id = private_id,
         .duration_ns = if (event.retired_at != 0) now -| event.retired_at else 0,
@@ -4210,6 +4374,7 @@ fn observeCommandQueue(event: cmd_effect.QueueObservation) u64 {
         .duration_ns = if (event.oldest_at != 0) now -| event.oldest_at else 0,
         .value_a = @intCast(event.current),
         .value_b = @intCast(event.capacity),
+        .seq = traceQueueOperation(event.operation, .cmd_children, now, event.operation != .release, 1, @intCast(event.current), @intCast(event.capacity)),
         .name = "cmd children",
         .producer = switch (event.operation) {
             .release => .host_worker,
@@ -4233,6 +4398,7 @@ fn observeCaptureQueue(event: capture.StillBudget.QueueObservation) u64 {
         .duration_ns = if (event.oldest_at != 0) now -| event.oldest_at else 0,
         .value_a = event.current,
         .value_b = event.amount,
+        .seq = traceQueueOperation(event.operation, .capture_still_bytes, now, event.operation != .release, event.amount, event.current, event.capacity),
         .name = "capture still bytes",
         .producer = switch (event.operation) {
             .release => .host_worker,
@@ -4256,6 +4422,9 @@ fn observeStdioQueue(event: stdio_effect.QueueObservation) void {
         .duration_ns = if (event.oldest_at_ns != 0) event.timestamp_ns -| event.oldest_at_ns else 0,
         .value_a = event.current,
         .value_b = event.amount,
+        // The stream calls this observer while it holds its mutex, so the
+        // sequence number is taken under the lock that guards the ring.
+        .seq = traceQueueOperation(event.operation, if (event.stream == 0) .stdout else .stderr, @intCast(@max(at - observatory_origin_ns, 0)), event.operation != .release, event.amount, event.current, event.capacity_bytes),
         .name = if (event.stream == 0) "stdio stdout bytes" else "stdio stderr bytes",
         .producer = switch (event.operation) {
             .release => .host_worker,
@@ -4278,6 +4447,11 @@ fn observeInputQueue(event: raylib.InputQueueObservation) u64 {
         .duration_ns = if (event.oldest_at != 0) now -| event.oldest_at else 0,
         .value_a = event.current,
         .value_b = event.amount,
+        .seq = traceQueueOperation(event.operation, switch (event.buffer) {
+            .hardware_events => .input_hardware_events,
+            .virtual_events => .input_virtual_events,
+            .text_codepoints => .input_text_codepoints,
+        }, now, true, event.amount, event.current, event.capacity),
         .name = switch (event.buffer) {
             .hardware_events => "input hardware events",
             .virtual_events => "input virtual events",
@@ -4300,6 +4474,328 @@ fn recordInputOverflow(name: []const u8, retained: usize) void {
         .value_b = 1,
         .name = name,
     });
+}
+
+/// `seq` of the `begin` record of the entrypoint call the frame thread is
+/// inside, or zero between calls. It follows the code that is running: a
+/// waiting effect clears it when its task parks and restores it on resume, so
+/// a record always names the `init!`, `update!`, `render!`, or task run that
+/// made it.
+var trace_span: u64 = 0;
+/// Whether host-internal steps are recorded (`--host-stats-detail=debug`).
+var trace_debug_detail: bool = false;
+/// Whether `trace.payload` is stored or hashed, so worth building.
+var trace_payloads_wanted: bool = false;
+/// Why the frame loop stopped, reported by `run.end`.
+var trace_end_cause: []const u8 = "host_returned";
+/// The live task whose cancellation is unwinding, so its `task.run` end can
+/// say it was cancelled.
+var trace_cancelling_task: u64 = 0;
+/// Tasks whose messages the next `update!` receives, in delivery order.
+var trace_pending_delivery: []const u64 = &.{};
+/// `seq` of the `end` record of the entrypoint call that returned last, which
+/// the matching `callback_summaries` row stores so the two join.
+var last_entry_end_seq: u64 = 0;
+/// `seq` of the `end` record of the task run that ended last.
+var last_task_run_end_seq: u64 = 0;
+/// Policy of the effect whose phase guard ran last. `EffectScope.begin`
+/// follows every guard, and uses it to tell an effect that takes time from
+/// one that returns at once.
+var last_enforced_policy: effect_phase.Policy = .update;
+/// Frame-thread scratch for the one large payload, an `update!` input.
+var trace_input_scratch: [32 * 1024]u8 = undefined;
+
+/// Bounded JSON text for one `trace.payload`. Overflow is never silent:
+/// `text` then returns an object saying the payload did not fit.
+const TraceJson = struct {
+    buffer: []u8,
+    len: usize = 0,
+    overflow: bool = false,
+
+    fn init(buffer: []u8) TraceJson {
+        return .{ .buffer = buffer };
+    }
+
+    fn raw(self: *TraceJson, bytes: []const u8) void {
+        if (self.overflow or bytes.len > self.buffer.len - self.len) {
+            self.overflow = true;
+            return;
+        }
+        @memcpy(self.buffer[self.len .. self.len + bytes.len], bytes);
+        self.len += bytes.len;
+    }
+
+    fn print(self: *TraceJson, comptime format: []const u8, args: anytype) void {
+        if (self.overflow) return;
+        const written = std.fmt.bufPrint(self.buffer[self.len..], format, args) catch {
+            self.overflow = true;
+            return;
+        };
+        self.len += written.len;
+    }
+
+    /// A JSON string. The bytes are UTF-8 from a `RocStr` or a host constant.
+    fn string(self: *TraceJson, bytes: []const u8) void {
+        self.raw("\"");
+        var start: usize = 0;
+        for (bytes, 0..) |byte, index| {
+            if (byte >= 0x20 and byte != '"' and byte != '\\') continue;
+            self.raw(bytes[start..index]);
+            switch (byte) {
+                '"' => self.raw("\\\""),
+                '\\' => self.raw("\\\\"),
+                '\n' => self.raw("\\n"),
+                '\r' => self.raw("\\r"),
+                '\t' => self.raw("\\t"),
+                else => self.print("\\u{x:0>4}", .{byte}),
+            }
+            start = index + 1;
+        }
+        self.raw(bytes[start..]);
+        self.raw("\"");
+    }
+
+    /// A finite number, or `null`: JSON has no NaN or infinity.
+    fn float(self: *TraceJson, value: f64) void {
+        if (std.math.isFinite(value)) self.print("{d}", .{value}) else self.raw("null");
+    }
+
+    fn text(self: *const TraceJson) []const u8 {
+        return if (self.overflow) "{\"too_long\":true}" else self.buffer[0..self.len];
+    }
+};
+
+test "trace payload JSON escapes text and reports overflow" {
+    var buffer: [64]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.raw("{\"t\":");
+    json.string("a\"b\\c\n\x01");
+    json.raw(",\"f\":");
+    json.float(1.5);
+    json.raw(",\"n\":");
+    json.float(std.math.nan(f64));
+    json.raw("}");
+    try std.testing.expectEqualStrings("{\"t\":\"a\\\"b\\\\c\\n\\u0001\",\"f\":1.5,\"n\":null}", json.text());
+
+    var small: [8]u8 = undefined;
+    var overflowing = TraceJson.init(&small);
+    overflowing.string("far too long for eight bytes");
+    try std.testing.expectEqualStrings("{\"too_long\":true}", overflowing.text());
+}
+
+/// Add one host record to the unified sequence, at the point of effect.
+/// Returns its sequence number, or zero when nothing records it.
+fn traceAt(
+    level: observatory.TraceLevel,
+    timestamp_ns: u64,
+    phase: observatory.TracePhase,
+    name: []const u8,
+    span: u64,
+    subject: u64,
+    duration_ns: ?u64,
+    payload: []const u8,
+) u64 {
+    return traceRecord(level, timestamp_ns, phase, name, span, subject, duration_ns, payload, false);
+}
+
+/// As `traceAt`, for a payload that states a fact about the host itself and
+/// holds nothing the app or its user supplied: how a call ended, which queue
+/// moved, why the run stopped. Such a payload is stored whatever the payload
+/// setting, so a capture made with `none` can still be checked against a
+/// model of the host.
+fn traceFactAt(
+    level: observatory.TraceLevel,
+    timestamp_ns: u64,
+    phase: observatory.TracePhase,
+    name: []const u8,
+    span: u64,
+    subject: u64,
+    duration_ns: ?u64,
+    payload: []const u8,
+) u64 {
+    return traceRecord(level, timestamp_ns, phase, name, span, subject, duration_ns, payload, true);
+}
+
+fn traceRecord(
+    level: observatory.TraceLevel,
+    timestamp_ns: u64,
+    phase: observatory.TracePhase,
+    name: []const u8,
+    span: u64,
+    subject: u64,
+    duration_ns: ?u64,
+    payload: []const u8,
+    keep_payload: bool,
+) u64 {
+    const session = active_observatory orelse return 0;
+    return session.recordTrace(.{
+        .level = level,
+        .cycle = observatory_cycle,
+        .timestamp_ns = timestamp_ns,
+        .phase = phase,
+        .name = name,
+        .span = span,
+        .subject = subject,
+        .duration_ns = duration_ns,
+        .payload = payload,
+        .keep_payload = keep_payload,
+    });
+}
+
+/// A host instant inside the current entrypoint call, if any.
+fn tracePoint(level: observatory.TraceLevel, name: []const u8, subject: u64, payload: []const u8) u64 {
+    if (active_observatory == null) return 0;
+    return traceAt(level, traceNowNs(), .point, name, trace_span, subject, null, payload);
+}
+
+/// One host-internal step, recorded only at debug detail.
+fn traceInternal(name: []const u8, subject: u64, comptime format: []const u8, args: anytype) u64 {
+    if (!trace_debug_detail) return 0;
+    var buffer: [256]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    if (format.len != 0) json.print(format, args);
+    return traceFactAt(.debug, traceNowNs(), .point, name, trace_span, subject, null, json.text());
+}
+
+/// End the recording of a run that is about to stop on a Roc crash: write
+/// `run.end`, then drain and finalize, so the capture is a complete account
+/// of a run that crashed rather than one cut short. Roc code runs only on
+/// the frame thread, which is the thread that stops the writer.
+fn traceCrashEnd(reason: []const u8) void {
+    const session = active_observatory orelse return;
+    var buffer: [512]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.raw("{\"ending\":\"crash\",\"reason\":");
+    json.string(reason[0..@min(reason.len, 300)]);
+    json.raw("}");
+    _ = session.recordTrace(.{ .level = .summary, .cycle = observatory_cycle, .timestamp_ns = traceNowNs(), .name = "run.end", .span = trace_span, .payload = json.text(), .keep_payload = true });
+    active_observatory = null;
+    session.setApplicationOutcome("crash");
+    _ = session.stop();
+}
+
+/// The bounded facilities whose movements debug detail records. The number
+/// is the record's `subject`, so a queue stays identifiable without payloads.
+const TraceQueue = enum(u8) {
+    stdout = 1,
+    stderr = 2,
+    task_pending = 3,
+    task_staged = 4,
+    cmd_children = 5,
+    capture_still_bytes = 6,
+    input_hardware_events = 7,
+    input_virtual_events = 8,
+    input_text_codepoints = 9,
+};
+
+/// One movement of a bounded queue: `reserve`, `release`, `saturation`, or
+/// `overflow`. A host worker has no entrypoint call, so its records carry no
+/// span; pass the time it sampled under its own lock.
+fn traceQueue(comptime operation: []const u8, queue: TraceQueue, timestamp_ns: u64, on_frame_thread: bool, amount: u64, current: u64, capacity: u64) u64 {
+    if (!trace_debug_detail) return 0;
+    var buffer: [160]u8 = undefined;
+    var json = TraceJson.init(&buffer);
+    json.print("{{\"queue\":\"{s}\",\"amount\":{d},\"current\":{d},\"capacity\":{d}}}", .{ @tagName(queue), amount, current, capacity });
+    return traceFactAt(.debug, timestamp_ns, .point, "queue." ++ operation, if (on_frame_thread) trace_span else 0, @backingInt(queue), null, json.text());
+}
+
+fn traceQueueOperation(operation: anytype, queue: TraceQueue, timestamp_ns: u64, on_frame_thread: bool, amount: u64, current: u64, capacity: u64) u64 {
+    return switch (@backingInt(operation)) {
+        0 => traceQueue("reserve", queue, timestamp_ns, on_frame_thread, amount, current, capacity),
+        1 => traceQueue("release", queue, timestamp_ns, on_frame_thread, amount, current, capacity),
+        else => traceQueue("saturation", queue, timestamp_ns, on_frame_thread, amount, current, capacity),
+    };
+}
+
+/// One stage of host teardown, named as in `models/host_teardown.qnt`.
+fn traceTeardown(comptime stage: []const u8) void {
+    _ = traceInternal("teardown." ++ stage, 0, "", .{});
+}
+
+/// One call of an app entrypoint: a `begin` record now, an `end` when it
+/// returns. Records made in between carry this call's `seq` as their `span`.
+const TraceEntry = struct {
+    name: []const u8,
+    subject: u64,
+    seq: u64,
+    previous_span: u64,
+    started_ns: u64,
+
+    fn enter(name: []const u8, subject: u64, payload: []const u8) TraceEntry {
+        if (active_observatory == null) return .{ .name = name, .subject = subject, .seq = 0, .previous_span = trace_span, .started_ns = 0 };
+        const now = traceNowNs();
+        const seq = traceAt(.summary, now, .begin, name, trace_span, subject, null, payload);
+        const entry = TraceEntry{ .name = name, .subject = subject, .seq = seq, .previous_span = trace_span, .started_ns = now };
+        trace_span = seq;
+        return entry;
+    }
+
+    /// Returns the `seq` of the `end` record.
+    fn leave(self: TraceEntry, payload: []const u8) u64 {
+        trace_span = self.previous_span;
+        if (active_observatory == null or self.seq == 0) return 0;
+        const now = traceNowNs();
+        return traceFactAt(.summary, now, .end, self.name, self.seq, self.subject, now -| self.started_ns, payload);
+    }
+};
+
+/// The result of an entrypoint call as an `end` payload.
+fn traceOutcomePayload(buffer: []u8, failed: bool, code: i64, draws: ?u64) []const u8 {
+    if (active_observatory == null) return "";
+    var json = TraceJson.init(buffer);
+    if (failed) json.print("{{\"outcome\":\"exit\",\"code\":{d}", .{code}) else json.raw("{\"outcome\":\"ok\"");
+    if (draws) |count| json.print(",\"draws\":{d}", .{count});
+    json.raw("}");
+    return json.text();
+}
+
+/// What `update!` was given, as its `begin` payload: the values that differ
+/// from run to run. The model and the task messages are Roc values the host
+/// cannot read; `delivered` names the tasks whose messages arrive, in order.
+fn traceUpdateInputPayload(input: *const InputFromHost) []const u8 {
+    if (!trace_payloads_wanted) return "";
+    var json = TraceJson.init(&trace_input_scratch);
+    json.print("{{\"cycle\":{d},\"simulation_ns\":{d},\"monotonic_ns\":{d},\"elapsed_s\":", .{
+        input.time.cycle_count,
+        input.time.simulation_nanos,
+        input.time.monotonic_nanos,
+    });
+    json.float(input.time.elapsed_seconds);
+    json.print(",\"window\":{{\"w\":{d},\"h\":{d},\"focus\":\"{s}\",\"minimization\":\"{s}\",\"close\":\"{s}\"}}", .{
+        input.window.size.width,
+        input.window.size.height,
+        @tagName(input.window.focus),
+        @tagName(input.window.minimization),
+        @tagName(input.window.close_requested),
+    });
+    // Each pair is a raylib key code and its packed state byte; keys at rest
+    // are left out.
+    json.raw(",\"keys\":[");
+    var first = true;
+    for (input.devices.keys.items(), 0..) |state, code| {
+        if (state == 0) continue;
+        json.print("{s}[{d},{d}]", .{ if (first) "" else ",", code, state });
+        first = false;
+    }
+    json.raw("],\"text\":");
+    json.string(input.devices.text_input.asSlice());
+    json.raw(",\"mouse\":{\"x\":");
+    json.float(input.devices.mouse.x);
+    json.raw(",\"y\":");
+    json.float(input.devices.mouse.y);
+    json.raw(",\"wheel_y\":");
+    json.float(input.devices.mouse.wheel_y);
+    json.raw(",\"buttons\":[");
+    first = true;
+    for (input.devices.mouse.buttons.items(), 0..) |state, code| {
+        if (state == 0) continue;
+        json.print("{s}[{d},{d}]", .{ if (first) "" else ",", code, state });
+        first = false;
+    }
+    json.print("]}},\"events\":{d},\"dropped\":{d},\"delivered\":[", .{ input.devices.events.len(), input.dropped.len() });
+    for (trace_pending_delivery, 0..) |task_id, index| json.print("{s}{d}", .{ if (index == 0) "" else ",", task_id });
+    json.raw("]}");
+    return json.text();
 }
 
 /// Brackets one hosted call after its phase check. `copied_bytes` counts bytes
@@ -4325,8 +4821,22 @@ const EffectScope = struct {
     draw_metrics_set: bool = false,
     is_draw: bool = false,
     draw_kind: ?u8 = null,
+    /// Whether this call is a row, or a `begin` and `end` pair, in `trace`.
+    traced: bool = false,
+    /// `seq` of the `begin` record of an effect that takes time, else zero.
+    begin_seq: u64 = 0,
+    /// Extra payload members, each written as `,"key":value`.
+    note_len: u8 = 0,
+    notes: [200]u8 = undefined,
 
     fn begin(name: []const u8, inbound_copied_bytes: u64) EffectScope {
+        return beginArgs(name, inbound_copied_bytes, "", .{});
+    }
+
+    /// As `begin`, with the call's arguments for its trace payload, written
+    /// as `,"key":value` members. Use it for arguments that are not secret
+    /// and that a model of the app or host needs.
+    fn beginArgs(name: []const u8, inbound_copied_bytes: u64, comptime args_format: []const u8, args: anytype) EffectScope {
         const draw_kind = if (active_phase == .render) drawDetailKind(name) else null;
         const is_draw = draw_kind != null;
         if (active_observatory == null) {
@@ -4340,7 +4850,71 @@ const EffectScope = struct {
         }
         const effect_id = observatory_next_effect_id;
         observatory_next_effect_id +|= 1;
-        return .{ .name = name, .phase = active_phase, .started_ns = observatoryAwakeNs(), .effect_id = effect_id, .correlation_id = active_trace_owner, .inbound_copied_bytes = inbound_copied_bytes, .active = true, .is_draw = is_draw, .draw_kind = draw_kind };
+        var scope = EffectScope{ .name = name, .phase = active_phase, .started_ns = observatoryAwakeNs(), .effect_id = effect_id, .correlation_id = active_trace_owner, .inbound_copied_bytes = inbound_copied_bytes, .active = true, .is_draw = is_draw, .draw_kind = draw_kind, .traced = true };
+        // An effect that waits, or that may run a task before it returns, is
+        // a `begin` now and an `end` later: other records fall in between.
+        // Every other effect returns at once and is one `point` at its end.
+        const takes_time = switch (last_enforced_policy) {
+            .wait, .frame_wait, .spawn => true,
+            .startup, .render, .update, .load, .constant_time, .diagnostic => false,
+        };
+        if (takes_time) {
+            var buffer: [320]u8 = undefined;
+            var json = TraceJson.init(&buffer);
+            if (trace_payloads_wanted) {
+                json.print("{{\"in_bytes\":{d}", .{inbound_copied_bytes});
+                json.print(args_format, args);
+                json.raw("}");
+            }
+            scope.begin_seq = traceAt(scope.traceLevel(), scope.traceTimestamp(scope.started_ns), .begin, name, trace_span, effect_id, null, json.text());
+        } else if (trace_payloads_wanted) {
+            scope.note(args_format, args);
+        }
+        return scope;
+    }
+
+    fn traceLevel(self: *const EffectScope) observatory.TraceLevel {
+        return if (self.is_draw) .full else .standard;
+    }
+
+    fn traceTimestamp(_: *const EffectScope, awake_ns: i96) u64 {
+        return @intCast(@max(awake_ns - observatory_origin_ns, 0));
+    }
+
+    /// Add result or argument members to this call's trace payload, written
+    /// as `,"key":value`. Members that do not fit are left out whole.
+    fn note(self: *EffectScope, comptime format: []const u8, args: anytype) void {
+        if (!self.traced or !trace_payloads_wanted or format.len == 0) return;
+        const written = std.fmt.bufPrint(self.notes[self.note_len..], format, args) catch return;
+        self.note_len += @intCast(written.len);
+    }
+
+    /// Add one text member, JSON-escaped, to this call's trace payload.
+    fn noteText(self: *EffectScope, comptime key: []const u8, text: []const u8) void {
+        if (!self.traced or !trace_payloads_wanted) return;
+        var json = TraceJson.init(self.notes[self.note_len..]);
+        json.raw(",\"" ++ key ++ "\":");
+        json.string(text);
+        if (!json.overflow) self.note_len += @intCast(json.len);
+    }
+
+    /// The `end` or `point` record of this call. Returns its `seq`.
+    fn traceEnd(self: *const EffectScope, ended_ns: i96) u64 {
+        if (!self.traced) return 0;
+        var buffer: [512]u8 = undefined;
+        var json = TraceJson.init(&buffer);
+        if (trace_payloads_wanted) {
+            json.print("{{\"outcome\":\"{s}\"", .{@tagName(self.outcome)});
+            if (self.begin_seq == 0 and self.inbound_copied_bytes != 0) json.print(",\"in_bytes\":{d}", .{self.inbound_copied_bytes});
+            if (self.outbound_copied_bytes != 0) json.print(",\"out_bytes\":{d}", .{self.outbound_copied_bytes});
+            json.raw(self.notes[0..self.note_len]);
+            json.raw("}");
+        }
+        const duration: u64 = @intCast(@max(ended_ns - self.started_ns, 0));
+        return if (self.begin_seq != 0)
+            traceAt(self.traceLevel(), self.traceTimestamp(ended_ns), .end, self.name, self.begin_seq, self.effect_id, duration, json.text())
+        else
+            traceAt(self.traceLevel(), self.traceTimestamp(ended_ns), .point, self.name, trace_span, self.effect_id, duration, json.text());
     }
 
     fn setOutcome(self: *EffectScope, outcome: observatory.EffectOutcome) void {
@@ -4393,26 +4967,30 @@ const EffectScope = struct {
             const kind = self.draw_kind.?;
             const session = active_observatory orelse return;
             const values = self.drawValues();
+            const ended_ns = observatoryAwakeNs();
             _ = session.recordDraw(.{
                 .cycle = observatory_cycle,
                 .timestamp_ns = @intCast(@max(self.started_ns - observatory_origin_ns, 0)),
                 .kind = kind,
-                .duration_ns = @intCast(@max(observatoryAwakeNs() - self.started_ns, 0)),
+                .duration_ns = @intCast(@max(ended_ns - self.started_ns, 0)),
                 .value_a = values.items,
                 .value_b = values.bytes,
                 .name = self.name,
+                .seq = self.traceEnd(ended_ns),
             });
             return;
         }
         if (!observatory_task_detail) return;
         const session = active_observatory orelse return;
+        const ended_ns = observatoryAwakeNs();
         _ = session.recordEffect(.{
             .cycle = observatory_cycle,
             .timestamp_ns = @intCast(@max(self.started_ns - observatory_origin_ns, 0)),
             .kind = @backingInt(self.phase),
             .effect_id = self.effect_id,
             .correlation_id = self.correlation_id,
-            .duration_ns = @intCast(@max(observatoryAwakeNs() - self.started_ns, 0)),
+            .duration_ns = @intCast(@max(ended_ns - self.started_ns, 0)),
+            .seq = self.traceEnd(ended_ns),
             .outcome = self.outcome,
             .inbound_copied_bytes = self.inbound_copied_bytes,
             .outbound_copied_bytes = self.outbound_copied_bytes,
@@ -4539,7 +5117,19 @@ fn hostedTraceBegin(label: abi.RocStr) callconv(.c) u64 {
     entry.label_len = @intCast(label.asSlice().len);
     @memcpy(entry.label[0..entry.label_len], label.asSlice());
     track.depth += 1;
-    traceEmit(.zone_begin, label.asSlice(), @bitCast(token), 0, 0);
+    entry.seq = 0;
+    if (active_observatory) |recorder| {
+        entry.seq = traceApp(entry.started_ns, .begin, label.asSlice(), trace_span, null, "");
+        _ = recorder.recordAnnotation(.{
+            .cycle = observatory_cycle,
+            .timestamp_ns = entry.started_ns,
+            .phase = @backingInt(active_phase),
+            .kind = .zone_begin,
+            .name = label.asSlice(),
+            .integer = @bitCast(token),
+            .seq = entry.seq,
+        });
+    }
     return token;
 }
 
@@ -4575,9 +5165,29 @@ fn hostedTraceEnd(token: u64) callconv(.c) void {
             .wall_ns = durations.wall,
             .active_ns = durations.active,
             .parked_ns = durations.parked,
+            .seq = traceZoneEnd(entry, ended_ns, durations, false),
         });
     }
     track.depth -= 1;
+}
+
+/// `Trace.event!`: one record of the app's own, named by the app, whose
+/// payload is the app's value as the platform encoded it to JSON.
+///
+/// The record is a `point` with `scope` set to `app` and the span of the
+/// entrypoint call that made it. With no capture it does nothing, and the app
+/// cannot tell the difference.
+fn hostedTraceEvent(name: abi.RocStr, json: abi.RocStr) callconv(.c) void {
+    defer name.decref(activeHost());
+    defer json.decref(activeHost());
+    enforcePhase(.trace_event);
+    if (!effect_phase.Policy.diagnostic.phases().contains(active_phase) or !validateTraceLabel(name)) return;
+    if (name.asSlice().len == 0) {
+        traceProgrammerError("an event needs a name");
+        return;
+    }
+    if (active_observatory == null) return;
+    _ = traceApp(traceNowNs(), .point, name.asSlice(), trace_span, null, json.asSlice());
 }
 
 const TraceUnit = @FieldType(abi.HostTrace_sample_i64Arg1, "unit");
@@ -5433,6 +6043,7 @@ fn nativeExpectFailed(_: *RocHost, bytes: [*]const u8, len: usize) callconv(.c) 
 fn nativeCrashed(_: *RocHost, bytes: [*]const u8, len: usize) callconv(.c) void {
     const msg = bytes[0..len];
     std.debug.print("\x1b[31m[ROC CRASHED]\x1b[0m {s}\n", .{msg});
+    traceCrashEnd(msg);
     std.process.exit(1);
 }
 
@@ -11297,19 +11908,27 @@ test "headless clipboard round-trips full text and refuses oversized writes" {
 /// machinery a waiting effect has.
 fn hostedEntropy() callconv(.c) u64 {
     enforcePhase(.app_io_read_entropy);
-    const effect = EffectScope.begin("App.Io.read_entropy!", 0);
+    var effect = EffectScope.begin("App.Io.read_entropy!", 0);
     defer effect.end();
     var bytes: [8]u8 = undefined;
     std.Io.random(waitingIo(), &bytes);
-    return std.mem.readInt(u64, &bytes, .little);
+    const value = std.mem.readInt(u64, &bytes, .little);
+    // Recorded so a run can be explained and replayed afterwards; use
+    // `hashed` or `none` payloads when the seed must not be kept. A string,
+    // because readers of JSON, SQLite among them, keep 64-bit integers
+    // exactly only up to 2^63 - 1 or less.
+    effect.note(",\"value\":\"{d}\"", .{value});
+    return value;
 }
 
 fn hostedRandomI32(range: abi.HostRandom_i32Args) callconv(.c) i32 {
     enforcePhase(.app_io_draw_random_i32);
-    const effect = EffectScope.begin("App.Io.draw_random_i32!", 0);
+    var effect = EffectScope.beginArgs("App.Io.draw_random_i32!", 0, ",\"min\":{d},\"max\":{d}", .{ range.min, range.max });
     defer effect.end();
-    if (headlessMode()) return headlessRandomI32(range.min, range.max);
-    return raylib.getRandomValue(range.min, range.max);
+    // A random number differs between runs: record what the app was given.
+    const value = if (headlessMode()) headlessRandomI32(range.min, range.max) else raylib.getRandomValue(range.min, range.max);
+    effect.note(",\"value\":{d}", .{value});
+    return value;
 }
 
 fn storeSound(resource: SoundResource) ?*u64 {
@@ -11927,6 +12546,7 @@ fn deinitResources() void {
             raylib.waitForAudioDrain();
         }
     }
+    traceTeardown("pcm_drained");
     pcm_heap.deinitAll();
     music_heap.deinitAll();
     sound_heap.deinitAll();
@@ -11948,6 +12568,7 @@ comptime {
         @export(&hostedSqliteRunOnce, .{ .name = "roc_sqlite_run_once" });
         @export(&hostedSqliteExecScript, .{ .name = "roc_sqlite_exec_script" });
         @export(&hostedTraceMark, .{ .name = "roc_trace_mark" });
+        @export(&hostedTraceEvent, .{ .name = "roc_trace_event" });
         @export(&hostedTraceBegin, .{ .name = "roc_trace_begin" });
         @export(&hostedTraceEnd, .{ .name = "roc_trace_end" });
         @export(&hostedTraceSampleI64, .{ .name = "roc_trace_sample_i64" });
@@ -12103,7 +12724,8 @@ comptime {
 }
 
 const RuntimeOptions = struct {
-    const StatsDetail = enum { summary, standard, full };
+    const StatsDetail = enum { summary, standard, full, debug };
+    const StatsPayloads = enum { none, hashed, full };
 
     headless: bool = false,
     headless_frames: u64 = DEFAULT_HEADLESS_FRAMES,
@@ -12129,6 +12751,12 @@ const RuntimeOptions = struct {
     record_stats: bool = false,
     stats_output: ?[]const u8 = null,
     stats_detail: StatsDetail = .standard,
+    /// What `trace.payload` holds. The default keeps a capture free of what a
+    /// user typed and of the app's own values.
+    stats_payloads: StatsPayloads = .none,
+    /// Wait for the writer when the recorder buffer is full, instead of
+    /// dropping. For test and validation runs.
+    stats_wait: bool = false,
     stats_buffer_mib: u64 = DEFAULT_STATS_BUFFER_MIB,
     stats_max_mib: u64 = DEFAULT_STATS_MAX_MIB,
     help: bool = false,
@@ -12693,6 +13321,8 @@ fn printUsage() void {
         \\           [--host-stats-output=PATH]
         \\           [--host-stats-detail=summary|standard|full]
         \\           [--host-stats-buffer-mib=N] [--host-stats-max-mib=N]
+        \\           [--host-stats-payloads=none|hashed|full]
+        \\           [--host-stats-full-buffer=drop|wait]
         \\           [app arguments...]
         \\
         \\  --host-frames=N   exit after N cycles of a real windowed run
@@ -12706,7 +13336,11 @@ fn printUsage() void {
         \\                      "30,90", as the close button would
         \\  --host-stats-record  record host statistics to an .rrstats database
         \\  --host-stats-output=PATH  choose the recording path (also enables recording)
-        \\  --host-stats-detail=LEVEL  summary, standard (default), or full
+        \\  --host-stats-detail=LEVEL  summary, standard (default), full, or debug
+        \\  --host-stats-payloads=MODE  what trace payloads hold: none (default),
+        \\                      hashed, or full
+        \\  --host-stats-full-buffer=MODE  drop (default) or wait when the
+        \\                      recorder buffer is full; wait for validation runs
         \\  --host-stats-buffer-mib=N  bounded recorder memory (default 32 MiB)
         \\  --host-stats-max-mib=N  maximum recording size (default 4096 MiB)
         \\
@@ -13098,8 +13732,26 @@ fn parseRuntimeOptions(allocator: std.mem.Allocator, argc: usize, argv: [*][*:0]
                 .standard
             else if (std.mem.eql(u8, value, "full"))
                 .full
+            else if (std.mem.eql(u8, value, "debug"))
+                .debug
             else {
                 std.debug.print("invalid --host-stats-detail value: {s}\n", .{value});
+                return error.InvalidArgument;
+            };
+        } else if (std.mem.startsWith(u8, arg, "--host-stats-payloads=")) {
+            const value = arg["--host-stats-payloads=".len..];
+            options.stats_payloads = std.meta.stringToEnum(RuntimeOptions.StatsPayloads, value) orelse {
+                std.debug.print("invalid --host-stats-payloads value: {s}\n", .{value});
+                return error.InvalidArgument;
+            };
+        } else if (std.mem.startsWith(u8, arg, "--host-stats-full-buffer=")) {
+            const value = arg["--host-stats-full-buffer=".len..];
+            options.stats_wait = if (std.mem.eql(u8, value, "wait"))
+                true
+            else if (std.mem.eql(u8, value, "drop"))
+                false
+            else {
+                std.debug.print("invalid --host-stats-full-buffer value: {s}\n", .{value});
                 return error.InvalidArgument;
             };
         } else if (std.mem.startsWith(u8, arg, "--host-stats-buffer-mib=")) {
@@ -13281,12 +13933,20 @@ const CycleCallbackSchedule = struct {
 fn updateOnce(boxed_model: *RocBox, input: InputFromHost) UpdateResult {
     // `update!` calls host effects directly, and spawns tasks through the
     // `Task.spawn!` effect, all inside this scope.
+    const entry = TraceEntry.enter("update", 0, traceUpdateInputPayload(&input));
+    // The order the finished tasks' messages reach the app is one of the
+    // values that differs between runs, so each delivery is its own record.
+    for (trace_pending_delivery) |task_id| _ = tracePoint(.standard, "task.delivered", task_id, "");
+    trace_pending_delivery = &.{};
     const phase = PhaseScope.enter(.update);
-    defer phase.leave();
     // Off unless ROC_RAY_ALLOC_STATS asked for metering; one branch per frame.
     const metered = allocMeterMark();
-    defer allocMeterRecordUpdate(metered);
-    return update_for_host(takeModel(boxed_model), input, active_io_authority);
+    const result = update_for_host(takeModel(boxed_model), input, active_io_authority);
+    allocMeterRecordUpdate(metered);
+    phase.leave();
+    var outcome: [64]u8 = undefined;
+    last_entry_end_seq = entry.leave(traceOutcomePayload(&outcome, result.tag == .Err, if (result.tag == .Err) result.payload_err() else 0, null));
+    return result;
 }
 
 /// Apply the validated startup output directory once the window exists.
@@ -13662,9 +14322,15 @@ fn writeRecordingFrameGif(image: raylib.CaptureImage) void {
 /// after `render!` returns and draws its own cursor overlay directly through
 /// raylib, which is host business and not an app draw call.
 fn callRender(boxed_model: RocBox) RocResult {
+    const entry = TraceEntry.enter("render", 0, "");
     const phase = PhaseScope.enter(.render);
-    defer phase.leave();
-    return render_for_host(boxed_model);
+    const result = render_for_host(boxed_model);
+    phase.leave();
+    var outcome: [80]u8 = undefined;
+    // Draw effects are individual rows only at full detail. At every level
+    // this count says how many there were, so none is left out silently.
+    last_entry_end_seq = entry.leave(traceOutcomePayload(&outcome, result.isErr(), if (result.isErr()) result.getErr() else 0, observatory_draw_calls));
+    return result;
 }
 
 const BackendFrameTiming = struct {
@@ -15345,9 +16011,12 @@ test "an operation called from its own phase is not rejected" {
 /// seeds its model with `Devices.empty` and waits for the first `App.Input`.
 fn initModel() RocResult {
     if (TRACE_HOST) std.log.debug("[HOST] Calling init_for_host...", .{});
+    const entry = TraceEntry.enter("init", 0, "");
     const phase = PhaseScope.enter(.startup);
-    defer phase.leave();
     const init_result = init_for_host(active_io_authority);
+    phase.leave();
+    var outcome: [64]u8 = undefined;
+    last_entry_end_seq = entry.leave(traceOutcomePayload(&outcome, init_result.isErr(), if (init_result.isErr()) init_result.getErr() else 0, null));
     if (TRACE_HOST) std.log.debug("[HOST] init returned, tag={d}", .{@backingInt(init_result.tag)});
     return init_result;
 }
@@ -15642,7 +16311,16 @@ fn startObservatory(allocator: std.mem.Allocator, options: RuntimeOptions) !Obse
                 .summary => .summary,
                 .standard => .standard,
                 .full => .full,
+                .debug => .debug,
             },
+            .payloads = switch (options.stats_payloads) {
+                .none => .none,
+                .hashed => .hashed,
+                .full => .full,
+            },
+            .wait_when_full = options.stats_wait,
+            .app_build = executableBuildHash(),
+            .host_build = host_build_identity,
             .rocray_version = rocray_build_version,
             .roc_compiler_built_with = if (roc_compiler_built_with.len == 0) "unavailable" else roc_compiler_built_with,
             .target_profile = observatoryTargetProfile(options.headless),
@@ -15665,6 +16343,30 @@ fn startObservatory(allocator: std.mem.Allocator, options: RuntimeOptions) !Obse
         };
         return .{ .session = session, .path = path };
     }
+}
+
+/// Identifies the host half of a recording: the RocRay version when a release
+/// embeds one, the compiler it was built for, and the build mode.
+const host_build_identity = "rocray " ++ rocray_build_version ++ "; roc " ++ (if (roc_compiler_built_with.len == 0) "unavailable" else roc_compiler_built_with) ++ "; " ++ @tagName(builtin.mode);
+
+var executable_build_hash: [16]u8 = undefined;
+
+/// A hash of the running executable, which links the app and the host into
+/// one file, so one value identifies the build of both. `unavailable` when
+/// the file cannot be read.
+fn executableBuildHash() []const u8 {
+    const io = mainThreadIo();
+    const file = std.process.openExecutable(io, .{}) catch return "unavailable";
+    defer file.close(io);
+    var hasher = std.hash.Wyhash.init(0);
+    var buffer: [64 * 1024]u8 = undefined;
+    var reader = file.reader(io, &buffer);
+    while (true) {
+        const bytes = reader.interface.peekGreedy(1) catch break;
+        hasher.update(bytes);
+        reader.interface.toss(bytes.len);
+    }
+    return std.fmt.bufPrint(&executable_build_hash, "{x:0>16}", .{hasher.final()}) catch "unavailable";
 }
 
 fn startObservatoryIfEnabled(allocator: std.mem.Allocator, options: RuntimeOptions) !?ObservatoryRecording {
@@ -15757,6 +16459,7 @@ fn recordObservatoryCallback(
         .duration_ns = duration_ns,
         .value_a = @backingInt(outcome),
         .name = name,
+        .seq = last_entry_end_seq,
     });
 }
 
@@ -15969,6 +16672,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         app_config.height,
         window_title.ptr,
     );
+    defer traceTeardown("window_closed");
     defer raylib.closeWindow();
     recordObservatoryBackendFacts(app_config, false);
     // Chained behind raylib's own callbacks, so it needs the window too. Every
@@ -16006,17 +16710,21 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
 
     // Audio device must be ready before init! generates/plays any sounds.
     raylib.initAudioDevice();
+    defer traceTeardown("audio_closed");
     defer raylib.closeAudioDevice();
+    defer traceTeardown("resources_released");
     defer deinitResources();
 
     // Capture setup must follow InitWindow, because arming a recording sizes
     // its frames from the real framebuffer. Registered after closeWindow's
     // defer so LIFO ordering finalizes the file while the window still lives.
     configureCapture(app_config);
+    defer traceTeardown("capture_finalized");
     defer finalizeCapture();
 
     // The task registry joins its workers before delivery reservations and
     // byte-list heap resources are torn down.
+    defer traceTeardown("worker_reservations_released");
     defer file_bytes_delivery_reservations.clearAfterWorkStops();
     defer cmd_effect.clearAfterWorkStops();
 
@@ -16024,6 +16732,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         std.log.err("roc-ray: could not start the task runtime: {s}", .{@errorName(err)});
         return 1;
     };
+    defer traceTeardown("tasks_joined");
     defer app_tasks.deinit();
     if (active_observatory) |session| {
         app_tasks.setObserver(taskObserver(session));
@@ -16032,7 +16741,9 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     // a task parked in `Cmd.Runner.run!` cannot be cancelled out of a child it is
     // waiting on, so every child is ended before the runtime tries to join
     // the worker holding one.
+    defer traceTeardown("children_ended");
     defer cmd_effect.killLiveChildren();
+    defer traceTeardown("sqlite_interrupted");
     defer sqlite_effect.interruptAll();
     app_tasks.activate();
     // `Http.Client.send!` drives std.http.Client over the same runtime, so it needs
@@ -16043,7 +16754,9 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
         tcp_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
     }
+    defer traceTeardown("http_withdrawn");
     defer http_effect.deactivate();
+    defer traceTeardown("tcp_withdrawn");
     defer tcp_effect.deactivate();
 
     const init_started_ns = observatoryMeasurementStart();
@@ -16060,6 +16773,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     if (init_result.isErr()) {
         const err_code = init_result.getErr();
         if (TRACE_HOST) std.log.debug("[HOST] init returned Err({d})", .{err_code});
+        trace_end_cause = "init_exit";
         return initExitCode(err_code);
     }
 
@@ -16073,12 +16787,16 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
     defer staging.release(roc_host);
 
     reportStartupAllocStats();
+    trace_end_cause = "window_close";
     while (!raylib.windowShouldClose()) {
         // A scripted request stands in for the close button. Under `Exit` it
         // ends the loop here, before this cycle's input, exactly where a real
         // click would have ended it; under `Deliver` it rides the input.
         const scripted_close = scriptedCloseRequest(options.close_script, cycle_count);
-        if (scripted_close and app_config.close_request == .exit) break;
+        if (scripted_close and app_config.close_request == .exit) {
+            trace_end_cause = "close_request";
+            break;
+        }
         observatory_cycle = cycle_count;
         observatory_draw_calls = 0;
         observatory_cycle_counts = .{};
@@ -16121,7 +16839,10 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         input.updateFromRaylib(if (scripted_text != null) .virtual else .hardware);
         // A hardware press of the exit key already ended the loop inside
         // raylib; a scripted one ends it here, before `update!` sees it.
-        if (exitKeyPressedBy(if (virtual_keys_active) .virtual else .hardware)) break;
+        if (exitKeyPressedBy(if (virtual_keys_active) .virtual else .hardware)) {
+            trace_end_cause = "exit_key";
+            break;
+        }
         const mouse_pos = if (virtual_mouse_active)
             raylib.Vec2{ .x = virtual_mouse_x, .y = virtual_mouse_y }
         else
@@ -16200,6 +16921,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
         if (update_result.tag == .Err) {
             exit_code = @intCast(update_result.payload_err());
             if (TRACE_HOST) std.log.debug("[HOST] update returned Err({d})", .{exit_code});
+            trace_end_cause = "update_exit";
             recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
             recordObservatoryDrawSummary(false, 0);
             break;
@@ -16228,6 +16950,7 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
             if (render_result.isErr()) {
                 exit_code = @intCast(render_result.getErr());
                 if (TRACE_HOST) std.log.debug("[HOST] render returned Err({d})", .{exit_code});
+                trace_end_cause = "render_exit";
                 recordObservatoryDrawSummary(false, stats_render_ns);
                 recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
                 break;
@@ -16243,16 +16966,21 @@ fn runNormalApp(roc_host: *RocHost, allocator: std.mem.Allocator, app_config: Ap
 
         if (exit_requested) |code| {
             exit_code = @intCast(code);
+            trace_end_cause = "app_exit";
             break;
         }
 
         // A bounded unattended run ends itself once it has presented the
         // frames it was asked for, exactly as if the window had been closed.
         if (options.frames) |limit| {
-            if (cycle_count >= limit) break;
+            if (cycle_count >= limit) {
+                trace_end_cause = "frame_limit";
+                break;
+            }
         }
     }
 
+    _ = traceInternal("teardown.begin", 0, "{{\"cause\":\"{s}\"}}", .{trace_end_cause});
     dropFinalModel(boxed_model);
     return finalExitCode(exit_code);
 }
@@ -16267,8 +16995,10 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     resetHeadlessRuntime(app_config);
     recordObservatoryBackendFacts(app_config, true);
     active_exit_key = raylibExitKey(app_config.exit_key);
+    defer traceTeardown("resources_released");
     defer deinitResources();
     // A failed or early-exiting run must not poison the next app lifetime.
+    defer traceTeardown("worker_reservations_released");
     defer file_bytes_delivery_reservations.clearAfterWorkStops();
     defer cmd_effect.clearAfterWorkStops();
 
@@ -16279,6 +17009,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         std.log.err("roc-ray: could not start the task runtime: {s}", .{@errorName(err)});
         return 1;
     };
+    defer traceTeardown("tasks_joined");
     defer app_tasks.deinit();
     if (active_observatory) |session| {
         app_tasks.setObserver(taskObserver(session));
@@ -16287,7 +17018,9 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     // a task parked in `Cmd.Runner.run!` cannot be cancelled out of a child it is
     // waiting on, so every child is ended before the runtime tries to join
     // the worker holding one.
+    defer traceTeardown("children_ended");
     defer cmd_effect.killLiveChildren();
+    defer traceTeardown("sqlite_interrupted");
     defer sqlite_effect.interruptAll();
     app_tasks.activate();
     // `Http.Client.send!` drives std.http.Client over the same runtime, so it needs
@@ -16298,7 +17031,9 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         http_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
         tcp_effect.activate(rt, hostGetEnv(TRACE_TASKS_ENV) != null);
     }
+    defer traceTeardown("http_withdrawn");
     defer http_effect.deactivate();
+    defer traceTeardown("tcp_withdrawn");
     defer tcp_effect.deactivate();
 
     const init_started_ns = observatoryMeasurementStart();
@@ -16315,6 +17050,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     if (init_result.isErr()) {
         const err_code = init_result.getErr();
         if (TRACE_HOST) std.log.debug("[HOST] init returned Err({d})", .{err_code});
+        trace_end_cause = "init_exit";
         return initExitCode(err_code);
     }
 
@@ -16328,12 +17064,16 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
     defer staging.release(roc_host);
 
     reportStartupAllocStats();
+    trace_end_cause = "frame_limit";
     while (cycle_count < frames) : (cycle_count += 1) {
         // There is no window to close, so a `--host-close` script is the only
         // request there is: under `Exit` it ends the run before this cycle's
         // input, and under `Deliver` it rides the input.
         const close_requested = scriptedCloseRequest(options.close_script, cycle_count);
-        if (close_requested and app_config.close_request == .exit) break;
+        if (close_requested and app_config.close_request == .exit) {
+            trace_end_cause = "close_request";
+            break;
+        }
         observatory_cycle = cycle_count;
         observatory_draw_calls = 0;
         observatory_cycle_counts = .{};
@@ -16363,7 +17103,10 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         input.updateHeadless(if (scripted_text != null) .virtual else .hardware);
         // Every keyboard here is scripted, so the host is the one to honour
         // the exit key, as it does for a script in a windowed run.
-        if (exitKeyPressedBy(.virtual)) break;
+        if (exitKeyPressedBy(.virtual)) {
+            trace_end_cause = "exit_key";
+            break;
+        }
         // A headless run has no pointer, so a scripted one is the only pointer
         // there is. Everything a windowed run derives from it -- position,
         // delta, the wheel's single frame of movement -- is derived here the
@@ -16426,6 +17169,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         if (update_result.tag == .Err) {
             exit_code = @intCast(update_result.payload_err());
             if (TRACE_HOST) std.log.debug("[HOST] update returned Err({d})", .{exit_code});
+            trace_end_cause = "update_exit";
             recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
             recordObservatoryDrawSummary(false, 0);
             break;
@@ -16451,6 +17195,7 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
             if (render_result.isErr()) {
                 exit_code = @intCast(render_result.getErr());
                 if (TRACE_HOST) std.log.debug("[HOST] render returned Err({d})", .{exit_code});
+                trace_end_cause = "render_exit";
                 recordObservatoryDrawSummary(false, stats_render_ns);
                 recordObservatoryCycle(cycle_count, stats_cycle_start, stats_update_ns, stats_render_ns, stats_task_ns);
                 break;
@@ -16466,10 +17211,12 @@ fn runHeadlessApp(roc_host: *RocHost, app_config: AppConfig, options: RuntimeOpt
         reportCycleAllocStats(cycle_count);
         if (exit_requested) |code| {
             exit_code = @intCast(code);
+            trace_end_cause = "app_exit";
             break;
         }
     }
 
+    _ = traceInternal("teardown.begin", 0, "{{\"cause\":\"{s}\"}}", .{trace_end_cause});
     dropFinalModel(boxed_model);
     return finalExitCode(exit_code);
 }
@@ -16619,6 +17366,8 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
         observatory_failure_reported = false;
         observatory_task_detail = options.stats_detail != .summary;
         observatory_full_detail = options.stats_detail == .full;
+        trace_debug_detail = options.stats_detail == .debug;
+        trace_payloads_wanted = options.stats_payloads != .none;
         observatory_next_input_id = 1;
         observatory_next_effect_id = 1;
         observatory_current_input_id = 0;
@@ -16647,10 +17396,20 @@ fn platform_main(argc: usize, argv: [*][*:0]u8) c_int {
     // as though those resources remained live at shutdown.
     app_config.decref(&roc_host);
     app_config_released = true;
+    traceTeardown("config_released");
     drainRetiredResourcesUpTo(std.math.maxInt(usize));
+    traceTeardown("retirement_drained");
     stdio_effect.shutdown();
+    traceTeardown("stdio_drained");
 
     if (stats_recording) |*recording| {
+        // The last record of the run. A capture without it was cut short.
+        var end_buffer: [160]u8 = undefined;
+        var end_json = TraceJson.init(&end_buffer);
+        end_json.print("{{\"ending\":\"exit\",\"cause\":\"{s}\",\"exit_code\":{d}}}", .{ trace_end_cause, app_exit_code });
+        _ = recording.session.recordTrace(.{ .level = .summary, .cycle = observatory_cycle, .timestamp_ns = traceNowNs(), .name = "run.end", .payload = end_json.text(), .keep_payload = true });
+        trace_debug_detail = false;
+        trace_payloads_wanted = false;
         active_observatory = null;
         var outcome_buffer: [32]u8 = undefined;
         const outcome = std.fmt.bufPrint(&outcome_buffer, "exit_code:{d}", .{app_exit_code}) catch "exit_code:unknown";

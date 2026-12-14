@@ -216,6 +216,7 @@ platform ""
 		"roc_time_now": Host.time_now!,
 		"roc_trace_begin": Host.trace_begin!,
 		"roc_trace_end": Host.trace_end!,
+		"roc_trace_event": Host.trace_event!,
 		"roc_trace_mark": Host.trace_mark!,
 		"roc_trace_sample_f64": Host.trace_sample_f64!,
 		"roc_trace_sample_i64": Host.trace_sample_i64!,

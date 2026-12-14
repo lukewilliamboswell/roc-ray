@@ -11,14 +11,20 @@ step_time = 0.115.F32
 Game := [].{
 	State := [Playing, GameOver].{
 		is_eq : _
+		encoder_for : _
+		parser_for : _
 	}
 	RequestedDirection := [KeepDirection, Turn(Snake.Direction)].{
 		is_eq : _
+		encoder_for : _
+		parser_for : _
 	}
 	Controls : { requested_direction : RequestedDirection, restart_pressed : Bool }
 	World : { snake : Snake, food : Board.Cell, score : U64, accumulator : F32, state : State, rng : Random.State }
 	Event := [FoodEaten, SnakeCrashed, GameStarted].{
 		is_eq : _
+		encoder_for : _
+		parser_for : _
 	}
 
 	## Creates a playing world with a fresh snake and reproducibly placed food.
@@ -28,10 +34,32 @@ Game := [].{
 		{ snake: Snake.initial, food: spawned.cell, score: 0, accumulator: 0, state: Playing, rng: spawned.state }
 	}
 
+	## Creates the first world of a run from the entropy the run was given.
+	start : U64 -> World
+	start = |entropy| new_world(Random.seed(U64.to_u32_wrap(entropy)))
+
 	Outcome : { world : World, events : List(Event) }
 
+	## What one `update!` gives the rules: everything `update` decides from.
+	Tick : { controls : Controls, dt : F32 }
+
+	## What a world shows from outside, and the events of the update that
+	## made it. `main.roc` records it after every update, and
+	## `trace_model.roc` compares a recorded run against it.
+	Seen : { state : State, score : U64, length : U64, head : Board.Cell, food : Board.Cell, events : List(Event) }
+
+	seen : Outcome -> Seen
+	seen = |{ world, events }| {
+		state: world.state,
+		score: world.score,
+		length: world.snake.cells.len(),
+		head: world.snake.head(),
+		food: world.food,
+		events,
+	}
+
 	## Advances the current Snake state and returns its ordered gameplay events.
-	update : World, { controls : Controls, dt : F32 } -> Outcome
+	update : World, Tick -> Outcome
 	update = |world, { controls, dt }|
 		match world.state {
 			Playing => update_playing(world, { controls, dt })

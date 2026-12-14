@@ -307,6 +307,66 @@ Runtime trace conformance (`src/tcp_trace_conformance.zig`)::
   checks real loopback test traces against the observable invariants of
   `tcp_lifecycle.qnt`, alongside a teardown DAG checker matching
   `host_teardown.qnt`.
+Recorded runs (`tests/trace_models/`)::
+  https://github.com/lukewilliamboswell/roc-star[roc-star] machines for the
+  task lifecycle and host teardown, with the invariants of
+  `task_lifecycle.qnt` and `host_teardown.qnt`. Each is searched with
+  `Model.check` and then given the `trace` rows of a real run of a built app,
+  recorded at `debug` detail; see <<host-recorded-runs>>.
+
+[#host-recorded-runs]
+=== Check a recorded run
+
+Record a run of any built app at `debug` detail, waiting on a full buffer so
+that no record is lost, then give the capture to a model with the query that
+selects its rows:
+
+[source,sh]
+----
+./task_sleep --host-headless --host-headless-frames=100 \
+  --host-stats-output=run.rrstats --host-stats-detail=debug \
+  --host-stats-payloads=full --host-stats-full-buffer=wait
+roc build --fuzz tests/trace_models/task_lifecycle.roc --output=task_lifecycle
+./task_lifecycle validate run.rrstats \
+  --query-file=tests/trace_models/queries/task_lifecycle.sql
+----
+
+----
+accepted	run	14 rows	1847 bytes	...	reached 2 of 6 goals
+----
+
+The models name a checkout of roc-star beside the RocRay checkout.
+`validate` exits 0 when the model accepts the recording, and 1 when it rejects
+it or cannot read it; a rejection names the rule, the row, and the state
+before it. It opens the capture read-only, which still writes SQLite's `-shm`
+and `-wal` files beside it, so validate a copy when the directory must not
+change. `roc test tests/trace_models/task_lifecycle.roc` runs the searches and
+the recordings committed under `tests/trace_models/recordings/` without a
+capture.
+
+`task_lifecycle.roc` accepts a run that ends early, by the exit key, a close
+request, or the frame limit, as well as one whose tasks all deliver. It
+requires that tasks start in the order they were spawned, that no more than
+the limit are started at once, that every message handed to `update!` was
+staged first and that a message is staged, delivered, or dropped at most once,
+and that a `Task.sleep!` reported as a success lasted as long as it was asked
+to. `host_teardown.roc` requires each teardown step after the steps it depends
+on, in a windowed and a headless host.
+
+The teardown machine has two orders. `Host` is what the host does; `Quint` is
+`models/host_teardown.qnt`, which places the PCM drain after resource release
+and only in a windowed host. The host drains queued PCM inside resource
+teardown, before streams are unloaded, in both modes, so real runs are accepted
+by `Host` and rejected by `Quint`; the suite pins both verdicts.
+
+A model that rejects a real run has found a difference between the model and
+the host. Decide which is wrong before changing either.
+
+The `trace` rows these models read come from `traceInternal` and
+`traceTeardown` in `src/host_native.zig`, and are recorded at `debug` detail
+only. xref:observatory.adoc#observatory-trace[The trace table] lists every record by level. A new host step that
+a model should see needs a `trace` record where the step takes effect, with
+the identity it concerns in `subject`.
 
 == Check host threads and failure paths
 
@@ -410,7 +470,7 @@ not machine-dependent elapsed-time thresholds. The disabled and summary
 hosted-effect path uses an injected counting clock and allocation-meter
 snapshots to require zero clock reads and zero recorded allocations. Detail
 policy is exhaustively checked across summary, standard, and full for every
-event family. Backpressure is modeled by retaining every producer chunk as a
+event family, and across all four levels for `trace` records. Backpressure is modeled by retaining every producer chunk as a
 blocked writer would; a fixed number of reserve attempts must immediately
 refuse, leave capacity unchanged, and increment the refusal counter exactly
 once per attempt. This establishes bounded memory and non-waiting producer

@@ -10,6 +10,7 @@
 ## - Rendering (`Render.roc`): board, HUD, snake, food, glow, and game over
 ## - Gameplay (`Snake.roc`, `Board.roc`): legal turns, growth, collisions, and food
 ## - Tests (`main.roc`, `Board.roc`, `Game.roc`): controls, turns, food placement, movement, eating, and crashes
+## - Recorded runs (`trace_model.roc`): checks a capture of a real run against `Game.update`
 app [Model, program] { rr: platform "../../platform/main.roc" }
 
 import rr.App
@@ -17,7 +18,7 @@ import rr.Audio
 import rr.Devices
 import rr.Draw
 import rr.Math
-import rr.Random
+import rr.Trace
 import Board
 import GameAssets
 import Game
@@ -39,8 +40,9 @@ init! = App.init(
 		frame_pacing: Capped(120),
 	},
 	|io| {
-		rng = Random.seed(U64.to_u32_wrap(io.read_entropy!()))
-		Ok({ assets: GameAssets.load!()?, world: Game.new_world(rng), elapsed: 0 })
+		world = Game.start(io.read_entropy!())
+		Trace.event!("snake.started", Game.seen({ world, events: [] }))
+		Ok({ assets: GameAssets.load!()?, world, elapsed: 0 })
 	},
 )
 
@@ -81,7 +83,11 @@ update! = |model, input, _io| {
 	# Seconds since the previous host cycle, clamped so a stall (dragging the
 	# window, a breakpoint) cannot move the snake many cells in one jump.
 	dt = Math.clamp(input.time.elapsed_seconds, { min: 0, max: 0.25 })
+	# A capture keeps what the rules decided from and what they decided, so
+	# `trace_model.roc` can run `Game.update` over a recorded run again.
+	Trace.event!("snake.tick", { controls, dt })
 	{ world, events } = Game.update(model.world, { controls, dt })
+	Trace.event!("snake.world", Game.seen({ world, events }))
 	for event in events {
 		play_event!(model.assets, event)
 	}

@@ -234,6 +234,7 @@ const rules = .{
     .time_now = rule("Time.now!", .update),
     .trace_begin = rule("Trace.begin!", .diagnostic),
     .trace_end = rule("Trace.end!", .diagnostic),
+    .trace_event = rule("Trace.event!", .diagnostic),
     .trace_mark = rule("Trace.mark!", .diagnostic),
     .trace_sample_f64 = rule("Trace.sample_f64!", .diagnostic),
     .trace_sample_i64 = rule("Trace.sample_i64!", .diagnostic),

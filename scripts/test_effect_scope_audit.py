@@ -19,6 +19,7 @@ ALLOWLIST = {
     "hostedTraceMark",
     "hostedTraceBegin",
     "hostedTraceEnd",
+    "hostedTraceEvent",
     "hostedTraceSampleI64",
     "hostedTraceSampleF64",
 }
@@ -30,7 +31,7 @@ SYSTEM_EXPORTS = {"roc_alloc", "roc_dealloc", "roc_realloc", "roc_dbg", "roc_exp
 
 # A capability boundary that refuses an effect records its scope through
 # `refuseEffect`; the call it admits opens its own scope in the hosted body.
-SCOPE_CALLS = ("EffectScope.begin(", "refuseEffect(")
+SCOPE_CALLS = ("EffectScope.begin(", "EffectScope.beginArgs(", "refuseEffect(")
 GUARD = re.compile(r"\benforcePhase\((\.?[a-z]\w*)\)")
 FUNCTION = re.compile(r"(?m)^fn\s+(\w+)\s*\(")
 CALL = re.compile(r"(?<![\w.])([a-z]\w*)\(")

@@ -1,0 +1,13 @@
+{"seq":100,"name":"teardown.begin","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":103,"name":"teardown.tcp_withdrawn","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":104,"name":"teardown.http_withdrawn","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":105,"name":"teardown.sqlite_interrupted","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":106,"name":"teardown.children_ended","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":112,"name":"teardown.tasks_joined","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":113,"name":"teardown.worker_reservations_released","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":117,"name":"teardown.pcm_drained","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":118,"name":"teardown.resources_released","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":119,"name":"teardown.config_released","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":120,"name":"teardown.retirement_drained","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":121,"name":"teardown.stdio_drained","ending":"","lost":0,"detail_level":"debug","backend":"headless_stub"}
+{"seq":122,"name":"run.end","ending":"exit","lost":0,"detail_level":"debug","backend":"headless_stub"}

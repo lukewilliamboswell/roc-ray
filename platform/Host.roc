@@ -364,6 +364,11 @@ Host := [].{
 	## Legal in `init!`, `update!`, `render!`, and tasks.
 	trace_end! : U64 => {}
 
+	## Record one application event: its name, and its value already encoded
+	## as JSON text.
+	## Legal in `init!`, `update!`, `render!`, and tasks.
+	trace_event! : Str, Str => {}
+
 	## Units attached to Observatory samples.
 	TraceUnit : [Bytes, Count, Nanoseconds, Microseconds, Milliseconds, Ratio]
 

@@ -1,0 +1,16 @@
+{"seq":170,"name":"teardown.begin","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":173,"name":"teardown.tcp_withdrawn","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":174,"name":"teardown.http_withdrawn","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":175,"name":"teardown.sqlite_interrupted","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":176,"name":"teardown.children_ended","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":182,"name":"teardown.tasks_joined","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":183,"name":"teardown.worker_reservations_released","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":184,"name":"teardown.capture_finalized","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":188,"name":"teardown.pcm_drained","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":189,"name":"teardown.resources_released","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":190,"name":"teardown.audio_closed","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":191,"name":"teardown.window_closed","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":192,"name":"teardown.config_released","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":193,"name":"teardown.retirement_drained","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":194,"name":"teardown.stdio_drained","ending":"","lost":0,"detail_level":"debug","backend":"raylib_native"}
+{"seq":195,"name":"run.end","ending":"exit","lost":0,"detail_level":"debug","backend":"raylib_native"}

@@ -30,6 +30,9 @@ pub const Family = enum(u8) {
     structural_latency,
     backend_fact,
     callback_summary,
+    /// Rows of the unified `trace` sequence. A refused trace record is counted
+    /// here and also leaves its sequence number unused.
+    trace,
 };
 
 /// Number of independently accounted event families.
@@ -142,6 +145,12 @@ pub const Pool = struct {
     refused_total: u64 = 0,
     ready_high_water: usize = 0,
     mutex: Lock = .{},
+    /// Validation runs set this: a producer that finds the pool full waits for
+    /// the writer instead of dropping, until `stop_waiting` is published.
+    wait_when_full: bool = false,
+    stop_waiting: std.atomic.Value(bool) = .init(false),
+    /// Number of times a producer had to wait for the writer.
+    full_waits: u64 = 0,
 
     /// Allocate the complete recorder memory bound up front.
     pub fn init(allocator: std.mem.Allocator, capacity: usize, summary_reserve: usize) InitError!Pool {
@@ -227,6 +236,18 @@ pub const Pool = struct {
     /// records instead of reserving 4 KiB for every small event.
     fn appendEncoded(self: *Pool, priority: Priority, family: Family, bytes: []const u8, context: LossContext) bool {
         std.debug.assert(bytes.len + 2 <= chunk_bytes);
+        while (true) {
+            switch (self.tryAppendEncoded(priority, family, bytes, context)) {
+                .appended => return true,
+                .refused => return false,
+                .full => std.Thread.yield() catch std.atomic.spinLoopHint(),
+            }
+        }
+    }
+
+    const AppendOutcome = enum { appended, refused, full };
+
+    fn tryAppendEncoded(self: *Pool, priority: Priority, family: Family, bytes: []const u8, context: LossContext) AppendOutcome {
         self.mutex.lock();
         defer self.mutex.unlock();
 
@@ -238,7 +259,7 @@ pub const Pool = struct {
                 std.mem.writeInt(u16, chunk.bytes[chunk.len..][0..2], @intCast(bytes.len), .little);
                 @memcpy(chunk.bytes[chunk.len + 2 ..][0..bytes.len], bytes);
                 chunk.len += 2 + bytes.len;
-                return true;
+                return .appended;
             }
         }
 
@@ -247,8 +268,12 @@ pub const Pool = struct {
             .detail => self.free_len > self.summary_reserve,
         };
         if (!admitted) {
+            if (self.wait_when_full and !self.stop_waiting.load(.acquire)) {
+                self.full_waits +|= 1;
+                return .full;
+            }
             self.noteLossLocked(family, 1, context);
-            return false;
+            return .refused;
         }
         self.free_len -= 1;
         const index = self.free[self.free_len];
@@ -262,7 +287,14 @@ pub const Pool = struct {
         self.ready[tail] = index;
         self.ready_len += 1;
         self.ready_high_water = @max(self.ready_high_water, self.ready_len);
-        return true;
+        return .appended;
+    }
+
+    /// Producer waits for a full pool so far.
+    pub fn fullWaits(self: *Pool) u64 {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.full_waits;
     }
 
     /// Abandon a reservation that could not be encoded. This is not a
@@ -434,6 +466,8 @@ pub const Annotation = struct {
     wall_ns: u64 = 0,
     active_ns: u64 = 0,
     parked_ns: u64 = 0,
+    /// Sequence number of the matching `trace` row; zero stores SQL `NULL`.
+    seq: u64 = 0,
 };
 
 /// Privacy-preserving detail shared by lifecycle and pressure event families.
@@ -450,6 +484,8 @@ pub const DetailEvent = struct {
     value_b: u64 = 0,
     name: []const u8 = "",
     producer: Producer = .frame_thread,
+    /// Sequence number of the matching `trace` row; zero stores SQL `NULL`.
+    seq: u64 = 0,
 };
 
 /// Task lifecycle, turn, wait, cancellation, and delivery facts.
@@ -472,6 +508,8 @@ pub const EffectEvent = struct {
     external_ns: ?u64 = null,
     name: []const u8,
     producer: Producer = .frame_thread,
+    /// Sequence number of the effect's `end` or `point` row in `trace`.
+    seq: u64 = 0,
 };
 /// Stable `EffectEvent.kind` phase values stored by schema version 1.
 pub const EffectPhase = enum(u8) { init = 1, update = 2, render = 3, task = 4 };
@@ -497,7 +535,86 @@ pub const CallbackPhase = enum(u8) { init = 0, update = 1, render = 2, task_turn
 pub const CallbackOutcome = enum(u8) { success = 0, application_error = 1, cancelled = 2 };
 
 /// Requested and effective recording detail stored in capture metadata.
-pub const Detail = enum(u8) { summary, standard, full };
+///
+/// `summary`, `standard`, and `full` add volume in that order. `debug` is
+/// `standard` plus the host-internal steps a model of the host needs; it does
+/// not include the per-draw and per-allocation volume of `full`.
+pub const Detail = enum(u8) { summary, standard, full, debug };
+
+/// What a `trace` payload holds. `full` records the JSON, `hashed` replaces it
+/// with its length and a hash keyed for this run, `none` stores SQL `NULL`.
+pub const Payloads = enum(u8) { none, hashed, full };
+
+/// Version of the meaning of the `trace` table, stored in `trace_meta`.
+pub const trace_version: u32 = 1;
+
+/// Largest `trace` payload recorded in full. A longer one is replaced by a
+/// JSON object naming its length and hash, so the omission is visible.
+pub const max_trace_payload_bytes: usize = 64 * 1024;
+
+/// The lowest detail level that records a `trace` row.
+pub const TraceLevel = enum(u8) {
+    /// Entrypoint calls, application records, and `run.end`.
+    summary,
+    /// Hosted effects other than drawing, and task message delivery.
+    standard,
+    /// Individual draw effects.
+    full,
+    /// Host-internal steps: scheduling, queues, resources, teardown.
+    debug,
+};
+
+/// Who made a record: the host, or the app through `Trace`.
+pub const TraceScope = enum(u8) { host = 0, app = 1 };
+
+/// Whether a record is an instant, or one end of something that takes time.
+pub const TracePhase = enum(u8) { point = 0, begin = 1, end = 2 };
+
+/// One record of the unified sequence. `payload` is JSON object text.
+pub const TraceRecord = struct {
+    level: TraceLevel = .standard,
+    cycle: u64,
+    timestamp_ns: u64,
+    scope: TraceScope = .host,
+    phase: TracePhase = .point,
+    name: []const u8,
+    /// `seq` of the enclosing `begin`, or of this record's own `begin` when
+    /// `phase` is `end`. Zero stores SQL `NULL`.
+    span: u64 = 0,
+    /// Identity of the thing the record is about (task, effect, resource).
+    /// Kept outside the payload so it survives `hashed` and `none`. Zero
+    /// stores SQL `NULL`.
+    subject: u64 = 0,
+    duration_ns: ?u64 = null,
+    payload: []const u8 = "",
+    /// Store the payload whatever the payload setting. Only for payloads the
+    /// host wrote itself and that hold no application data, such as how the
+    /// run ended.
+    keep_payload: bool = false,
+};
+
+/// Whether `detail` records trace rows of `level`.
+pub fn traceAdmits(detail: Detail, level: TraceLevel) bool {
+    return switch (level) {
+        .summary => true,
+        .standard => detail != .summary,
+        .full => detail == .full,
+        .debug => detail == .debug,
+    };
+}
+
+test "trace levels follow the documented detail policy" {
+    inline for (.{ Detail.summary, .standard, .full, .debug }) |detail| try std.testing.expect(traceAdmits(detail, .summary));
+    try std.testing.expect(!traceAdmits(.summary, .standard));
+    try std.testing.expect(traceAdmits(.standard, .standard));
+    try std.testing.expect(traceAdmits(.full, .standard));
+    try std.testing.expect(traceAdmits(.debug, .standard));
+    try std.testing.expect(traceAdmits(.full, .full));
+    try std.testing.expect(!traceAdmits(.standard, .full));
+    try std.testing.expect(!traceAdmits(.debug, .full));
+    try std.testing.expect(traceAdmits(.debug, .debug));
+    try std.testing.expect(!traceAdmits(.full, .debug));
+}
 
 const TestFault = enum { none, block_after_start, abrupt_after_first_commit, fail_after_first_commit, unresolved_relationship };
 
@@ -532,12 +649,38 @@ pub const SessionOptions = struct {
     /// host startup leaves this zero.
     benchmark_writer_delay_ms: u32 = 0,
     test_fault: TestFault = .none,
+    /// What `trace.payload` holds.
+    payloads: Payloads = .none,
+    /// Wait for the writer when the pool is full instead of dropping. For
+    /// test and validation runs, where a complete recording matters more than
+    /// undisturbed timing.
+    wait_when_full: bool = false,
+    /// Hash of the executable that ran, which holds both the app and the host.
+    app_build: []const u8 = "unavailable",
+    /// Host version or hash.
+    host_build: []const u8 = "unavailable",
 };
 
 /// Failures reported synchronously before application startup continues.
 pub const StartError = error{ InvalidCapacity, OutOfMemory, PathTooLong, ThreadStartFailed, SqliteUnavailable, AlreadyExists, OpenFailed, SchemaFailed };
 
-const EventKind = enum(u8) { cycle, annotation, gap, detail };
+const EventKind = enum(u8) { cycle, annotation, gap, detail, trace, trace_part };
+
+/// Bytes of an encoded detail event before its name: kind, family, detail
+/// kind, eight scalar fields, and the name length.
+const detail_header_bytes: usize = 3 + 8 * 8 + 2;
+/// Bytes of an encoded trace event before its name.
+const trace_header_bytes: usize = 1 + 8 + 8 + 8 + 4 + 1 + 1 + 1 + 8 + 8 + 8 + 4 + 2;
+
+/// Small per-thread identity for the `trace.thread` column. The frame thread
+/// records first and is 1; other host threads take the next number.
+threadlocal var trace_thread_ordinal: u32 = 0;
+var next_trace_thread_ordinal: std.atomic.Value(u32) = .init(1);
+
+fn traceThread() u32 {
+    if (trace_thread_ordinal == 0) trace_thread_ordinal = next_trace_thread_ordinal.fetchAdd(1, .monotonic);
+    return trace_thread_ordinal;
+}
 const DetailFamily = enum(u8) { task, effect, queue, resource, latency, draw, allocation, gpu, callback };
 
 const Shared = struct {
@@ -559,6 +702,15 @@ const Shared = struct {
     utc_origin_unix_ns: u64 = 0,
     unavailable_sources: []const u8,
     benchmark_writer_delay_ms: u32 = 0,
+    payloads: Payloads = .none,
+    app_build: []const u8 = "unavailable",
+    host_build: []const u8 = "unavailable",
+    /// The one counter every `trace` row is numbered from.
+    trace_seq: std.atomic.Value(u64) = .init(0),
+    /// Numbers taken whose record was then refused: the holes in `trace.seq`.
+    trace_lost: std.atomic.Value(u64) = .init(0),
+    /// Keys `hashed` payloads for this run only.
+    hash_seed: u64 = 0,
     stop: std.atomic.Value(bool) = .init(false),
     accepting: std.atomic.Value(bool) = .init(true),
     startup: std.atomic.Value(u8) = .init(0), // 0 pending, 1 ready, 2 failed
@@ -582,8 +734,14 @@ const Shared = struct {
     fn publishWriteFailure(self: *Shared) void {
         // A producer that observes the failure must also see that admission
         // is closed. Publish the refusal before exposing the failure flag.
-        self.accepting.store(false, .release);
+        self.closeAdmission();
         self.failed.store(true, .release);
+    }
+
+    /// Refuse new events, and release any producer waiting on a full pool.
+    fn closeAdmission(self: *Shared) void {
+        self.accepting.store(false, .release);
+        self.pool.stop_waiting.store(true, .release);
     }
 };
 
@@ -624,7 +782,12 @@ pub const Session = struct {
             .unavailable_sources = options.unavailable_sources,
             .benchmark_writer_delay_ms = options.benchmark_writer_delay_ms,
             .test_fault = options.test_fault,
+            .payloads = options.payloads,
+            .app_build = options.app_build,
+            .host_build = options.host_build,
+            .hash_seed = (@as(u64, @bitCast(rocray_sqlite_wall_time_ms())) *% 0x9e3779b97f4a7c15) ^ @intFromPtr(shared),
         };
+        shared.pool.wait_when_full = options.wait_when_full;
         const thread = std.Thread.spawn(.{}, writerMain, .{shared}) catch return error.ThreadStartFailed;
         while (shared.startup.load(.acquire) == 0) std.Thread.yield() catch std.atomic.spinLoopHint();
         if (shared.startup.load(.acquire) == 2) {
@@ -657,7 +820,7 @@ pub const Session = struct {
         if (!self.shared.accepting.load(.acquire)) return false;
         var encoded: [chunk_bytes - 2]u8 = undefined;
         const out = encoded[0..];
-        const kept = @min(value.name.len, encoded.len - 62);
+        const kept = @min(value.name.len, encoded.len - 70);
         out[0] = @backingInt(EventKind.annotation);
         std.mem.writeInt(u64, out[1..9], value.cycle, .little);
         std.mem.writeInt(u64, out[9..17], value.timestamp_ns, .little);
@@ -670,7 +833,7 @@ pub const Session = struct {
         // Preserve the f64 bit pattern without alignment assumptions.
         std.mem.writeInt(u64, out[30 + kept ..][0..8], @bitCast(value.real), .little);
         var durations_at = 38 + kept;
-        inline for (.{ value.wall_ns, value.active_ns, value.parked_ns }) |duration| {
+        inline for (.{ value.wall_ns, value.active_ns, value.parked_ns, value.seq }) |duration| {
             std.mem.writeInt(u64, out[durations_at..][0..8], duration, .little);
             durations_at += 8;
         }
@@ -691,12 +854,12 @@ pub const Session = struct {
         if (!detailAdmits(self.shared.effective_detail, family)) return false;
         var encoded: [chunk_bytes - 2]u8 = undefined;
         const out = encoded[0..];
-        const kept = @min(value.name.len, encoded.len - 61);
+        const kept = @min(value.name.len, encoded.len - detail_header_bytes);
         out[0] = @backingInt(EventKind.detail);
         out[1] = @backingInt(family);
         out[2] = value.kind;
         var at: usize = 3;
-        inline for (.{ value.cycle, value.timestamp_ns, value.subject_id, value.parent_id, value.duration_ns, value.value_a, value.value_b }) |field| {
+        inline for (.{ value.cycle, value.timestamp_ns, value.subject_id, value.parent_id, value.duration_ns, value.value_a, value.value_b, value.seq }) |field| {
             std.mem.writeInt(u64, out[at..][0..8], field, .little);
             at += 8;
         }
@@ -718,12 +881,12 @@ pub const Session = struct {
         self.noteProducerPosition(value.cycle, value.timestamp_ns);
         var encoded: [chunk_bytes - 2]u8 = undefined;
         const out = encoded[0..];
-        const kept = @min(value.name.len, encoded.len - 117);
+        const kept = @min(value.name.len, encoded.len - (detail_header_bytes + 56));
         out[0] = @backingInt(EventKind.detail);
         out[1] = @backingInt(DetailFamily.effect);
         out[2] = value.kind;
         var at: usize = 3;
-        inline for (.{ value.cycle, value.timestamp_ns, value.effect_id, value.correlation_id, value.duration_ns, value.inbound_copied_bytes, @backingInt(value.outcome) }) |field| {
+        inline for (.{ value.cycle, value.timestamp_ns, value.effect_id, value.correlation_id, value.duration_ns, value.inbound_copied_bytes, @backingInt(value.outcome), value.seq }) |field| {
             std.mem.writeInt(u64, out[at..][0..8], field, .little);
             at += 8;
         }
@@ -768,6 +931,96 @@ pub const Session = struct {
     /// only; the opaque model and callback result payload never cross here.
     pub fn recordCallback(self: *Session, value: CallbackEvent) bool {
         return self.recordDetailWithPriority(.callback, .callback_summary, .summary, value);
+    }
+
+    /// Whether this capture records trace rows of `level`. Callers use it to
+    /// skip building a payload nobody will store.
+    pub fn traceAdmits(self: *const Session, level: TraceLevel) bool {
+        return observatory_traceAdmits(self.shared.effective_detail, level);
+    }
+
+    /// Whether payload text is stored or hashed, so worth building at all.
+    pub fn wantsPayload(self: *const Session) bool {
+        return self.shared.payloads != .none;
+    }
+
+    /// Add one record to the unified sequence and return its number, or zero
+    /// when the detail level does not record it.
+    ///
+    /// The number is taken before the record enters the pool. A record the
+    /// pool then refuses leaves that number unused, so the loss and its place
+    /// are visible in `trace.seq`. Call this at the point of effect, and under
+    /// the lock that guards the change where there is one.
+    pub fn recordTrace(self: *Session, value: TraceRecord) u64 {
+        const shared = self.shared;
+        if (!observatory_traceAdmits(shared.effective_detail, value.level)) return 0;
+        const seq = shared.trace_seq.fetchAdd(1, .monotonic) + 1;
+        if (!shared.accepting.load(.acquire)) {
+            _ = shared.trace_lost.fetchAdd(1, .monotonic);
+            return seq;
+        }
+        var replaced: [96]u8 = undefined;
+        const payload: []const u8 = if (value.payload.len == 0) "" else switch (if (value.keep_payload) Payloads.full else shared.payloads) {
+            .none => "",
+            .hashed => std.fmt.bufPrint(&replaced, "{{\"len\":{d},\"hash\":\"{x:0>16}\"}}", .{ value.payload.len, std.hash.Wyhash.hash(shared.hash_seed, value.payload) }) catch "",
+            .full => if (value.payload.len <= max_trace_payload_bytes)
+                value.payload
+            else
+                std.fmt.bufPrint(&replaced, "{{\"too_long\":true,\"len\":{d},\"hash\":\"{x:0>16}\"}}", .{ value.payload.len, std.hash.Wyhash.hash(shared.hash_seed, value.payload) }) catch "",
+        };
+        const priority: Priority = if (value.level == .summary) .summary else .detail;
+        const context = LossContext{ .cycle = value.cycle, .timestamp_ns = value.timestamp_ns, .producer = if (traceThread() == 1) .frame_thread else .host_worker };
+        var encoded: [chunk_bytes - 2]u8 = undefined;
+        const out = encoded[0..];
+        const name = value.name[0..@min(value.name.len, 255)];
+        out[0] = @backingInt(EventKind.trace);
+        var at: usize = 1;
+        inline for (.{ seq, value.cycle, value.timestamp_ns }) |field| {
+            std.mem.writeInt(u64, out[at..][0..8], field, .little);
+            at += 8;
+        }
+        std.mem.writeInt(u32, out[at..][0..4], traceThread(), .little);
+        at += 4;
+        out[at] = @backingInt(value.scope);
+        out[at + 1] = @backingInt(value.phase);
+        out[at + 2] = @intFromBool(value.duration_ns != null);
+        at += 3;
+        inline for (.{ value.span, value.subject, value.duration_ns orelse 0 }) |field| {
+            std.mem.writeInt(u64, out[at..][0..8], field, .little);
+            at += 8;
+        }
+        std.mem.writeInt(u32, out[at..][0..4], @intCast(payload.len), .little);
+        at += 4;
+        std.mem.writeInt(u16, out[at..][0..2], @intCast(name.len), .little);
+        at += 2;
+        std.debug.assert(at == trace_header_bytes);
+        @memcpy(out[at .. at + name.len], name);
+        at += name.len;
+        const first = @min(payload.len, out.len - at);
+        @memcpy(out[at .. at + first], payload[0..first]);
+        if (!shared.pool.appendEncoded(priority, .trace, out[0 .. at + first], context)) {
+            _ = shared.trace_lost.fetchAdd(1, .monotonic);
+            return seq;
+        }
+        // A long payload continues in parts keyed by `seq`, so another
+        // thread's records may interleave without harm. A part that is lost
+        // leaves the row shorter than its recorded `payload_bytes`, and
+        // finalization replaces such a payload with an explicit marker.
+        var sent = first;
+        while (sent < payload.len) {
+            const part = @min(payload.len - sent, out.len - 9);
+            out[0] = @backingInt(EventKind.trace_part);
+            std.mem.writeInt(u64, out[1..9], seq, .little);
+            @memcpy(out[9 .. 9 + part], payload[sent .. sent + part]);
+            if (!shared.pool.appendEncoded(priority, .trace, out[0 .. 9 + part], context)) break;
+            sent += part;
+        }
+        return seq;
+    }
+
+    /// The highest sequence number taken so far.
+    pub fn lastTraceSeq(self: *const Session) u64 {
+        return self.shared.trace_seq.load(.monotonic);
     }
 
     /// Account for detail omitted before it could reserve an event chunk.
@@ -853,7 +1106,7 @@ pub const Session = struct {
             std.Thread.yield() catch std.atomic.spinLoopHint();
         }
         self.shared.shutdown_started_ms.store(recorderWallTimeMs(), .release);
-        self.shared.accepting.store(false, .release);
+        self.shared.closeAdmission();
         self.shared.stop.store(true, .release);
         self.thread.join();
         const report = StopReport{
@@ -871,6 +1124,8 @@ pub const Session = struct {
         return report;
     }
 };
+
+const observatory_traceAdmits = traceAdmits;
 
 fn detailAdmits(detail: Detail, family: DetailFamily) bool {
     return switch (family) {
@@ -927,18 +1182,23 @@ const schema_sql =
     \\CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     \\CREATE TABLE measurement_status(name TEXT PRIMARY KEY, family INTEGER, required_detail TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('unfinalized','complete','partial','not_recorded','unavailable')), reason TEXT NOT NULL, rows_recorded INTEGER NOT NULL, omitted_events INTEGER NOT NULL);
     \\CREATE TABLE cycles(cycle INTEGER PRIMARY KEY, start_ns INTEGER NOT NULL, duration_ns INTEGER NOT NULL, update_ns INTEGER NOT NULL, render_callback_ns INTEGER NOT NULL, task_executor_ns INTEGER NOT NULL, host_other_ns INTEGER NOT NULL, alloc_bytes INTEGER NOT NULL, alloc_calls INTEGER NOT NULL, free_bytes INTEGER NOT NULL, free_calls INTEGER NOT NULL, live_bytes INTEGER NOT NULL, peak_live_bytes INTEGER NOT NULL, update_alloc_bytes INTEGER NOT NULL, update_alloc_calls INTEGER NOT NULL, task_events INTEGER NOT NULL, effect_calls INTEGER NOT NULL, draw_calls INTEGER NOT NULL, resource_events INTEGER NOT NULL, queue_events INTEGER NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE annotations(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, phase INTEGER NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL, integer_value INTEGER, real_value REAL, unit INTEGER NOT NULL, wall_ns INTEGER NOT NULL, active_ns INTEGER NOT NULL, parked_ns INTEGER NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
+    \\CREATE TABLE annotations(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, phase INTEGER NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL, integer_value INTEGER, real_value REAL, unit INTEGER NOT NULL, wall_ns INTEGER NOT NULL, active_ns INTEGER NOT NULL, parked_ns INTEGER NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
     \\CREATE TABLE recording_gaps(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, family INTEGER NOT NULL, lost_count INTEGER NOT NULL, first_cycle INTEGER NOT NULL, last_cycle INTEGER NOT NULL, started_ns INTEGER NOT NULL, ended_ns INTEGER NOT NULL, producer_track TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
     \\CREATE TABLE recorder_health(id INTEGER PRIMARY KEY CHECK(id=1), transactions INTEGER NOT NULL, checkpoints INTEGER NOT NULL, queue_high_water INTEGER NOT NULL, output_bytes INTEGER NOT NULL, omitted_events INTEGER NOT NULL, rows_written INTEGER NOT NULL, writer_failed INTEGER NOT NULL, output_limited INTEGER NOT NULL, writer_active_wall_ns INTEGER NOT NULL, writer_idle_wall_ns INTEGER NOT NULL, writer_cpu_ns INTEGER);
-    \\CREATE TABLE task_events(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE hosted_effects(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, outbound_copied_bytes INTEGER NOT NULL, ownership_transfer_bytes INTEGER NOT NULL, validation_ns INTEGER, conversion_ns INTEGER, worker_ns INTEGER, external_ns INTEGER, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE queue_pressure(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE resource_lifecycle(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
+    \\CREATE TABLE task_events(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
+    \\CREATE TABLE hosted_effects(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, outbound_copied_bytes INTEGER NOT NULL, ownership_transfer_bytes INTEGER NOT NULL, validation_ns INTEGER, conversion_ns INTEGER, worker_ns INTEGER, external_ns INTEGER, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
+    \\CREATE TABLE queue_pressure(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
+    \\CREATE TABLE resource_lifecycle(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
     \\CREATE TABLE structural_latency(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE draw_summaries(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
+    \\CREATE TABLE draw_summaries(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
     \\CREATE TABLE allocation_events(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, phase INTEGER NOT NULL, task_id INTEGER NOT NULL, zone_id INTEGER NOT NULL, bytes INTEGER NOT NULL, prior_bytes INTEGER NOT NULL, copied_bytes INTEGER NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
     \\CREATE TABLE gpu_facts(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, kind INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, value_a INTEGER NOT NULL, value_b INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
-    \\CREATE TABLE callback_summaries(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, phase INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, outcome INTEGER NOT NULL, reserved INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
+    \\CREATE TABLE callback_summaries(id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, timestamp_ns INTEGER NOT NULL, phase INTEGER NOT NULL, subject_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, duration_ns INTEGER NOT NULL, outcome INTEGER NOT NULL, reserved INTEGER NOT NULL, name TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id), seq INTEGER);
+    \\CREATE TABLE trace(seq INTEGER PRIMARY KEY, ts_ns INTEGER NOT NULL, thread INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('host','app')), phase TEXT NOT NULL CHECK(phase IN ('begin','end','point')), name TEXT NOT NULL, span INTEGER, payload TEXT, cycle INTEGER NOT NULL, subject INTEGER, dur_ns INTEGER, payload_bytes INTEGER, run_id INTEGER NOT NULL DEFAULT 1 REFERENCES runs(id));
+    \\CREATE TABLE trace_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    \\CREATE VIEW trace_completeness AS SELECT coalesce((SELECT max(seq) FROM trace), 0) AS highest_seq, (SELECT count(*) FROM trace) AS records, coalesce((SELECT max(seq) - count(*) FROM trace), 0) AS lost, coalesce((SELECT name = 'run.end' FROM trace ORDER BY seq DESC LIMIT 1), 0) AS ended, (SELECT count(*) FROM trace WHERE payload_bytes IS NOT NULL AND length(CAST(payload AS BLOB)) <> payload_bytes) AS cut_payloads;
+    \\CREATE INDEX trace_by_name ON trace(name,seq);
+    \\CREATE INDEX trace_by_span ON trace(span);
     \\CREATE INDEX annotations_by_run_cycle_time ON annotations(run_id,cycle,timestamp_ns);
     \\CREATE INDEX gaps_by_run_cycle ON recording_gaps(run_id,first_cycle,last_cycle);
     \\CREATE INDEX cycles_by_run_duration ON cycles(run_id,duration_ns);
@@ -962,6 +1222,7 @@ const schema_sql =
     \\INSERT INTO measurement_status VALUES('structural_latency',8,'standard','unfinalized','capture has not finalized',0,0);
     \\INSERT INTO measurement_status VALUES('backend_facts',9,'summary','unfinalized','capture has not finalized',0,0);
     \\INSERT INTO measurement_status VALUES('callback_summaries',10,'summary','unfinalized','capture has not finalized',0,0);
+    \\INSERT INTO measurement_status VALUES('trace',11,'summary','unfinalized','capture has not finalized',0,0);
     \\INSERT INTO measurement_status VALUES('gpu_timing',NULL,'summary','unavailable','selected backends expose no honest non-stalling GPU timing',0,0);
 ;
 
@@ -1010,22 +1271,44 @@ fn writerMain(shared: *Shared) void {
         return startupFailed(shared, error.SchemaFailed);
     }
 
+    if (!insertTraceMeta(db, "trace_version", std.fmt.comptimePrint("{d}", .{trace_version})) or
+        !insertTraceMeta(db, "app", shared.app_name) or
+        !insertTraceMeta(db, "app_build", shared.app_build) or
+        !insertTraceMeta(db, "host_build", shared.host_build) or
+        !insertTraceMeta(db, "detail", @tagName(shared.effective_detail)) or
+        !insertTraceMeta(db, "payloads", @tagName(shared.payloads)) or
+        !insertTraceMeta(db, "full_buffer", if (shared.pool.wait_when_full) "wait" else "drop") or
+        // The writer commits whenever it has drained the queue, and polls an
+        // empty queue once a millisecond; one transaction holds at most
+        // `transaction_chunks` chunks. A process that stops without
+        // finalizing loses what is still queued in memory, at most the
+        // recorder buffer.
+        !insertTraceMeta(db, "commit_interval", "queue drain; 1 ms idle poll"))
+    {
+        return startupFailed(shared, error.SchemaFailed);
+    }
+
+    const trace_stmt = prepare(db, "INSERT INTO trace(seq,cycle,ts_ns,thread,scope,phase,span,subject,dur_ns,payload_bytes,name,payload) VALUES(?1,?2,?3,?4,CASE ?5 WHEN 1 THEN 'app' ELSE 'host' END,CASE ?6 WHEN 1 THEN 'begin' WHEN 2 THEN 'end' ELSE 'point' END,?7,?8,?9,?10,?11,?12)") orelse return startupFailed(shared, error.SchemaFailed);
+    defer _ = rocray_sqlite_finalize(trace_stmt);
+    const trace_part_stmt = prepare(db, "UPDATE trace SET payload = payload || ?2 WHERE seq = ?1") orelse return startupFailed(shared, error.SchemaFailed);
+    defer _ = rocray_sqlite_finalize(trace_part_stmt);
+    const trace_stmts = TraceStatements{ .row = trace_stmt, .part = trace_part_stmt };
     const cycle_stmt = prepare(db, "INSERT INTO cycles(cycle,start_ns,duration_ns,update_ns,render_callback_ns,task_executor_ns,host_other_ns,alloc_bytes,alloc_calls,free_bytes,free_calls,live_bytes,peak_live_bytes,update_alloc_bytes,update_alloc_calls,task_events,effect_calls,draw_calls,resource_events,queue_events) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)") orelse return startupFailed(shared, error.SchemaFailed);
     defer _ = rocray_sqlite_finalize(cycle_stmt);
-    const annotation_stmt = prepare(db, "INSERT INTO annotations(cycle,timestamp_ns,phase,kind,name,integer_value,real_value,unit,wall_ns,active_ns,parked_ns) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)") orelse return startupFailed(shared, error.SchemaFailed);
+    const annotation_stmt = prepare(db, "INSERT INTO annotations(cycle,timestamp_ns,phase,kind,name,integer_value,real_value,unit,wall_ns,active_ns,parked_ns,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,nullif(?12,0))") orelse return startupFailed(shared, error.SchemaFailed);
     defer _ = rocray_sqlite_finalize(annotation_stmt);
     const gap_stmt = prepare(db, "INSERT INTO recording_gaps(cycle,timestamp_ns,family,lost_count,first_cycle,last_cycle,started_ns,ended_ns,producer_track) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,CASE ?9 WHEN 1 THEN 'frame_thread' WHEN 2 THEN 'host_worker' WHEN 3 THEN 'multiple' ELSE 'unknown' END)") orelse return startupFailed(shared, error.SchemaFailed);
     defer _ = rocray_sqlite_finalize(gap_stmt);
     var detail_stmts = [_]?*anyopaque{
-        prepare(db, "INSERT INTO task_events(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
-        prepare(db, "INSERT INTO hosted_effects(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,outbound_copied_bytes,ownership_transfer_bytes,validation_ns,conversion_ns,worker_ns,external_ns) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
-        prepare(db, "INSERT INTO queue_pressure(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
-        prepare(db, "INSERT INTO resource_lifecycle(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
+        prepare(db, "INSERT INTO task_events(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,nullif(?16,0))"),
+        prepare(db, "INSERT INTO hosted_effects(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,outbound_copied_bytes,ownership_transfer_bytes,validation_ns,conversion_ns,worker_ns,external_ns,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,nullif(?16,0))"),
+        prepare(db, "INSERT INTO queue_pressure(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,nullif(?16,0))"),
+        prepare(db, "INSERT INTO resource_lifecycle(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,nullif(?16,0))"),
         prepare(db, "INSERT INTO structural_latency(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
-        prepare(db, "INSERT INTO draw_summaries(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
+        prepare(db, "INSERT INTO draw_summaries(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,nullif(?16,0))"),
         prepare(db, "INSERT INTO allocation_events(cycle,timestamp_ns,kind,subject_id,phase,task_id,zone_id,bytes,prior_bytes,copied_bytes) VALUES(?1,?2,(?3&15),?4,(?3>>4),?5,?6,?7,?8,CASE WHEN (?3&15)=2 THEN min(?7,?8) ELSE 0 END)"),
         prepare(db, "INSERT INTO gpu_facts(cycle,timestamp_ns,kind,subject_id,parent_id,duration_ns,value_a,value_b,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
-        prepare(db, "INSERT INTO callback_summaries(cycle,timestamp_ns,phase,subject_id,parent_id,duration_ns,outcome,reserved,name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
+        prepare(db, "INSERT INTO callback_summaries(cycle,timestamp_ns,phase,subject_id,parent_id,duration_ns,outcome,reserved,name,seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,nullif(?16,0))"),
     };
     for (detail_stmts) |stmt| if (stmt == null) return startupFailed(shared, error.SchemaFailed);
     defer {
@@ -1052,7 +1335,7 @@ fn writerMain(shared: *Shared) void {
             while (current) |item| {
                 const writable = !shared.failed.load(.acquire) and !shared.output_limited.load(.acquire);
                 if (writable) {
-                    if (writeChunk(cycle_stmt, annotation_stmt, gap_stmt, &detail_stmts, item.chunk(&shared.pool).written())) |rows| {
+                    if (writeChunk(cycle_stmt, annotation_stmt, gap_stmt, &detail_stmts, trace_stmts, item.chunk(&shared.pool).written())) |rows| {
                         rows_in_transaction +|= rows;
                     } else {
                         shared.publishWriteFailure();
@@ -1072,7 +1355,7 @@ fn writerMain(shared: *Shared) void {
                 if (committed == 1) switch (shared.test_fault) {
                     .none, .block_after_start => {},
                     .abrupt_after_first_commit => {
-                        shared.accepting.store(false, .release);
+                        shared.closeAdmission();
                         return;
                     },
                     .fail_after_first_commit => {
@@ -1084,7 +1367,7 @@ fn writerMain(shared: *Shared) void {
             const admission_limit = shared.max_output_bytes -| terminalReserveBytes(shared.max_output_bytes);
             if (shared.max_output_bytes != 0 and databaseSize(db) >= admission_limit) {
                 shared.output_limited.store(true, .release);
-                shared.accepting.store(false, .release);
+                shared.closeAdmission();
             }
         } else {
             // At most one millisecond of shutdown latency, without burning a
@@ -1097,7 +1380,10 @@ fn writerMain(shared: *Shared) void {
     finalizeRecording(shared, db);
 }
 
-fn writeChunk(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?*anyopaque, detail_stmts: *const [9]?*anyopaque, bytes: []const u8) ?u64 {
+/// The two statements that store one `trace` row and its payload parts.
+const TraceStatements = struct { row: ?*anyopaque = null, part: ?*anyopaque = null };
+
+fn writeChunk(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?*anyopaque, detail_stmts: *const [9]?*anyopaque, trace_stmts: TraceStatements, bytes: []const u8) ?u64 {
     var at: usize = 0;
     var rows: u64 = 0;
     while (at < bytes.len) {
@@ -1105,7 +1391,7 @@ fn writeChunk(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
         const len: usize = std.mem.readInt(u16, bytes[at..][0..2], .little);
         at += 2;
         if (len == 0 or len > bytes.len - at) return null;
-        if (!writeEvent(cycle_stmt, annotation_stmt, gap_stmt, detail_stmts, bytes[at .. at + len])) return null;
+        if (!writeEvent(cycle_stmt, annotation_stmt, gap_stmt, detail_stmts, trace_stmts, bytes[at .. at + len])) return null;
         at += len;
         rows +|= 1;
     }
@@ -1183,7 +1469,9 @@ const finalize_measurements_sql =
     \\ WHEN 'structural_latency' THEN (SELECT count(*) FROM structural_latency)
     \\ WHEN 'backend_facts' THEN (SELECT count(*) FROM gpu_facts)
     \\ WHEN 'callback_summaries' THEN (SELECT count(*) FROM callback_summaries)
+    \\ WHEN 'trace' THEN (SELECT count(*) FROM trace)
     \\ ELSE 0 END;
+    \\UPDATE trace SET payload = '{"incomplete":true,"bytes":' || payload_bytes || '}' WHERE payload IS NOT NULL AND length(CAST(payload AS BLOB)) <> payload_bytes;
     \\UPDATE measurement_status SET omitted_events = coalesce((SELECT sum(lost_count) FROM recording_gaps WHERE recording_gaps.family=measurement_status.family),0) WHERE family IS NOT NULL;
     \\UPDATE measurement_status SET status = CASE
     \\ WHEN status='unavailable' THEN 'unavailable'
@@ -1219,6 +1507,11 @@ fn writeFinalMetadata(shared: *Shared, db: ?*anyopaque) void {
     ok = insertMetadata(db, "synchronous", "normal") and ok;
     ok = insertMetadataInt(db, "drain_duration_ns", shared.drain_duration_ns) and ok;
     ok = insertMetadata(db, "application_outcome", shared.application_outcome) and ok;
+    // Totals only confirm what the holes in `trace.seq` already show.
+    var number: [32]u8 = undefined;
+    ok = insertTraceMeta(db, "seq_taken", std.fmt.bufPrint(&number, "{d}", .{shared.trace_seq.load(.acquire)}) catch "0") and ok;
+    ok = insertTraceMeta(db, "seq_lost", std.fmt.bufPrint(&number, "{d}", .{shared.trace_lost.load(.acquire)}) catch "0") and ok;
+    ok = insertTraceMeta(db, "full_buffer_waits", std.fmt.bufPrint(&number, "{d}", .{shared.pool.fullWaits()}) catch "0") and ok;
     if (ok and !shared.failed.load(.acquire)) {
         ok = rocray_sqlite_exec(db, "UPDATE metadata SET value='1' WHERE key='clean_shutdown'") == SQLITE_OK;
     }
@@ -1236,7 +1529,7 @@ fn writeFinalMetadata(shared: *Shared, db: ?*anyopaque) void {
 
 fn startupFailed(shared: *Shared, err: StartError) void {
     shared.startup_error = err;
-    shared.accepting.store(false, .release);
+    shared.closeAdmission();
     shared.startup.store(2, .release);
 }
 
@@ -1272,7 +1565,7 @@ fn bindU64(stmt: ?*anyopaque, index: c_int, value: u64) bool {
     return rocray_sqlite_bind_int64(stmt, index, @bitCast(value)) == SQLITE_OK;
 }
 
-fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?*anyopaque, detail_stmts: *const [9]?*anyopaque, bytes: []const u8) bool {
+fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?*anyopaque, detail_stmts: *const [9]?*anyopaque, trace_stmts: TraceStatements, bytes: []const u8) bool {
     if (bytes.len == 0) return false;
     switch (bytes[0]) {
         @backingInt(EventKind.cycle) => {
@@ -1283,14 +1576,14 @@ fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
             return finishStatement(cycle_stmt);
         },
         @backingInt(EventKind.annotation) => {
-            if (bytes.len < 62) return false;
+            if (bytes.len < 70) return false;
             if (bytes[18] > @backingInt(AnnotationKind.zone_abort)) return false;
             if (!bindU64(annotation_stmt, 1, std.mem.readInt(u64, bytes[1..9], .little))) return false;
             if (!bindU64(annotation_stmt, 2, std.mem.readInt(u64, bytes[9..17], .little))) return false;
             if (rocray_sqlite_bind_int64(annotation_stmt, 3, bytes[17]) != SQLITE_OK) return false;
             if (rocray_sqlite_bind_int64(annotation_stmt, 4, bytes[18]) != SQLITE_OK) return false;
             const name_len = std.mem.readInt(u16, bytes[28..30], .little);
-            if (30 + name_len + 32 != bytes.len) return false;
+            if (30 + name_len + 40 != bytes.len) return false;
             if (rocray_sqlite_bind_text(annotation_stmt, 5, bytes[30 .. 30 + name_len].ptr, name_len) != SQLITE_OK) return false;
             const annotation_kind: AnnotationKind = @fromBackingInt(@intCast(bytes[18]));
             if (annotation_kind == .sample_i64 or
@@ -1308,7 +1601,7 @@ fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
                 if (rocray_sqlite_bind_null(annotation_stmt, 7) != SQLITE_OK) return false;
             }
             if (rocray_sqlite_bind_int64(annotation_stmt, 8, bytes[19]) != SQLITE_OK) return false;
-            for (0..3) |index| {
+            for (0..4) |index| {
                 if (!bindU64(annotation_stmt, @intCast(9 + index), std.mem.readInt(u64, bytes[38 + name_len + index * 8 ..][0..8], .little))) return false;
             }
             return finishStatement(annotation_stmt);
@@ -1326,10 +1619,10 @@ fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
             return finishStatement(gap_stmt);
         },
         @backingInt(EventKind.detail) => {
-            if (bytes.len < 61 or bytes[1] > @backingInt(DetailFamily.callback)) return false;
-            const name_len = std.mem.readInt(u16, bytes[59..61], .little);
+            if (bytes.len < detail_header_bytes or bytes[1] > @backingInt(DetailFamily.callback)) return false;
+            const name_len = std.mem.readInt(u16, bytes[67..69], .little);
             const is_effect = bytes[1] == @backingInt(DetailFamily.effect);
-            const expected_len: usize = 61 + name_len + (if (is_effect) @as(usize, 56) else 0);
+            const expected_len: usize = detail_header_bytes + name_len + (if (is_effect) @as(usize, 56) else 0);
             if (expected_len != bytes.len) return false;
             const stmt = detail_stmts[bytes[1]];
             if (bytes[1] == @backingInt(DetailFamily.allocation)) {
@@ -1351,9 +1644,15 @@ fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
             for (2..7) |index| {
                 if (!bindU64(stmt, @intCast(index + 2), std.mem.readInt(u64, bytes[3 + index * 8 ..][0..8], .little))) return false;
             }
-            if (rocray_sqlite_bind_text(stmt, 9, bytes[61..].ptr, name_len) != SQLITE_OK) return false;
+            if (rocray_sqlite_bind_text(stmt, 9, bytes[detail_header_bytes..].ptr, name_len) != SQLITE_OK) return false;
+            const family: DetailFamily = @fromBackingInt(@intCast(bytes[1]));
+            switch (family) {
+                // These tables carry the `seq` of their `trace` row.
+                .task, .effect, .queue, .resource, .draw, .callback => if (!bindU64(stmt, 16, std.mem.readInt(u64, bytes[59..67], .little))) return false,
+                .latency, .gpu, .allocation => {},
+            }
             if (is_effect) {
-                const extras = bytes[61 + name_len ..];
+                const extras = bytes[detail_header_bytes + name_len ..];
                 if (!bindU64(stmt, 10, std.mem.readInt(u64, extras[0..8], .little)) or
                     !bindU64(stmt, 11, std.mem.readInt(u64, extras[8..16], .little))) return false;
                 const mask = std.mem.readInt(u64, extras[48..56], .little);
@@ -1366,8 +1665,56 @@ fn writeEvent(cycle_stmt: ?*anyopaque, annotation_stmt: ?*anyopaque, gap_stmt: ?
             }
             return finishStatement(stmt);
         },
+        @backingInt(EventKind.trace) => {
+            if (bytes.len < trace_header_bytes or bytes[29] > 1 or bytes[30] > 2 or bytes[31] > 1) return false;
+            const stmt = trace_stmts.row;
+            const payload_bytes = std.mem.readInt(u32, bytes[56..60], .little);
+            const name_len = std.mem.readInt(u16, bytes[60..62], .little);
+            if (trace_header_bytes + name_len > bytes.len) return false;
+            const payload = bytes[trace_header_bytes + name_len ..];
+            if (payload.len > payload_bytes) return false;
+            if (!bindU64(stmt, 1, std.mem.readInt(u64, bytes[1..9], .little)) or
+                !bindU64(stmt, 2, std.mem.readInt(u64, bytes[9..17], .little)) or
+                !bindU64(stmt, 3, std.mem.readInt(u64, bytes[17..25], .little)) or
+                rocray_sqlite_bind_int64(stmt, 4, std.mem.readInt(u32, bytes[25..29], .little)) != SQLITE_OK or
+                rocray_sqlite_bind_int64(stmt, 5, bytes[29]) != SQLITE_OK or
+                rocray_sqlite_bind_int64(stmt, 6, bytes[30]) != SQLITE_OK) return false;
+            // Zero is never a sequence number or an identity, so it stores NULL.
+            inline for (.{ 7, 8 }, .{ 32, 40 }) |sql_index, offset| {
+                const value = std.mem.readInt(u64, bytes[offset..][0..8], .little);
+                if (value == 0) {
+                    if (rocray_sqlite_bind_null(stmt, sql_index) != SQLITE_OK) return false;
+                } else if (!bindU64(stmt, sql_index, value)) return false;
+            }
+            if (bytes[31] == 1) {
+                if (!bindU64(stmt, 9, std.mem.readInt(u64, bytes[48..56], .little))) return false;
+            } else if (rocray_sqlite_bind_null(stmt, 9) != SQLITE_OK) return false;
+            if (payload_bytes == 0) {
+                if (rocray_sqlite_bind_null(stmt, 10) != SQLITE_OK or rocray_sqlite_bind_null(stmt, 12) != SQLITE_OK) return false;
+            } else {
+                if (rocray_sqlite_bind_int64(stmt, 10, payload_bytes) != SQLITE_OK) return false;
+                if (rocray_sqlite_bind_text(stmt, 12, payload.ptr, @intCast(payload.len)) != SQLITE_OK) return false;
+            }
+            if (rocray_sqlite_bind_text(stmt, 11, bytes[trace_header_bytes..].ptr, name_len) != SQLITE_OK) return false;
+            return finishStatement(stmt);
+        },
+        @backingInt(EventKind.trace_part) => {
+            if (bytes.len <= 9) return false;
+            const stmt = trace_stmts.part;
+            if (!bindU64(stmt, 1, std.mem.readInt(u64, bytes[1..9], .little))) return false;
+            if (rocray_sqlite_bind_text(stmt, 2, bytes[9..].ptr, @intCast(bytes.len - 9)) != SQLITE_OK) return false;
+            return finishStatement(stmt);
+        },
         else => return false,
     }
+}
+
+fn insertTraceMeta(db: ?*anyopaque, key: []const u8, value: []const u8) bool {
+    const stmt = prepare(db, "INSERT OR REPLACE INTO trace_meta(key,value) VALUES(?1,?2)") orelse return false;
+    defer _ = rocray_sqlite_finalize(stmt);
+    if (rocray_sqlite_bind_text(stmt, 1, key.ptr, @intCast(key.len)) != SQLITE_OK) return false;
+    if (rocray_sqlite_bind_text(stmt, 2, value.ptr, @intCast(value.len)) != SQLITE_OK) return false;
+    return rocray_sqlite_step(stmt) == SQLITE_DONE;
 }
 
 fn databaseSize(db: ?*anyopaque) u64 {
@@ -1525,24 +1872,24 @@ test "capacity validation rejects unusable pools" {
 
 test "malformed event bytes are refused without interpreting an invalid tag" {
     const details: [9]?*anyopaque = @splat(null);
-    try std.testing.expect(!writeEvent(null, null, null, &details, &.{}));
-    try std.testing.expect(!writeEvent(null, null, null, &details, &.{255}));
-    try std.testing.expect(!writeEvent(null, null, null, &details, &.{@backingInt(EventKind.cycle)}));
-    try std.testing.expect(!writeEvent(null, null, null, &details, &.{ @backingInt(EventKind.detail), 99 }));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &.{}));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &.{255}));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &.{@backingInt(EventKind.cycle)}));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &.{ @backingInt(EventKind.detail), 99 }));
     var truncated_cycle = @as([152]u8, @splat(0));
     truncated_cycle[0] = @backingInt(EventKind.cycle);
-    try std.testing.expect(!writeEvent(null, null, null, &details, &truncated_cycle));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &truncated_cycle));
     var truncated_annotation = @as([61]u8, @splat(0));
     truncated_annotation[0] = @backingInt(EventKind.annotation);
-    try std.testing.expect(!writeEvent(null, null, null, &details, &truncated_annotation));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &truncated_annotation));
     var truncated_gap = @as([65]u8, @splat(0));
     truncated_gap[0] = @backingInt(EventKind.gap);
-    try std.testing.expect(!writeEvent(null, null, null, &details, &truncated_gap));
+    try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &truncated_gap));
     inline for (0..9) |family| {
         var truncated_detail = @as([60]u8, @splat(0));
         truncated_detail[0] = @backingInt(EventKind.detail);
         truncated_detail[1] = family;
-        try std.testing.expect(!writeEvent(null, null, null, &details, &truncated_detail));
+        try std.testing.expect(!writeEvent(null, null, null, &details, .{}, &truncated_detail));
     }
 }
 
@@ -1655,7 +2002,7 @@ test "session writer creates and finalizes a queryable stage one database" {
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(DISTINCT a.subject_id) FROM allocation_events a WHERE kind IN (0,2,3) AND NOT EXISTS (SELECT 1 FROM allocation_events f WHERE f.subject_id=a.subject_id AND f.kind=1 AND f.timestamp_ns>=a.timestamp_ns)").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM gpu_facts").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM callback_summaries WHERE phase=0 AND outcome=0 AND duration_ns=99").?);
-    try std.testing.expectEqual(@as(i64, 12), queryI64(db, "SELECT count(*) FROM measurement_status WHERE status='complete'").?);
+    try std.testing.expectEqual(@as(i64, 13), queryI64(db, "SELECT count(*) FROM measurement_status WHERE status='complete'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM measurement_status WHERE name='gpu_timing' AND status='unavailable'").?);
     try std.testing.expectEqual(@as(i64, 0), queryI64(db, "SELECT count(*) FROM measurement_status WHERE status IN ('unfinalized','partial','not_recorded')").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT CAST(value AS INTEGER) FROM metadata WHERE key='clean_shutdown'").?);
@@ -1781,6 +2128,221 @@ test "blocked writer saturation persists an explicit gap without borrowing summa
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM recording_gaps WHERE first_cycle=6 AND last_cycle=6 AND started_ns=6 AND ended_ns=6 AND producer_track='frame_thread'").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT omitted_events FROM recorder_health").?);
     try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM cycles WHERE cycle=6").?);
+}
+
+fn startTraceTestSession(path: []const u8, detail: Detail, payloads: Payloads, wait_when_full: bool, fault: TestFault) !Session {
+    return Session.start(std.testing.allocator, .{
+        .path = path,
+        .chunk_count = 8,
+        .summary_reserve = 2,
+        .detail = detail,
+        .payloads = payloads,
+        .wait_when_full = wait_when_full,
+        .app_name = "trace-test",
+        .app_build = "0123456789abcdef",
+        .host_build = "host-test",
+        .test_fault = fault,
+    });
+}
+
+fn openTraceTestDb(path: []const u8) !?*anyopaque {
+    const zpath = try std.testing.allocator.dupeSentinel(u8, path, 0);
+    defer std.testing.allocator.free(zpath);
+    var db: ?*anyopaque = null;
+    try std.testing.expectEqual(SQLITE_OK, rocray_sqlite_open(zpath.ptr, 2, 1000, &db));
+    return db;
+}
+
+test "trace rows share one sequence with spans, costs, identity and an end record" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/trace.rrstats", .{tmp.sub_path});
+    var session = try startTraceTestSession(path, .debug, .full, false, .none);
+
+    const begin = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 10, .phase = .begin, .name = "update", .payload = "{\"cycle\":3}" });
+    try std.testing.expectEqual(@as(u64, 1), begin);
+    const effect = session.recordTrace(.{ .level = .standard, .cycle = 3, .timestamp_ns = 11, .name = "Time.now!", .span = begin, .subject = 7, .duration_ns = 40, .payload = "{\"unix_ns\":5}" });
+    // The perf row of the same call carries the trace row's number.
+    try std.testing.expect(session.recordEffect(.{ .cycle = 3, .timestamp_ns = 11, .kind = 1, .effect_id = 7, .correlation_id = 0, .duration_ns = 40, .outcome = .success, .name = "Time.now!", .seq = effect }));
+    const app = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 12, .scope = .app, .name = "order.placed", .span = begin, .payload = "{\"id\":4}" });
+    const internal = session.recordTrace(.{ .level = .debug, .cycle = 3, .timestamp_ns = 13, .name = "queue.reserve", .span = begin, .subject = 1 });
+    const end = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 14, .phase = .end, .name = "update", .span = begin, .duration_ns = 4 });
+    const last = session.recordTrace(.{ .level = .summary, .cycle = 3, .timestamp_ns = 15, .name = "run.end", .payload = "{\"ending\":\"exit\"}", .keep_payload = true });
+    try std.testing.expectEqual(@as(u64, 6), last);
+    try std.testing.expectEqual(@as(u64, 6), session.lastTraceSeq());
+    try std.testing.expect(app == 3 and internal == 4 and end == 5);
+    try std.testing.expect(session.stop().complete);
+
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    try std.testing.expectEqual(@as(i64, 6), queryI64(db, "SELECT count(*) FROM trace").?);
+    try std.testing.expectEqual(@as(i64, 6), queryI64(db, "SELECT max(seq) FROM trace").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=1 AND scope='host' AND phase='begin' AND name='update' AND span IS NULL AND payload='{\"cycle\":3}' AND thread=1 AND cycle=3").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=2 AND phase='point' AND span=1 AND subject=7 AND dur_ns=40 AND payload ->> 'unix_ns' = 5").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=3 AND scope='app' AND name='order.placed' AND span=1 AND payload ->> 'id' = 4").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=5 AND phase='end' AND span=1 AND dur_ns=4 AND payload IS NULL").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=(SELECT max(seq) FROM trace) AND name='run.end' AND payload ->> 'ending' = 'exit'").?);
+    // One recording answers both questions: the effect's cost joins its trace row by `seq`.
+    try std.testing.expectEqual(@as(i64, 40), queryI64(db, "SELECT e.duration_ns FROM trace AS t JOIN hosted_effects AS e ON e.seq = t.seq WHERE t.name='Time.now!'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='trace_version' AND value='1'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='app' AND value='trace-test'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='app_build' AND value='0123456789abcdef'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='host_build' AND value='host-test'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='detail' AND value='debug'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='payloads' AND value='full'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='full_buffer' AND value='drop'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_taken' AND value='6'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_lost' AND value='0'").?);
+    // One row answers whether the recording is whole, with no finalization needed.
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_completeness WHERE highest_seq=6 AND records=6 AND lost=0 AND ended=1 AND cut_payloads=0").?);
+}
+
+test "each detail level records the trace rows it documents and numbers only those" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/levels.rrstats", .{tmp.sub_path});
+    var session = try startTraceTestSession(path, .standard, .full, false, .none);
+    try std.testing.expectEqual(@as(u64, 1), session.recordTrace(.{ .level = .summary, .cycle = 0, .timestamp_ns = 1, .name = "init" }));
+    // A level the capture does not record takes no number, so it leaves no hole.
+    try std.testing.expectEqual(@as(u64, 0), session.recordTrace(.{ .level = .debug, .cycle = 0, .timestamp_ns = 2, .name = "queue.reserve" }));
+    try std.testing.expectEqual(@as(u64, 0), session.recordTrace(.{ .level = .full, .cycle = 0, .timestamp_ns = 3, .name = "Draw.rectangle!" }));
+    try std.testing.expectEqual(@as(u64, 2), session.recordTrace(.{ .level = .standard, .cycle = 0, .timestamp_ns = 4, .name = "Time.now!" }));
+    try std.testing.expect(session.stop().complete);
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    try std.testing.expectEqual(@as(i64, 2), queryI64(db, "SELECT count(*) FROM trace").?);
+    try std.testing.expectEqual(@as(i64, 2), queryI64(db, "SELECT max(seq) FROM trace").?);
+}
+
+test "a lost trace record leaves a hole in the sequence and is counted" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/holes.rrstats", .{tmp.sub_path});
+    var session = try startTraceTestSession(path, .standard, .full, false, .block_after_start);
+
+    // The writer is held, so the bounded buffer fills and later records are
+    // dropped. Each still took its number at the point of effect.
+    const long_name = @as([255]u8, @splat('n'));
+    var taken: u64 = 0;
+    while (taken < 4_000) : (taken += 1) {
+        try std.testing.expectEqual(taken + 1, session.recordTrace(.{ .level = .standard, .cycle = 1, .timestamp_ns = taken, .name = long_name[0..] }));
+    }
+    session.releaseTestWriter();
+    // Capacity has returned: this record is kept, with the number after the hole.
+    var kept_after: u64 = 0;
+    var attempts: usize = 0;
+    while (attempts < 200_000) : (attempts += 1) {
+        const before = session.shared.trace_lost.load(.monotonic);
+        kept_after = session.recordTrace(.{ .level = .summary, .cycle = 2, .timestamp_ns = 9_000, .name = "after" });
+        if (session.shared.trace_lost.load(.monotonic) == before) break;
+        std.Thread.yield() catch {};
+    }
+    const lost = session.shared.trace_lost.load(.monotonic);
+    try std.testing.expect(lost > 0);
+    const report = session.stop();
+    try std.testing.expect(report.complete);
+
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    const rows = queryI64(db, "SELECT count(*) FROM trace").?;
+    const highest = queryI64(db, "SELECT max(seq) FROM trace").?;
+    try std.testing.expectEqual(@as(i64, @intCast(kept_after)), highest);
+    // The numbers missing from the table are exactly the records lost.
+    try std.testing.expectEqual(@as(i64, @intCast(lost)), highest - rows);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='after'").?);
+    try std.testing.expectEqual(@as(i64, @intCast(lost)), queryI64(db, "SELECT CAST(value AS INTEGER) FROM trace_meta WHERE key='seq_lost'").?);
+    try std.testing.expectEqual(@as(i64, @intCast(lost)), queryI64(db, "SELECT lost FROM trace_completeness WHERE ended=0").?);
+    try std.testing.expectEqual(highest, queryI64(db, "SELECT CAST(value AS INTEGER) FROM trace_meta WHERE key='seq_taken'").?);
+    // The same loss is in the existing gap accounting, under its own family.
+    try std.testing.expect(queryI64(db, "SELECT coalesce(sum(lost_count), 0) FROM recording_gaps WHERE family = 11").? > 0);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM measurement_status WHERE name='trace' AND status='partial' AND omitted_events > 0").?);
+}
+
+test "a producer asked to wait on a full buffer loses nothing" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/wait.rrstats", .{tmp.sub_path});
+    var session = try startTraceTestSession(path, .standard, .full, true, .none);
+    // Far more than the eight-chunk buffer holds: without waiting, most of
+    // these would be dropped while the writer is inside SQLite.
+    const long_name = @as([255]u8, @splat('w'));
+    var index: u64 = 0;
+    while (index < 20_000) : (index += 1) {
+        try std.testing.expectEqual(index + 1, session.recordTrace(.{ .level = .standard, .cycle = 1, .timestamp_ns = index, .name = long_name[0..] }));
+    }
+    try std.testing.expectEqual(@as(u64, 0), session.shared.trace_lost.load(.monotonic));
+    const report = session.stop();
+    try std.testing.expect(report.complete);
+    try std.testing.expectEqual(@as(u64, 0), report.omitted_events);
+
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    try std.testing.expectEqual(@as(i64, 20_000), queryI64(db, "SELECT count(*) FROM trace").?);
+    try std.testing.expectEqual(@as(i64, 20_000), queryI64(db, "SELECT max(seq) FROM trace").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='full_buffer' AND value='wait'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='seq_lost' AND value='0'").?);
+}
+
+test "the payload setting keeps, hashes or drops payloads and never the host's own facts" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    inline for (.{ Payloads.none, Payloads.hashed, Payloads.full }) |setting| {
+        var path_buffer: [256]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/payloads-{s}.rrstats", .{ tmp.sub_path, @tagName(setting) });
+        var session = try startTraceTestSession(path, .standard, setting, false, .none);
+        _ = session.recordTrace(.{ .level = .standard, .cycle = 0, .timestamp_ns = 1, .name = "Stdout.Writer.line!", .subject = 42, .payload = "{\"text\":\"a secret\"}" });
+        _ = session.recordTrace(.{ .level = .standard, .cycle = 0, .timestamp_ns = 2, .name = "Stdout.Writer.line!", .subject = 43, .payload = "{\"text\":\"a secret\"}" });
+        _ = session.recordTrace(.{ .level = .summary, .cycle = 0, .timestamp_ns = 3, .name = "run.end", .payload = "{\"ending\":\"exit\"}", .keep_payload = true });
+        try std.testing.expect(session.stop().complete);
+        const db = try openTraceTestDb(path);
+        defer _ = rocray_sqlite_close(db);
+        // Identity is a column, so it survives every setting.
+        try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE seq=1 AND subject=42").?);
+        try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='run.end' AND payload ->> 'ending' = 'exit'").?);
+        try std.testing.expectEqual(@as(i64, 0), queryI64(db, if (setting == .full) "SELECT 0" else "SELECT count(*) FROM trace WHERE payload LIKE '%secret%'").?);
+        switch (setting) {
+            .none => try std.testing.expectEqual(@as(i64, 2), queryI64(db, "SELECT count(*) FROM trace WHERE seq < 3 AND payload IS NULL AND payload_bytes IS NULL").?),
+            // Equal values hash alike within one run, so they can still be matched.
+            .hashed => {
+                try std.testing.expectEqual(@as(i64, 2), queryI64(db, "SELECT count(*) FROM trace WHERE seq < 3 AND payload ->> 'len' = 19 AND length(payload ->> 'hash') = 16").?);
+                try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(DISTINCT payload) FROM trace WHERE seq < 3").?);
+            },
+            .full => try std.testing.expectEqual(@as(i64, 2), queryI64(db, "SELECT count(*) FROM trace WHERE seq < 3 AND payload ->> 'text' = 'a secret'").?),
+        }
+        try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace_meta WHERE key='payloads' AND value='" ++ @tagName(setting) ++ "'").?);
+    }
+}
+
+test "a long payload is stored whole and one past the limit is replaced by its length and hash" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buffer: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, ".zig-cache/tmp/{s}/long.rrstats", .{tmp.sub_path});
+    var session = try Session.start(std.testing.allocator, .{ .path = path, .chunk_count = 64, .summary_reserve = 4, .detail = .standard, .payloads = .full, .wait_when_full = true });
+
+    const long = try std.testing.allocator.alloc(u8, 10_000);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'p');
+    long[0] = '"';
+    long[long.len - 1] = '"';
+    const too_long = try std.testing.allocator.alloc(u8, max_trace_payload_bytes + 1);
+    defer std.testing.allocator.free(too_long);
+    @memset(too_long, 'q');
+    _ = session.recordTrace(.{ .level = .summary, .cycle = 0, .timestamp_ns = 1, .scope = .app, .name = "long", .payload = long });
+    _ = session.recordTrace(.{ .level = .summary, .cycle = 0, .timestamp_ns = 2, .scope = .app, .name = "short", .payload = "{}" });
+    _ = session.recordTrace(.{ .level = .summary, .cycle = 0, .timestamp_ns = 3, .scope = .app, .name = "too long", .payload = too_long });
+    try std.testing.expect(session.stop().complete);
+
+    const db = try openTraceTestDb(path);
+    defer _ = rocray_sqlite_close(db);
+    try std.testing.expectEqual(@as(i64, 10_000), queryI64(db, "SELECT length(payload) FROM trace WHERE name='long'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='long' AND payload_bytes=10000 AND substr(payload, 1, 2)='\"p' AND substr(payload, 10000, 1)='\"' AND json_valid(payload)").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='short' AND payload='{}'").?);
+    try std.testing.expectEqual(@as(i64, 1), queryI64(db, "SELECT count(*) FROM trace WHERE name='too long' AND payload ->> 'too_long' = 1 AND payload ->> 'len' = 65537").?);
 }
 
 test "summary detail admits only summaries and rejects standard and full detail" {

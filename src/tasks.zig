@@ -120,6 +120,8 @@ pub fn Tasks(comptime Hooks: type) type {
         ready: [max_live_tasks]Work = undefined,
         ready_head: usize = 0,
         ready_count: usize = 0,
+        starts_remaining: usize = 0,
+        batch_started: zio.Event = .init,
         /// Closures waiting for a live slot, oldest first.
         queued: std.ArrayListUnmanaged(Queued) = .empty,
         finished: std.ArrayListUnmanaged(Finished) = .empty,
@@ -347,6 +349,10 @@ pub fn Tasks(comptime Hooks: type) type {
                 std.debug.assert(slot.state == .ready);
                 const work = self.takeReady();
                 slot.state = .{ .active = work.id };
+                if (self.starts_remaining != 0) {
+                    self.starts_remaining -= 1;
+                    if (self.starts_remaining == 0) self.batch_started.set();
+                }
                 self.body(work.id, work.run, work.queued_cycles);
                 slot.state = .idle;
                 self.live -= 1;
@@ -428,6 +434,7 @@ pub fn Tasks(comptime Hooks: type) type {
                 .yield => self.turnUntilQuiet(),
                 .sleep_ns => |ns| zio.sleep(.fromNanoseconds(@intCast(ns))) catch {},
             }
+            self.runReadyBatch();
             self.last_pump_ns = @intCast(stopwatch.read().toNanoseconds());
             self.pump_count += 1;
             self.pump_total_ns += self.last_pump_ns;
@@ -437,10 +444,19 @@ pub fn Tasks(comptime Hooks: type) type {
             }
             if (self.queued.items.len != 0) {
                 self.drainQueued();
-                // The tasks just started have not run at all yet. Give them
-                // their turn now rather than a frame from now.
-                zio.yield() catch {};
+                self.runReadyBatch();
             }
+        }
+
+        // An executor turn may end with assigned slots still runnable. Take a
+        // snapshot of the FIFO so nested spawns cannot extend this batch.
+        // The last slot signals just before entering its body. On our single
+        // executor the frame cannot resume until that body parks or returns.
+        fn runReadyBatch(self: *Self) void {
+            if (self.ready_count == 0) return;
+            self.starts_remaining = self.ready_count;
+            self.batch_started.reset();
+            self.batch_started.wait() catch unreachable;
         }
 
         /// Give the executor turns until the tasks stop making progress.
@@ -996,6 +1012,32 @@ test "admitted tasks start and stage after an allocator stops allocating" {
         try std.testing.expectEqual(1, task.result_drops);
     }
     try expectLifecycleTrace(capture.events[0..capture.len]);
+}
+
+test "one pump starts a full batch and its queued replacements" {
+    var host_env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.freestanding() };
+    var host = abi.makeRocHost(&host_env);
+    ShutdownTestHooks.test_host = &host;
+    defer ShutdownTestHooks.test_host = null;
+
+    var first: [max_live_tasks]ShutdownTestClosure = @splat(.{});
+    var replacements: [max_live_tasks]ShutdownTestClosure = @splat(.{ .park = true });
+    var registry = try ShutdownTestRegistry.init(std.testing.allocator, false);
+    defer registry.deinit();
+    registry.activate();
+    for (&first) |*task| {
+        ShutdownTestRegistry.spawnCurrent(&host, task.allocate(&host, &ShutdownTestClosure.dropClosure));
+    }
+    for (&replacements) |*task| {
+        ShutdownTestRegistry.spawnCurrent(&host, task.allocate(&host, &ShutdownTestClosure.dropClosure));
+    }
+    try std.testing.expectEqual(max_live_tasks, registry.queuedCount());
+
+    registry.pump(1, .yield);
+    try std.testing.expectEqual(max_live_tasks, registry.finished.items.len);
+    try std.testing.expectEqual(0, registry.queuedCount());
+    try std.testing.expectEqual(max_live_tasks, registry.liveCount());
+    for (replacements) |task| try std.testing.expect(task.started);
 }
 
 test "task lifecycle delivers by completion order when a later task overtakes a parked task" {

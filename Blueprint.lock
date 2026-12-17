@@ -35,35 +35,35 @@
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "acce19cfba90ef5006ee3844acf28ecf04d670752ffcd8bd0385d5c61f8be43d")
-		(size 92717213)
+		(sha256 "d9d329511e06a0d3ceef92cb350f51d33c88bd1a6ccd9cea8807b55743874724")
+		(size 93014997)
 		(system "x86_64-linux")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-14-4c927cf/roc_nightly-linux_x86_64-2026-12-14-4c927cf.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-14-4c927cf")) (
+		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-16-0107675/roc_nightly-linux_x86_64-2026-12-16-0107675.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-16-0107675")) (
 		(name "roc")
 		(obtained Both)
-		(served ())
-		(sha256 "93b76d7f790dbb8e79885de5fbd1d60da1760e86fa65ea6b558c760fb535edc8")
-		(size 90443092)
+		(served ("release-assets.githubusercontent.com"))
+		(sha256 "c9d3795156a437a834a37c632a908b780f24f3f1717fb040c520ff783fb3acc4")
+		(size 90664809)
 		(system "aarch64-darwin")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-14-4c927cf/roc_nightly-macos_apple_silicon-2026-12-14-4c927cf.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-14-4c927cf")) (
+		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-16-0107675/roc_nightly-macos_apple_silicon-2026-12-16-0107675.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-16-0107675")) (
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "afa26df74b9f733f7c8f9a0c041c51b079640f370313e5b77616d9688a9a9065")
-		(size 95810228)
+		(sha256 "2c8a31dca141ecf951368f107718af120567c5a56e2ba7626e2f0c3f65e8dabd")
+		(size 96171345)
 		(system "x86_64-darwin")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-14-4c927cf/roc_nightly-macos_x86_64-2026-12-14-4c927cf.tar.gz"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-14-4c927cf")) (
+		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-16-0107675/roc_nightly-macos_x86_64-2026-12-16-0107675.tar.gz"))
+		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-16-0107675")) (
 		(name "roc")
 		(obtained Published)
 		(served ())
-		(sha256 "08ed9d70719d196a4a225687e6bc488d8102acd5c22b501000f91e3bfd002d5f")
-		(size 90696755)
+		(sha256 "22ae62a11c2a803d65c811c7a68556883301f59d8f17f63132db21e2535230f2")
+		(size 90988404)
 		(system "x86_64-windows")
-		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-14-4c927cf/roc_nightly-windows_x86_64-2026-12-14-4c927cf.zip"))
-		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-14-4c927cf")) (
+		(urls ("https://github.com/roc-lang/nightlies/releases/download/nightly-2026-12-16-0107675/roc_nightly-windows_x86_64-2026-12-16-0107675.zip"))
+		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/tags/nightly-2026-12-16-0107675")) (
 		(name "zig")
 		(obtained Computed)
 		(served ("pkg.hexops.org"))
@@ -244,7 +244,7 @@
 	(releases ((
 		(name "roc")
 		(repository "https://github.com/roc-lang/nightlies")
-		(tag "nightly-2026-12-14-4c927cf")
+		(tag "nightly-2026-12-16-0107675")
 		(witness "https://api.github.com/repos/roc-lang/nightlies/releases/latest"))))
 	(sources ((
 		(digest "sha256:228362b0a7066d48dd778e6a0aacb018c098999e449e4c5ecef2c8234156c0d0")

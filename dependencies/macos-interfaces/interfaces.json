@@ -2162,6 +2162,35 @@
       "load_requirement": "Required by RocRay's audited macOS archive set; ownership is established by the cited public evidence."
     },
     {
+      "name": "QuartzCore",
+      "path": "System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd",
+      "install_name": "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
+      "path_sources": [
+        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/OSX_Technology_Overview/SystemFrameworks/SystemFrameworks.html",
+        "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFrameworks/Concepts/FrameworkAnatomy.html"
+      ],
+      "symbols": [
+        {
+          "name": "_OBJC_CLASS_$_CAMetalLayer",
+          "sources": [
+            {
+              "url": "https://developer.apple.com/documentation/quartzcore/cametallayer",
+              "data_url": "https://developer.apple.com/tutorials/data/documentation/quartzcore/cametallayer.json",
+              "external_id": "doc://com.apple.quartzcore/documentation/QuartzCore/CAMetalLayer",
+              "title": "CAMetalLayer",
+              "documented_modules": [
+                "Core Animation"
+              ],
+              "evidence_kind": "exact_C_identifier",
+              "retrieved_at": "2026-12-14T08:30:00+00:00",
+              "response_sha256": "57b94d273e0dac40d5a9320119bd7e8d4f6e3c312d985fde2481cea41a5ed6e6"
+            }
+          ]
+        }
+      ],
+      "load_requirement": "Required by RocRay's audited macOS archive set; ownership is established by the cited public evidence."
+    },
+    {
       "name": "libobjc",
       "path": "usr/lib/libobjc.A.tbd",
       "install_name": "/usr/lib/libobjc.A.dylib",
@@ -6955,6 +6984,19 @@
               "revision": "0ef5ecb01f25edd801d06d624fcc35740294c589",
               "source_license": "APSL-2.0; file notices may apply",
               "response_sha256": "e5484b74077bfc3a1228171435bf0a74b8e6c23d48c5c1c1f1409c487397a72d"
+            }
+          ]
+        },
+        {
+          "name": "_wcslen",
+          "sources": [
+            {
+              "url": "https://raw.githubusercontent.com/apple-oss-distributions/Libc/4e34d0559e3a1b081afeb8604d9e204a1f31321d/include/_wchar.h",
+              "evidence_kind": "public_open_source_identifier",
+              "identifier": "wcslen",
+              "revision": "4e34d0559e3a1b081afeb8604d9e204a1f31321d",
+              "source_license": "APSL-2.0; file notices may apply",
+              "response_sha256": "c9eb8ce29f6d3356451342d71ea71144eaa2161b21719e27b04eaedb84ff9d18"
             }
           ]
         },

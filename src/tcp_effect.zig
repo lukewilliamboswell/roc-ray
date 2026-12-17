@@ -239,6 +239,33 @@ pub fn fromZioAddress(address: zio.net.IpAddress) ?Address {
     };
 }
 
+// kqueue and epoll keep socket registrations by descriptor across operations.
+// On these backends NetClose unregisters and closes inline. Do not park the
+// frame thread, or submit a stack completion to an asynchronous close backend.
+fn closeSocket(handle: zio.os.net.fd_t) void {
+    const rt = runtime orelse return zio.os.net.close(handle);
+    const executor = &rt.main_executor;
+    switch (zio.ev.backend) {
+        .kqueue => {},
+        .linux, .epoll => if (executor.loop.backend.engine != .epoll) return zio.os.net.close(handle),
+        else => return zio.os.net.close(handle),
+    }
+
+    var done = false;
+    var op = zio.ev.NetClose.init(handle);
+    op.c.flags = .{ .defer_callback = false };
+    op.c.userdata = &done;
+    op.c.callback = struct {
+        fn complete(_: *zio.ev.Loop, c: *zio.ev.Completion) void {
+            const completed: *bool = @ptrCast(c.userdata.?);
+            completed.* = true;
+        }
+    }.complete;
+    executor.loopAdd(&op.c);
+    if (!done) @panic("TCP close did not complete synchronously");
+    op.getResult() catch unreachable;
+}
+
 fn localAddressOf(handle: zio.os.net.fd_t) ?Address {
     var raw: zio.net.Address = undefined;
     var len: zio.os.net.socklen_t = @sizeOf(zio.net.Address);
@@ -267,7 +294,7 @@ pub const Listener = struct {
         if (!was_closed) observe(self.id, .listener_close_requested);
         if (self.handle_closed) return;
         if (!self.accepting) {
-            zio.os.net.close(self.server.socket.handle);
+            closeSocket(self.server.socket.handle);
             self.handle_closed = true;
             observe(self.id, .listener_closed);
             return;
@@ -284,7 +311,7 @@ pub const Listener = struct {
         self.closed = true;
         if (!was_closed) observe(self.id, .listener_close_requested);
         if (!self.handle_closed) {
-            zio.os.net.close(self.server.socket.handle);
+            closeSocket(self.server.socket.handle);
             self.handle_closed = true;
             observe(self.id, .listener_closed);
         }
@@ -292,7 +319,7 @@ pub const Listener = struct {
 
     fn finishDeferredClose(self: *Listener) void {
         if (self.closed and !self.accepting and !self.handle_closed) {
-            zio.os.net.close(self.server.socket.handle);
+            closeSocket(self.server.socket.handle);
             self.handle_closed = true;
             observe(self.id, .listener_closed);
         }
@@ -323,7 +350,7 @@ pub const Connection = struct {
         if (!was_closed) observe(self.id, .connection_close_requested);
         if (self.handle_closed) return;
         if (!self.reading and !self.writing) {
-            zio.os.net.close(self.stream.socket.handle);
+            closeSocket(self.stream.socket.handle);
             self.handle_closed = true;
             observe(self.id, .connection_closed);
             return;
@@ -342,7 +369,7 @@ pub const Connection = struct {
         self.write_shutdown = true;
         if (!was_closed) observe(self.id, .connection_close_requested);
         if (!self.handle_closed) {
-            zio.os.net.close(self.stream.socket.handle);
+            closeSocket(self.stream.socket.handle);
             self.handle_closed = true;
             observe(self.id, .connection_closed);
         }
@@ -350,7 +377,7 @@ pub const Connection = struct {
 
     fn finishDeferredClose(self: *Connection) void {
         if (self.closed and !self.reading and !self.writing and !self.handle_closed) {
-            zio.os.net.close(self.stream.socket.handle);
+            closeSocket(self.stream.socket.handle);
             self.handle_closed = true;
             observe(self.id, .connection_closed);
         }
@@ -488,7 +515,7 @@ pub fn listen(ip: Ip, port: u16) ListenOutcome {
     }) catch |err| return .{ .err = mapListenError(err) };
 
     const bound = fromZioAddress(server.socket.address.ip) orelse localAddressOf(server.socket.handle) orelse {
-        zio.os.net.close(server.socket.handle);
+        closeSocket(server.socket.handle);
         return .{ .err = .listen_failed };
     };
     const id = allocateHandleId();
@@ -578,11 +605,11 @@ fn connectInner(host: Host, port: u16, nodelay: bool, loopback_only: bool) Conne
 fn finishConnectedStream(stream: zio.net.Stream, fallback_peer: zio.net.IpAddress, nodelay: bool) ConnectOutcome {
     if (!nodelay) stream.socket.setNoDelay(false) catch {};
     const peer = fromZioAddress(stream.socket.address.ip) orelse fromZioAddress(fallback_peer) orelse {
-        zio.os.net.close(stream.socket.handle);
+        closeSocket(stream.socket.handle);
         return .{ .err = .connect_failed };
     };
     const local = localAddressOf(stream.socket.handle) orelse {
-        zio.os.net.close(stream.socket.handle);
+        closeSocket(stream.socket.handle);
         return .{ .err = .connect_failed };
     };
     return .{ .ok = .{ .id = allocateHandleId(), .stream = stream, .local = local, .peer = peer } };
@@ -712,12 +739,12 @@ fn acceptActive(rt: *zio.Runtime, listener: *Listener, timeout: zio.Timeout, nod
 
     if (accepted) |stream| {
         if (listener.closed) {
-            zio.os.net.close(stream.socket.handle);
+            closeSocket(stream.socket.handle);
             return .{ .err = .closed };
         }
         if (!nodelay) stream.socket.setNoDelay(false) catch {};
         const peer = fromZioAddress(stream.socket.address.ip) orelse {
-            zio.os.net.close(stream.socket.handle);
+            closeSocket(stream.socket.handle);
             return .{ .err = .accept_failed };
         };
         const local = localAddressOf(stream.socket.handle) orelse listener.local;
@@ -744,7 +771,7 @@ fn pollAccept(listener: *Listener, nodelay: bool) AcceptOutcome {
             else => return .{ .err = if (listener.closed) .closed else mapAcceptError(err) },
         };
         if (listener.closed) {
-            zio.os.net.close(fd);
+            closeSocket(fd);
             return .{ .err = .closed };
         }
         zio.os.net.setNoDelay(fd, nodelay) catch {};
@@ -753,7 +780,7 @@ fn pollAccept(listener: *Listener, nodelay: bool) AcceptOutcome {
             .ip => fromZioAddress(addr.ip),
             .unix => null,
         } orelse {
-            zio.os.net.close(fd);
+            closeSocket(fd);
             return .{ .err = .accept_failed };
         };
         const local = localAddressOf(fd) orelse listener.local;
@@ -1158,6 +1185,34 @@ test "ReadBudget rejects above max, reports Busy at saturation, and releases cle
     budget.release(replacement);
     for (charges[1..]) |charge| budget.release(charge);
     try std.testing.expectEqual(@as(usize, 0), budget.reserved);
+}
+
+test "TCP reconnects after a closed socket's descriptor is reused" {
+    const rt = try testRuntime();
+    defer rt.deinit();
+    activate(rt, false);
+    defer deactivate();
+
+    const ip: Ip = .{ .ipv4 = 0x7f000001 };
+    var listener = switch (listen(ip, 0)) {
+        .ok => |l| l,
+        .err => return error.ListenFailed,
+    };
+    defer listener.destroy();
+
+    for (0..4) |i| {
+        var client = switch (connect(.{ .ip = ip }, listener.local.port, .fromMilliseconds(2000), true, true)) {
+            .ok => |c| c,
+            .err => return error.ConnectFailed,
+        };
+        defer client.destroy();
+        var peer = switch (accept(&listener, .fromMilliseconds(2000), true)) {
+            .ok => |c| c,
+            .err => return error.AcceptFailed,
+        };
+        defer peer.destroy();
+        if (i % 2 == 0) client.closeNow();
+    }
 }
 
 test "TCP loopback echo, endpoints, and read_exact across fragmented writes" {

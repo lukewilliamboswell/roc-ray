@@ -251,8 +251,15 @@ checked_run! = |command, verbose| {
 	match result {
 		Ok(output) => {
 			success = output.status == Exited(0)
-			if !success and !verbose {
-				partial!({ stdout_bytes: output.stdout_bytes, stderr_bytes: output.stderr_bytes })?
+			if !success {
+				reason = match output.status {
+					Exited(code) => "exited with code ${code.to_str()}"
+					Signaled(signal) => "terminated by signal ${signal.to_str()}"
+				}
+				Run.say!("\n${command.label} ${reason}") ? Run.describe
+				if !verbose {
+					partial!({ stdout_bytes: output.stdout_bytes, stderr_bytes: output.stderr_bytes })?
+				}
 			}
 			Ok(success)
 		}

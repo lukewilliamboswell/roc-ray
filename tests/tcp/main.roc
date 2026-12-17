@@ -90,8 +90,14 @@ init! = App.init_for_args(
 	|io| {
 		args = io.read_args!()
 		mode = if (args.contains("--tcp-expect-timeout")) ExpectTimeout else RoundTrip
-		listener = io.tcp().listen!({ ip: "127.0.0.1", port: 0 }) ? |_| Exit(exit_code(WrongResult))
-		verify_init_checks!(io.tcp(), listener)?
+		listener = match io.tcp().listen!({ ip: "127.0.0.1", port: 0 }) {
+			Ok(bound) => bound
+			Err(reason) => return fail!(io, "listen! failed with ${Str.inspect(reason)}")
+		}
+		match verify_init_checks!(io.tcp(), listener) {
+			Ok({}) => {}
+			Err(reason) => return fail!(io, reason)
+		}
 		Ok({
 			mode,
 			listener,
@@ -108,25 +114,32 @@ init! = App.init_for_args(
 	},
 )
 
-verify_init_checks! : Tcp.Network, Tcp.Listener => Try({}, [Exit(I64)])
+fail! : App.Io, Str => Try(Model, [Exit(I64)])
+fail! = |io, reason| {
+	_report = io.stderr().line!("TCP probe failed at ${reason}")
+	Err(Exit(exit_code(WrongResult)))
+}
+
+verify_init_checks! : Tcp.Network, Tcp.Listener => Try({}, Str)
 verify_init_checks! = |network, listener| {
 	match Tcp.Listener.stub.accept!({}) {
 		Err(PermissionDenied) => {}
-		_ => return Err(Exit(exit_code(WrongResult)))
+		_ => return Err("stub listener accept!")
 	}
-	if (Tcp.Listener.stub.close!() != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
-	if (Tcp.Connection.stub.read!({}) != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
-	if (Tcp.Connection.stub.read_exact!({ count: 1 }) != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
-	if (Tcp.Connection.stub.write!([1]) != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
-	if (Tcp.Connection.stub.shutdown_write!() != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
-	if (Tcp.Connection.stub.close!() != Err(PermissionDenied)) return Err(Exit(exit_code(WrongResult)))
+	if (Tcp.Listener.stub.close!() != Err(PermissionDenied)) return Err("stub listener close!")
+	if (Tcp.Connection.stub.read!({}) != Err(PermissionDenied)) return Err("stub read!")
+	if (Tcp.Connection.stub.read_exact!({ count: 1 }) != Err(PermissionDenied)) return Err("stub read_exact!")
+	if (Tcp.Connection.stub.write!([1]) != Err(PermissionDenied)) return Err("stub write!")
+	if (Tcp.Connection.stub.shutdown_write!() != Err(PermissionDenied)) return Err("stub shutdown_write!")
+	if (Tcp.Connection.stub.close!() != Err(PermissionDenied)) return Err("stub connection close!")
 	match network.connect!({ host: "127.0.0.1", port: 0 }) {
 		Err(InvalidPort(0)) => {}
-		_ => return Err(Exit(exit_code(WrongResult)))
+		_ => return Err("connect! to port zero")
 	}
 	match listener.accept!({ timeout: Milliseconds(0) }) {
 		Err(Timeout) => {}
-		_ => return Err(Exit(exit_code(WrongResult)))
+		Err(reason) => return Err("idle accept! returned ${Str.inspect(reason)}")
+		Ok(_) => return Err("idle accept! unexpectedly succeeded")
 	}
 	Ok({})
 }
@@ -164,6 +177,10 @@ update! = |model, input, io| {
 		}
 	}
 
+	match ($next).outcome {
+		Failed(reason) => return fail!(io, reason)
+		_ => {}
+	}
 	match verdict(($next).outcome, cycle) {
 		Ok(result) => Err(Exit(exit_code(result)))
 		Err(Pending) => Ok($next)

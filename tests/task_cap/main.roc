@@ -22,8 +22,8 @@ Verdict : [Passed, WrongResult, TimedOut]
 
 ## Encodes the verdict for the external probe runner.
 exit_code : Verdict -> I64
-exit_code = |verdict|
-	match verdict {
+exit_code = |outcome|
+	match outcome {
 		Passed => 0
 		WrongResult => 3
 		TimedOut => 4

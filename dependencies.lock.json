@@ -5,14 +5,14 @@
       "name": "macos-interfaces",
       "target": "macos-sysroot",
       "repository": "lukewilliamboswell/roc-ray",
-      "release": "deps-macos-interfaces-1-20261024.1",
+      "release": "deps-macos-interfaces-1-20261217.1",
       "asset": "macos-interfaces-macos-sysroot.tar",
-      "sha256": "1cfa62462b2e020e17599a4850189b0c71fbf09b8d4c1d273def84e2871cec08",
-      "size": 368640,
-      "source_sha": "3a0a9fe332484fc893dedeee9a957414734320f7",
+      "sha256": "eeb94906b28176a00836180457cc3f017cc054a9b2a35c8a9d85a7124f02b1cf",
+      "size": 378880,
+      "source_sha": "ed8e86fb73291483d3845c0943ba39e5b488d7ec",
       "source_ref": "refs/heads/main",
       "signer_workflow": "lukewilliamboswell/roc-ray/.github/workflows/macos-interface-dependencies.yml",
-      "input_fingerprint": "1041aa2ced7c6bfe1a18d3dbadd3582d8c7226d4e72d8bbc933a5238b58e9500"
+      "input_fingerprint": "f1b18016bacf4cbe7f2880a917bfbe0b48583750c0319a47aa8df10fb88167ad"
     }
   }
 }

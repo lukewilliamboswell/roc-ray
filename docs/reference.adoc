@@ -106,6 +106,8 @@ frees its place for another.
 |Asset stores |16 |`ResourceLimit`
 |Directory cursors |16 |`Busy`; release a cursor to make room
 |UDP sockets |8 |`ResourceLimit`
+|TCP listeners |8 |`ResourceLimit`
+|TCP connections |32 |`ResourceLimit`
 |SQLite connections and statements |8 and 64 |`TooManyConnections` or `TooManyStatements`
 |===
 
@@ -123,10 +125,14 @@ frees its place for another.
 |Sound or music file read by `Audio` |64 MiB |The load fails
 |Any other asset file |128 MiB |The load fails
 |`Audio.generate_sound!` duration |1 ms to 5 seconds (`Audio.max_generated_ms`) |Other durations return `DurationOutOfRange`.
+|PCM stream input sample rate |8,000 to 192,000 Hz (`Audio.PcmStream.min_sample_rate` to `max_sample_rate`); 48,000 Hz default |`SampleRateOutOfRange`
+|Distinct characters beyond ASCII in a font's `glyphs` |1024 (`Draw.max_font_glyphs`) |`GlyphsOutOfRange` before the font is read; bounds synchronous atlas rasterization
 |Standard output and standard error queues |256 KiB each |`TooLarge` for one payload bigger than the queue, `BufferFull` for a full queue
 |HTTP request deadline and response body |30 seconds and 8 MiB by default; at most 64 MiB per response |A deadline or oversized decoded body fails the request; configurable per send
 |HTTP response working budget |256 MiB in total, reserving twice each in-flight request's response limit |`HttpErr(Busy)` before any network work if the requested reservation is temporarily unavailable
 |HTTP redirects followed |3 |The request fails
+|TCP stream read and write payloads |1 MiB per read or write (`Tcp.max_read_bytes`, `Tcp.max_write_bytes`) |`LimitExceedsMax` above 1 MiB, `InvalidMaxBytes(0)` for zero, `TooLarge` for oversized writes
+|TCP read working budget |16 MiB in total, reserving twice each in-flight read's `max_bytes` |`Busy` before allocating or parking if the reservation is temporarily unavailable
 |SQLite query result |1,000,000 cells; 16 MiB of text and blob data by default, configurable up to 64 MiB |The query is refused, never truncated
 |Permission declarations |64 |The app stops before `init!`
 |===

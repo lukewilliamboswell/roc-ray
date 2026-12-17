@@ -7,6 +7,7 @@ import rr.Capture
 import rr.Files
 import rr.Permission
 import rr.Task
+import rr.Tcp
 
 ## Declared permissions, probed from one app.
 ##
@@ -64,6 +65,8 @@ config = |args|
 				permissions: [
 					HttpOrigin(declared_origin),
 					UdpBind(40000),
+					TcpListen(40010),
+					TcpConnect({ host: "127.0.0.1", port: 40011 }),
 					Command("git"),
 					EnvVar(declared_variable),
 					WorkingDirectory(ReadWrite),
@@ -123,10 +126,14 @@ init! = App.init_for_args(
 		if !denied(Files.Dir.stub.write_text!({ path: "stub.txt", contents: "must never be written" })) {
 			return Err(Failed("a stub handle wrote a file"))
 		}
+		if !denied(Tcp.Listener.stub.close!()) or !denied(Tcp.Connection.stub.read!({})) {
+			return Err(Failed("a stub TCP handle was admitted"))
+		}
 		match mode(args) {
 			"scoped" => scoped!(io)
 			"undeclared-http" => undeclared!(denied(io.http().get_utf8!("http://127.0.0.1:1/")))
 			"undeclared-udp" => undeclared!(denied(io.udp().bind!({ ip: "127.0.0.1", port: 0 })))
+			"undeclared-tcp" => undeclared!(denied(io.tcp().listen!({ ip: "127.0.0.1", port: 0 })))
 			"undeclared-command" => undeclared!(denied(io.commands().run!({ program: "roc-ray-caps-command-must-not-run" })))
 			"undeclared-env" => undeclared!(denied(io.environment().read!("PATH")))
 			"undeclared-clipboard-read" => undeclared!(denied(io.clipboard().read_text!()))
@@ -161,6 +168,9 @@ scoped! = |io| {
 	outside =
 		denied(io.http().get_utf8!("http://127.0.0.1:1/"))
 			and denied(io.udp().bind!({ ip: "127.0.0.1", port: 40001 }))
+			and denied(io.tcp().listen!({ ip: "127.0.0.1", port: 40012 }))
+			and denied(io.tcp().connect!({ host: "127.0.0.1", port: 40012 }))
+			and denied(io.tcp().connect!({ host: "example.com", port: 40011 }))
 			and denied(io.commands().run!({ program: "roc-ray-caps-command-must-not-run" }))
 			and denied(io.environment().read!("PATH"))
 			and denied(io.files().open_dir_read!("/etc"))
@@ -181,6 +191,7 @@ scoped! = |io| {
 	inside =
 		!denied(io.environment().read!(declared_variable))
 			and !denied(io.udp().bind!({ ip: "127.0.0.1", port: 40000 }))
+			and !denied(io.tcp().listen!({ ip: "127.0.0.1", port: 40010 }))
 	if !inside {
 		return Err(Failed("an in-scope effect was refused"))
 	}

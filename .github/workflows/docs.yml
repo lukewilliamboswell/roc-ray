@@ -49,11 +49,12 @@ jobs:
       # an unsupported construct fails the build.
       - id: docs
         name: Build HTML, PDF and Markdown
-        uses: lukewilliamboswell/roc-automation/actions/build-docs@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
+        uses: lukewilliamboswell/roc-automation/actions/build-docs@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           renderer-binary: ${{ steps.renderer.outputs.path }}
           pdf-filename: roc-ray.pdf
           site-url: https://lukewilliamboswell.github.io/roc-ray/
+          repository-url: https://github.com/lukewilliamboswell/roc-ray
           docs-version: ${{ github.event_name == 'pull_request' && format('pull request {0}', github.event.number) || github.ref_name }}
 
       - name: Upload the manual

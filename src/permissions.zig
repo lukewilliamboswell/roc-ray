@@ -45,6 +45,50 @@ pub const app_id_max_bytes: usize = 128;
 /// Whether a directory declaration permits writes.
 pub const Mode = enum { read_only, read_write };
 
+/// One IPv4 (host-order word) or IPv6 (16 network-order bytes) address.
+pub const TcpIp = union(enum) {
+    ipv4: u32,
+    ipv6: [16]u8,
+
+    const ipv6_loopback = [16]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+
+    /// Build an IPv6 address from two big-endian 64-bit halves.
+    pub fn fromIpv6Halves(hi: u64, lo: u64) TcpIp {
+        var bytes: [16]u8 = undefined;
+        std.mem.writeInt(u64, bytes[0..8], hi, .big);
+        std.mem.writeInt(u64, bytes[8..16], lo, .big);
+        return .{ .ipv6 = bytes };
+    }
+
+    /// Whether this address is IPv4 loopback (`127.0.0.0/8`) or IPv6 loopback (`::1`).
+    pub fn isLoopback(self: TcpIp) bool {
+        return switch (self) {
+            .ipv4 => |ip| (ip >> 24) == 127,
+            .ipv6 => |bytes| std.mem.eql(u8, &bytes, &ipv6_loopback),
+        };
+    }
+
+    /// Whether two TCP IP addresses name the same IPv4 or IPv6 endpoint.
+    pub fn eql(a: TcpIp, b: TcpIp) bool {
+        return switch (a) {
+            .ipv4 => |av| switch (b) {
+                .ipv4 => |bv| av == bv,
+                .ipv6 => false,
+            },
+            .ipv6 => |av| switch (b) {
+                .ipv4 => false,
+                .ipv6 => |bv| std.mem.eql(u8, &av, &bv),
+            },
+        };
+    }
+};
+
+/// One TCP connection target: an ASCII DNS name or a parsed IP address.
+pub const TcpHost = union(enum) {
+    name: []const u8,
+    ip: TcpIp,
+};
+
 /// One declaration as `platform/Permission.roc` spells it, with slices
 /// borrowed from the caller. `add` validates it and copies what it keeps.
 pub const Declaration = union(enum) {
@@ -55,6 +99,10 @@ pub const Declaration = union(enum) {
     udp_peer: struct { address: []const u8, port: u16 },
     udp_loopback,
     udp_any,
+    tcp_connect: struct { host: []const u8, port: u16 },
+    tcp_listen: u16,
+    tcp_loopback,
+    tcp_any,
     command: []const u8,
     command_any,
     env_var: []const u8,
@@ -75,6 +123,7 @@ pub const Kind = std.meta.Tag(Declaration);
 pub const Facility = enum {
     http,
     udp,
+    tcp,
     command,
     env,
     clipboard_read,
@@ -92,6 +141,7 @@ pub const ValidationError = error{
     InvalidOrigin,
     InvalidPort,
     InvalidPeer,
+    InvalidTcpHost,
     InvalidCommand,
     InvalidEnvName,
     InvalidDirectory,
@@ -105,10 +155,12 @@ const Entry = struct {
     port: u16 = 0,
     /// Origin scheme (`http` or `https`), lowercased.
     scheme: []const u8 = "",
-    /// Origin host, lowercased; a command, variable name, or directory.
+    /// Origin host or TCP DNS name, lowercased; a command, variable name, or directory.
     text: []const u8 = "",
     /// A UDP peer's IPv4 address in host order.
     ip: u32 = 0,
+    /// A TCP connect target's parsed IPv4 or IPv6 address, or null for a DNS name.
+    tcp_ip: ?TcpIp = null,
 };
 
 /// The validated declarations of one application lifetime.
@@ -143,7 +195,7 @@ pub const Policy = struct {
         if (self.len == capacity) return error.TooManyDeclarations;
         var entry: Entry = .{ .kind = declaration };
         switch (declaration) {
-            .http_any, .udp_any, .udp_loopback, .command_any, .env_any, .clipboard_read, .clipboard_write => {},
+            .http_any, .udp_any, .udp_loopback, .tcp_any, .tcp_loopback, .command_any, .env_any, .clipboard_read, .clipboard_write => {},
             .working_directory, .files_any => |mode| entry.mode = mode,
             .http_origin => |text| {
                 const origin = parseOrigin(text) orelse return error.InvalidOrigin;
@@ -159,6 +211,23 @@ pub const Policy = struct {
                 if (peer.port == 0) return error.InvalidPort;
                 entry.port = peer.port;
                 entry.ip = parseIp4(peer.address) orelse return error.InvalidPeer;
+            },
+            .tcp_listen => |port| {
+                if (port == 0) return error.InvalidPort;
+                entry.port = port;
+            },
+            .tcp_connect => |target| {
+                if (target.port == 0) return error.InvalidPort;
+                entry.port = target.port;
+                if (parseIp4(target.host)) |v4| {
+                    entry.tcp_ip = .{ .ipv4 = v4 };
+                } else if (parseIp6(target.host)) |v6| {
+                    entry.tcp_ip = .{ .ipv6 = v6 };
+                } else if (isValidDnsName(target.host)) {
+                    entry.text = try self.lowerCopy(target.host);
+                } else {
+                    return error.InvalidTcpHost;
+                }
             },
             .command => |program| {
                 if (program.len == 0 or std.mem.indexOfScalar(u8, program, 0) != null) return error.InvalidCommand;
@@ -254,6 +323,57 @@ pub const Policy = struct {
             else => {},
         };
         return .out_of_scope;
+    }
+
+    /// Admit binding a TCP listener to a local IPv4 or IPv6 address and port.
+    /// Port `0` requests an ephemeral port and is permitted only by `TcpLoopback`
+    /// (on loopback addresses) or `TcpAny`.
+    pub fn admitTcpListen(self: *const Policy, ip: TcpIp, port: u16) Admission {
+        if (!self.declares(.tcp)) return .undeclared;
+        for (self.entries[0..self.len]) |entry| switch (entry.kind) {
+            .tcp_any => return .allow,
+            .tcp_loopback => if (ip.isLoopback()) return .allow,
+            .tcp_listen => if (port != 0 and entry.port == port) return .allow,
+            else => {},
+        };
+        return .out_of_scope;
+    }
+
+    /// Admit an outbound TCP connection before any DNS lookup or socket call.
+    pub fn admitTcpConnect(self: *const Policy, host: TcpHost, port: u16) Admission {
+        if (!self.declares(.tcp)) return .undeclared;
+        if (port == 0) return .out_of_scope;
+        for (self.entries[0..self.len]) |entry| switch (entry.kind) {
+            .tcp_any => return .allow,
+            .tcp_loopback => switch (host) {
+                .ip => |ip| if (ip.isLoopback()) return .allow,
+                .name => |name| if (std.ascii.eqlIgnoreCase(name, "localhost")) return .allow,
+            },
+            .tcp_connect => if (entry.port == port and tcpHostMatchesEntry(entry, host)) return .allow,
+            else => {},
+        };
+        return .out_of_scope;
+    }
+
+    /// Whether an admitted TCP connect target relies solely on `TcpLoopback`,
+    /// meaning every resolved address must also be loopback before connecting.
+    pub fn tcpConnectLoopbackOnly(self: *const Policy, host: TcpHost, port: u16) bool {
+        if (port == 0) return false;
+        var loopback_match = false;
+        for (self.entries[0..self.len]) |entry| switch (entry.kind) {
+            .tcp_any => return false,
+            .tcp_connect => if (entry.port == port and tcpHostMatchesEntry(entry, host)) return false,
+            .tcp_loopback => switch (host) {
+                .ip => |ip| if (ip.isLoopback()) {
+                    loopback_match = true;
+                },
+                .name => |name| if (std.ascii.eqlIgnoreCase(name, "localhost")) {
+                    loopback_match = true;
+                },
+            },
+            else => {},
+        };
+        return loopback_match;
     }
 
     /// Admit running `program` exactly as the application named it. The check
@@ -359,6 +479,7 @@ fn facilityOf(kind: Kind) Facility {
     return switch (kind) {
         .http_origin, .http_any => .http,
         .udp_bind, .udp_peer, .udp_any, .udp_loopback => .udp,
+        .tcp_connect, .tcp_listen, .tcp_any, .tcp_loopback => .tcp,
         .command, .command_any => .command,
         .env_var, .env_any => .env,
         .clipboard_read => .clipboard_read,
@@ -373,6 +494,7 @@ pub fn fix(facility: Facility) []const u8 {
     return switch (facility) {
         .http => "Declare the origin it talks to: permissions: [HttpOrigin(\"https://example.com\")].",
         .udp => "Declare the port it binds and the peers it sends to: permissions: [UdpBind(port), UdpPeer({ address: \"192.168.1.20\", port })], or UdpLoopback for this machine only.",
+        .tcp => "Declare the ports it listens on and the hosts it connects to: permissions: [TcpListen(port), TcpConnect({ host: \"example.com\", port })], or TcpLoopback for this machine only.",
         .command => "Declare the executable it runs: permissions: [Command(\"name\")].",
         .env => "Declare the variable it reads: permissions: [EnvVar(\"NAME\")].",
         .clipboard_read => "Declare clipboard reads: permissions: [ClipboardRead].",
@@ -387,12 +509,20 @@ pub fn describe(err: ValidationError) []const u8 {
         error.TooManyDeclarations => "more permission declarations than the host holds",
         error.DeclarationTextTooLong => "permission declarations are longer in total than the host holds",
         error.InvalidOrigin => "an HTTP origin must be scheme://host[:port] with an http or https scheme and no path, query, or credentials",
-        error.InvalidPort => "a UDP port must be between 1 and 65535",
+        error.InvalidPort => "a network port must be between 1 and 65535",
         error.InvalidPeer => "a UDP peer must be a dotted-quad IPv4 address",
+        error.InvalidTcpHost => "a TCP host must be an ASCII DNS name, dotted-quad IPv4 address, or IPv6 address",
         error.InvalidCommand => "a command must be a non-empty executable name",
         error.InvalidEnvName => "an environment variable name must be non-empty and contain no '=' or NUL",
         error.InvalidDirectory => "a directory must be non-empty, contain no '..' component or NUL, and not be the filesystem root",
         error.InvalidAppId => "an app id must be 1-128 ASCII letters, digits, '.', '-', or '_', not starting with '.' or '-', and not containing '..'",
+    };
+}
+
+fn tcpHostMatchesEntry(entry: Entry, host: TcpHost) bool {
+    return switch (host) {
+        .ip => |host_ip| if (entry.tcp_ip) |entry_ip| entry_ip.eql(host_ip) else false,
+        .name => |host_name| entry.tcp_ip == null and std.ascii.eqlIgnoreCase(entry.text, host_name),
     };
 }
 
@@ -440,6 +570,79 @@ pub fn parseIp4(text: []const u8) ?u32 {
 /// Whether an IPv4 address, in host order, is in `127.0.0.0/8`.
 fn isLoopback(ip: u32) bool {
     return (ip >> 24) == 127;
+}
+
+/// Parse an unbracketed IPv6 literal (eight 1-to-4-digit hex groups with at
+/// most one `::` elision) into 16 network-order bytes.
+pub fn parseIp6(text: []const u8) ?[16]u8 {
+    if (text.len == 0) return null;
+    if (std.mem.indexOfAny(u8, text, "[]%") != null) return null;
+    var groups: [8]u16 = @splat(0);
+    var count: usize = 0;
+    var gap: ?usize = null;
+    var rest = text;
+    if (std.mem.startsWith(u8, rest, "::")) {
+        gap = 0;
+        rest = rest[2..];
+        if (rest.len > 0 and rest[0] == ':') return null;
+    } else if (rest[0] == ':') {
+        return null;
+    }
+    while (rest.len > 0) {
+        const end = std.mem.indexOfScalar(u8, rest, ':') orelse rest.len;
+        const part = rest[0..end];
+        if (part.len == 0 or part.len > 4 or count == 8) return null;
+        var value: u16 = 0;
+        for (part) |byte| {
+            const digit = std.fmt.charToDigit(byte, 16) catch return null;
+            value = (value << 4) | @as(u16, digit);
+        }
+        groups[count] = value;
+        count += 1;
+        rest = rest[end..];
+        if (rest.len == 0) break;
+        rest = rest[1..];
+        if (rest.len == 0) return null;
+        if (rest[0] == ':') {
+            if (gap != null) return null;
+            gap = count;
+            rest = rest[1..];
+            if (rest.len > 0 and rest[0] == ':') return null;
+        }
+    }
+    if (gap) |g| {
+        if (count >= 8) return null;
+        const tail = count - g;
+        @memmove(groups[8 - tail ..], groups[g..count]);
+        @memset(groups[g .. 8 - tail], 0);
+    } else if (count != 8) {
+        return null;
+    }
+    var bytes: [16]u8 = undefined;
+    for (groups, 0..) |group, i| {
+        std.mem.writeInt(u16, bytes[i * 2 ..][0..2], group, .big);
+    }
+    return bytes;
+}
+
+/// Validate a strict ASCII RFC 1123 DNS hostname matching `platform/Tcp.roc`.
+pub fn isValidDnsName(text: []const u8) bool {
+    if (text.len == 0 or text.len > 253) return false;
+    var all_digits_or_dot = true;
+    for (text) |byte| {
+        if (byte > 0x7F) return false;
+        if (!(std.ascii.isDigit(byte) or byte == '.')) all_digits_or_dot = false;
+    }
+    if (all_digits_or_dot) return false;
+    var labels = std.mem.splitScalar(u8, text, '.');
+    while (labels.next()) |label| {
+        if (label.len == 0 or label.len > 63) return false;
+        if (!std.ascii.isAlphanumeric(label[0]) or !std.ascii.isAlphanumeric(label[label.len - 1])) return false;
+        for (label) |byte| {
+            if (!(std.ascii.isAlphanumeric(byte) or byte == '-')) return false;
+        }
+    }
+    return true;
 }
 
 fn isValidEnvName(name: []const u8) bool {
@@ -573,6 +776,8 @@ test "an empty policy reports every facility undeclared" {
     try std.testing.expectEqual(Admission.undeclared, policy.admitHttp(try std.Uri.parse("https://example.com/")));
     try std.testing.expectEqual(Admission.undeclared, policy.admitUdpBind(0x7f000001, 4000));
     try std.testing.expectEqual(Admission.undeclared, policy.admitUdpPeer(0x7f000001, 4000));
+    try std.testing.expectEqual(Admission.undeclared, policy.admitTcpListen(.{ .ipv4 = 0x7f000001 }, 7000));
+    try std.testing.expectEqual(Admission.undeclared, policy.admitTcpConnect(.{ .name = "localhost" }, 7000));
     try std.testing.expectEqual(Admission.undeclared, policy.admitCommand("git"));
     try std.testing.expectEqual(Admission.undeclared, policy.admitEnv("HOME"));
     try std.testing.expectEqual(Admission.undeclared, policy.admitClipboard(false));
@@ -643,6 +848,64 @@ test "udp declarations are validated" {
     try std.testing.expectError(error.InvalidPort, policy.add(.{ .udp_bind = 0 }));
     try std.testing.expectError(error.InvalidPeer, policy.add(.{ .udp_peer = .{ .address = "localhost", .port = 9 } }));
     try std.testing.expectError(error.InvalidPeer, policy.add(.{ .udp_peer = .{ .address = "010.0.0.1", .port = 9 } }));
+}
+
+test "tcp connect and listen declarations are scoped separately and normalize IPv6 and DNS" {
+    const policy = try testPolicy(&.{
+        .{ .tcp_listen = 7000 },
+        .{ .tcp_connect = .{ .host = "Lobby.Example.COM", .port = 7001 } },
+        .{ .tcp_connect = .{ .host = "192.168.1.20", .port = 7002 } },
+        .{ .tcp_connect = .{ .host = "0:0:0:0:0:0:0:1", .port = 7003 } },
+    });
+    const v4_loopback: TcpIp = .{ .ipv4 = 0x7f000001 };
+    const v6_loopback: TcpIp = TcpIp.fromIpv6Halves(0, 1);
+
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpListen(.{ .ipv4 = 0 }, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpListen(v4_loopback, 0));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpListen(v4_loopback, 7001));
+
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .name = "lobby.example.com" }, 7001));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .name = "lobby.example.com" }, 7002));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .name = "other.example.com" }, 7001));
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .ip = .{ .ipv4 = 0xc0a80114 } }, 7002));
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .ip = v6_loopback }, 7003));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .ip = v4_loopback }, 7003));
+    try std.testing.expect(!policy.tcpConnectLoopbackOnly(.{ .ip = v6_loopback }, 7003));
+}
+
+test "tcp loopback covers IPv4 loopback, IPv6 loopback, and localhost only" {
+    const policy = try testPolicy(&.{.tcp_loopback});
+    const v4_loopback: TcpIp = .{ .ipv4 = 0x7f000001 };
+    const v4_lan: TcpIp = .{ .ipv4 = 0xc0a80101 };
+    const v6_loopback: TcpIp = TcpIp.fromIpv6Halves(0, 1);
+    const v6_other: TcpIp = TcpIp.fromIpv6Halves(0x20010db800000000, 1);
+
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpListen(v4_loopback, 0));
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpListen(v6_loopback, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpListen(.{ .ipv4 = 0 }, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpListen(v6_other, 7000));
+
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .ip = v4_loopback }, 7000));
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .ip = v6_loopback }, 7000));
+    try std.testing.expectEqual(Admission.allow, policy.admitTcpConnect(.{ .name = "LOCALHOST" }, 7000));
+    try std.testing.expect(policy.tcpConnectLoopbackOnly(.{ .name = "localhost" }, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .ip = v4_lan }, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .name = "example.com" }, 7000));
+    try std.testing.expectEqual(Admission.out_of_scope, policy.admitTcpConnect(.{ .ip = v4_loopback }, 0));
+
+    const any = try testPolicy(&.{.tcp_any});
+    try std.testing.expectEqual(Admission.allow, any.admitTcpListen(.{ .ipv4 = 0 }, 0));
+    try std.testing.expectEqual(Admission.allow, any.admitTcpConnect(.{ .name = "example.com" }, 443));
+    try std.testing.expect(!any.tcpConnectLoopbackOnly(.{ .name = "localhost" }, 7000));
+}
+
+test "tcp declarations are validated at startup" {
+    var policy: Policy = .{};
+    try std.testing.expectError(error.InvalidPort, policy.add(.{ .tcp_listen = 0 }));
+    try std.testing.expectError(error.InvalidPort, policy.add(.{ .tcp_connect = .{ .host = "127.0.0.1", .port = 0 } }));
+    for ([_][]const u8{ "", "[::1]", "256.0.0.1", "010.0.0.1", "127.0.0", "bad host", "-bad.example", "a..b", ":::1", "fe80::1%eth0" }) |bad| {
+        try std.testing.expectError(error.InvalidTcpHost, policy.add(.{ .tcp_connect = .{ .host = bad, .port = 7000 } }));
+    }
 }
 
 test "commands and environment variables match exactly" {

@@ -229,14 +229,20 @@ xref:architecture.adoc#architecture[architecture] defines the contract.
 ----
 blueprint run models-check
 blueprint run models-verify
+blueprint run models-traces
+zig build test-mbt
 ----
 
 The first command type-checks the models, runs witness tests, and checks the
 invariants over sampled executions until one reaches the coverage witness. It
 fails if the simulation runs out of samples first. `blueprint run check` runs it as part of
 the ordinary repository checks. The second command enumerates reachable
-states with TLC and has its own CI job. Both commands use the Node distribution
+states with TLC and has its own CI job. The third command regenerates the
+committed Informal Trace Format (ITF) simulation and counterexample traces
+under `models/traces/`. Those three commands use the Node distribution
 and JDK 21 selected in `Blueprint.lock`, and install Quint from the npm lockfile.
+The fourth command runs the Zig ITF trace replay, counterexample regressions,
+and runtime conformance tests without needing Node or Java.
 
 Quint downloads its Rust evaluator and the Apalache distribution used by TLC
 into `~/.quint` on first use. Those downloads are an exception to the locked
@@ -272,7 +278,35 @@ The window close model checks coalescing, delivery on one input, and the exit
 key under either close policy. The capture model checks windowed recording
 admission, frame selection, caps, failures, retry, and sink ownership. The
 teardown model checks the order in which the windowed and headless hosts stop
-workers, release resources, and finish Observatory recording.
+workers (including TCP deactivation), drain queued PCM audio, release
+resources, and finish Observatory recording.
+
+The TCP lifecycle model (`models/tcp_lifecycle.qnt`) checks listener and
+connection handle states, full-duplex read/write exclusion, half-close
+(`shutdown_write!`), deferred close while coroutines are parked, shared read
+budget conservation, and deactivation cancellation. The PCM stream model
+(`models/pcm_stream_queue.qnt`) checks four-block FIFO admission, mid-stream
+rate changes that preserve earlier queued blocks' rates, underrun silence, and
+bounded shutdown drain.
+
+Three layers tie these models to the native Zig host:
+
+Trace-based MBT (`src/mbt_itf.zig`)::
+  Replays the committed Quint `--mbt` ITF JSON traces under `models/traces/`
+  step by step against `pcm_stream.Queue`, `tcp_effect.ReadBudget`, and live
+  loopback sockets on `zio.Runtime`, checking replies, cursors, budgets, and
+  handle states after every step.
+Counterexample regressions (`src/mbt_itf.zig`)::
+  Negated reachability properties in `tcp_lifecycle.qnt` and
+  `pcm_stream_queue.qnt` produce minimal violation traces for full-duplex
+  deferred close, read-budget saturation and recovery, and mid-queue PCM rate
+  switches; `src/mbt_itf.zig` replays those traces and runs matching direct Zig
+  regression tests.
+Runtime trace conformance (`src/tcp_trace_conformance.zig`)::
+  Attaches a zero-allocation scalar `Observer` to `src/tcp_effect.zig` and
+  checks real loopback test traces against the observable invariants of
+  `tcp_lifecycle.qnt`, alongside a teardown DAG checker matching
+  `host_teardown.qnt`.
 
 == Check host threads and failure paths
 

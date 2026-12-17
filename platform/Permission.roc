@@ -60,6 +60,16 @@ import Url
 ##   which is networking between processes on this machine and nothing beyond.
 ## - `UdpAny`: bind any port and send to any peer.
 ##
+## **TCP**
+##
+## - `TcpConnect({ host, port })`: open outbound TCP connections to one host
+##   (an ASCII DNS name, dotted-quad IPv4 address, or IPv6 address) and port.
+## - `TcpListen(port)`: bind a TCP listener to one local port.
+## - `TcpLoopback`: listen and connect on any port of loopback addresses
+##   (`127.0.0.0/8`, `::1`, and `localhost` when it resolves to loopback),
+##   which is networking between processes on this machine and nothing beyond.
+## - `TcpAny`: listen on any port and connect to any host and port.
+##
 ## **Programs**
 ##
 ## - `Command(program)`: run one program, named exactly as the app names it to
@@ -100,7 +110,7 @@ import Url
 ## directory spelled as an absolute path. Both kinds of path are opened
 ## relative to the working directory when they are relative.
 ##
-## Each facility's unscoped form -- `HttpAny`, `UdpAny`, `CommandAny`,
+## Each facility's unscoped form -- `HttpAny`, `UdpAny`, `TcpAny`, `CommandAny`,
 ## `EnvAny`, `FilesAny` -- is spelled to stand out in review.
 Permission := [
 	HttpOrigin(Url),
@@ -109,6 +119,10 @@ Permission := [
 	UdpPeer({ address : Str, port : U16 }),
 	UdpLoopback,
 	UdpAny,
+	TcpConnect({ host : Str, port : U16 }),
+	TcpListen(U16),
+	TcpLoopback,
+	TcpAny,
 	Command(Str),
 	CommandAny,
 	EnvVar(Str),

@@ -10,12 +10,16 @@
 #     blueprint update           # refresh Blueprint.lock
 #
 # `roc-stable` is the numbered Roc release that runs the scripts under
-# scripts/. The platform, examples and tests use the latest nightly as `roc`.
-app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.15.0-rc.2/6jcvjAfdyVPrCuABJbEykYo42qDwddZ9ivPLoNNEadsv.tar.zst" }
+# scripts/. The platform, examples and tests use the latest nightly as `roc`:
+# `blueprint update roc` pins the newest one in Blueprint.lock.
+app [config] { pf: platform "https://github.com/lukewilliamboswell/roc-blueprint/releases/download/0.16.0-rc.1/J4bTpte9atfSdwYSwaoYaECwZNcTEDoUh81tEP9KbPsj.tar.zst" }
 
 import pf.Recipes
 import pf.Config
 import pf.System
+
+# Numbered Roc release used for scripts and release-bundle compatibility checks.
+roc_release_version = "0.1.0"
 
 models_node : System -> Config.Download
 models_node = |system| {
@@ -37,16 +41,19 @@ models_java = |system| {
 	}
 }
 
+dev_tools = ["nix#python3", "nix#zstd", "nix#curl", "nix#binutils", "nix#sqlite", "nix#libarchive", "nix#perl"]
+
 models_tools = Programs([Fetch("node", models_node), Fetch("java", models_java)])
 
 config = [
 	Name("roc-ray"),
-	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin"]),
+	# Windows runs the compilers only: every Nix tool is scoped to a Unix system.
+	Systems(["x86_64-linux", "aarch64-darwin", "x86_64-darwin", "x86_64-windows"]),
 	Packages("nix", From(NixPackages("github:NixOS/nixpkgs/nixos-unstable"))),
 	Environment(
 		"script-runtime",
 		[
-			Programs([Fetch("roc-stable", Recipes.roc_release("0.1.0"))]),
+			Programs([Fetch("roc-stable", Recipes.roc_release(roc_release_version))]),
 			# Every bundle the scripts depend on, including dependencies of
 			# dependencies: `roc-stable deps scripts/check_glue.roc` lists them.
 			RocPackages([
@@ -55,7 +62,10 @@ config = [
 			]),
 		],
 	),
-	Environment("scripts", [Extend("script-runtime"), Expect(["roc", "git", "gh"])]),
+	# The two compilers every job uses: the pinned latest nightly as `roc` and
+	# the numbered release as `roc-stable`, with the scripts' packages.
+	Environment("compiler", [Extend("script-runtime"), Programs([FetchLatest("roc", Recipes.roc_latest_nightly)])]),
+	Environment("scripts", [Extend("compiler"), Expect(["git", "gh"])]),
 	Environment(
 		"dev",
 		[
@@ -73,7 +83,9 @@ config = [
 						},
 				),
 			]),
-			Tools(["nix#python3", "nix#zstd", "nix#curl", "nix#binutils", "nix#sqlite", "nix#libarchive", "nix#perl"]),
+			ToolsFor("x86_64-linux", dev_tools),
+			ToolsFor("aarch64-darwin", dev_tools),
+			ToolsFor("x86_64-darwin", dev_tools),
 		],
 	),
 	# The shared documentation renderer from roc-automation. Blueprint.lock
@@ -86,7 +98,7 @@ config = [
 					"roc-docs",
 					|system| match system {
 						"x86_64-darwin" => Unavailable
-						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.12.1/roc-docs-{system}")(system)
+						_ => Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.14.0/roc-docs-{system}")(system)
 					},
 				),
 			]),
@@ -112,10 +124,11 @@ config = [
 			Programs([
 				Fetch(
 					"release-package",
-					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.13.0/release-package-{system}"),
+					Recipes.file("https://github.com/lukewilliamboswell/roc-automation/releases/download/tools-0.14.0/release-package-{system}"),
 				),
 			]),
-			Expect(["roc", "git", "gh", "tar", "zip", "sha256sum"]),
+			Extend("compiler"),
+			Expect(["git", "gh", "tar", "zip", "sha256sum"]),
 		],
 	),
 	Environment("tutorial-check", [Extend("scripts"), Expect(["python3"])]),
@@ -137,11 +150,15 @@ config = [
 	Environment("doom-visual", [Extend("dev"), Expect(["magick"])]),
 	Environment("doom-wad", [Extend("scripts"), Expect(["bsdtar", "sha256sum", "python3"])]),
 	Environment("profile-build", [Extend("scripts"), Expect(["bash", "env", "sed", "timeout"])]),
+	Environment("roc-stable-path", [Extend("script-runtime"), Expect(["sh", "realpath"])]),
 	Shell("default", [Use("dev")]),
+	# What a CI job puts on PATH: `blueprint env compiler --github-path`.
+	Shell("compiler", [Use("compiler")]),
 	# Repository checks plus type-checking, tests and simulation for every model.
 	Task("check", [Use("check"), Run(["sh", "-ec", "scripts/check_all.roc && sh models/check.sh check"])]),
 	Task("models-check", [Use("models"), Run(["sh", "models/check.sh", "check"])]),
 	Task("models-verify", [Use("models"), Run(["sh", "models/check.sh", "verify"])]),
+	Task("models-traces", [Use("models"), Run(["sh", "models/check.sh", "traces"])]),
 	Task(
 		"test-example-runtime-roc",
 		[
@@ -178,13 +195,15 @@ config = [
 	Task("glue-update", [Use("dev"), Run(["scripts/check_glue.roc", "--", "--update"])]),
 	Task("test", [Use("dev"), Run(["zig", "build", "test"])]),
 	# The manual, as the docs workflow builds it, for previewing locally.
-	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-ray.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-ray/"])]),
+	Task("docs", [Use("docs"), Run(["roc-docs", "build", "--workspace", ".", "--pdf-filename", "roc-ray.pdf", "--site-url", "https://lukewilliamboswell.github.io/roc-ray/", "--repository-url", "https://github.com/lukewilliamboswell/roc-ray"])]),
 	# The verified renderer's path, which CI hands to actions/build-docs.
 	Task("docs-renderer", [Use("docs"), Run(["sh", "-c", "realpath \"$(command -v roc-docs)\""])]),
 	# Release host libraries carry no Zig debug allocator; run after a ReleaseFast build.
 	Task("check-release-hosts", [Use("scripts"), Run(["scripts/check_release_hosts.roc"])]),
 	# The tooling compiler, as release notes record it.
 	Task("compiler-version", [Use("scripts"), Run(["roc-stable", "version"])]),
+	# Resolved path of the Blueprint-managed numbered Roc release executable.
+	Task("roc-stable-path", [Use("roc-stable-path"), Run(["sh", "-c", "realpath \"$(command -v roc-stable)\""])]),
 	Task("analyze-observatory", [Use("observatory"), Run(["scripts/analyze_observatory.roc"])]),
 	Task("probe-headless-observatory", [Use("observatory"), Run(["scripts/probe_headless_observatory.roc"])]),
 	Task("probe-graphical-observatory", [Use("observatory"), Run(["scripts/probe_graphical_observatory.roc"])]),

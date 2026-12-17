@@ -19,7 +19,6 @@ platform/targets/x64v1glibc/libm_stub.s
 scripts/build_raylib_wayland.roc
 scripts/install_link_inputs.roc
 scripts/link_input_release.roc
-scripts/setup_roc_blueprint.py
 scripts/setup_roc_release.py
 scripts/src/ArchivePath.roc
 scripts/src/DependencyCache.roc

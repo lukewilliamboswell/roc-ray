@@ -1038,25 +1038,16 @@ class ReleaseNotesTests(ReleaseCommandTests):
             self.make_notes(Path(temporary), "0.10.0", nightly="", error="--roc-version",
                             env=os.environ | {"PATH": ""})
 
-    def test_stable_reads_blueprint(self) -> None:
+    def test_stable_reads_the_running_compiler(self) -> None:
+        # The script runs on roc-stable, so the version it records is the one
+        # that compiler reports; Blueprint.roc is not read.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            blueprint = root / "Blueprint.roc"
-            pin = "nightly-2026-10-23-18478ff"
-            blueprint.write_text(f'Programs([Fetch("roc-stable", Recipes.roc_nightly("{pin}"))])\n')
+            (root / "Blueprint.roc").write_text("config = []\n")
+            version = subprocess.check_output(["roc-stable", "version"], text=True).strip().removeprefix("Roc compiler version ")
             body = self.make_notes(root, "0.10.0", stable="")
-            self.assertIn(f"`roc-stable` `{pin}`", body)
+            self.assertIn(f"`roc-stable` `{version}`", body)
             self.assertIn("`roc-stable` `given`", self.make_notes(root, "0.10.0", stable="given"))
-
-            blueprint.write_text("config = []\n")
-            self.make_notes(root, "0.10.0", stable="", error="roc-stable")
-
-    def test_stable_reads_this_repository(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            shutil.copyfile(SCRIPTS.parent / "Blueprint.roc", root / "Blueprint.roc")
-            body = self.make_notes(root, "0.10.0", stable="")
-            self.assertRegex(body, r"`roc-stable` `(nightly-[^`]+|[0-9]+\.[0-9]+\.[0-9]+)`")
 
 
 class AsciiDocToMarkdownTests(ReleaseCommandTests):

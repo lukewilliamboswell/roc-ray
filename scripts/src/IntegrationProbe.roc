@@ -1,18 +1,19 @@
 ## The small integration probes and the host behavior each one demonstrates.
 IntegrationProbe := [].{
-	Probe : [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite, PcmStream]
+	Probe : [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, Tcp, VirtualKeys, Subprocess, SQLite, PcmStream]
 	Lane : [
 		CapabilityCases,
 		CloseCases,
 		DesignatedFiles,
 		Datagrams,
+		TcpStreams,
 		Single({ cwd : [Checkout, Stage], frames : U64, extra : List(Str) }),
 		Privacy({ frames : U64, name : Str, sentinel : Str }),
 	]
 	Plan : { name : Str, heading : Str, label : Str, lane : Lane }
 
 	probes : List(Probe)
-	probes = [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, VirtualKeys, Subprocess, SQLite, PcmStream]
+	probes = [Capabilities, CliArgs, TaskDelivery, TaskCap, FileWrite, Designation, CloseRequest, Udp, Tcp, VirtualKeys, Subprocess, SQLite, PcmStream]
 
 	plan : Probe -> Plan
 	plan = |probe|
@@ -25,6 +26,7 @@ IntegrationProbe := [].{
 			Designation => { name: "designation", heading: "designation probe", label: "designation", lane: DesignatedFiles }
 			CloseRequest => { name: "close_request", heading: "close request probe", label: "close request", lane: CloseCases }
 			Udp => { name: "udp", heading: "UDP socket probe", label: "udp", lane: Datagrams }
+			Tcp => { name: "tcp", heading: "TCP stream probe", label: "tcp", lane: TcpStreams }
 			VirtualKeys => { name: "virtual_keys", heading: "virtual keyboard probe", label: "virtual keys", lane: Privacy({ frames: 8, name: "input", sentinel: "INPUT_PAYLOAD_SECRET_178" }) }
 			Subprocess => { name: "cmd", heading: "subprocess probe", label: "cmd", lane: Privacy({ frames: 400, name: "cmd", sentinel: "roc-ray-cmd-probe" }) }
 			PcmStream => { name: "pcm_stream", heading: "PCM stream probe", label: "PCM stream", lane: Single({ cwd: Stage, frames: 4, extra: [] }) }
@@ -49,6 +51,7 @@ IntegrationProbe := [].{
 	undeclared = [
 		("http", ["declares no permission", "HttpOrigin"]),
 		("udp", ["declares no permission", "UdpBind"]),
+		("tcp", ["declares no permission", "TcpListen"]),
 		("command", ["declares no permission", "Command"]),
 		("env", ["declares no permission", "EnvVar"]),
 		("clipboard-read", ["declares no permission", "ClipboardRead"]),

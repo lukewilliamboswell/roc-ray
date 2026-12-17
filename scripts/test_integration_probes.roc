@@ -135,6 +135,11 @@ run_cases! = |settings, plan, stage, executable| {
 			deadline = check!({ ..command, label: "run udp probe (timeout)", args: IntegrationProbe.headless(300, ["--udp-expect-timeout"]) }, settings.verbose)?
 			Ok(round_trip.concat(deadline))
 		}
+		TcpStreams => {
+			round_trip = check!({ ..command, label: "run tcp probe (round trip)", args: IntegrationProbe.headless(300, []) }, settings.verbose)?
+			deadline = check!({ ..command, label: "run tcp probe (timeout)", args: IntegrationProbe.headless(300, ["--tcp-expect-timeout"]) }, settings.verbose)?
+			Ok(round_trip.concat(deadline))
+		}
 		Privacy({ frames, name, sentinel }) => {
 			capture = stage.join("${name}-privacy.rrstats")
 			args = IntegrationProbe.headless(frames, ["--host-stats-output=${capture.display()}", "--host-stats-detail=full"])
@@ -246,8 +251,15 @@ checked_run! = |command, verbose| {
 	match result {
 		Ok(output) => {
 			success = output.status == Exited(0)
-			if !success and !verbose {
-				partial!({ stdout_bytes: output.stdout_bytes, stderr_bytes: output.stderr_bytes })?
+			if !success {
+				reason = match output.status {
+					Exited(code) => "exited with code ${code.to_str()}"
+					Signaled(signal) => "terminated by signal ${signal.to_str()}"
+				}
+				Run.say!("\n${command.label} ${reason}") ? Run.describe
+				if !verbose {
+					partial!({ stdout_bytes: output.stdout_bytes, stderr_bytes: output.stderr_bytes })?
+				}
 			}
 			Ok(success)
 		}

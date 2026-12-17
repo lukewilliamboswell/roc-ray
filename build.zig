@@ -251,6 +251,7 @@ pub fn build(b: *std.Build) void {
             native_tests.root_module.addObjectFile(locked_sqlite3);
             native_tests.step.dependOn(&install_link_inputs.step);
             const run_native_tests = b.addRunArtifact(native_tests);
+            run_native_tests.setCwd(b.path("."));
             check_step.dependOn(&run_native_tests.step);
 
             // Observatory uses a separate writer thread and a real capture file.
@@ -309,6 +310,31 @@ pub fn build(b: *std.Build) void {
         fault_observatory.root_module.addObjectFile(locked_sqlite3);
         fault_observatory.step.dependOn(&install_link_inputs.step);
         fault_injection_step.dependOn(&b.addRunArtifact(fault_observatory).step);
+
+        const mbt_step = b.step("test-mbt", "Run Quint ITF MBT trace replay, counterexample regressions, and runtime conformance tests");
+        const mbt_itf_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/mbt_itf.zig"),
+                .target = native_target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        mbt_itf_tests.root_module.addImport("zio", zioModule(b, native_target, optimize));
+        const run_mbt_itf = b.addRunArtifact(mbt_itf_tests);
+        run_mbt_itf.setCwd(b.path("."));
+        mbt_step.dependOn(&run_mbt_itf.step);
+
+        const tcp_conformance_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/tcp_trace_conformance.zig"),
+                .target = native_target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        tcp_conformance_tests.root_module.addImport("zio", zioModule(b, native_target, optimize));
+        mbt_step.dependOn(&b.addRunArtifact(tcp_conformance_tests).step);
 
         // SIMD/C parity for the vendored libvpx. This has to run *on* the
         // target -- it is the only check that a NEON or SSE2 kernel actually
@@ -383,6 +409,7 @@ pub fn build(b: *std.Build) void {
                 graphical_smoke.root_module.linkFramework("IOKit", .{});
                 graphical_smoke.root_module.linkFramework("CoreVideo", .{});
                 graphical_smoke.root_module.linkFramework("OpenGL", .{});
+                graphical_smoke.root_module.linkFramework("QuartzCore", .{});
             },
             .windows => {
                 inline for (windows_import_libs) |lib_name| {

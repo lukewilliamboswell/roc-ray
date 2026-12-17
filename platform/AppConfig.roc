@@ -274,6 +274,10 @@ permission_for_host = |permission|
 		UdpPeer(peer) => UdpPeer(peer)
 		UdpLoopback => UdpLoopback
 		UdpAny => UdpAny
+		TcpConnect(target) => TcpConnect(target)
+		TcpListen(port) => TcpListen(port)
+		TcpLoopback => TcpLoopback
+		TcpAny => TcpAny
 		Command(program) => Command(program)
 		CommandAny => CommandAny
 		EnvVar(name) => EnvVar(name)
@@ -301,6 +305,16 @@ expect permission_for_host(HttpOrigin("http://[::1]:8080/example"))
 
 ## A UDP peer permission retains the address and port.
 expect permission_for_host(UdpPeer({ address: "127.0.0.1", port: 9000 })) == UdpPeer({ address: "127.0.0.1", port: 9000 })
+
+## A TCP connect permission retains the host and port.
+expect permission_for_host(TcpConnect({ host: "lobby.example.com", port: 7000 })) == TcpConnect({ host: "lobby.example.com", port: 7000 })
+
+## TCP listen, loopback, and any permissions cross unchanged.
+expect [
+	permission_for_host(TcpListen(7001)),
+	permission_for_host(TcpLoopback),
+	permission_for_host(TcpAny),
+] == [TcpListen(7001), TcpLoopback, TcpAny]
 
 ## A directory grant retains its path and access mode.
 expect permission_for_host(Directory({ path: "/srv/data", mode: ReadWrite })) == Directory({ path: "/srv/data", mode: ReadWrite })

@@ -101,6 +101,30 @@ CASES = (
         ("cannot use opaque nominal type", "instance of Udp.Socket"),
     ),
     (
+        ROOT / "tests" / "compile_fail" / "tcp_connection_manufacture.roc",
+        ("cannot use opaque nominal type", "instance of Tcp.Connection"),
+    ),
+    (
+        ROOT / "tests" / "compile_fail" / "tcp_listener_manufacture.roc",
+        ("cannot use opaque nominal type", "instance of Tcp.Listener"),
+    ),
+    (
+        ROOT / "tests" / "compile_fail" / "tcp_network_manufacture.roc",
+        ("cannot use opaque nominal type", "instance of Tcp.Network"),
+    ),
+    (
+        ROOT / "tests" / "compile_fail" / "tcp_resource_kind_confusion.roc",
+        ("type mismatch", "Tcp.Connection", "Tcp.Listener"),
+    ),
+    (
+        ROOT / "tests" / "compile_fail" / "tcp_host_literal_invalid.roc",
+        ("invalid string", "from_quote", "bad host"),
+    ),
+    (
+        ROOT / "tests" / "compile_fail" / "tcp_ip_literal_invalid.roc",
+        ("invalid string", "from_quote", "256.0.0.1"),
+    ),
+    (
         ROOT / "tests" / "compile_fail" / "program_module_removed.roc",
         ("package module is private", "`rr.Program`"),
     ),

@@ -44,7 +44,7 @@ describe : CheckError -> Str
 describe = |error|
 	match error {
 		ProcessError(cause) => Run.describe(cause)
-		NoStableCompiler => "Blueprint.roc must fetch roc-stable once using Recipes.roc_release or Recipes.roc_nightly"
+		NoStableCompiler => "roc-stable version did not report a version; run this check in a Blueprint environment that fetches roc-stable"
 		CompilerPins(problems) => "compiler pins\n  ${Str.join_with(problems.map(Pins.describe), "\n  ")}"
 		FileLookupFailed(path, cause) => "could not inspect ${path}. ${cause.to_str()}"
 		NotARegularFile(path) => "expected a regular file at ${path}"
@@ -53,7 +53,12 @@ describe = |error|
 
 run! : {} => Try({}, CheckError)
 run! = |{}| {
-	stable = Pins.stable_tag(read!("Blueprint.roc")?)?
+	# The scripts run on roc-stable; the one on PATH is what Blueprint.lock supplies.
+	reported = Run.capture!({ program: "roc-stable", args: ["version"] }) ? ProcessError
+	stable = match reported.trim() {
+		"" => return Err(NoStableCompiler)
+		text => text.drop_prefix("Roc compiler version ")
+	}
 	listing = Run.capture!({ program: "git", args: ["ls-files", "-z", "--cached", "--others", "--exclude-standard"] }) ? ProcessError
 	paths = listing.split_on("\u(0)").keep_if(|path| !path.is_empty())
 

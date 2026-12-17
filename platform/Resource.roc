@@ -54,6 +54,10 @@ Resource := [].{
 
 	Socket : Handle([UdpSocketResource])
 
+	TcpConnection : Handle([TcpConnectionResource])
+
+	TcpListener : Handle([TcpListenerResource])
+
 	Texture : Handle([TextureResource])
 
 	Font : Handle([FontResource])

@@ -16,15 +16,15 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@6f042a3d41cf0fee730545feb293a6e43e0b4e4e
+    - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
       with:
         cache-binary: ${{ inputs.cache-binary }}
         install-nix: ${{ inputs.install-nix }}
         cache: ${{ inputs.cache }}
         cache-workload: ${{ inputs.cache-workload }}
-        # CLI entries from the verified 0.15.0-rc.2 release manifest.
-        sha256-x86_64-linux: 5710981ec72998b2ec3c0e350bf20f5b2aac16564ae1d4c725ae342d5aff0a1b
-        sha256-aarch64-linux: 9c07540d9b73e574af8c93c8dc97aa776dbbb03ec9b10decbde4d13de2de1e40
-        sha256-aarch64-darwin: 1f6c0f3c743b42ceccf4f83e3f12d8a7ce0f3e0460447aab6ba8a2ce3dc7fcfc
-        sha256-x86_64-darwin: 9e7931400bb823300f0911e4bbd5bfa3b40368a68c5879535f4e2d4a506b896a
-        sha256-x86_64-windows: 7b6cc00e7587ed69d62c0a60ec8050704cd9d6a798056950614992cd45043319
+        # CLI entries from the verified 0.16.0-rc.1 release manifest.
+        sha256-x86_64-linux: caedda8bf067570f140d7dc3d59c447b27ddef9eb2b22e02196481d64de25392
+        sha256-aarch64-linux: a3f5945cf363013ebc1591202045b251b938401c77b367af7777de9d6a7f773e
+        sha256-aarch64-darwin: 48daa65db7c7526be5d0e086621e501d5985af47199b9f070f850fa1f99009e6
+        sha256-x86_64-darwin: e1d83584a8297d820b24fed0a02747ed991aacd54f2cf318309a70516e10a111
+        sha256-x86_64-windows: 628063a12b73f809c537f4bc588290fcb964073164413d2a782a8bc9f07aacf1

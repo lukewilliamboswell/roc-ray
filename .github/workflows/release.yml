@@ -16,9 +16,6 @@ on:
 
 permissions: {}
 
-env:
-  ROC_RELEASE_VERSION: "0.1.0"
-
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && format('release-{0}', github.repository) || format('release-validate-{0}-{1}', github.repository, github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
@@ -244,7 +241,7 @@ jobs:
           blueprint run make-release-notes -- --release-version "$VERSION" \
             --release-bundles .release/release-bundles.json \
             --output-file .release/release-notes.md --docs-url "$DOCS_URL" --notes-dir docs/releases \
-            --roc-version "$ROC_NIGHTLY_TAG" --roc-release-version "$ROC_RELEASE_VERSION" \
+            --roc-version "$ROC_NIGHTLY_TAG" --roc-release-version "$ROC_STABLE_VERSION" \
             --roc-stable-version "$ROC_STABLE_VERSION"
           test -s .release/release-notes.md
 
@@ -321,11 +318,12 @@ jobs:
 
       - id: manual
         name: Build the manual
-        uses: lukewilliamboswell/roc-automation/actions/build-docs@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
+        uses: lukewilliamboswell/roc-automation/actions/build-docs@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           renderer-binary: ${{ steps.renderer.outputs.path }}
           pdf-filename: roc-ray.pdf
           site-url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          repository-url: https://github.com/${{ github.repository }}
           docs-version: ${{ needs.build.outputs.release_version }}
 
       # Polish private adapter entries and validate the published effect
@@ -414,18 +412,41 @@ jobs:
           nightly-tag: ${{ needs.resolve.outputs.nightly-tag }}
           zig: "false"
 
-      - name: Install the compiler
-        uses: ./.github/actions/setup-toolchain
-        with:
-          nightly-tag: ${{ matrix.compiler == 'nightly' && needs.resolve.outputs.nightly-tag || '' }}
-          release-version: ${{ matrix.compiler == 'numbered' && env.ROC_RELEASE_VERSION || '' }}
-          zig: "false"
-
-      # The numbered compiler setup installs only roc. The Blueprint tasks
-      # provide their separately locked roc-stable for the check workers.
+      # On Unix, Blueprint already locks and caches the numbered Roc release
+      # pinned in Blueprint.roc as `roc-stable`; reuse it directly instead of
+      # downloading the same release archive a second time.
       - name: Set up Blueprint for numbered Unix checks
         if: (runner.os == 'Linux' || runner.os == 'macOS') && matrix.compiler == 'numbered'
         uses: ./.github/actions/setup-blueprint
+        with:
+          cache: "true"
+          cache-workload: scripts
+
+      - name: Use the Blueprint-pinned numbered Roc release on Unix
+        if: (runner.os == 'Linux' || runner.os == 'macOS') && matrix.compiler == 'numbered'
+        env:
+          EXPECTED_ROC: ${{ needs.build.outputs.roc_stable_version }}
+        run: |
+          roc_bin="$(blueprint run roc-stable-path)"
+          roc_dir="$(dirname "$roc_bin")"
+          test -x "$roc_dir/roc"
+          cache_dir="$(mktemp -d "${RUNNER_TEMP}/roc-release-cache-XXXXXX")"
+          printf '%s\n' "$roc_dir" >> "$GITHUB_PATH"
+          printf 'ROC_CACHE_DIR=%s\n' "$cache_dir" >> "$GITHUB_ENV"
+          version="$("$roc_dir/roc" version)"
+          if [[ "$version" != "Roc compiler version $EXPECTED_ROC" ]]; then
+            echo "Expected Roc $EXPECTED_ROC, found $version" >&2
+            exit 1
+          fi
+          echo "Using $version ($roc_dir/roc)"
+
+      - name: Install the compiler
+        if: matrix.compiler == 'nightly' || runner.os == 'Windows'
+        uses: ./.github/actions/setup-toolchain
+        with:
+          nightly-tag: ${{ matrix.compiler == 'nightly' && needs.resolve.outputs.nightly-tag || '' }}
+          release-version: ${{ matrix.compiler == 'numbered' && needs.build.outputs.roc_stable_version || '' }}
+          zig: "false"
 
       - name: Download release bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -539,7 +560,7 @@ jobs:
       # Only the pinned publisher uses a write token. It compares the draft
       # assets with these transferred files and tags the tested commit.
       - name: Publish release
-        uses: lukewilliamboswell/roc-automation/actions/publish-release@bfa8558ff34a2cc181c78c5696d8c73cbc91f086
+        uses: lukewilliamboswell/roc-automation/actions/publish-release@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           version: ${{ needs.build.outputs.release_version }}
           prerelease: ${{ needs.build.outputs.is_prerelease }}

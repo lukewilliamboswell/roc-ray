@@ -197,8 +197,15 @@ stable_version! = |provided| {
 	if !provided.is_empty() {
 		return Ok(provided)
 	}
-	source = Path.read_utf8!("Blueprint.roc") ? path_failure
-	Pins.stable_tag(source).map_err(|_| StableVersionUnavailable)
+	# This script runs on roc-stable, so the compiler on PATH under that name
+	# is the one Blueprint.lock supplies to every script.
+	output = Run.capture!({ program: "roc-stable", args: ["version"] }) ? |_| StableVersionUnavailable
+	observed = output.trim()
+	if observed.is_empty() {
+		Err(StableVersionUnavailable)
+	} else {
+		Ok(observed.drop_prefix("Roc compiler version "))
+	}
 }
 
 path_failure : [PathErr(IOErr, Path)] -> Failure
@@ -229,7 +236,7 @@ describe = |error|
 		ConverterFailed(cause) => Run.describe(cause)
 		CompilerVersionUnavailable => "--roc-version is required when `roc version` cannot run"
 		EmptyCompilerVersion => "`roc version` printed nothing"
-		StableVersionUnavailable => "Blueprint.roc must fetch roc-stable with Recipes.roc_release(\"<version>\") or Recipes.roc_nightly(\"<tag>\")"
+		StableVersionUnavailable => "roc-stable version did not report a version; run this script in a Blueprint environment that fetches roc-stable"
 	}
 
 ## Release format defaults come from the former publication command.

@@ -54,15 +54,25 @@ this way.
 == Streaming samples from your app
 
 Open an `Audio.PcmStream` with `Audio.open_pcm_stream!({})` in `init!` and
-keep the handle in the model. One stream can be live at a time. Opening
-can report `DeviceUnavailable`, `ResourceLimit`, or `StreamOpenFailed`.
+keep the handle in the model. Only one stream can be live at a time. Pass
+`{ sample_rate: 32_768 }` to match a producer's native rate instead of the
+default 48 kHz (`Audio.PcmStream.default_sample_rate`). The host accepts rates
+from `Audio.PcmStream.min_sample_rate` (8,000 Hz) through
+`Audio.PcmStream.max_sample_rate` (192,000 Hz) and returns
+`SampleRateOutOfRange` outside that range; `open_pcm_stream!` can also return
+`DeviceUnavailable`, `ResourceLimit`, or `StreamOpenFailed`.
 
-Call `stream.submit!(samples)` with a `List(I16)` containing 512 stereo
-frames in left, right order (1024 samples) at 48 kHz. Use
-`Audio.PcmStream.block_frames` and `Audio.PcmStream.sample_rate` when
-generating samples. Each block represents about 10.7 ms. At 60 updates
-per second most updates need one or two submissions. Keep partial blocks
-in the app and submit complete blocks as the simulation produces them.
+Call `stream.set_sample_rate!(hz)` in `init!`, `update!`, or a task to change
+the input rate for future submissions without closing the stream. It checks the
+same rate bounds and leaves already queued blocks playing at the rate they were
+submitted with.
+
+Call `stream.submit!(samples)` with a `List(I16)` of 512 stereo frames in left,
+right order (1024 samples) at the stream's current input rate. Use
+`Audio.PcmStream.block_frames` when generating samples: at 48 kHz each block is
+about 10.7 ms of audio, and the host resamples other input rates to the mixer's
+output rate automatically. Keep partial blocks in the app and submit complete
+blocks as the simulation produces them.
 
 A submission queues a whole block and returns immediately. The queue holds
 up to four blocks. When it is full, `QueueFull` leaves the queue unchanged.

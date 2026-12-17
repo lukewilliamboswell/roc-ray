@@ -32,7 +32,7 @@ SYSTEM_EXPORTS = {"roc_alloc", "roc_dealloc", "roc_realloc", "roc_dbg", "roc_exp
 # `refuseEffect`; the call it admits opens its own scope in the hosted body.
 SCOPE_CALLS = ("EffectScope.begin(", "refuseEffect(")
 GUARD = re.compile(r"\benforcePhase\((\.?[a-z]\w*)\)")
-FUNCTION = re.compile(r"(?m)^fn\s+(\w+)\s*\(")
+FUNCTION = re.compile(r"(?m)^(?:noinline\s+)?fn\s+(\w+)\s*\(")
 CALL = re.compile(r"(?<![\w.])([a-z]\w*)\(")
 
 

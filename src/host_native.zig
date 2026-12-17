@@ -3391,7 +3391,10 @@ fn exportedTcpListenerAccept(args: abi.HostTcp_listener_acceptArgs) callconv(.c)
     return hostedTcpListenerAccept(activeHost(), args);
 }
 
-fn hostedTcpListenerClose(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+// Keep the two-byte TCP results (both closes, write and shutdown_write)
+// behind a Zig call boundary. Zig 0.17.1 ReleaseFast on arm64 macOS can
+// omit the result stores when cleanup is inlined into the C export.
+noinline fn hostedTcpListenerClose(host: *RocHost, handle: *u64) abi.HostTcp_closeResult {
     const Result = abi.HostTcp_closeResult;
     const Union = abi.HostTcp_closeErr;
     enforcePhase(.tcp_listener_close);
@@ -3495,7 +3498,7 @@ fn tcpReadFailure(err: tcp_effect.ReadError) abi.HostTcp_readResult {
     });
 }
 
-fn hostedTcpWrite(host: *RocHost, args: abi.HostTcp_writeArgs) callconv(.c) abi.HostTcp_writeResult {
+noinline fn hostedTcpWrite(host: *RocHost, args: abi.HostTcp_writeArgs) abi.HostTcp_writeResult {
     const Result = abi.HostTcp_writeResult;
     const Union = abi.HostTcp_writeErr;
     enforcePhase(.tcp_connection_write);
@@ -3548,7 +3551,7 @@ fn exportedTcpWrite(args: abi.HostTcp_writeArgs) callconv(.c) abi.HostTcp_writeR
     return hostedTcpWrite(activeHost(), args);
 }
 
-fn hostedTcpShutdownWrite(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_shutdown_writeResult {
+noinline fn hostedTcpShutdownWrite(host: *RocHost, handle: *u64) abi.HostTcp_shutdown_writeResult {
     const Result = abi.HostTcp_shutdown_writeResult;
     const Union = abi.HostTcp_shutdown_writeErr;
     enforcePhase(.tcp_connection_shutdown_write);
@@ -3578,7 +3581,7 @@ fn exportedTcpShutdownWrite(handle: *u64) callconv(.c) abi.HostTcp_shutdown_writ
     return hostedTcpShutdownWrite(activeHost(), handle);
 }
 
-fn hostedTcpClose(host: *RocHost, handle: *u64) callconv(.c) abi.HostTcp_closeResult {
+noinline fn hostedTcpClose(host: *RocHost, handle: *u64) abi.HostTcp_closeResult {
     const Result = abi.HostTcp_closeResult;
     const Union = abi.HostTcp_closeErr;
     enforcePhase(.tcp_connection_close);

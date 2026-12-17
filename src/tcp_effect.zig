@@ -28,6 +28,7 @@
 
 const std = @import("std");
 const zio = @import("zio");
+const is_test = @import("builtin").is_test;
 
 /// Maximum byte count a single `read` or `read_exact` call may request: 1 MiB.
 pub const max_read_bytes: u32 = 1024 * 1024;
@@ -308,6 +309,8 @@ pub const Connection = struct {
     writing: bool = false,
     read_op: ?*zio.ev.Completion = null,
     write_op: ?*zio.ev.Completion = null,
+    // Allow trace replay to schedule the writer's resumption after socket readiness.
+    test_write_resume: if (is_test) ?*zio.Event else void = if (is_test) null else {},
     write_shutdown: bool = false,
     closed: bool = false,
     handle_closed: bool = false,
@@ -658,6 +661,9 @@ fn writeOne(rt: *zio.Runtime, connection: *Connection, bytes: []const u8) !usize
     var storage = [1]zio.os.iovec_const{zio.os.iovecConstFromSlice(bytes)};
     var op = zio.ev.NetSend.init(connection.stream.socket.handle, .{ .iovecs = &storage }, .{});
     try waitCancelableOp(rt, &op.c, &connection.write_op);
+    if (is_test) {
+        if (connection.test_write_resume) |resume_event| try resume_event.wait();
+    }
     return op.getResult();
 }
 

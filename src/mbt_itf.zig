@@ -435,6 +435,7 @@ const ConnectionSlot = struct {
     read_charge_slots: u8 = 0,
     read_task: ?zio.JoinHandle(tcp_effect.ReadOutcome) = null,
     write_task: ?zio.JoinHandle(tcp_effect.WriteOutcome) = null,
+    write_resume: zio.Event = .init,
     read_parked: bool = false,
     write_parked: bool = false,
 };
@@ -566,6 +567,7 @@ const TcpHarness = struct {
                 slot.read_parked = false;
             }
             if (slot.write_task) |*task| {
+                slot.write_resume.set();
                 if (task.awaitable) |aw| aw.cancel();
                 _ = task.join();
                 slot.write_task = null;
@@ -649,7 +651,10 @@ const TcpHarness = struct {
             true,
         )) {
             .ok => |c| c,
-            .err => return error.ConnectFailed,
+            .err => |err| {
+                std.debug.print("Loopback connect failed on port {d}: {any}\n", .{ self.harness_listener.local.port, err });
+                return error.ConnectFailed;
+            },
         };
         errdefer conn.destroy();
 
@@ -837,6 +842,7 @@ pub fn replayTcpTrace(allocator: std.mem.Allocator, io: std.Io, trace_path: []co
     }
 
     for (trace.steps, 0..) |step, step_idx| {
+        errdefer std.debug.print("{s} step {d}: {s}\n", .{ trace_path, step_idx, step.action_taken });
         const expected_reply = try parseTag(try requireField(step.state, "lastReply"));
 
         if (std.mem.eql(u8, step.action_taken, "init")) {
@@ -1196,6 +1202,11 @@ pub fn replayTcpTrace(allocator: std.mem.Allocator, io: std.Io, trace_path: []co
                 try TcpHarness.fillSendBuffer(conn, harness.write_payload);
                 slot.write_task = try harness.rt.spawn(WriteWorker.run, .{ conn, timeout, harness.write_payload });
                 try harness.waitUntilWriting(conn);
+                // A half-close can make the send ready with EPIPE while other
+                // steps run. Quint schedules the writer at finishWrite. Keep
+                // the real socket result pending until that turn.
+                slot.write_resume.reset();
+                conn.test_write_resume = &slot.write_resume;
                 slot.write_parked = true;
                 try std.testing.expectEqualStrings("Parked", expected_reply.tag);
             }
@@ -1208,6 +1219,8 @@ pub fn replayTcpTrace(allocator: std.mem.Allocator, io: std.Io, trace_path: []co
             const conn = &(slot.conn orelse return error.MissingConnection);
             const peer = &(slot.peer orelse return error.MissingConnection);
             var task = slot.write_task orelse return error.MissingTask;
+            conn.test_write_resume = null;
+            slot.write_resume.set();
             slot.write_task = null;
             slot.write_parked = false;
 

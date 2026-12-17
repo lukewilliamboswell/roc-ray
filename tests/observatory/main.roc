@@ -15,8 +15,8 @@ Verdict : [Passed]
 
 ## Encodes the verdict for the external probe runner.
 exit_code : Verdict -> I64
-exit_code = |verdict|
-	match verdict {
+exit_code = |outcome|
+	match outcome {
 		Passed => 0
 	}
 
